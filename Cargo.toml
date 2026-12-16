@@ -1,0 +1,14 @@
+[package]
+name = "voxel-desktop"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bevy = "0.20.1"
+
+# 開發時讓相依套件用最佳化編譯,自己的程式維持快速編譯
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1
