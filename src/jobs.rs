@@ -323,8 +323,8 @@ pub fn cast(
 pub fn cast_now(g: &mut Game, inv: &mut Inv, me: &mut Me, look: [f32; 3], i: usize) {
     let creative = inv.creative;
     let mut out = mobs::Out::default();
-    let Game { world, mobs, health, rpg, clock, mob_q, arrow_q, .. } = g;
-    let mut herd = mobs::herd(mobs, mob_q, arrow_q);
+    let Game { world, mobs, health, rpg, clock, mob_q, arrow_q, ally_q, .. } = g;
+    let mut herd = mobs::herd(mobs, mob_q, arrow_q, ally_q);
     let mut rnd = || clock.rnd();
     let mut c = rpg::Cast { world, me: &mut me.body, look, mobs: &mut herd, hp: health, creative, out: &mut out, rnd: &mut rnd };
     if let Err(msg) = rpg.cast(i, &mut c)

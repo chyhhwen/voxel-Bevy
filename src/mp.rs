@@ -779,7 +779,7 @@ fn entities(net: &Net, g: &Game, who: u32, at: [f32; 3], me_row: &Value) -> Valu
     let near = |x: f32, z: f32| (x - at[0]).powi(2) + (z - at[2]).powi(2) < 4096.0;
     let m: Vec<Value> = g.mobs.all(&g.mob_q).filter(|o| near(o.x, o.z))
         .map(|o| json!([o.id, r2(o.x + OFF), r2(o.y), r2(o.z + OFF), (o.ht > 0.0) as u8, o.hp, o.k, o.mx])).collect();
-    let p: Vec<Value> = g.pets.list.iter().filter(|o| near(o.x, o.z))
+    let p: Vec<Value> = g.pets.view().0.into_iter().filter(|o| near(o.x, o.z))
         .map(|o| json!([o.id, o.s, r2(o.x + OFF), r2(o.y), r2(o.z + OFF), r2(o.a), r2(o.amp), r2(o.grown), o.wild as u8, 0])).collect();
     let ar: Vec<Value> = g.mobs.all_arrows(&g.arrow_q).filter(|a| near(a.x, a.z))
         .map(|a| json!([r2(a.x + OFF), r2(a.y), r2(a.z + OFF), r2(a.vx), r2(a.vy), r2(a.vz), (a.k > 0) as u8])).collect();
@@ -963,8 +963,8 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
                 let a = if m["pa"].is_number() { num(&m["pa"]) } else { q.a };
                 let here = g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
                 let peace = g.story.peace;
-                let crate::Game { mobs, world, mob_q, arrow_q, .. } = &mut *g;
-                match crate::mobs::herd(mobs, mob_q, arrow_q).spawn_boss(world, r as usize, here, peace, p, a) {
+                let crate::Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut *g;
+                match crate::mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_boss(world, r as usize, here, peace, p, a) {
                     Ok(s) => {
                         send(&net.links[k], &json!({"t": "boss", "ok": items::BOSS0 + r as Id}), false);
                         let say = format!("{name}:{s}");
@@ -1386,7 +1386,7 @@ fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, chunks: Vec<(
     g.clock.weather = int(&f["wx"]).clamp(0, 2) as u8;
     g.mobs.clear();
     g.mobs.remote = true;
-    g.pets.list.clear();
+    g.pets.clear();
     g.drops.clear();
     g.story.npcs.clear();
     g.story.dungeons.clear();

@@ -155,6 +155,7 @@ impl<'a> Pile<'a> {
         Pile { st, list }
     }
     /// 沒有實體的(測試用):全部都在 born 裡
+    #[cfg(test)]
     pub fn alone(st: &'a mut Drops) -> Pile<'a> {
         Pile::new(st, std::iter::empty())
     }

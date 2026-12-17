@@ -243,7 +243,7 @@ pub struct Game<'w, 's> {
     pub rpg: ResMut<'w, rpg::Rpg>,
     pub fx: ResMut<'w, fx::Fx>,
     pub farm: ResMut<'w, farm::Farm>,
-    pub pets: ResMut<'w, pets::Pets>,
+    pub pets: pets::PetsMut<'w, 's>,
     pub worn: ResMut<'w, gear::Worn>,
     pub wallet: ResMut<'w, Wallet>,
     pub story: ResMut<'w, Story>,
@@ -255,6 +255,7 @@ pub struct Game<'w, 's> {
     /// 怪物和箭是實體;要一次改全部時用 herd() 借成一排
     pub mob_q: Query<'w, 's, &'static mut mobs::Mob>,
     pub arrow_q: Query<'w, 's, &'static mut mobs::Arrow>,
+    pub ally_q: Query<'w, 's, &'static mut mobs::Ally>,
     /// 地上的東西也是實體(drops::pile 借成一排)
     pub drop_q: Query<'w, 's, &'static mut drops::Drop>,
 }
@@ -262,7 +263,7 @@ pub struct Game<'w, 's> {
 impl Game<'_, '_> {
     /// 全部的怪物和箭(借來改;打倒的、新生的 sync 時才變)
     fn herd(&mut self) -> mobs::Herd<'_> {
-        mobs::herd(&mut self.mobs, &mut self.mob_q, &mut self.arrow_q)
+        mobs::herd(&mut self.mobs, &mut self.mob_q, &mut self.arrow_q, &mut self.ally_q)
     }
     fn torch_at(&self, x: i32, y: i32, z: i32) -> u8 {
         self.chunks.torch_at(x, y, z)
@@ -390,7 +391,6 @@ fn main() {
                 hud,
                 dropview::place,
                 mobview::place,
-                draw_mobs,
                 petui::name_tags,
                 people::draw,
                 minimap::toggle,
@@ -862,7 +862,7 @@ fn season_look(c: &Clock) -> ([f32; 3], [f32; 3], [f32; 3], f32, f32) {
 fn clock(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
-    world: Res<crate::world::World>, chunks: Res<crate::Chunks>, mut clock: ResMut<crate::Clock>, mut farm: ResMut<crate::farm::Farm>, mut pets: ResMut<crate::pets::Pets>, mut say: ResMut<crate::Says>, net: Res<crate::mp::Net>,
+    world: Res<crate::world::World>, chunks: Res<crate::Chunks>, mut clock: ResMut<crate::Clock>, mut farm: ResMut<crate::farm::Farm>, mut pets: crate::pets::PetsMut, mut say: ResMut<crate::Says>, net: Res<crate::mp::Net>,
     mut materials: ResMut<Assets<VoxelMaterial>>,
     me: Single<&Me>,
     mut sky: Single<&mut Transform, (With<SkyBox>, Without<Me>)>,
@@ -884,7 +884,7 @@ fn clock(
             clock.morning = true;
         }
         farm.hours += d_tod as f64 * 24.0;
-        pets.grow(d_tod * 24.0);
+        pets.pen().grow(d_tod * 24.0);
     }
     clock.cloud_t += dt * 0.35;
 
@@ -905,7 +905,7 @@ fn clock(
         light = light.max(0.62); // 夜視
     }
     let me_at = [me.body.pos[0], me.body.pos[1], me.body.pos[2]];
-    if dayf < 0.6 && pets.near(pets::Abil::Night, me_at, 12.0, 99.0) {
+    if dayf < 0.6 && pets.view().near(pets::Abil::Night, me_at, 12.0, 99.0) {
         light = light.max(0.55); // 貓頭鷹在身邊:看得到一點夜路
     }
     zen *= oc;
@@ -1048,11 +1048,12 @@ fn movement(
         // 連線時一起玩的人(房主這邊的怪物也會追他們)
         let (others, other_ids) = g.net.targets();
         let guest = g.net.guest();
-        let Game { world, mobs, health, chunks, terrain, rpg, pets, story, net, mob_q, arrow_q, .. } = &mut g;
-        let mut herd = mobs::herd(mobs, mob_q, arrow_q);
+        let Game { world, mobs, health, chunks, terrain, rpg, pets, story, net, mob_q, arrow_q, ally_q, .. } = &mut g;
+        let mut herd = mobs::herd(mobs, mob_q, arrow_q, ally_q);
+        let mut pen = pets.pen();
         let (terrain_gen, peace) = (&terrain.0, &story.peace);
         // 小龍身邊 16 格(上下 16 格)不會生怪物
-        let dragons: Vec<[f32; 3]> = pets.list.iter().filter(|p| !p.wild && p.s == pets::DRAGON).map(|p| [p.x, p.y, p.z]).collect();
+        let dragons: Vec<[f32; 3]> = pen.list.iter().filter(|p| !p.wild && p.s == pets::DRAGON).map(|p| [p.x, p.y, p.z]).collect();
         let peace = *peace;
         let no_spawn = |x: f32, y: f32, z: f32| peace || dragons.iter().any(|d| (d[1] - y).abs() < 16.0 && (d[0] - x).powi(2) + (d[2] - z).powi(2) < 256.0);
         let sky = pets::Sky { dayf, sun_el, season };
@@ -1073,9 +1074,10 @@ fn movement(
             rpg.tick(h, creative, health.dead);
             let lead = pets::Lead { x: body.pos[0], y: body.pos[1], z: body.pos[2], a, fly: creative, held: inv.held(), dead: health.dead };
             if !guest {
-                pets.tick(world, &lead, &mut herd, &sky, h, &mut pet_out, &mut out);
+                pen.tick(world, &lead, &mut herd, &sky, h, &mut pet_out, &mut out);
             }
         }
+        drop(pen);
         drop(herd);
         for (k, d, fx, fz) in std::mem::take(&mut out.hit_others) {
             if let Some(&id) = other_ids.get(k) {
@@ -1098,7 +1100,7 @@ fn movement(
         give_all(&mut g, &mut inv, feet, &pet_out.gives);
         if std::mem::take(&mut g.clock.morning) && !guest {
             let Game { world, pets, farm, .. } = &mut g;
-            let m = pets.morning(world, farm);
+            let m = pets.pen().morning(world, farm);
             give_all(&mut g, &mut inv, feet, &m.gives);
             g.wallet.coins += std::mem::take(&mut g.pets.coins);
             for t in m.toasts {
@@ -1202,9 +1204,9 @@ fn interact(
         }
         return;
     }
-    if let Some(i) = g.pets.pick(eye, look, block_d) {
+    if let Some(i) = g.pets.view().pick(eye, look, block_d) {
         let day = g.clock.day;
-        let u = g.pets.use_on(i, held, day, inv.creative);
+        let u = g.pets.pen().use_on(i, held, day, inv.creative);
         if u.used {
             if once {
                 if u.take {
@@ -1319,8 +1321,8 @@ fn interact(
             }
             let here = g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
             let peace = g.story.peace;
-            let Game { mobs, world, mob_q, arrow_q, .. } = &mut g;
-            match mobs::herd(mobs, mob_q, arrow_q).spawn_boss(world, r, here, peace, p, me.yaw + std::f32::consts::PI) {
+            let Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut g;
+            match mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_boss(world, r, here, peace, p, me.yaw + std::f32::consts::PI) {
                 Ok(s) => {
                     inv.take_held();
                     inv.toast(s);
@@ -1476,7 +1478,7 @@ fn sleep(g: &mut Game, inv: &mut Inv) {
     }
     g.clock.tod = 0.25;
     g.farm.hours += hours as f64;
-    g.pets.grow(hours);
+    g.pets.pen().grow(hours);
     g.clock.morning = true;
     g.mobs.clear_mobs();
     g.health.hp = g.max_hp();
@@ -1686,7 +1688,7 @@ fn farming(
     time: Res<Time>,
     (mut world, ch, net): (ResMut<World>, Res<Chunks>, Res<mp::Net>),
     (mut clock, mut say): (ResMut<Clock>, ResMut<Says>),
-    (mut farm, mut pets, mut fx): (ResMut<farm::Farm>, ResMut<pets::Pets>, ResMut<fx::Fx>),
+    (mut farm, mut pets, mut fx): (ResMut<farm::Farm>, pets::PetsMut, ResMut<fx::Fx>),
     (mut health, rpg): (ResMut<mobs::Health>, Res<rpg::Rpg>),
     mut inv: ResMut<Inv>,
 ) {
@@ -1706,8 +1708,9 @@ fn farming(
     let season = clock.season();
     let rain = clock.weather == 1;
     let news = {
-        let near = |ab: pets::Abil, p: [f32; 3], r: f32| pets.near(ab, p, r, 4.0);
-        let hatch_room = pets::PET_MAX.saturating_sub(pets.tamed_count());
+        let pv = pets.view();
+        let near = |ab: pets::Abil, p: [f32; 3], r: f32| pv.near(ab, p, r, 4.0);
+        let hatch_room = pets::PET_MAX.saturating_sub(pv.tamed_count());
         let torch_at = |x: i32, y: i32, z: i32| ch.torch_at(x, y, z);
         let env = farm::Env { season, rain, sun_up: sun_el > 0.0, torch: &torch_at, pet: &near, hatch_room };
         let mut rnd = || clock.rnd();
@@ -1717,7 +1720,7 @@ fn farming(
         match n {
             farm::News::Found(c) => inv.toast(format!("發現新品種:{}!", farm::CROPS[c].n)),
             farm::News::Hatch(egg, at) => {
-                let msg = pets.hatch(egg, at, clock.day);
+                let msg = pets.pen().hatch(egg, at, clock.day);
                 let p = [at[0] as f32 + 0.5, at[1] as f32 + 0.5, at[2] as f32 + 0.5];
                 fx.puff(&mobs::Puff::new(p, 0xfff6d8, 12, 0.6, 1.6));
                 inv.toast(msg);
@@ -1795,7 +1798,7 @@ fn finish_meshing(mut commands: Commands, mut ch: ResMut<Chunks>, world: Res<Wor
 
 fn hud(
     (world, terrain, chunks, clock, mining, mob_q): (Res<crate::world::World>, Res<crate::Terrain>, Res<crate::Chunks>, Res<crate::Clock>, Res<crate::Mining>, Query<&crate::mobs::Mob>),
-    (farm, pets, wallet, story, quests, tut): (Res<crate::farm::Farm>, Res<crate::pets::Pets>, Res<crate::Wallet>, Res<crate::Story>, Res<crate::village::Quests>, Res<crate::Tut>),
+    (farm, pets, wallet, story, quests, tut): (Res<crate::farm::Farm>, crate::pets::PetsRef, Res<crate::Wallet>, Res<crate::Story>, Res<crate::village::Quests>, Res<crate::Tut>),
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     me: Single<(&Me, &Transform)>,
     inv: Res<Inv>,
@@ -1880,8 +1883,8 @@ fn hud(
     let block_d = physics::target(&world, eye, look, false).map_or(f32::INFINITY, |h| dist3(eye, h.block));
     aim.0 = if let Some(i) = people::pick(&story.npcs, eye, look, block_d) {
         format!("{} · 右鍵說話", village::NPCS[i].n)
-    } else if let Some(i) = pets.pick(eye, look, block_d) {
-        pets.tip(i, inv.held(), clock.day)
+    } else if let Some(i) = pets.view().pick(eye, look, block_d) {
+        pets.view().tip(i, inv.held(), clock.day)
     } else if let Some(i) = mobs::under_aim(mob_list.iter().copied(), me.body.pos, look) {
         let m = mob_list[i];
         format!("{}  {} / {}", m.kind().n, m.hp.max(0), m.mx)
@@ -1900,8 +1903,9 @@ fn hud(
         match physics::target(&world, tf.translation.to_array(), look, false) {
             Some(h) => {
                 let torch_at = |x: i32, y: i32, z: i32| chunks.torch_at(x, y, z);
-                let near = |ab: pets::Abil, p: [f32; 3], r: f32| pets.near(ab, p, r, 4.0);
-                let hatch_room = pets::PET_MAX.saturating_sub(pets.tamed_count());
+                let pv = pets.view();
+                let near = |ab: pets::Abil, p: [f32; 3], r: f32| pv.near(ab, p, r, 4.0);
+                let hatch_room = pets::PET_MAX.saturating_sub(pv.tamed_count());
                 let env = farm::Env {
                     season: clock.season(),
                     rain: clock.weather == 1,
@@ -2042,35 +2046,6 @@ fn combat_ui(
         cursor.grab_mode = CursorGrabMode::Locked;
         cursor.visible = false;
     }
-}
-
-/// 怪物、箭、血條(亮度跟地上的東西一樣看天色,再加上火把光)
-/// 召喚的動物和寵物(怪物、箭自己是實體,由 mobview::place 擺)
-#[allow(clippy::too_many_arguments)]
-fn draw_mobs(
-    mut commands: Commands,
-    time: Res<Time>,
-    chunks: Res<crate::Chunks>, clock: Res<crate::Clock>, mobs: Res<crate::mobs::Mobs>, pets: Res<crate::pets::Pets>,
-    mut look: ResMut<mobview::MobLook>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
-    mut q: Query<(&mut Transform, &mut Visibility), (Without<Me>, Without<mobview::MobPart>, Without<mobs::Mob>)>,
-    mut parts: Query<(&mobview::MobPart, &mut Transform), (Without<Me>, Without<mobs::Mob>)>,
-    children: Query<&Children>,
-    mut mesh_q: Query<&mut Mesh3d, With<mobview::MobMesh>>,
-) {
-    let bodies: Vec<mobview::Body> = mobs.allies.iter().map(mobview::Body::of_ally).chain(pets.list.iter().map(mobview::Body::of_pet)).collect();
-    mobview::draw(
-        &mut commands,
-        time.elapsed_secs() % 3600.0,
-        &bodies,
-        bright_fn(&chunks, &clock),
-        &mut look,
-        &mut mats,
-        &mut q,
-        &mut parts,
-        &children,
-        &mut mesh_q,
-    );
 }
 
 /// 跟方塊的打光一樣:天光 × 0.7 + 白天的太陽,火把旁邊再亮起來
@@ -2298,7 +2273,7 @@ fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
         if let Err(e) = save::save_farm(&dir, &g.farm.to_text()) {
             error!("農場存檔失敗: {e}");
         }
-        if let Err(e) = save::save_pets(&dir, &g.pets.to_text()) {
+        if let Err(e) = save::save_pets(&dir, &g.pets.pen().to_text()) {
             error!("寵物存檔失敗: {e}");
         }
         if let Err(e) = save::save_text(&dir, "eq.txt", &g.worn.to_text()) {
@@ -2632,13 +2607,14 @@ fn screenshot_and_quit(
             // pets:13 種排在前面(每幀擺回原位);petfeed:野生的狗、手上拿牠最愛的;eggs:三種蛋放在腳邊
             if want.split(',').any(|x| x == "pets") {
                 let p = me.body.pos;
-                g.pets.list.clear();
+                let mut pen = g.pets.pen();
+                pen.clear();
                 for s in 0..pets::PETS.len() {
-                    let i = g.pets.add(s, p, false);
+                    let i = pen.add(s, p, false);
                     if s % 4 == 3 {
-                        g.pets.list[i].grown = 0.6;
+                        pen.list[i].grown = 0.6;
                     }
-                    g.pets.list[i].aff = (s as i32 * 9) % 100;
+                    pen.list[i].aff = (s as i32 * 9) % 100;
                 }
             }
             if want.split(',').any(|x| x == "petpage") {
@@ -2648,9 +2624,11 @@ fn screenshot_and_quit(
             if want.split(',').any(|x| x == "petfeed") {
                 let f = tf.forward();
                 let p = me.body.pos;
-                let i = g.pets.add(0, [p[0] + f.x * 3.0, p[1] + 0.5, p[2] + f.z * 3.0], true);
-                g.pets.list[i].a = me.yaw;
-                g.pets.list[i].still();
+                let mut pen = g.pets.pen();
+                let i = pen.add(0, [p[0] + f.x * 3.0, p[1] + 0.5, p[2] + f.z * 3.0], true);
+                pen.list[i].a = me.yaw;
+                pen.list[i].still();
+                drop(pen);
                 inv.bag.s[0] = Slot::new(pets::PETS[0].food, 5);
                 inv.bag.s[1] = Slot::new(pets::PETS[2].food, 5);
                 inv.sel = 0;
@@ -2759,8 +2737,8 @@ fn screenshot_and_quit(
             let shift: f32 = std::env::var("VOXEL_MOBS_SHIFT").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
             let base = me.yaw + std::f32::consts::PI + shift * 0.26;
             let p = me.body.pos;
-            let Game { mobs, world, mob_q, arrow_q, .. } = &mut g;
-            let mut herd = mobs::herd(mobs, mob_q, arrow_q);
+            let Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut g;
+            let mut herd = mobs::herd(mobs, mob_q, arrow_q, ally_q);
             while herd.list.len() < mobs::NORMAL {
                 let k = herd.list.len();
                 herd.add(k, p);
@@ -2786,8 +2764,8 @@ fn screenshot_and_quit(
             let p = me.body.pos;
             let a = me.yaw + std::f32::consts::PI;
             let k = mobs::Mobs::boss_kind(0);
-            let Game { mobs, world, mob_q, arrow_q, .. } = &mut g;
-            let mut mobs = mobs::herd(mobs, mob_q, arrow_q);
+            let Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut g;
+            let mut mobs = mobs::herd(mobs, mob_q, arrow_q, ally_q);
             let d = 8.0;
             let (x, z) = (p[0] + a.sin() * d, p[2] + a.cos() * d);
             let (cx, cz) = (x.floor() as i32, z.floor() as i32);
@@ -2805,7 +2783,8 @@ fn screenshot_and_quit(
             let base = me.yaw + std::f32::consts::PI;
             let p = me.body.pos;
             let Game { pets, world, .. } = &mut g;
-            for (k, q) in pets.list.iter_mut().enumerate() {
+            let mut pen = pets.pen();
+            for (k, q) in pen.list.iter_mut().enumerate() {
                 let (row, col, n) = if k < 7 { (0, k, 7) } else { (1, k - 7, 6) };
                 let a = base + (col as f32 - (n - 1) as f32 / 2.0) * if row == 0 { 0.3 } else { 0.26 };
                 let d = if row == 0 { 4.5 } else { 7.5 };
@@ -2822,7 +2801,7 @@ fn screenshot_and_quit(
         if want.split(',').any(|x| x == "petfeed") && t <= at {
             let a = me.yaw + std::f32::consts::PI;
             let p = me.body.pos;
-            if let Some(q) = g.pets.list.iter_mut().find(|q| q.wild) {
+            if let Some(q) = g.pets.pen().list.iter_mut().find(|q| q.wild) {
                 (q.x, q.y, q.z) = (p[0] + a.sin() * 3.4, p[1].floor(), p[2] + a.cos() * 3.4);
                 q.a = a + std::f32::consts::FRAC_PI_2;
                 q.vy = 0.0;

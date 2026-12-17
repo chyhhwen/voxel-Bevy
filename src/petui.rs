@@ -7,7 +7,7 @@ use bevy::window::{Ime, PrimaryWindow};
 use crate::farm::season_text;
 use crate::items;
 use crate::jobs::Page;
-use crate::pets::{self, PET_ICON0, PET_MAX, PETS, Pets};
+use crate::pets::{self, PET_ICON0, PET_MAX, PETS};
 use crate::ui::{DIM, Hit, Icons, Inv, UiFont, icon};
 use crate::Me;
 
@@ -45,8 +45,9 @@ fn btn(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, h: PetHit, warn
     .with_children(|c| text(c, font, label, 12.0, if warn { Color::WHITE } else { DIM }));
 }
 
-pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, pets: &Pets, day: u32, eggs: &[EggRow], icons: &Icons, font: &UiFont) {
-    let mine: Vec<&pets::Pet> = pets.list.iter().filter(|q| !q.wild).collect();
+pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, pets: &pets::PetsMut, day: u32, eggs: &[EggRow], icons: &Icons, font: &UiFont) {
+    let all = pets.view();
+    let mine: Vec<&pets::Pet> = all.0.into_iter().filter(|q| !q.wild).collect();
     p.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
         text(
             r,
@@ -186,7 +187,7 @@ fn pet_row(p: &mut ChildSpawnerCommands, inv: &Inv, q: &pets::Pet, day: u32, ico
 }
 
 /// 按下寵物頁上的東西
-pub fn press(h: PetHit, inv: &mut Inv, pets: &mut Pets, window: &mut Window) {
+pub fn press(h: PetHit, inv: &mut Inv, pets: &mut pets::Pen, window: &mut Window) {
     inv.dirty = true;
     if !matches!(h, PetHit::Rename(_)) {
         finish_rename(inv, pets, window, true);
@@ -231,7 +232,7 @@ pub fn press(h: PetHit, inv: &mut Inv, pets: &mut Pets, window: &mut Window) {
 }
 
 /// 改名結束:keep 就存起來(空的不算)
-pub fn finish_rename(inv: &mut Inv, pets: &mut Pets, window: &mut Window, keep: bool) {
+pub fn finish_rename(inv: &mut Inv, pets: &mut pets::Pen, window: &mut Window, keep: bool) {
     if let Some((id, s)) = inv.rename.take() {
         if keep {
             pets.rename(id, &s);
@@ -246,7 +247,7 @@ pub fn type_name(
     mut keys: MessageReader<KeyboardInput>,
     mut ime: MessageReader<Ime>,
     mut inv: ResMut<Inv>,
-    mut pets: ResMut<crate::pets::Pets>,
+    mut pets: crate::pets::PetsMut,
     mut window: Single<&mut Window, With<PrimaryWindow>>,
 ) {
     if inv.rename.is_none() {
@@ -255,7 +256,7 @@ pub fn type_name(
         return;
     }
     if !inv.open || inv.page != Page::Pets {
-        finish_rename(&mut inv, &mut pets, &mut window, true);
+        finish_rename(&mut inv, &mut pets.pen(), &mut window, true);
         return;
     }
     let mut add = String::new();
@@ -291,7 +292,7 @@ pub fn type_name(
         inv.dirty = true;
     }
     if let Some(keep) = done {
-        finish_rename(&mut inv, &mut pets, &mut window, keep);
+        finish_rename(&mut inv, &mut pets.pen(), &mut window, keep);
     }
 }
 
@@ -301,7 +302,7 @@ pub struct NameTag(usize);
 /// 頭上的名牌:9 格內、看得到的自己的寵物,名字和好感
 pub fn name_tags(
     mut commands: Commands,
-    world: Res<crate::world::World>, pets: Res<crate::pets::Pets>,
+    world: Res<crate::world::World>, pets: crate::pets::PetsRef,
     cam: Single<(&Camera, &GlobalTransform), With<Me>>,
     font: Res<UiFont>,
     mut tags: Query<(&NameTag, &mut Node, &mut Text, &mut TextColor, &mut Visibility)>,
@@ -309,7 +310,7 @@ pub fn name_tags(
     let (camera, ctf) = cam.into_inner();
     let eye = ctf.translation();
     let mut shown = Vec::new();
-    for q in pets.list.iter().filter(|q| !q.wild) {
+    for q in pets.view().0.into_iter().filter(|q| !q.wild) {
         let top = Vec3::new(q.x, q.y + q.h() + 0.35, q.z);
         let d = top.distance(eye);
         if d > 9.0 || crate::mobs::line_blocked(&world, eye.to_array(), top.to_array()) {

@@ -550,7 +550,7 @@ pub const ALLY_R: [f32; 3] = [0.2, 0.15, 0.2];
 pub const ALLY_H: [f32; 3] = [0.85, 0.75, 0.8];
 pub const ALLY_FLY: [f32; 3] = [0.0, 0.0, 1.9];
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, bevy::prelude::Component)]
 pub struct Ally {
     pub id: u32,
     /// 哪一招叫出來的(同一招再叫,舊的就走了)
@@ -589,7 +589,10 @@ pub struct Mobs {
     /// 全部清掉(sync 時拿掉所有的怪物和箭)
     pub wipe: bool,
     pub aseq: u32,
-    pub allies: Vec<Ally>,
+    /// 召喚的動物:跟怪物一樣,新叫的、走掉的;wipe_allies 全部拿掉
+    pub born_allies: Vec<Ally>,
+    pub gone_allies: Vec<u32>,
+    pub wipe_allies: bool,
     /// 連線時當客人:怪物是房主的(位置房主傳來),這裡不動牠們、不生新的,打到了記在 hits 給房主算
     pub remote: bool,
     pub hits: Vec<(u32, i32)>,
@@ -801,7 +804,9 @@ impl Mobs {
     /// 全部清掉(怪物、箭在 sync 時拿掉,召喚的動物馬上)
     pub fn clear(&mut self) {
         self.clear_mobs();
-        self.allies.clear();
+        self.wipe_allies = true;
+        self.born_allies.clear();
+        self.gone_allies.clear();
     }
     /// 怪物和箭全部清掉(召喚的動物留著)
     pub fn clear_mobs(&mut self) {
@@ -853,6 +858,7 @@ pub struct Herd<'a> {
     st: &'a mut Mobs,
     pub list: Vec<Held<'a, Mob>>,
     pub arrows: Vec<Held<'a, Arrow>>,
+    pub allies: Vec<Held<'a, Ally>>,
 }
 
 impl Drop for Herd<'_> {
@@ -865,6 +871,11 @@ impl Drop for Herd<'_> {
         for a in self.arrows.drain(..) {
             if let Held::New(a) = a {
                 self.st.born_arrows.push(a);
+            }
+        }
+        for a in self.allies.drain(..) {
+            if let Held::New(a) = a {
+                self.st.born_allies.push(a);
             }
         }
     }
@@ -882,17 +893,23 @@ impl std::ops::DerefMut for Herd<'_> {
     }
 }
 
-/// 從 Game 借:herd(&mut g.mobs, &mut g.mob_q, &mut g.arrow_q)
+/// 從 Game 借:herd(&mut g.mobs, &mut g.mob_q, &mut g.arrow_q, &mut g.ally_q)
 pub fn herd<'a>(
     st: &'a mut Mobs,
     mq: &'a mut bevy::prelude::Query<'_, '_, &'static mut Mob>,
     aq: &'a mut bevy::prelude::Query<'_, '_, &'static mut Arrow>,
+    lq: &'a mut bevy::prelude::Query<'_, '_, &'static mut Ally>,
 ) -> Herd<'a> {
-    Herd::new(st, mq.iter_mut().map(|m| m.into_inner()), aq.iter_mut().map(|a| a.into_inner()))
+    Herd::new(st, mq.iter_mut().map(|m| m.into_inner()), aq.iter_mut().map(|a| a.into_inner()), lq.iter_mut().map(|a| a.into_inner()))
 }
 
 impl<'a> Herd<'a> {
-    pub fn new(st: &'a mut Mobs, mobs: impl IntoIterator<Item = &'a mut Mob>, arrows: impl IntoIterator<Item = &'a mut Arrow>) -> Herd<'a> {
+    pub fn new(
+        st: &'a mut Mobs,
+        mobs: impl IntoIterator<Item = &'a mut Mob>,
+        arrows: impl IntoIterator<Item = &'a mut Arrow>,
+        allies: impl IntoIterator<Item = &'a mut Ally>,
+    ) -> Herd<'a> {
         let wipe = st.wipe;
         let mut list: Vec<Held<'a, Mob>> = mobs.into_iter().filter(|m| !wipe && !st.gone.contains(&m.id)).map(Held::Live).collect();
         list.extend(st.born.drain(..).map(Held::New));
@@ -900,11 +917,15 @@ impl<'a> Herd<'a> {
         let mut arrows: Vec<Held<'a, Arrow>> = arrows.into_iter().filter(|a| !wipe && !st.gone_arrows.contains(&a.id)).map(Held::Live).collect();
         arrows.sort_by_key(|a| a.id);
         arrows.extend(st.born_arrows.drain(..).map(Held::New));
-        Herd { st, list, arrows }
+        let wa = st.wipe_allies;
+        let mut al: Vec<Held<'a, Ally>> = allies.into_iter().filter(|a| !wa && !st.gone_allies.contains(&a.id)).map(Held::Live).collect();
+        al.sort_by_key(|a| a.id);
+        al.extend(st.born_allies.drain(..).map(Held::New));
+        Herd { st, list, arrows, allies: al }
     }
     /// 沒有實體的(測試用):全部都在 born 裡
     pub fn alone(st: &'a mut Mobs) -> Herd<'a> {
-        Herd::new(st, std::iter::empty(), std::iter::empty())
+        Herd::new(st, std::iter::empty(), std::iter::empty(), std::iter::empty())
     }
     fn rnd(&mut self) -> f32 {
         self.st.rnd()
@@ -917,6 +938,12 @@ impl<'a> Herd<'a> {
                 m.clone()
             }
             Held::New(m) => m,
+        }
+    }
+    /// 召喚的動物走了
+    pub fn kill_ally(&mut self, i: usize) {
+        if let Held::Live(a) = self.allies.remove(i) {
+            self.st.gone_allies.push(a.id);
         }
     }
     pub fn kill_arrow(&mut self, i: usize) -> Arrow {
@@ -932,6 +959,7 @@ impl<'a> Herd<'a> {
     pub fn clear(&mut self) {
         self.list.clear();
         self.arrows.clear();
+        self.allies.clear();
         self.st.clear();
     }
     /// 放一隻(測試和示範用)
@@ -1121,11 +1149,17 @@ impl<'a> Herd<'a> {
     /// 叫出 n 隻第 kind 種動物(同一招叫的舊的先走)
     #[allow(clippy::too_many_arguments)]
     pub fn summon(&mut self, sk: usize, kind: usize, n: usize, life: f32, p: [f32; 3], dm: f32, fm: f32, el: bool) {
-        self.st.allies.retain(|a| a.sk != sk);
+        let mut i = self.allies.len();
+        while i > 0 {
+            i -= 1;
+            if self.allies[i].sk == sk {
+                self.kill_ally(i);
+            }
+        }
         for j in 0..n {
             self.st.seq += 1;
             let (ang, r) = (j as f32 * 2.1, if j > 0 { 0.7 } else { 0.0 });
-            self.st.allies.push(Ally {
+            self.allies.push(Held::New(Ally {
                 id: self.st.seq,
                 sk,
                 k: kind,
@@ -1141,25 +1175,25 @@ impl<'a> Herd<'a> {
                 dm,
                 fm,
                 el,
-                row: self.st.allies.len(),
+                row: self.allies.len(),
                 go: false,
                 gr: false,
                 ws: 0.0,
                 moving: false,
-            });
+            }));
         }
     }
 
     /// 召喚的動物:時間到就走;找附近的怪咬(小龍吐火球),沒有就跟著你
     fn tick_allies(&mut self, w: &World, me: &Player, h: f32, out: &mut Out) {
-        let mut i = self.st.allies.len();
+        let mut i = self.allies.len();
         while i > 0 {
             i -= 1;
-            let a = &mut self.st.allies[i];
+            let a = &mut self.allies[i];
             a.life -= h;
             if a.life <= 0.0 {
                 out.puffs.push(Puff::new([a.x, a.y + 0.4, a.z], 0xc58cff, 12, 0.6, 1.6));
-                self.st.allies.remove(i);
+                self.kill_ally(i);
                 continue;
             }
             a.cd -= h;
@@ -1183,7 +1217,7 @@ impl<'a> Herd<'a> {
                     }
                 }
             }
-            let a = &self.st.allies[i];
+            let a = &self.allies[i];
             let foe = a.foe.and_then(|id| self.list.iter().position(|m| m.id == id));
             let (mut mx, mut mz) = (0.0, 0.0);
             let mut bite = None;
@@ -1210,7 +1244,7 @@ impl<'a> Herd<'a> {
                 }
             } else {
                 let rad = 2.6 + a.row as f32 * 1.3 + r;
-                let a = &mut self.st.allies[i];
+                let a = &mut self.allies[i];
                 if gd > rad + 1.5 {
                     a.go = true;
                 } else if gd < rad {
@@ -1226,7 +1260,7 @@ impl<'a> Herd<'a> {
                     (mx, mz) = (-dx / l * sp, -dz / l * sp);
                 }
             }
-            let a = &mut self.st.allies[i];
+            let a = &mut self.allies[i];
             if let Some((from, v, d)) = fire {
                 a.cd = if a.el { 1.1 } else { 1.8 };
                 let mut f = Arrow::new(from, v, 1.5, d);
@@ -1240,7 +1274,7 @@ impl<'a> Herd<'a> {
                 out.puffs.push(Puff::new(at, 0xffffff, 5, 0.4, 1.0));
                 self.hurt(j, d, ax, az, out);
             }
-            let a = &mut self.st.allies[i];
+            let a = &mut self.allies[i];
             ally_move(w, a, mx, mz, h);
         }
     }

@@ -1243,7 +1243,8 @@ mod pets_t {
 
     #[test]
     fn feeding_tames_and_pets_save_roundtrip() {
-        let mut ps = Pets::new(3);
+        let mut pp = Pets::new(3);
+        let mut ps = pets::Pen::alone(&mut pp);
         let dog = ps.add(0, [5.5, 11.0, 5.5], true);
         // 沒拿東西:告訴你牠愛吃什麼,不會馴服
         let u = ps.use_on(dog, 0, 1, false);
@@ -1274,19 +1275,20 @@ mod pets_t {
         ps.coins = 42;
         ps.add(4, [1.5, 11.0, 1.5], true); // 野生的不存
         let back = Pets::from_text(&ps.to_text(), 9);
-        assert_eq!(back.list.len(), 2);
+        assert_eq!(back.born.len(), 2);
         assert_eq!(back.coins, 42);
         assert_eq!(back.tamed, ps.tamed);
-        let c = back.list.iter().find(|p| p.s == 1).unwrap();
+        let c = back.born.iter().find(|p| p.s == 1).unwrap();
         assert_eq!(c.name, "小 花");
         assert_eq!(c.aff, ps.list[cat].aff);
         // 壞掉的檔案不會讓遊戲當掉
-        assert!(Pets::from_text("亂七八糟\n1 2\nx y z", 1).list.is_empty());
+        assert!(Pets::from_text("亂七八糟\n1 2\nx y z", 1).born.is_empty());
     }
 
     #[test]
     fn eggs_hatch_babies_and_morning_gifts() {
-        let mut ps = Pets::new(5);
+        let mut pp = Pets::new(5);
+        let mut ps = pets::Pen::alone(&mut pp);
         let msg = ps.hatch(EGG, [3, 11, 3], 1);
         assert!(msg.contains("寶寶"));
         let b = &ps.list[0];
@@ -1300,7 +1302,8 @@ mod pets_t {
         // 雞下蛋、牛產奶(寶寶不會)
         let w = flat_world(1, 10);
         let mut f = Farm::default();
-        let mut ps = Pets::new(5);
+        let mut pp = Pets::new(5);
+        let mut ps = pets::Pen::alone(&mut pp);
         let hen = ps.add(kind(Abil::Egg), [2.5, 11.0, 2.5], false);
         let cow = ps.add(kind(Abil::Milk), [4.5, 11.0, 2.5], false);
         ps.list[cow].grown = 0.6;
@@ -1356,7 +1359,8 @@ mod pets_t {
 
     #[test]
     fn pet_helpers_and_pet_dishes() {
-        let mut ps = Pets::new(1);
+        let mut pp = Pets::new(1);
+        let mut ps = pets::Pen::alone(&mut pp);
         let r = ps.add(kind(Abil::Grow), [5.5, 11.0, 5.5], false);
         assert!(ps.near(Abil::Grow, [8.0, 11.0, 5.5], 6.0, 2.0));
         assert!(!ps.near(Abil::Grow, [20.0, 11.0, 5.5], 6.0, 2.0));
@@ -1643,7 +1647,7 @@ fn web_save_imports_world_bag_job_and_more() {
     assert_eq!(f.hours, (6.0 + 0.6f32 as f64) * 24.0);
     assert!(f.discovered >> 9 & 1 == 1 && f.harvested[0] == 4 && f.buffs[0] == 30.0);
     let pets = crate::pets::Pets::from_text(&crate::save::load_pets(&dir).unwrap(), 1);
-    let pet = pets.list.iter().find(|p| !p.wild).unwrap();
+    let pet = pets.born.iter().find(|p| !p.wild).unwrap();
     assert_eq!((pet.s, pet.name.as_str(), pet.aff, pet.mode), (0, "小黑 二號", 60, 1));
     assert!((pet.x - 1.5).abs() < 1e-4 && (pet.z - 1.5).abs() < 1e-4);
     assert_eq!(file("coins.txt"), "345");
@@ -1726,9 +1730,10 @@ fn ecs_farming_shows_notices() {
 fn ecs_mobs_are_entities() {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::prelude::{Assets, Query, ResMut, StandardMaterial};
-    use crate::mobs::{Arrow, Held, Mob};
+    use crate::mobs::{Ally, Arrow, Held, Mob};
     let mut w = bevy::ecs::world::World::new();
     w.insert_resource(Mobs::new(3));
+    w.insert_resource(crate::pets::Pets::new(1));
     w.insert_resource(crate::mobview::MobLook::default());
     w.insert_resource(Assets::<StandardMaterial>::default());
     let k = melee_kind();
@@ -1749,14 +1754,14 @@ fn ecs_mobs_are_entities() {
     assert_eq!(count(&mut w), (2, 1));
     assert!(w.query::<&Arrow>().iter(&w).all(|a| a.id > 0), "箭變成實體時拿到編號");
     // 借成一排來改:打倒第一隻、第二隻掉血;同一幀裡再借一次,已經看不到打倒的那隻
-    w.run_system_once(|mut st: ResMut<Mobs>, mut mq: Query<&'static mut Mob>, mut aq: Query<&'static mut Arrow>| {
-        let mut h = mobs::herd(&mut st, &mut mq, &mut aq);
+    w.run_system_once(|mut st: ResMut<Mobs>, mut mq: Query<&'static mut Mob>, mut aq: Query<&'static mut Arrow>, mut lq: Query<&'static mut Ally>| {
+        let mut h = mobs::herd(&mut st, &mut mq, &mut aq, &mut lq);
         assert_eq!(h.list.len(), 2);
         assert!(h.list.iter().all(|m| matches!(m, Held::Live(_))));
         h.kill(0);
         h.list[0].hp = 1;
         drop(h);
-        let h = mobs::herd(&mut st, &mut mq, &mut aq);
+        let h = mobs::herd(&mut st, &mut mq, &mut aq, &mut lq);
         assert_eq!(h.list.len(), 1);
         assert_eq!(h.list[0].hp, 1);
     })
@@ -1766,6 +1771,57 @@ fn ecs_mobs_are_entities() {
     assert_eq!(w.query::<&Mob>().iter(&w).next().unwrap().hp, 1, "改的是實體身上的");
     // 全部清掉
     w.resource_mut::<Mobs>().clear();
+    w.run_system_once(crate::mobview::sync).unwrap();
+    assert_eq!(count(&mut w), (0, 0));
+}
+
+/// 第 4 段:召喚的動物、寵物和野生動物是實體;走掉的 sync 時拿掉;叫新的同一招,舊的先走
+#[test]
+fn ecs_pets_and_allies_are_entities() {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::{Assets, Query, ResMut, StandardMaterial};
+    use crate::mobs::{Ally, Arrow, Mob};
+    use crate::pets::{Pet, Pets};
+    let mut w = bevy::ecs::world::World::new();
+    w.insert_resource(Mobs::new(3));
+    w.insert_resource(Pets::new(1));
+    w.insert_resource(crate::mobview::MobLook::default());
+    w.insert_resource(Assets::<StandardMaterial>::default());
+    {
+        let mut st = w.resource_mut::<Mobs>();
+        let mut h = mobs::Herd::alone(&mut st);
+        h.summon(0, 0, 2, 30.0, [5.5, 11.0, 5.5], 1.0, 1.0, false);
+    }
+    {
+        let mut ps = w.resource_mut::<Pets>();
+        let mut pen = crate::pets::Pen::alone(&mut ps);
+        pen.add(0, [3.5, 11.0, 3.5], false);
+        pen.add(1, [4.5, 11.0, 3.5], true);
+    }
+    let count = |w: &mut bevy::ecs::world::World| (w.query::<&Ally>().iter(w).count(), w.query::<&Pet>().iter(w).count());
+    assert_eq!(count(&mut w), (0, 0), "sync 之前還不是實體");
+    w.run_system_once(crate::mobview::sync).unwrap();
+    assert_eq!(count(&mut w), (2, 2));
+    // 借成一排:野生的那隻走掉;同一招再叫一次,舊的兩隻先走
+    w.run_system_once(
+        |mut st: ResMut<Mobs>, mut mq: Query<&'static mut Mob>, mut aq: Query<&'static mut Arrow>, mut lq: Query<&'static mut Ally>, mut pets: crate::pets::PetsMut| {
+            let mut pen = pets.pen();
+            assert_eq!(pen.list.len(), 2);
+            assert_eq!(pen.tamed_count(), 1);
+            let k = pen.list.iter().position(|p| p.wild).unwrap();
+            pen.kill(k);
+            drop(pen);
+            let mut h = mobs::herd(&mut st, &mut mq, &mut aq, &mut lq);
+            assert_eq!(h.allies.len(), 2);
+            h.summon(0, 0, 1, 30.0, [5.5, 11.0, 5.5], 1.0, 1.0, false);
+            assert_eq!(h.allies.len(), 1);
+        },
+    )
+    .unwrap();
+    w.run_system_once(crate::mobview::sync).unwrap();
+    assert_eq!(count(&mut w), (1, 1), "舊的兩隻走了、新的一隻變成實體;野生的走了");
+    w.resource_mut::<Mobs>().clear();
+    w.resource_mut::<Pets>().clear();
     w.run_system_once(crate::mobview::sync).unwrap();
     assert_eq!(count(&mut w), (0, 0));
 }

@@ -188,8 +188,8 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 | 一個區塊算光加網格(背景執行緒) | 約 2.7 毫秒 |
 | 一個區塊的存檔 | 原始 32,768 位元組(方塊+水位),壓縮後平均 3,467、最大 6,674 |
 | 物品 · 合成表 · 圖示 | 273 種 · 95 條 · 287 張(啟動時畫,共 530,432 位元組) |
-| 測試 | `cargo test` 62 個,全部通過 |
-| 程式碼 | `src/` 40 個檔,25,667 行 |
+| 測試 | `cargo test` 63 個,全部通過 |
+| 程式碼 | `src/` 40 個檔,25,862 行 |
 | 字型子集 | 1,708,104 位元組(畫面用到的字 + Big5 常用字 5,401 字和符號,給聊天和名字用) |
 | 互傳碼 | 約 120 字(跟網頁版同一種格式) |
 | 電腦版當房主傳給客人的世界 | 約 890 KB(256 × 256,網頁版的打包格式) |
@@ -199,7 +199,8 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 - **遊戲狀態是一份份 Bevy 資源**:世界(`World`)、區塊畫面(`Chunks`)、時間天氣(`Clock`)、怪物、血量、職業、農場、寵物、金幣(`Wallet`)、存檔(`Saves`)、新手引導(`Tut`)…各是一個 `Resource`,定義在 `main.rs` 開頭和各自的檔案。系統只拿自己要用的那幾份,Bevy 才知道哪些可以一起跑。`Game` 是把全部拿出來的組合(`SystemParam`),只給串起整個遊戲的系統用:`movement`、`interact`、`jobs::cast`、`mp::system`、`ui` 的按鍵和面板、`autosave`、`save_on_exit`、截圖;新寫的系統不要用它。
 - **規則還是不碰畫面**:`world.rs`、`terrain.rs`、`light.rs`、`mesh.rs`、`physics.rs`、`edit.rs`、`save.rs`、`items.rs`、`drops.rs`、`mobs.rs`、`rpg.rs`、`farm.rs`、`pets.rs` 只多了 `#[derive(Resource)]`,`cargo test` 不用開視窗。系統本身可以不開視窗測:放進 `bevy::ecs::world::World` 用 `run_system_once` 跑(`tests.rs` 最後的 `ecs_` 測試)。
-- **怪物和箭是實體**:身上是 `mobs::Mob`、`mobs::Arrow`,模型掛在怪物底下。規則要一次看全部(推開、Boss 叫小怪、箭打怪),所以用 `herd()` 借成一排(`mobs::Herd`,照 id 排);新生的先放 `Mobs.born`、打倒的記在 `Mobs.gone`,同一幀後面的系統借的時候已經看得到,`mobview::sync`(第一串最後)才真的生成、拿掉實體。只看不改的系統用 `Query<&Mob>`,排在 sync 後面。召喚的動物和寵物還不是實體(第 4 段)。
+- **怪物和箭是實體**:身上是 `mobs::Mob`、`mobs::Arrow`,模型掛在怪物底下。規則要一次看全部(推開、Boss 叫小怪、箭打怪),所以用 `herd()` 借成一排(`mobs::Herd`,照 id 排);新生的先放 `Mobs.born`、打倒的記在 `Mobs.gone`,同一幀後面的系統借的時候已經看得到,`mobview::sync`(第一串最後)才真的生成、拿掉實體。只看不改的系統用 `Query<&Mob>`,排在 sync 後面。
+- **召喚的動物、寵物和野生動物也是實體**:身上是 `mobs::Ally`、`pets::Pet`,一樣由 `mobview::sync` 生成、拿掉,`mobview::place` 一起擺。召喚的動物跟怪物借在同一排(`Herd.allies`);動物用 `g.pets.pen()` 借成一排(`pets::Pen`),只看的用 `pets.view()`。系統要動物時拿 `pets::PetsMut` 或 `pets::PetsRef`(資源加上實體),不要只拿 `Res<Pets>`:那裡面已經沒有動物了。
 - **地上的東西是實體**:身上是 `drops::Drop`,底下掛三張朝相機的小圖(`dropview.rs`)。跟怪物同一套:`drops::pile()` 借成一排(`drops::Pile`),新掉的放 `Drops.born`、撿走的記在 `Drops.gone`,`dropview::sync` 生成、拿掉,超過 `DROP_MAX` 拿掉最舊的。
 - **怪物的模型啟動時烤好**:`mobview.rs` 把每種怪物的每個部位烤成網格(一般、發光、被打的紅色各一份),被打時換網格,不改材質。亮度跟方塊用同一條公式(`main.rs` 的 `bright_fn`)。
 - **戰鬥跟移動在同一個小步裡算**:`movement` 每個小步依序算走路、摔傷、岩漿、怪物和箭(`Herd::tick`),怪物生成要看火把光,所以網格算完會留一份火把光(`Chunks.torch`)。
@@ -213,7 +214,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **中文字型是子集**:`assets/fonts/voxel-tc.otf` 放了用到的字和 Big5 常用字(Noto Sans TC,授權在 `OFL.txt`)。畫面要加不常用的中文字,要重做子集,不然會顯示空白。別人打的字不在子集裡也會空白;網頁版訊息裡的表情符號在 `mp::plain` 拿掉。Noto Sans TC 沒有的符號(❗ 📜 👉 ✔ ▸)不要用。
 - **職業的規則都在 `rpg.rs`**:技能、派系、升級、存檔都不碰畫面;放技能時把世界、怪物、血量借給它(`rpg::Cast`),它把爆炸、光圈、粒子放進 `mobs::Out`,`main.rs` 的 `give_loot` 再拿去炸方塊、畫特效。畫面在 `jobs.rs`(按鍵、魔力條、職業頁)和 `fx.rs`(粒子和光圈)。
 - **種田的規則都在 `farm.rs`**:每 0.25 秒跑一次 `farm::tick`,只看有耕地或作物的格子(`World::farm_cells`),時間用遊戲時數(`Farm.hours`,遊戲 1 小時 = 現實 60 秒)。作物圖在 `cropart.rs`,料理頁和品種圖在 `farmui.rs`。
-- **寵物的規則都在 `pets.rs`**:每一小步跟怪物一起動(`Pets::tick`),早上 6 點發每天的東西(`Pets::morning`),寶寶兩天長大。種田那邊用 `farm::Env.pet` 問「附近有沒有某種能力的寵物」(兔子讓作物長快、烏龜讓土保濕、蜜蜂讓雜交變容易);地上的蛋跟作物一樣在 `farm::tick` 孵,孵好丟一個 `News::Hatch` 回來。寵物頁和名牌在 `petui.rs`,模型跟怪物共用 `mobview.rs`。
+- **寵物的規則都在 `pets.rs`**:每一小步跟怪物一起動(`Pen::tick`),早上 6 點發每天的東西(`Pen::morning`),寶寶兩天長大。種田那邊用 `farm::Env.pet` 問「附近有沒有某種能力的寵物」(兔子讓作物長快、烏龜讓土保濕、蜜蜂讓雜交變容易);地上的蛋跟作物一樣在 `farm::tick` 孵,孵好丟一個 `News::Hatch` 回來。寵物頁和名牌在 `petui.rs`,模型跟怪物共用 `mobview.rs`。
 - **任務和成就吃同一串事件**:打怪、收成、做菜、賣東西這些發生時丟一個 `prog::Ev` 到 `Inv.notes`,`main.rs` 的 `prog_tick` 每格畫面拿出來,同時餵給成就(`prog.rs`)和任務(`village.rs`)。新增要算數的事,丟一個 Ev 就好。
 - **讀網頁版存檔在 `websave.rs`**:`parse` 把匯出的 JSON 轉成區塊和各個存檔文字(不碰硬碟),`install` 先寫進 `saves/main-import`,再把原本的 `main` 改名成 `main-old-N`、新的改名成 `main`。換的時候遊戲先存一次、之後不再寫存檔(`Saves.frozen`),再開一個新的自己(帶 `VOXEL_IMPORTED`)並關掉舊的。測試用的匯出檔 `tests/web-save-sample.json` 是用網頁版原本的打包程式做的。
 - **召喚的動物跟怪物一起算**:在 `Mobs.allies`,每一小步跟怪物一起動;牠們打倒的怪算你的經驗。
@@ -223,6 +224,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 ## 更新紀錄
 
+- **v(待定)**:改成 ECS 第 4 段:召喚的動物、寵物和野生動物變成實體,原本輪流畫的那一池物件拿掉;多一個測試。玩起來沒有變。
 - **v(待定)**:改成 ECS 第 3 段:地上的東西變成實體,小圖掛在東西底下,撿走就跟著拿掉;存檔讀回一樣;多一個測試。玩起來沒有變。
 - **v(待定)**:改成 ECS 第 2 段:怪物和箭變成實體,模型和血條掛在怪物身上,打倒就跟著拿掉;客人收到房主的怪物也是照 id 更新實體;多一個測試。玩起來沒有變。
 - **v(待定)**:改成 ECS 第 1 段:原本一個大的 `Game` 拆成 21 份 Bevy 資源,原本 30 個系統都拿整個 `Game`,現在剩 10 個,其他只拿自己要的;水流和種田拆成兩個系統;多兩個用 Bevy 跑系統的測試。玩起來沒有變。

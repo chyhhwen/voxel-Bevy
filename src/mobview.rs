@@ -1,5 +1,5 @@
-//! 怪物、召喚的動物、箭和火球、怪物血條畫在畫面上。
-//! 怪物和箭是實體:sync 把規則那邊新生的生成實體、打倒的拿掉,place 每幀擺;召喚的動物和寵物還用一池物件輪流畫。
+//! 怪物、召喚的動物、寵物和野生動物、箭和火球、怪物血條畫在畫面上。
+//! 每隻都是實體:sync 把規則那邊新生的生成實體(掛上方塊)、打倒或走掉的拿掉,place 每幀擺。
 //! 怪物的樣子照網頁版:一個個方塊,顏色加上花紋、雜訊、臉上的眼睛,先烤進頂點顏色(網頁版在著色器裡每個像素算)。
 //! 會動的部分(走路擺腿、飄、晃)分成小物件,每幀照網頁版 petOff 移。
 
@@ -219,8 +219,6 @@ fn pet_off(fl: u8, ph: f32, amp: f32) -> Vec3 {
 }
 
 #[derive(Component)]
-pub struct MobBody;
-#[derive(Component)]
 pub struct MobPart(u8);
 #[derive(Component)]
 pub struct MobMesh;
@@ -231,7 +229,6 @@ pub struct ArrowView;
 pub struct Body {
     /// 第幾種樣子(怪物 0..9,召喚的動物接在後面)
     pub look: usize,
-    pub id: u32,
     pub p: Vec3,
     pub yaw: f32,
     pub moving: bool,
@@ -245,7 +242,6 @@ impl Body {
     pub fn of_mob(m: &mobs::Mob, me: Vec3) -> Body {
         Body {
             look: m.k,
-            id: m.id,
             p: Vec3::new(m.x, m.y, m.z),
             yaw: (me.x - m.x).atan2(me.z - m.z),
             moving: m.moving,
@@ -255,13 +251,12 @@ impl Body {
         }
     }
     pub fn of_ally(a: &mobs::Ally) -> Body {
-        Body { look: KINDS.len() + a.k, id: a.id, p: Vec3::new(a.x, a.y, a.z), yaw: a.yaw, moving: a.moving, ws: a.ws, hurt: false, scale: 1.0 }
+        Body { look: KINDS.len() + a.k, p: Vec3::new(a.x, a.y, a.z), yaw: a.yaw, moving: a.moving, ws: a.ws, hurt: false, scale: 1.0 }
     }
     /// 寵物和野生動物(接在召喚的動物後面)
     pub fn of_pet(p: &crate::pets::Pet) -> Body {
         Body {
             look: KINDS.len() + ALLY_KINDS.len() + p.s,
-            id: p.id | 0x8000_0000,
             p: Vec3::new(p.x, p.y, p.z),
             yaw: p.a,
             moving: p.amp > 0.5,
@@ -300,18 +295,10 @@ pub struct MobView {
     bar: Option<(Entity, Entity)>,
 }
 
-/// 召喚的動物和寵物還沒變成實體:用一池物件輪流畫
-struct Slot {
-    root: Entity,
-    look: Look1,
-    id: u32,
-}
-
 #[derive(Resource, Default)]
 pub struct MobLook {
     /// 每種怪物:每組動畫的 [一般, 發光, 一般(被打), 發光(被打)]
     kinds: Vec<Vec<(u8, [Option<Handle<Mesh>>; 4])>>,
-    pool: Vec<Vec<Slot>>,
     bar_quad: Handle<Mesh>,
     bar_mats: (Handle<StandardMaterial>, Handle<StandardMaterial>),
     arrow_mesh: Handle<Mesh>,
@@ -326,7 +313,6 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
     for (i, kd) in KINDS.iter().chain(ALLY_KINDS.iter()).chain(crate::pets::LOOKS.iter()).enumerate() {
         let groups = bake(kd, i >= KINDS.len()).into_iter().map(|(f, ms)| (f, ms.map(|m| m.map(|m| meshes.add(m))))).collect();
         look.kinds.push(groups);
-        look.pool.push(Vec::new());
     }
     look.bar_quad = meshes.add(Rectangle::new(1.0, 1.0));
     let flat = |c: Color| StandardMaterial { base_color: c, unlit: true, cull_mode: None, ..default() };
@@ -417,10 +403,39 @@ pub fn sync(
     mut st: ResMut<mobs::Mobs>,
     ml: Res<MobLook>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    (mut ps, pet_q): (ResMut<crate::pets::Pets>, Query<(Entity, &crate::pets::Pet)>),
     mob_q: Query<(Entity, &mobs::Mob, &MobView)>,
     arrow_q: Query<(Entity, &mobs::Arrow)>,
+    ally_q: Query<(Entity, &mobs::Ally)>,
 ) {
     let st = &mut *st;
+    let wa = std::mem::take(&mut st.wipe_allies);
+    for (e, a) in &ally_q {
+        if wa || st.gone_allies.contains(&a.id) {
+            commands.entity(e).despawn();
+        }
+    }
+    st.gone_allies.clear();
+    for a in st.born_allies.drain(..) {
+        let look = KINDS.len() + a.k;
+        let mut e = commands.spawn((Transform::from_xyz(a.x, a.y, a.z), Visibility::Visible, a));
+        let look = add_model(&mut e, &ml, look, &mut mats);
+        e.insert(MobView { look, bar: None });
+    }
+    let ps = &mut *ps;
+    let wp = std::mem::take(&mut ps.wipe);
+    for (e, p) in &pet_q {
+        if wp || ps.gone.contains(&p.id) {
+            commands.entity(e).despawn();
+        }
+    }
+    ps.gone.clear();
+    for p in ps.born.drain(..) {
+        let look = KINDS.len() + ALLY_KINDS.len() + p.s;
+        let mut e = commands.spawn((Transform::from_xyz(p.x, p.y, p.z), Visibility::Visible, p));
+        let look = add_model(&mut e, &ml, look, &mut mats);
+        e.insert(MobView { look, bar: None });
+    }
     let wipe = std::mem::take(&mut st.wipe);
     for (e, m, v) in &mob_q {
         if wipe || st.gone.contains(&m.id) {
@@ -467,10 +482,10 @@ pub fn place(
     cam: Single<&Transform, With<crate::Me>>,
     me: Single<&crate::Me>,
     mut mats: ResMut<Assets<StandardMaterial>>,
-    mut mob_q: Query<(Entity, &mobs::Mob, &mut MobView, &mut Transform), Without<crate::Me>>,
-    mut parts: Query<(&MobPart, &mut Transform), (Without<crate::Me>, Without<mobs::Mob>)>,
-    mut bars: Query<(&mut Transform, &mut Visibility), (With<Bar>, Without<crate::Me>, Without<mobs::Mob>, Without<MobPart>)>,
-    mut arrow_q: Query<(&mobs::Arrow, &mut Transform, &mut Visibility), (Without<crate::Me>, Without<mobs::Mob>, Without<MobPart>, Without<Bar>)>,
+    mut mob_q: Query<(Entity, AnyOf<(&mobs::Mob, &mobs::Ally, &crate::pets::Pet)>, &mut MobView, &mut Transform), Without<crate::Me>>,
+    mut parts: Query<(&MobPart, &mut Transform), (Without<crate::Me>, Without<MobView>)>,
+    mut bars: Query<(&mut Transform, &mut Visibility), (With<Bar>, Without<crate::Me>, Without<MobView>, Without<MobPart>)>,
+    mut arrow_q: Query<(&mobs::Arrow, &mut Transform, &mut Visibility), (Without<crate::Me>, Without<MobView>, Without<MobPart>, Without<Bar>)>,
     children: Query<&Children>,
     mut mesh_q: Query<&mut Mesh3d, With<MobMesh>>,
 ) {
@@ -479,9 +494,15 @@ pub fn place(
     let p = me.body.pos;
     let mev = Vec3::new(p[0], p[1], p[2]);
     let eye: &Transform = &cam;
-    for (e, m, mut v, mut tf) in &mut mob_q {
-        let b = Body::of_mob(m, mev);
+    for (e, (m, a, pet), mut v, mut tf) in &mut mob_q {
+        let b = match (m, a, pet) {
+            (Some(m), _, _) => Body::of_mob(m, mev),
+            (_, Some(a), _) => Body::of_ally(a),
+            (_, _, Some(p)) => Body::of_pet(p),
+            _ => continue,
+        };
         *tf = pose(&mut v.look, e, &b, t, bright(b.p + Vec3::Y), &mut mats, &children, &mut parts, &mut mesh_q);
+        let Some(m) = m else { continue };
         let full = (m.hp < m.mx).then(|| (m.hp.max(0) as f32 / m.mx as f32).clamp(0.0, 1.0));
         match (full, v.bar) {
             (Some(f), Some((bk, fr))) => {
@@ -521,51 +542,6 @@ pub fn place(
             *t0 = Transform::from_translation(pos).looking_to(vel.normalize_or(Vec3::Z), Vec3::Y);
             // 剛射出去、還貼在眼前的箭先不畫(不然會變成一大塊白色擋住畫面)
             *vis = if pos.distance(eye.translation) < 1.2 { Visibility::Hidden } else { Visibility::Visible };
-        }
-    }
-}
-
-/// 召喚的動物和寵物(還沒變成實體):一池物件輪流擺
-#[allow(clippy::too_many_arguments)]
-pub fn draw(
-    commands: &mut Commands,
-    t: f32,
-    list: &[Body],
-    bright: impl Fn(Vec3) -> f32,
-    look: &mut MobLook,
-    mats: &mut Assets<StandardMaterial>,
-    q: &mut Query<(&mut Transform, &mut Visibility), (Without<crate::Me>, Without<MobPart>, Without<mobs::Mob>)>,
-    parts: &mut Query<(&MobPart, &mut Transform), (Without<crate::Me>, Without<mobs::Mob>)>,
-    children: &Query<&Children>,
-    mesh_q: &mut Query<&mut Mesh3d, With<MobMesh>>,
-) {
-    let mut used = vec![0usize; look.pool.len()];
-    for m in list {
-        let n = used[m.look];
-        used[m.look] += 1;
-        if n == look.pool[m.look].len() {
-            let mut e = commands.spawn((Transform::default(), Visibility::Visible, MobBody));
-            let l = add_model(&mut e, look, m.look, mats);
-            let root = e.id();
-            look.pool[m.look].push(Slot { root, look: l, id: 0 });
-        }
-        let slot = &mut look.pool[m.look][n];
-        if slot.id != m.id {
-            slot.id = m.id;
-            slot.look.wa = 0.0;
-        }
-        let tf = pose(&mut slot.look, slot.root, m, t, bright(m.p + Vec3::Y), mats, children, parts, mesh_q);
-        if let Ok((mut t0, mut vis)) = q.get_mut(slot.root) {
-            *t0 = tf;
-            *vis = Visibility::Visible;
-        }
-    }
-    for (k, pool) in look.pool.iter_mut().enumerate() {
-        for s in pool.iter_mut().skip(used[k]) {
-            s.id = 0;
-            if let Ok((_, mut vis)) = q.get_mut(s.root) {
-                *vis = Visibility::Hidden;
-            }
         }
     }
 }

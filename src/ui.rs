@@ -1131,7 +1131,7 @@ pub fn panel_mouse(
         }
         Some(Hit::Job(h)) => jobs::press(h, &mut inv, &mut g, &me, &mut cursor),
         Some(Hit::Farm(h)) => crate::farmui::press(h, &mut inv),
-        Some(Hit::Pet(h)) => crate::petui::press(h, &mut inv, &mut g.pets, &mut window),
+        Some(Hit::Pet(h)) => crate::petui::press(h, &mut inv, &mut g.pets.pen(), &mut window),
         Some(Hit::Shop(h)) => {
             let season = g.season();
             crate::market::press(h, &mut inv, &mut g.wallet.coins, season);

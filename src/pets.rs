@@ -1,11 +1,12 @@
 //! 寵物:野生動物、馴服、跟著你、幫忙種田、早上帶東西回來、寵物蛋孵化。
 //! 照網頁版的 PETS / spawnAnimal / petStep / tickPets / petChores / petsMorning / hatchEgg / petUse。
-//! 召喚出來的狗、狐狸、小龍(職業技能)還是在 mobs.rs 的 allies,這裡只管野生的和馴服的。
+//! 召喚出來的狗、狐狸、小龍(職業技能)在 mobs.rs 的 allies,這裡只管野生的和馴服的。
+//! 每隻動物是一個實體(身上是 `Pet`);要一次看全部、改全部時用 `pen()` 借成一排(`Pen`),跟怪物的 `Herd` 一樣。
 
 use crate::block::*;
 use crate::farm::{self, CROP_ITEM0, CROPS, Farm, SEED0};
 use crate::items::Id;
-use crate::mobs::{self, Kind, Puff, body_hits, line_blocked, solid_at};
+use crate::mobs::{self, Held, Kind, Puff, body_hits, line_blocked, solid_at};
 use crate::physics;
 use crate::world::{CH, World};
 
@@ -298,7 +299,7 @@ impl Rng {
 }
 
 /// 一隻動物(野生的或你的)
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, bevy::prelude::Component)]
 pub struct Pet {
     pub id: u32,
     /// PETS 的第幾種
@@ -457,7 +458,10 @@ pub struct Morning {
 
 #[derive(bevy::prelude::Resource)]
 pub struct Pets {
-    pub list: Vec<Pet>,
+    /// 這一幀新來的、走掉的(還沒變成實體 / 還沒拿掉);sync 系統處理;wipe 全部拿掉
+    pub born: Vec<Pet>,
+    pub gone: Vec<u32>,
+    pub wipe: bool,
     /// 圖鑑:見過、馴服過哪幾種(一個位元一種)
     pub seen: u16,
     pub tamed: u16,
@@ -473,10 +477,7 @@ pub struct Pets {
 
 impl Pets {
     pub fn new(seed: u32) -> Pets {
-        Pets { list: Vec::new(), seen: 0, tamed: 0, coins: 0, seq: 0, spawn_t: 2.0, think_t: 0.0, rng: Rng(seed.max(1)), calls: Vec::new() }
-    }
-    pub fn tamed_count(&self) -> usize {
-        self.list.iter().filter(|p| !p.wild).count()
+        Pets { born: Vec::new(), gone: Vec::new(), wipe: false, seen: 0, tamed: 0, coins: 0, seq: 0, spawn_t: 2.0, think_t: 0.0, rng: Rng(seed.max(1)), calls: Vec::new() }
     }
     pub fn seen_n(&self) -> u32 {
         self.seen.count_ones()
@@ -484,34 +485,204 @@ impl Pets {
     pub fn tamed_n(&self) -> u32 {
         self.tamed.count_ones()
     }
+    /// 全部拿掉(換世界、連線時)
+    pub fn clear(&mut self) {
+        self.wipe = true;
+        self.born.clear();
+        self.gone.clear();
+    }
+    /// 現在全部的動物(只看不改),照 id 排(跟 pen() 的順序一樣):實體的(去掉這一幀走掉的)加上剛來的
+    pub fn all<'a>(&'a self, q: impl IntoIterator<Item = &'a Pet>) -> View<'a> {
+        let mut v: Vec<&Pet> = q.into_iter().filter(|p| !self.wipe && !self.gone.contains(&p.id)).collect();
+        v.sort_by_key(|p| p.id);
+        v.extend(self.born.iter());
+        View(v)
+    }
+}
+
+/// 全部的動物排成一排,只看不改(照 id 排,第幾隻跟 `Pen` 一樣)
+pub struct View<'a>(pub Vec<&'a Pet>);
+
+impl View<'_> {
+    pub fn tamed_count(&self) -> usize {
+        self.0.iter().filter(|p| !p.wild).count()
+    }
+    /// 你的寵物裡有沒有這種能力的,在 (x, z) 的 r 格內(上下 dy 格)
+    pub fn near(&self, abil: Abil, [x, y, z]: [f32; 3], r: f32, dy: f32) -> bool {
+        self.0.iter().any(|p| {
+            !p.wild && PETS[p.s].abil == abil && (p.y - y).abs() <= dy && (p.x - x).powi(2) + (p.z - z).powi(2) <= r * r
+        })
+    }
+    /// 準心(4 格內)指著的動物;block:準心指的方塊距離(動物在方塊後面就不算)
+    pub fn pick(&self, eye: [f32; 3], look: [f32; 3], block: f32) -> Option<usize> {
+        let mut t_max = 4.0f32.min(block);
+        let mut best = None;
+        for (i, p) in self.0.iter().enumerate() {
+            let r = p.r() + 0.08;
+            let t = ray_box(eye, look, [p.x - r, p.y, p.z - r], [p.x + r, p.y + p.h() + 0.05, p.z + r]);
+            if t < t_max {
+                t_max = t;
+                best = Some(i);
+            }
+        }
+        best
+    }
+    /// 準心指著動物時的說明
+    pub fn tip(&self, i: usize, held: Id, day: u32) -> String {
+        let p = self.0[i];
+        let d = &PETS[p.s];
+        if p.wild {
+            format!("野生的{} · 最愛吃{}{}", d.n, crate::items::name(d.food), if held == d.food { " · 右鍵餵牠" } else { "" })
+        } else {
+            format!(
+                "{}({}{})♥{} · {}{}",
+                p.name,
+                d.n,
+                if p.grown < 1.0 { "寶寶" } else { "" },
+                p.aff,
+                if p.fed == day { "今天吃飽了" } else { "拿食物右鍵餵牠" },
+                if p.pat == day { "" } else { " · 空手右鍵摸摸" }
+            )
+        }
+    }
+}
+
+/// 系統要改動物時拿這個:規則的狀態加上每隻動物的實體;pen() 借成一排
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct PetsMut<'w, 's> {
+    pub st: bevy::prelude::ResMut<'w, Pets>,
+    pub q: bevy::prelude::Query<'w, 's, &'static mut Pet>,
+}
+impl PetsMut<'_, '_> {
+    pub fn pen(&mut self) -> Pen<'_> {
+        pen(&mut self.st, &mut self.q)
+    }
+    pub fn view(&self) -> View<'_> {
+        self.st.all(&self.q)
+    }
+}
+impl std::ops::Deref for PetsMut<'_, '_> {
+    type Target = Pets;
+    fn deref(&self) -> &Pets {
+        &self.st
+    }
+}
+impl std::ops::DerefMut for PetsMut<'_, '_> {
+    fn deref_mut(&mut self) -> &mut Pets {
+        &mut self.st
+    }
+}
+/// 只看不改的系統拿這個
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct PetsRef<'w, 's> {
+    pub st: bevy::prelude::Res<'w, Pets>,
+    pub q: bevy::prelude::Query<'w, 's, &'static Pet>,
+}
+impl PetsRef<'_, '_> {
+    pub fn view(&self) -> View<'_> {
+        self.st.all(&self.q)
+    }
+}
+impl std::ops::Deref for PetsRef<'_, '_> {
+    type Target = Pets;
+    fn deref(&self) -> &Pets {
+        &self.st
+    }
+}
+
+/// 從 Game 借:g.pets.pen()
+pub fn pen<'a>(st: &'a mut Pets, q: &'a mut bevy::prelude::Query<'_, '_, &'static mut Pet>) -> Pen<'a> {
+    Pen::new(st, q.iter_mut().map(|p| p.into_inner()))
+}
+
+/// 動物借成一排(照 id 排):實體的借來改,新來的先放著,還回去時放進 born
+pub struct Pen<'a> {
+    st: &'a mut Pets,
+    pub list: Vec<Held<'a, Pet>>,
+}
+
+impl Drop for Pen<'_> {
+    fn drop(&mut self) {
+        for p in self.list.drain(..) {
+            if let Held::New(p) = p {
+                self.st.born.push(p);
+            }
+        }
+    }
+}
+impl std::ops::Deref for Pen<'_> {
+    type Target = Pets;
+    fn deref(&self) -> &Pets {
+        self.st
+    }
+}
+impl std::ops::DerefMut for Pen<'_> {
+    fn deref_mut(&mut self) -> &mut Pets {
+        self.st
+    }
+}
+
+/// 走掉的動物:是實體的話記下來,sync 時拿掉
+fn bury(gone: &mut Vec<u32>, p: Held<Pet>) {
+    if let Held::Live(p) = p {
+        gone.push(p.id);
+    }
+}
+
+impl<'a> Pen<'a> {
+    pub fn new(st: &'a mut Pets, live: impl IntoIterator<Item = &'a mut Pet>) -> Pen<'a> {
+        let wipe = st.wipe;
+        let mut list: Vec<Held<'a, Pet>> = live.into_iter().filter(|p| !wipe && !st.gone.contains(&p.id)).map(Held::Live).collect();
+        list.sort_by_key(|p| p.id);
+        list.extend(st.born.drain(..).map(Held::New));
+        Pen { st, list }
+    }
+    /// 沒有實體的(測試用):全部都在 born 裡
+    pub fn alone(st: &'a mut Pets) -> Pen<'a> {
+        Pen::new(st, std::iter::empty())
+    }
+    /// 全部拿掉
+    pub fn clear(&mut self) {
+        self.list.clear();
+        self.st.clear();
+    }
+    /// 拿掉第 i 隻(是實體的話記下來,sync 時拿掉)
+    pub fn kill(&mut self, i: usize) {
+        bury(&mut self.st.gone, self.list.remove(i));
+    }
+    /// 只看不改的一排
+    pub fn view(&self) -> View<'_> {
+        View(self.list.iter().map(|p| &**p).collect())
+    }
+    pub fn tamed_count(&self) -> usize {
+        self.view().tamed_count()
+    }
     /// 放一隻(測試和示範用)
     pub fn add(&mut self, s: usize, p: [f32; 3], wild: bool) -> usize {
-        self.seq += 1;
-        let mut pet = Pet::new(self.seq, s, p, wild, &mut self.rng);
+        self.st.seq += 1;
+        let mut pet = Pet::new(self.st.seq, s, p, wild, &mut self.st.rng);
         if !wild {
             pet.name = self.free_name();
             pet.aff = 20;
-            self.seen |= 1 << s;
-            self.tamed |= 1 << s;
+            self.st.seen |= 1 << s;
+            self.st.tamed |= 1 << s;
         }
-        self.list.push(pet);
+        self.list.push(Held::New(pet));
         self.list.len() - 1
     }
     /// 一個還沒有寵物用的名字
     fn free_name(&mut self) -> String {
         let free: Vec<&str> = NAMES.iter().copied().filter(|n| !self.list.iter().any(|p| p.name == *n)).collect();
         if free.is_empty() {
-            let n = NAMES[self.rng.pick(NAMES.len())];
+            let n = NAMES[self.st.rng.pick(NAMES.len())];
             format!("{n}{}", self.list.len() + 1)
         } else {
-            free[self.rng.pick(free.len())].to_string()
+            free[self.st.rng.pick(free.len())].to_string()
         }
     }
     /// 你的寵物裡有沒有這種能力的,在 (x, z) 的 r 格內(上下 dy 格)
-    pub fn near(&self, abil: Abil, [x, y, z]: [f32; 3], r: f32, dy: f32) -> bool {
-        self.list.iter().any(|p| {
-            !p.wild && PETS[p.s].abil == abil && (p.y - y).abs() <= dy && (p.x - x).powi(2) + (p.z - z).powi(2) <= r * r
-        })
+    pub fn near(&self, abil: Abil, at: [f32; 3], r: f32, dy: f32) -> bool {
+        self.view().near(abil, at, r, dy)
     }
     /// 寶寶長大:兩天長滿
     pub fn grow(&mut self, dh: f32) {
@@ -806,15 +977,15 @@ pub fn ray_box(o: [f32; 3], d: [f32; 3], lo: [f32; 3], hi: [f32; 3]) -> f32 {
     if tn <= tf && tf > 0.0 { tn.max(0.0) } else { f32::INFINITY }
 }
 
-impl Pets {
+impl Pen<'_> {
     /// 每隔幾秒:也許在 14–34 格外、不在你正前方的地方出現一隻野生動物
     fn spawn_animal(&mut self, w: &World, l: &Lead, sky: &Sky) {
         if self.list.iter().filter(|p| p.wild).count() >= WILD_MAX {
             return;
         }
         for tries in (0..6).rev() {
-            let ang = self.rng.f() * 6.2832;
-            let r = 14.0 + self.rng.f() * 20.0;
+            let ang = self.st.rng.f() * 6.2832;
+            let r = 14.0 + self.st.rng.f() * 20.0;
             if (ang + l.a).sin() > 0.6 && r < 28.0 {
                 continue;
             }
@@ -827,7 +998,7 @@ impl Pets {
             if hab == 0 || y >= CH - 4 || solid(w.get(x, y + 1, z)) || solid(w.get(x, y + 2, z)) {
                 continue;
             }
-            if hab == 1 && tries > 1 && self.rng.f() < 0.5 {
+            if hab == 1 && tries > 1 && self.st.rng.f() < 0.5 {
                 continue; // 樹林和水邊也要有機會
             }
             let wt = |d: &PetKind| {
@@ -841,7 +1012,7 @@ impl Pets {
             if total <= 0.0 {
                 continue;
             }
-            let mut roll = self.rng.f() * total;
+            let mut roll = self.st.rng.f() * total;
             let mut s = PETS.iter().position(|d| wt(d) > 0.0).unwrap_or(0);
             for (k, d) in PETS.iter().enumerate() {
                 roll -= wt(d);
@@ -850,10 +1021,10 @@ impl Pets {
                     break;
                 }
             }
-            self.seq += 1;
+            self.st.seq += 1;
             let p = [x as f32 + 0.5, y as f32 + 1.0 + PETS[s].fly * 0.6, z as f32 + 0.5];
-            let pet = Pet::new(self.seq, s, p, true, &mut self.rng);
-            self.list.push(pet);
+            let pet = Pet::new(self.st.seq, s, p, true, &mut self.st.rng);
+            self.list.push(Held::New(pet));
             return;
         }
     }
@@ -861,19 +1032,19 @@ impl Pets {
     /// 跟物理同樣的小步:出現、走路、跟著你、看家、咬怪物、幫忙做事
     #[allow(clippy::too_many_arguments)]
     pub fn tick(&mut self, w: &mut World, l: &Lead, mobs: &mut mobs::Herd, sky: &Sky, h: f32, out: &mut Out, mob_out: &mut mobs::Out) {
-        self.spawn_t -= h;
-        if self.spawn_t <= 0.0 {
-            self.spawn_t = 4.0 + self.rng.f() * 3.0;
+        self.st.spawn_t -= h;
+        if self.st.spawn_t <= 0.0 {
+            self.st.spawn_t = 4.0 + self.st.rng.f() * 3.0;
             self.spawn_animal(w, l, sky);
         }
-        self.think_t -= h;
-        let think = self.think_t <= 0.0;
+        self.st.think_t -= h;
+        let think = self.st.think_t <= 0.0;
         if think {
-            self.think_t = 0.25;
+            self.st.think_t = 0.25;
         }
         let mut list = std::mem::take(&mut self.list);
         // 寵物頁按了「叫過來」
-        for id in std::mem::take(&mut self.calls) {
+        for id in std::mem::take(&mut self.st.calls) {
             if let Some(p) = list.iter_mut().find(|p| p.id == id && !p.wild) {
                 p.mode = 0;
                 teleport(w, p, l, &mut mob_out.puffs);
@@ -882,11 +1053,11 @@ impl Pets {
         let fans = list.iter().filter(|p| !p.wild && p.mode == 0).count();
         let mut fan_j = 0;
         let spots: Vec<(u32, f32, f32)> = list.iter().filter(|p| !p.wild).map(|p| (p.id, p.x, p.z)).collect();
-        let rng = &mut self.rng;
+        let rng = &mut self.st.rng;
         let mut k = list.len();
         while k > 0 {
             k -= 1;
-            let p = &mut list[k];
+            let p: &mut Pet = &mut list[k];
             let d = &PETS[p.s];
             if pet_hits(w, p) {
                 // 有方塊放在牠站的地方:爬上去,不然離開那裡
@@ -895,7 +1066,7 @@ impl Pets {
                 if pet_hits(w, p) {
                     p.y = y0;
                     if p.wild {
-                        list.remove(k);
+                        bury(&mut self.st.gone, list.remove(k));
                         continue;
                     }
                     teleport(w, p, l, &mut mob_out.puffs);
@@ -903,7 +1074,7 @@ impl Pets {
             }
             if p.y < -4.0 {
                 if p.wild {
-                    list.remove(k);
+                    bury(&mut self.st.gone, list.remove(k));
                     continue;
                 }
                 teleport(w, p, l, &mut mob_out.puffs);
@@ -916,13 +1087,13 @@ impl Pets {
                 let dist = (dx * dx + dz * dz).sqrt();
                 p.life += h;
                 if dist > 56.0 || (p.life > 300.0 && dist > 24.0) {
-                    list.remove(k);
+                    bury(&mut self.st.gone, list.remove(k));
                     continue;
                 }
-                if think && dist < 12.0 && self.seen >> p.s & 1 == 0 {
+                if think && dist < 12.0 && self.st.seen >> p.s & 1 == 0 {
                     let a = [p.x, p.y + p.h() / 2.0, p.z];
                     if !line_blocked(w, a, [l.x, l.y + physics::EYE, l.z]) {
-                        self.seen |= 1 << p.s;
+                        self.st.seen |= 1 << p.s;
                         out.toasts.push(format!("發現野生的{}!最愛吃{}(P 看圖鑑)", d.n, crate::items::name(d.food)));
                     }
                 }
@@ -1073,7 +1244,7 @@ impl Pets {
             }
             let name = self.list[k].name.clone();
             let (px, py, pz) = (self.list[k].x, self.list[k].y, self.list[k].z);
-            let rng = &mut self.rng;
+            let rng = &mut self.st.rng;
             match PETS[s].abil {
                 Abil::Egg => {
                     add(&mut got, ITEM_EGG, 1 + (aff >= 60) as u16 + (aff >= 100) as u16);
@@ -1136,7 +1307,7 @@ impl Pets {
             m.toasts.push(format!("寵物們帶來了:{}", parts.join("、")));
         }
         m.toasts.extend(news);
-        self.coins += m.coins;
+        self.st.coins += m.coins;
         m.gives = got;
         m
     }
@@ -1145,7 +1316,7 @@ impl Pets {
     pub fn hatch(&mut self, egg: u8, [x, y, z]: [i32; 3], day: u32) -> String {
         let pool = egg_pool(egg);
         let total: f32 = pool.iter().map(|q| q.1).sum();
-        let mut roll = self.rng.f() * total;
+        let mut roll = self.st.rng.f() * total;
         let mut s = pool[0].0;
         for &(k, wt) in pool {
             roll -= wt;
@@ -1154,32 +1325,21 @@ impl Pets {
                 break;
             }
         }
-        self.seq += 1;
-        let mut p = Pet::new(self.seq, s, [x as f32 + 0.5, y as f32, z as f32 + 0.5], false, &mut self.rng);
+        self.st.seq += 1;
+        let mut p = Pet::new(self.st.seq, s, [x as f32 + 0.5, y as f32, z as f32 + 0.5], false, &mut self.st.rng);
         p.grown = 0.55;
         p.aff = 40;
         p.name = self.free_name();
         p.fed = day;
         let msg = format!("蛋孵出來了!是一隻{}寶寶,取名叫「{}」", PETS[s].n, p.name);
-        self.list.push(p);
-        self.seen |= 1 << s;
-        self.tamed |= 1 << s;
+        self.list.push(Held::New(p));
+        self.st.seen |= 1 << s;
+        self.st.tamed |= 1 << s;
         msg
     }
 
-    /// 準心(4 格內)指著的動物;block:準心指的方塊距離(動物在方塊後面就不算)
     pub fn pick(&self, eye: [f32; 3], look: [f32; 3], block: f32) -> Option<usize> {
-        let mut t_max = 4.0f32.min(block);
-        let mut best = None;
-        for (i, p) in self.list.iter().enumerate() {
-            let r = p.r() + 0.08;
-            let t = ray_box(eye, look, [p.x - r, p.y, p.z - r], [p.x + r, p.y + p.h() + 0.05, p.z + r]);
-            if t < t_max {
-                t_max = t;
-                best = Some(i);
-            }
-        }
-        best
+        self.view().pick(eye, look, block)
     }
 
     fn love(p: &mut Pet, n: i32, puffs: &mut Vec<Puff>) {
@@ -1211,7 +1371,7 @@ impl Pets {
                 u.take = true;
             }
             let chance = d.tame * (1.0 + p.tries as f32 * 0.35);
-            if creative || self.rng.f() < chance {
+            if creative || self.st.rng.f() < chance {
                 let name = self.free_name();
                 let p = &mut self.list[i];
                 p.wild = false;
@@ -1221,8 +1381,8 @@ impl Pets {
                 p.fed = day;
                 p.life = 0.0;
                 p.goal = None;
-                self.tamed |= 1 << p.s;
-                self.seen |= 1 << p.s;
+                self.st.tamed |= 1 << p.s;
+                self.st.seen |= 1 << p.s;
                 u.tame = true;
                 u.puffs.push(Puff::glyph([p.x, p.y + p.h() + 0.1, p.z], 0xff5d86, 10, 0.8, 1.6));
                 u.toast = Some(format!("{}願意跟著你了!取名叫「{}」(按 P 看寵物)", d.n, p.name));
@@ -1260,23 +1420,8 @@ impl Pets {
         u
     }
 
-    /// 準心指著動物時的說明
     pub fn tip(&self, i: usize, held: Id, day: u32) -> String {
-        let p = &self.list[i];
-        let d = &PETS[p.s];
-        if p.wild {
-            format!("野生的{} · 最愛吃{}{}", d.n, crate::items::name(d.food), if held == d.food { " · 右鍵餵牠" } else { "" })
-        } else {
-            format!(
-                "{}({}{})♥{} · {}{}",
-                p.name,
-                d.n,
-                if p.grown < 1.0 { "寶寶" } else { "" },
-                p.aff,
-                if p.fed == day { "今天吃飽了" } else { "拿食物右鍵餵牠" },
-                if p.pat == day { "" } else { " · 空手右鍵摸摸" }
-            )
-        }
+        self.view().tip(i, held, day)
     }
 
     /// 寵物頁:跟我走 / 待在這裡
@@ -1311,7 +1456,7 @@ impl Pets {
 
     /// 存檔:第一行 seq 見過 馴服過 金幣;之後每隻你的寵物一行(名字放最後)
     pub fn to_text(&self) -> String {
-        let mut s = format!("{} {} {} {}\n", self.seq, self.seen, self.tamed, self.coins);
+        let mut s = format!("{} {} {} {}\n", self.st.seq, self.st.seen, self.st.tamed, self.st.coins);
         for p in self.list.iter().filter(|p| !p.wild) {
             s += &format!(
                 "{} {:.2} {:.2} {:.2} {} {} {} {} {:.2} {:.2} {:.2} {:.3} {} {}\n",
@@ -1320,6 +1465,9 @@ impl Pets {
         }
         s
     }
+}
+
+impl Pets {
     pub fn from_text(t: &str, seed: u32) -> Pets {
         let mut ps = Pets::new(seed);
         let mut lines = t.lines();
@@ -1357,8 +1505,8 @@ impl Pets {
             }
             ps.seen |= 1 << s;
             ps.tamed |= 1 << s;
-            ps.list.push(p);
-            if ps.list.len() >= PET_MAX {
+            ps.born.push(p);
+            if ps.born.len() >= PET_MAX {
                 break;
             }
         }
