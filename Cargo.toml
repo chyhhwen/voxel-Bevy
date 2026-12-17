@@ -15,9 +15,13 @@ arboard = { version = "3", default-features = false }
 # 開發時讓相依套件用最佳化編譯,自己的程式維持快速編譯
 [profile.dev.package."*"]
 opt-level = 3
+# 依賴套件不帶除錯資訊:沒人會進 bevy 裡面單步,帶著只會讓連結變慢、執行檔變大
+debug = false
 
 [profile.dev]
 opt-level = 1
+# 自己的程式只留行號:panic 的 backtrace 還看得到檔名和行號,但不帶變數資訊
+debug = "line-tables-only"
 
 # 自己的程式也開到 2:地形、光、網格在 opt-level 1 下慢好幾倍,走路會看到區塊一塊一塊冒出來
 [profile.dev.package.voxel-desktop]
