@@ -1,8 +1,10 @@
 //! 地上的東西:從背包丟出來的、打破箱子灑出來的、背包滿了放不下的。走過去就飛進背包。
 //! 照網頁版的 tickDrops / tossFrom / dropAtFeet / chestGone / mergeDrops(連線的部分第 8 段再說)。
-//! 不依賴 Bevy,`cargo test` 測得到。
+//! 地上的每個東西是一個實體(身上是 `Drop`);規則一次要看全部(疊在一起),所以用 `pile()` 借成一排。
+//! 規則不碰畫面,`cargo test` 測得到。
 
 use crate::block::{LAVA, WATER};
+use crate::mobs::Held;
 use crate::items::{self, Bag, Id, Slot};
 use crate::physics::{EYE, box_free, fall_v, for_overlaps};
 use crate::world::World;
@@ -13,8 +15,9 @@ pub const DROP_MAX: usize = 512;
 pub const DROP_R: f32 = 0.125;
 pub const DROP_H: f32 = 0.25;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, bevy::prelude::Component)]
 pub struct Drop {
+    pub id: u32,
     pub s: Slot,
     /// 底部中間
     pub p: [f32; 3],
@@ -33,7 +36,12 @@ pub struct Drop {
 #[derive(Default)]
 #[derive(bevy::prelude::Resource)]
 pub struct Drops {
-    pub list: Vec<Drop>,
+    /// 這一幀新掉的、撿走 / 燒掉 / 疊掉的(還沒變成實體 / 還沒拿掉);sync 系統處理
+    pub born: Vec<Drop>,
+    pub gone: Vec<u32>,
+    /// 全部清掉
+    pub wipe: bool,
+    seq: u32,
     merge_t: f32,
     rng: u32,
 }
@@ -59,11 +67,9 @@ impl Drops {
         if s.is_empty() || !items::exists(s.id) {
             return;
         }
-        if self.list.len() >= DROP_MAX {
-            self.list.remove(0);
-        }
         let t = self.rnd() * std::f32::consts::TAU;
-        self.list.push(Drop { s, p: [p[0], p[1].max(0.0), p[2]], v, pick, rest: false, mt: 0.0, mag: false, t });
+        self.seq += 1;
+        self.born.push(Drop { id: self.seq, s, p: [p[0], p[1].max(0.0), p[2]], v, pick, rest: false, mt: 0.0, mag: false, t });
     }
 
     /// 從站在 feet、面向 a(網頁版的角度:0 朝 +z)、仰角 b 的人手上丟出去:眼睛前面一點,往前上方飛 2–3 格
@@ -94,6 +100,75 @@ impl Drops {
         }
     }
 
+    /// 全部清掉(sync 時拿掉實體)
+    pub fn clear(&mut self) {
+        self.wipe = true;
+        self.born.clear();
+        self.gone.clear();
+    }
+
+    /// 現在地上全部的(只看不改):實體的(去掉這一幀拿掉的)加上剛掉的
+    pub fn all<'a>(&'a self, q: impl IntoIterator<Item = &'a Drop>) -> impl Iterator<Item = &'a Drop> {
+        q.into_iter().filter(|d| !self.wipe && !self.gone.contains(&d.id)).chain(self.born.iter())
+    }
+}
+
+/// 地上全部的東西借成一排(照 id 排,舊的在前);拿掉的記進 gone、新的放回 born
+pub struct Pile<'a> {
+    st: &'a mut Drops,
+    pub list: Vec<Held<'a, Drop>>,
+}
+
+impl std::ops::Drop for Pile<'_> {
+    fn drop(&mut self) {
+        for d in self.list.drain(..) {
+            if let Held::New(d) = d {
+                self.st.born.push(d);
+            }
+        }
+    }
+}
+
+impl std::ops::Deref for Pile<'_> {
+    type Target = Drops;
+    fn deref(&self) -> &Drops {
+        self.st
+    }
+}
+impl std::ops::DerefMut for Pile<'_> {
+    fn deref_mut(&mut self) -> &mut Drops {
+        self.st
+    }
+}
+
+/// 從 Bevy 借:pile(&mut drops, &mut drop_q)
+pub fn pile<'a>(st: &'a mut Drops, q: &'a mut bevy::prelude::Query<'_, '_, &'static mut Drop>) -> Pile<'a> {
+    Pile::new(st, q.iter_mut().map(|d| d.into_inner()))
+}
+
+impl<'a> Pile<'a> {
+    pub fn new(st: &'a mut Drops, live: impl IntoIterator<Item = &'a mut Drop>) -> Pile<'a> {
+        let wipe = st.wipe;
+        let mut list: Vec<Held<'a, Drop>> = live.into_iter().filter(|d| !wipe && !st.gone.contains(&d.id)).map(Held::Live).collect();
+        list.extend(st.born.drain(..).map(Held::New));
+        list.sort_by_key(|d| d.id);
+        Pile { st, list }
+    }
+    /// 沒有實體的(測試用):全部都在 born 裡
+    pub fn alone(st: &'a mut Drops) -> Pile<'a> {
+        Pile::new(st, std::iter::empty())
+    }
+    /// 拿掉第 k 個
+    pub fn kill(&mut self, k: usize) -> Drop {
+        match self.list.remove(k) {
+            Held::Live(d) => {
+                self.st.gone.push(d.id);
+                d.clone()
+            }
+            Held::New(d) => d,
+        }
+    }
+
     /// 走一小步。feet = 玩家的腳(None = 撿不了,例如創造模式)。撿到的放進 bag,回傳撿到什麼。
     /// loaded(x, z):那一格的區塊載入了沒;沒載入的東西先停著。
     pub fn tick(
@@ -108,14 +183,14 @@ impl Drops {
         let mut k = self.list.len();
         while k > 0 {
             k -= 1;
-            let d = &mut self.list[k];
+            let d: &mut Drop = &mut self.list[k];
             if !loaded(d.p[0], d.p[2]) {
                 continue;
             }
             d.t += h;
             let here = w.get(d.p[0].floor() as i32, (d.p[1] + 0.1).floor() as i32, d.p[2].floor() as i32);
             if here == LAVA {
-                self.list.remove(k); // 燒掉了
+                self.kill(k); // 燒掉了
                 continue;
             }
             if d.pick > 0.0 {
@@ -147,7 +222,7 @@ impl Drops {
                                 d.s.n -= n;
                             }
                             if d.s.n == 0 {
-                                self.list.remove(k);
+                                self.kill(k);
                                 continue;
                             }
                             d.mag = false;
@@ -249,9 +324,9 @@ impl Drops {
                 }
             }
         }
-        self.merge_t -= h;
-        if self.merge_t <= 0.0 {
-            self.merge_t = 0.5;
+        self.st.merge_t -= h;
+        if self.st.merge_t <= 0.0 {
+            self.st.merge_t = 0.5;
             self.merge();
         }
         got
@@ -275,8 +350,8 @@ impl Drops {
                         && (da.p[1] - db.p[1]).abs() < 0.4
                     {
                         let (n, pick) = (db.s.n, db.pick);
-                        self.list.remove(b);
-                        let da = &mut self.list[a];
+                        self.kill(b);
+                        let da: &mut Drop = &mut self.list[a];
                         da.s.n += n;
                         da.pick = da.pick.max(pick);
                     }

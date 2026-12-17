@@ -3,6 +3,7 @@
 
 mod block;
 mod drops;
+mod dropview;
 mod edit;
 mod cropart;
 mod farm;
@@ -254,6 +255,8 @@ pub struct Game<'w, 's> {
     /// 怪物和箭是實體;要一次改全部時用 herd() 借成一排
     pub mob_q: Query<'w, 's, &'static mut mobs::Mob>,
     pub arrow_q: Query<'w, 's, &'static mut mobs::Arrow>,
+    /// 地上的東西也是實體(drops::pile 借成一排)
+    pub drop_q: Query<'w, 's, &'static mut drops::Drop>,
 }
 
 impl Game<'_, '_> {
@@ -358,7 +361,7 @@ fn main() {
         .insert_resource(AutoSave(Timer::from_seconds(5.0, TimerMode::Repeating)))
         .init_resource::<people::People>()
         .init_resource::<netui::Buddies>()
-        .add_systems(Startup, (setup, mobview::setup, fx::setup))
+        .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup))
         .add_systems(
             Update,
             (
@@ -378,13 +381,14 @@ fn main() {
                 farming,
                 tick_drops,
                 mp::system,
-                mobview::sync)
+                mobview::sync,
+                dropview::sync)
                     .chain(),
                 (start_meshing,
                 finish_meshing,
                 ui::draw,
                 hud,
-                draw_drops,
+                dropview::place,
                 mobview::place,
                 draw_mobs,
                 petui::name_tags,
@@ -1642,8 +1646,9 @@ fn break_plant(g: &mut Game, inv: &mut Inv, me: &Me, c: [i32; 3]) {
 }
 
 /// 地上的東西:跟著物理走(同樣的小步數),走過去就撿起來
-fn tick_drops(time: Res<Time>, world: Res<World>, mut drops: ResMut<drops::Drops>, mut inv: ResMut<Inv>, me: Single<&Me>) {
-    if !me.ready || drops.list.is_empty() {
+fn tick_drops(time: Res<Time>, world: Res<World>, mut drops: ResMut<drops::Drops>, mut drop_q: Query<&'static mut drops::Drop>, mut inv: ResMut<Inv>, me: Single<&Me>) {
+    let mut pile = drops::pile(&mut drops, &mut drop_q);
+    if !me.ready || pile.list.is_empty() {
         return;
     }
     let dt = time.delta_secs().min(0.1);
@@ -1651,99 +1656,11 @@ fn tick_drops(time: Res<Time>, world: Res<World>, mut drops: ResMut<drops::Drops
     let h = dt / steps as f32;
     let mut got = Vec::new();
     for _ in 0..steps {
-        got.extend(drops.tick(&world, h, Some(me.body.pos), &mut inv.bag, |x, z| world.loaded(x.floor() as i32, z.floor() as i32)));
+        got.extend(pile.tick(&world, h, Some(me.body.pos), &mut inv.bag, |x, z| world.loaded(x.floor() as i32, z.floor() as i32)));
     }
     for p in got {
         inv.picked(p.id, p.n);
         inv.dirty = true;
-    }
-}
-
-/// 一個地上的東西在畫面上:朝著相機的小圖(最多疊三張),跟著亮度變暗
-#[derive(Component)]
-struct DropSprite;
-
-#[derive(Default)]
-struct DropLook {
-    quad: Option<Handle<Mesh>>,
-    mats: HashMap<Id, Handle<StandardMaterial>>,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_drops(
-    mut commands: Commands,
-    clock: Res<crate::Clock>,
-    drops: Res<crate::drops::Drops>,
-    icons: Res<Icons>,
-    cam: Single<&Transform, With<Me>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
-    mut look: Local<DropLook>,
-    mut pool: Local<Vec<Entity>>,
-    mut q: Query<(&mut Transform, &mut Mesh3d, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility), (With<DropSprite>, Without<Me>)>,
-) {
-    let quad = look.quad.get_or_insert_with(|| meshes.add(Rectangle::new(1.0, 1.0))).clone();
-    // 亮度:跟網頁版一樣看天色(火把的光這裡先不算)
-    let sun_el = ((clock.tod - 0.25) * std::f32::consts::TAU).sin();
-    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * if clock.weather != 0 { 0.72 } else { 1.0 };
-    let dayf = (sun_el * 1.6 + 0.5).clamp(0.0, 1.0);
-    let lv = (((light * 0.85 + dayf * 0.3).min(1.0) - 0.3) / 0.1).round().clamp(0.0, 7.0);
-    let bright = 0.3 + 0.1 * lv;
-    let eye = cam.translation;
-    let mut list: Vec<(f32, &drops::Drop)> = drops
-        .list
-        .iter()
-        .map(|d| (Vec3::new(d.p[0] - eye.x, d.p[1] + 0.15 - eye.y, d.p[2] - eye.z).length_squared(), d))
-        .filter(|(d2, _)| *d2 < 576.0)
-        .collect();
-    list.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
-    let mut used = 0;
-    let rot = cam.rotation;
-    let right = rot * Vec3::X;
-    let up = rot * Vec3::Y;
-    for (k, (_, d)) in list.iter().enumerate() {
-        let Some(img) = icons.img.get(&d.s.id) else { continue };
-        let mat = look
-            .mats
-            .entry(d.s.id)
-            .or_insert_with(|| {
-                mats.add(StandardMaterial {
-                    base_color_texture: Some(img.clone()),
-                    unlit: true,
-                    alpha_mode: AlphaMode::Mask(0.5),
-                    cull_mode: None,
-                    ..default()
-                })
-            })
-            .clone();
-        if let Some(mut m) = mats.get_mut(&mat) {
-            m.base_color = Color::srgb(bright, bright, bright);
-        }
-        let cube = icons.cube.get(&d.s.id).copied().unwrap_or(false);
-        let w = if cube { 0.5 } else { 0.4 };
-        let cy = d.p[1] + 0.16 + ((d.t * 2.4).sin() + 1.0) * 0.045;
-        let turn = (d.t * 1.6 + k as f32).cos();
-        let sx = if cube { 1.0 } else { turn.signum() * turn.abs().max(0.2) };
-        let copies = if d.s.n >= 16 { 2 } else if d.s.n > 1 { 1 } else { 0 };
-        for c in (0..=copies).rev() {
-            let pos = Vec3::new(d.p[0], cy, d.p[2]) + right * (c as f32 * w * 0.2) + up * (c as f32 * w * 0.16);
-            let t = Transform { translation: pos, rotation: rot, scale: Vec3::new(w * sx, w, 1.0) };
-            if used == pool.len() {
-                let e = commands.spawn((Mesh3d(quad.clone()), MeshMaterial3d(mat.clone()), t, Visibility::Visible, DropSprite)).id();
-                pool.push(e);
-            } else if let Ok((mut tf, mut m, mut mm, mut vis)) = q.get_mut(pool[used]) {
-                *tf = t;
-                m.0 = quad.clone();
-                mm.0 = mat.clone();
-                *vis = Visibility::Visible;
-            }
-            used += 1;
-        }
-    }
-    for &e in pool.iter().skip(used) {
-        if let Ok((_, _, _, mut vis)) = q.get_mut(e) {
-            *vis = Visibility::Hidden;
-        }
     }
 }
 
@@ -2410,7 +2327,7 @@ fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
         if let Err(e) = save::save_bag(&dir, &inv.bag) {
             error!("背包存檔失敗: {e}");
         }
-        let list: Vec<(Slot, [f32; 3])> = g.drops.list.iter().map(|d| (d.s, d.p)).collect();
+        let list: Vec<(Slot, [f32; 3])> = g.drops.all(&g.drop_q).map(|d| (d.s, d.p)).collect();
         if let Err(e) = save::save_drops(&dir, &list) {
             error!("地上的東西存檔失敗: {e}");
         }

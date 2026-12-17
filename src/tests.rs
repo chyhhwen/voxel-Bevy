@@ -420,11 +420,13 @@ fn old_v2_saves_still_load_and_bag_file_roundtrips() {
 
 #[test]
 fn drops_fall_rest_get_picked_and_burn() {
+    use crate::drops::Pile;
     let mut w = flat_world(1, 10);
-    let mut d = Drops::default();
+    let mut dd = Drops::default();
     let mut bag = Bag::default();
-    d.spawn(Slot::new(DIRT as Id, 2), [5.5, 15.0, 5.5], [0.0, 0.0, 0.0], 0.0);
-    d.spawn(Slot::new(DIRT as Id, 3), [5.6, 15.0, 5.4], [0.0, 0.0, 0.0], 0.0);
+    dd.spawn(Slot::new(DIRT as Id, 2), [5.5, 15.0, 5.5], [0.0, 0.0, 0.0], 0.0);
+    dd.spawn(Slot::new(DIRT as Id, 3), [5.6, 15.0, 5.4], [0.0, 0.0, 0.0], 0.0);
+    let mut d = Pile::alone(&mut dd);
     for _ in 0..200 {
         d.tick(&w, 0.02, None, &mut bag, |_, _| true);
     }
@@ -440,9 +442,12 @@ fn drops_fall_rest_get_picked_and_burn() {
     assert_eq!(got, 5);
     assert_eq!(bag.count(DIRT as Id), 5);
     assert!(d.list.is_empty());
-    // 掉進岩漿燒掉
+    drop(d);
+    // 掉進岩漿燒掉(新掉的下一次借的時候才在排裡)
     w.set(8, 11, 8, LAVA);
-    d.spawn(Slot::new(DIRT as Id, 1), [8.5, 13.0, 8.5], [0.0, 0.0, 0.0], 0.0);
+    dd.spawn(Slot::new(DIRT as Id, 1), [8.5, 13.0, 8.5], [0.0, 0.0, 0.0], 0.0);
+    let mut d = Pile::alone(&mut dd);
+    assert_eq!(d.list.len(), 1);
     for _ in 0..200 {
         d.tick(&w, 0.02, None, &mut bag, |_, _| true);
     }
@@ -1763,4 +1768,47 @@ fn ecs_mobs_are_entities() {
     w.resource_mut::<Mobs>().clear();
     w.run_system_once(crate::mobview::sync).unwrap();
     assert_eq!(count(&mut w), (0, 0));
+}
+
+/// 第 3 段:地上的東西是實體;超過上限最舊的消失;撿走的 sync 時拿掉
+#[test]
+fn ecs_drops_are_entities() {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::{Assets, Query, ResMut, StandardMaterial};
+    use crate::drops::{DROP_MAX, Drop};
+    let mut w = bevy::ecs::world::World::new();
+    w.insert_resource(Drops::default());
+    w.insert_resource(crate::dropview::DropLook::default());
+    w.insert_resource(Assets::<StandardMaterial>::default());
+    {
+        let mut d = w.resource_mut::<Drops>();
+        for i in 0..DROP_MAX + 5 {
+            d.spawn(Slot::new(DIRT as Id, 1), [i as f32 % 30.0, 12.0, 4.5], [0.0; 3], 0.0);
+        }
+    }
+    w.run_system_once(crate::dropview::sync).unwrap();
+    let ids = |w: &mut bevy::ecs::world::World| {
+        let mut v: Vec<u32> = w.query::<&Drop>().iter(w).map(|d| d.id).collect();
+        v.sort();
+        v
+    };
+    let v = ids(&mut w);
+    assert_eq!(v.len(), DROP_MAX);
+    assert_eq!(v[0], 6, "最舊的 5 個消失");
+    // 借成一排拿掉一個;同一幀新掉的,存檔看得到
+    w.run_system_once(|mut st: ResMut<Drops>, mut q: Query<&'static mut Drop>| {
+        let mut p = crate::drops::pile(&mut st, &mut q);
+        p.kill(0);
+        drop(p);
+        st.at_feet([1.5, 11.0, 1.5], Slot::new(DIRT as Id, 3));
+        assert_eq!(st.all(q.iter()).count(), DROP_MAX);
+    })
+    .unwrap();
+    w.run_system_once(crate::dropview::sync).unwrap();
+    let v = ids(&mut w);
+    assert_eq!(v.len(), DROP_MAX);
+    assert_eq!(v[0], 7);
+    w.resource_mut::<Drops>().clear();
+    w.run_system_once(crate::dropview::sync).unwrap();
+    assert!(ids(&mut w).is_empty());
 }

@@ -1387,7 +1387,7 @@ fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, chunks: Vec<(
     g.mobs.clear();
     g.mobs.remote = true;
     g.pets.list.clear();
-    g.drops.list.clear();
+    g.drops.clear();
     g.story.npcs.clear();
     g.story.dungeons.clear();
     g.mining.at = None;
