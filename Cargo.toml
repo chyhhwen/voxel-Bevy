@@ -5,6 +5,9 @@ edition = "2024"
 
 [dependencies]
 bevy = "0.20.1"
+# 讀網頁版匯出的存檔(第 8 段):JSON 和 base64。兩個 Bevy 本來就用到,不會多編譯
+serde_json = "1"
+base64 = "0.23"
 
 # 開發時讓相依套件用最佳化編譯,自己的程式維持快速編譯
 [profile.dev.package."*"]

@@ -1,7 +1,7 @@
 # VOXEL 電腦版
 
 網頁版 VOXEL 的電腦版,用 Rust + Bevy 0.20 寫,分 8 個階段搬。
-現在做到**第 7 階段:其他**。
+現在做到**第 8 階段:讀網頁版舊存檔**。
 第 1 階段搬了世界(方塊、材質、地形、季節天氣、液體、光、存檔),
 第 2 階段搬了物品:背包、快捷欄、合成、工具挖掘、箱子、地上掉的東西,
 第 3 階段搬了戰鬥:血量、9 種怪物、劍和弓、摔傷和岩漿、被擊倒和重生,
@@ -9,8 +9,10 @@
 第 5 階段搬了種田:翻土、32 種作物和雜交、澆水和灑水器、季節和光、25 道料理和效果、床,
 第 6 階段搬了寵物:13 種動物照地形和時間出現、餵最愛的食物馴服、好感和每天帶回來的東西、寵物蛋孵化、寵物頁和圖鑑、名牌和改名字,
 第 7 階段搬了其他:村民和任務、地城、5 隻 Boss 和召喚石、市集和金幣、裝備、藍圖蓋房子、30 個成就、小地圖、創造模式、和平模式、新手引導、設定頁。
-連線和讀網頁版舊存檔(第 8 階段)還沒搬。
+第 8 階段搬了舊存檔:在網頁版匯出存檔,拖進電腦版的視窗就換過來(做法在下面「讀網頁版的舊存檔」)。
+連線還沒搬。
 
+<img src="screenshots/import.png" alt="拖進網頁版存檔後的確認框" width="49%"> <img src="screenshots/import-after.png" alt="換好重開的世界" width="49%">
 <img src="screenshots/village.png" alt="村長和小地圖" width="100%">
 <img src="screenshots/talk.png" alt="跟村長說話、接任務" width="49%"> <img src="screenshots/bigmap.png" alt="按 M 放大的小地圖" width="49%">
 <img src="screenshots/boss.png" alt="Boss 血條" width="49%"> <img src="screenshots/achievements.png" alt="成就頁" width="49%">
@@ -75,6 +77,40 @@ Linux 另外要裝 `libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev`,
 背包裡:點一下看說明;拖曳換位置,拖到面板外面丟出去;右鍵分一半。
 箱子打開時,點一下整組搬到另一邊。
 
+## 讀網頁版的舊存檔
+
+網頁版的存檔在瀏覽器裡(localStorage),要先匯出成一個檔。
+
+1. 用平常玩的瀏覽器打開網頁版,讓它讀完世界(舊版存檔會在這時升級)。
+2. 按 F12 打開開發者工具,切到「Console(主控台)」。
+   Chrome 第一次貼程式會擋,照它說的先打 `allow pasting` 再按 Enter。
+3. 貼上下面這段,按 Enter:
+
+```js
+let o = {};
+for (const k of Object.keys(localStorage)) {
+  if (k.startsWith('voxel')) o[k] = localStorage.getItem(k);
+}
+let b = new Blob([JSON.stringify(o)], {type: 'application/json'});
+let a = document.createElement('a');
+a.href = URL.createObjectURL(b);
+a.download = 'voxel-save.json';
+a.click();
+console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
+```
+
+4. 先看主控台印出來的那行:要是 `有世界: true`,後面是幾個 key 和檔案大小(位元組)。
+   印 `false` 就是這個瀏覽器沒有世界,回第 1 步確認網址和瀏覽器。
+   下載資料夾會多一個 `voxel-save.json`。
+5. 開電腦版,把 `voxel-save.json` 拖進視窗。會打開設定頁問要不要換,寫著第幾天、金幣、職業這些,
+   按「換成這個世界」。也可以不開遊戲直接 `cargo run -- voxel-save.json`。
+6. 換好遊戲會自己重開,準心下面寫原本的世界留在哪(`saves/main-old-1`,再換一次是 `-2`,以此類推)。
+   想換回去就關掉遊戲,把 `saves/main` 改名,再把 `main-old-N` 改回 `main`。
+
+會搬過來的:256 × 256 的世界(方塊、水和岩漿、耕地和作物、箱子)、位置和面向、天數時間天氣、背包、裝備、
+金幣、創造模式、職業和技能樹、種田的時數和發現的品種、料理效果、自己的寵物、地上的東西、村民、任務、
+地城、打倒過的 Boss、和平模式、成就和新手引導(成就跟電腦版原本的合在一起,取比較多的)。
+
 ## 跟網頁版不同的地方
 
 - **世界沒有邊界**:16 × 64 × 16 一個區塊,視距半徑 8 個區塊(`VIEW`)。地形公式照搬,網頁版的 (x, z) 等於電腦版的 (x − 128, z − 128),所以出生點附近長得一樣,只是往外會一直長下去。
@@ -97,6 +133,9 @@ Linux 另外要裝 `libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev`,
 - **村民、任務、地城跟著世界存**:`npcs.txt`(四個村民站哪)、`quests.txt`(接了哪些、做到哪)、`dungeons.txt`(五座地城在哪、寶箱拿過沒)、`world.txt`(打倒過的 Boss、蓋過的建築、和平模式)。舊世界第一次開時才放村民、挖地城,只挖沒動過的地。
 - **成就不跟著世界**:`saves/achievements.txt` 和新手引導的 `saves/tut.txt` 放在世界資料夾外面,刪掉世界也還在。
 - **表情符號換成字**:字型裡沒有 ❗ 📜 👉 這些,村民頭上用「!」「✓」,箭頭用 ▶ →。
+- **讀進來的世界外圍接不起來**:網頁版每個世界的地形種子是亂數又沒存,電腦版只能用自己的種子長 256 × 256 外面的地,所以邊界會看到一條接縫(高度、地形區不一樣)。
+- **只讀網頁版最新的世界格式**:存檔裡只有更舊的世界(還沒升級)時會說「先用網頁版開一次再匯出」。網頁版沒在用的方塊編號(86–127)讀成空氣。
+- **連線時別人的寵物不搬**:網頁版寵物有主人欄位,不是你的那些略過。
 - **還沒有的**:草不搖。
 
 ## 量過的數字
@@ -110,8 +149,8 @@ Linux 另外要裝 `libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev`,
 | 一個區塊算光加網格(背景執行緒) | 約 2.7 毫秒 |
 | 一個區塊的存檔 | 原始 32,768 位元組(方塊+水位),壓縮後平均 3,467、最大 6,674 |
 | 物品 · 合成表 · 圖示 | 273 種 · 95 條 · 287 張(啟動時畫,共 530,432 位元組) |
-| 測試 | `cargo test` 53 個,全部通過 |
-| 程式碼 | `src/` 35 個檔,21,745 行 |
+| 測試 | `cargo test` 54 個,全部通過 |
+| 程式碼 | `src/` 36 個檔,22,504 行 |
 | 作物圖 | 32 種 × 4 階段 = 128 張 16×16,啟動時畫 |
 
 ## 改之前要知道的
@@ -131,11 +170,13 @@ Linux 另外要裝 `libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev`,
 - **種田的規則都在 `farm.rs`**:每 0.25 秒跑一次 `farm::tick`,只看有耕地或作物的格子(`World::farm_cells`),時間用遊戲時數(`Farm.hours`,遊戲 1 小時 = 現實 60 秒)。作物圖在 `cropart.rs`,料理頁和品種圖在 `farmui.rs`。
 - **寵物的規則都在 `pets.rs`**:每一小步跟怪物一起動(`Pets::tick`),早上 6 點發每天的東西(`Pets::morning`),寶寶兩天長大。種田那邊用 `farm::Env.pet` 問「附近有沒有某種能力的寵物」(兔子讓作物長快、烏龜讓土保濕、蜜蜂讓雜交變容易);地上的蛋跟作物一樣在 `farm::tick` 孵,孵好丟一個 `News::Hatch` 回來。寵物頁和名牌在 `petui.rs`,模型跟怪物共用 `mobview.rs`。
 - **任務和成就吃同一串事件**:打怪、收成、做菜、賣東西這些發生時丟一個 `prog::Ev` 到 `Inv.notes`,`main.rs` 的 `prog_tick` 每格畫面拿出來,同時餵給成就(`prog.rs`)和任務(`village.rs`)。新增要算數的事,丟一個 Ev 就好。
+- **讀網頁版存檔在 `websave.rs`**:`parse` 把匯出的 JSON 轉成區塊和各個存檔文字(不碰硬碟),`install` 先寫進 `saves/main-import`,再把原本的 `main` 改名成 `main-old-N`、新的改名成 `main`。換的時候遊戲先存一次、之後不再寫存檔(`Game.frozen`),再開一個新的自己(帶 `VOXEL_IMPORTED`)並關掉舊的。測試用的匯出檔 `tests/web-save-sample.json` 是用網頁版原本的打包程式做的。
 - **召喚的動物跟怪物一起算**:在 `Mobs.allies`,每一小步跟怪物一起動;牠們打倒的怪算你的經驗。
-- **截圖測試**:`VOXEL_SHOT=shot.png cargo run` 第 8 秒截圖、再 3 秒結束;`VOXEL_SHOT_AT` 改秒數、`VOXEL_TOD=0.5` 指定時間(0.5 是中午)、`VOXEL_LOOK=水平角,仰角` 指定方向、`VOXEL_DEMO=bag,chest,drops,mine` 截圖前先擺好背包、箱子、地上的東西、挖到一半(`VOXEL_DEMO_AT` 改什麼時候擺);`mobs` 九種怪物排一排(`VOXEL_MOBS_SHIFT` 往旁邊轉)、`fight` 前面放三隻會追人的、`hurt` 血剩 6、`dead` 被擊倒;`VOXEL_JOB=0..3`、`VOXEL_LV`、`VOXEL_FAC=0/1` 直接當某個職業(兩招都會、技能樹點滿),`VOXEL_DEMO=job,fac,pickjob` 打開職業頁、選派系、換職業,`VOXEL_CAST=0/1` 在擺的時候放一招;`VOXEL_DEMO=farm,cook,tree,bed` 擺一塊田(32 種成熟作物)、給料理材料、發現幾個品種、給一張床;`VOXEL_DEMO=pets,petpage,petfeed,eggs` 13 種寵物排兩排、打開寵物頁、前面放一隻野狗並給牠愛吃的、前面放三顆快孵好的蛋。`VOXEL_DEMO=gear,shop,boss,talk,talk1,ach,menu,big` 打開裝備、市集、叫出 Boss、跟村長或農夫說話、成就頁、設定頁、放大小地圖;`VOXEL_NPC=0..3` 站到某個村民面前。`VOXEL_LOOK` 和 `VOXEL_TOD` 只在擺場景前固定,之後可以轉頭、快轉。
+- **截圖測試**:`VOXEL_SHOT=shot.png cargo run` 第 8 秒截圖、再 3 秒結束;`VOXEL_SHOT_AT` 改秒數、`VOXEL_TOD=0.5` 指定時間(0.5 是中午)、`VOXEL_LOOK=水平角,仰角` 指定方向、`VOXEL_DEMO=bag,chest,drops,mine` 截圖前先擺好背包、箱子、地上的東西、挖到一半(`VOXEL_DEMO_AT` 改什麼時候擺);`mobs` 九種怪物排一排(`VOXEL_MOBS_SHIFT` 往旁邊轉)、`fight` 前面放三隻會追人的、`hurt` 血剩 6、`dead` 被擊倒;`VOXEL_JOB=0..3`、`VOXEL_LV`、`VOXEL_FAC=0/1` 直接當某個職業(兩招都會、技能樹點滿),`VOXEL_DEMO=job,fac,pickjob` 打開職業頁、選派系、換職業,`VOXEL_CAST=0/1` 在擺的時候放一招;`VOXEL_DEMO=farm,cook,tree,bed` 擺一塊田(32 種成熟作物)、給料理材料、發現幾個品種、給一張床;`VOXEL_DEMO=pets,petpage,petfeed,eggs` 13 種寵物排兩排、打開寵物頁、前面放一隻野狗並給牠愛吃的、前面放三顆快孵好的蛋。`VOXEL_DEMO=gear,shop,boss,talk,talk1,ach,menu,big` 打開裝備、市集、叫出 Boss、跟村長或農夫說話、成就頁、設定頁、放大小地圖;`VOXEL_NPC=0..3` 站到某個村民面前。`VOXEL_DROP=檔名` 開場 3 秒時當作拖了這個檔進視窗。`VOXEL_LOOK` 和 `VOXEL_TOD` 只在擺場景前固定,之後可以轉頭、快轉。
 
 ## 更新紀錄
 
+- **v(待定)**:第 8 階段「舊存檔」:讀網頁版匯出的存檔(瀏覽器主控台貼一段程式匯出),拖進視窗或從命令列給,確認後換成那個世界,原本的世界留在 `saves/main-old-N`,成就和新手引導合併。
 - **v(待定)**:第 7 階段「其他」:四個村民(村長的主線打五隻 Boss、另外三人每天一件小事)、五座地城和寶箱、召喚石和 Boss 血條、市集和金幣、裝備 5 個部位 5 種稀有度、5 種藍圖、30 個成就、右上角小地圖(M 放大)、創造模式、和平模式、6 步新手引導、設定頁。
 - **v(待定)**:第 6 階段「寵物」:13 種動物(狗、貓、雞、牛、兔子、豬、鴨子、蜜蜂、烏龜、狐狸、貓頭鷹、鸚鵡、小龍)照地形和時段出現、拿最愛的食物餵到馴服、好感 5 顆心、每種的本事(看門打怪、下蛋產奶、讓作物長快、找松露、撿金幣、晚上看得清楚…)、寵物蛋(雜草、稀有作物、石頭和鑽石礦裡找)放地上孵、寵物頁和圖鑑、頭上的名牌、點名字改名、8 道寵物料理,存在 `pets.txt`。
 - **v(待定)**:第 5 階段「種田」:鋤頭翻土、32 種作物 4 個階段(井字畫法、有的晚上發光)、澆水壺和灑水器、下雨澆水、季節和光影響生長、兩株成熟的作物在中間空耕地雜交出新品種、雜草、收成自動補種、25 道料理和 7 種效果、料理頁和品種圖、床(晚上睡到天亮),存在 `farm.txt`。

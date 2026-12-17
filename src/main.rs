@@ -33,6 +33,7 @@ mod textures;
 mod talkui;
 mod ui;
 mod village;
+mod websave;
 mod world;
 #[cfg(test)]
 mod tests;
@@ -184,6 +185,12 @@ struct Game {
     save_now: bool,
     /// 早上 6 點到了(或睡醒):寵物帶東西回來
     morning: bool,
+    /// 拖進來、等你按「換成這個世界」的網頁版存檔
+    import: Option<Box<websave::Import>>,
+    /// 按了「換成這個世界」:下一次存檔時換
+    import_go: bool,
+    /// 已經換掉了、正在重開:不再寫任何存檔
+    frozen: bool,
 }
 
 impl Game {
@@ -260,7 +267,19 @@ struct DeadOverlay;
 #[derive(Component)]
 struct RespawnButton;
 
+/// 開場要跳出來的話:命令列給了網頁版存檔,或換完世界重開
+static START_MSG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 fn main() {
+    if let Some(path) = std::env::args_os().nth(1) {
+        let msg = websave::read_file(std::path::Path::new(&path))
+            .and_then(|im| websave::install(&im, &save_dir()).map_err(|e| format!("換世界失敗:{e}")))
+            .map_or_else(|e| e, |old| websave::done_msg(old.as_deref()));
+        let _ = START_MSG.set(msg);
+    } else if let Some(b) = std::env::var_os("VOXEL_IMPORTED") {
+        let b = PathBuf::from(b);
+        let _ = START_MSG.set(websave::done_msg(Some(&b).filter(|b| !b.as_os_str().is_empty()).map(|b| b.as_path())));
+    }
     App::new()
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
@@ -308,6 +327,7 @@ fn main() {
             )
                 .chain(),
         )
+        .add_systems(Update, drop_file.before(ui::draw))
         .add_systems(Last, save_on_exit)
         .add_systems(Update, screenshot_and_quit.after(interact).before(hud).run_if(|| std::env::var_os("VOXEL_SHOT").is_some()))
         .run();
@@ -510,6 +530,9 @@ fn setup(
         sleep_fade: 0.0,
         save_now: false,
         morning: false,
+        import: None,
+        import_go: false,
+        frozen: false,
     });
 
     let (pos, yaw, pitch, slot) = match saved {
@@ -519,6 +542,9 @@ fn setup(
     let mut inv0 = Inv::new(bag, slot);
     inv0.creative = cre_on;
     inv0.cinv = cinv;
+    if let Some(m) = START_MSG.get() {
+        inv0.show_hint(m.clone(), 12.0);
+    }
     commands.insert_resource(inv0);
     commands.spawn((
         Camera3d::default(),
@@ -2231,6 +2257,9 @@ fn prog_tick(g: &mut Game, inv: &mut Inv, feet: [f32; 3], dt: f32) {
 }
 
 fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
+    if g.frozen {
+        return;
+    }
     let dir = g.dir.clone();
     let mut n = 0;
     for (cp, chunk) in g.world.chunks.iter_mut() {
@@ -2297,10 +2326,68 @@ fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
     }
 }
 
-fn autosave(time: Res<Time>, mut timer: ResMut<AutoSave>, mut g: ResMut<Game>, me: Single<&Me>, inv: Res<Inv>) {
+fn autosave(time: Res<Time>, mut timer: ResMut<AutoSave>, mut g: ResMut<Game>, me: Single<&Me>, mut inv: ResMut<Inv>, mut exit: MessageWriter<AppExit>) {
+    if g.import_go {
+        g.import_go = false;
+        import_now(&mut g, &me, &mut inv, &mut exit);
+        return;
+    }
     if timer.0.tick(time.delta()).just_finished() || g.save_now {
         g.save_now = false;
         save_all(&mut g, &me, &inv);
+    }
+}
+
+/// 換成拖進來的網頁版世界:先把現在的存好,整個資料夾改名留著,寫進轉好的,再重開遊戲
+fn import_now(g: &mut Game, me: &Me, inv: &mut Inv, exit: &mut MessageWriter<AppExit>) {
+    let Some(im) = g.import.take() else { return };
+    save_all(g, me, inv);
+    let dir = g.dir.clone();
+    match websave::install(&im, &dir) {
+        Ok(old) => {
+            // 之後這個行程再寫什麼都寫進留著的舊世界,不碰新的
+            g.frozen = true;
+            if let Some(b) = &old {
+                g.dir = b.clone();
+            }
+            let name = old.as_ref().and_then(|b| b.file_name()).map(|n| n.to_os_string()).unwrap_or_default();
+            let again = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).env("VOXEL_IMPORTED", &name).env_remove("VOXEL_DROP").spawn());
+            if let Err(e) = again {
+                error!("換好了,但重開遊戲失敗,請自己再開一次: {e}");
+            }
+            exit.write(AppExit::Success);
+        }
+        Err(e) => inv.toast(format!("換世界失敗,還在原本的世界:{e}")),
+    }
+}
+
+/// 把網頁版匯出的存檔拖進視窗:讀得懂就打開設定頁問要不要換
+fn drop_file(mut drops: MessageReader<bevy::window::FileDragAndDrop>, mut g: ResMut<Game>, mut inv: ResMut<Inv>, mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>, mut demo: Local<bool>, time: Res<Time>) {
+    let mut paths: Vec<PathBuf> = drops
+        .read()
+        .filter_map(|d| match d {
+            bevy::window::FileDragAndDrop::DroppedFile { path_buf, .. } => Some(path_buf.clone()),
+            _ => None,
+        })
+        .collect();
+    // 測試用:VOXEL_DROP=<檔名> 當作開場 3 秒時拖了這個檔進來
+    if !*demo && time.elapsed_secs() > 3.0 {
+        *demo = true;
+        if let Some(p) = std::env::var_os("VOXEL_DROP") {
+            paths.push(PathBuf::from(p));
+        }
+    }
+    let Some(path) = paths.pop() else { return };
+    if g.frozen || g.import_go {
+        return;
+    }
+    match websave::read_file(&path) {
+        Ok(im) => {
+            g.import = Some(Box::new(im));
+            ui::set_open(&mut inv, &mut cursor, true);
+            inv.page = jobs::Page::Menu;
+        }
+        Err(e) => inv.toast(e),
     }
 }
 

@@ -1572,3 +1572,78 @@ fn villagers_stand_on_open_ground_near_spawn() {
     let back = crate::village::spots_from(&crate::village::spots_text(&l));
     assert_eq!(back.len(), 4);
 }
+
+/// 網頁版存檔:tests/web-save-sample.json 是拿網頁版 index.html 原封不動的 packTile 做的
+#[test]
+fn web_save_imports_world_bag_job_and_more() {
+    use crate::block::*;
+    let im = crate::websave::parse(include_str!("../tests/web-save-sample.json")).expect("讀得進來");
+    assert_eq!(im.chunks.len(), 256, "網頁版 256 × 256 = 16 × 16 個區塊");
+    let at = |x, y, z| crate::websave::block_at(&im, x, y, z).unwrap();
+    // 網頁版的 (x, z) 在電腦版是 (x − 128, z − 128)
+    assert_eq!(at(0, 21, 0), CHEST0);
+    assert_eq!(at(-128, 21, -128), DIAMOND);
+    assert_eq!(at(127, 21, 127), IRON);
+    assert_eq!(at(-123, 21, -123), AIR, "電腦版沒有的編號當空氣");
+    assert_eq!(at(10, 20, 10), GRASS);
+    assert_eq!(at(10, 5, 10), STONE);
+    assert_eq!(at(72, 63, -68), WOOD, "連續超過 256 格也對");
+    assert_eq!(at(72, 20, -68), GRASS);
+    assert_eq!(at(3, 21, 0), CROP0 + 14);
+    let file = |n: &str| im.files.iter().find(|(k, _)| *k == n).map(|(_, t)| t.clone()).unwrap_or_default();
+    // 流動的水、作物長多少、耕地濕多久、箱子
+    let (cp, lx, lz) = crate::world::split(12, 12);
+    let c = &im.chunks.iter().find(|(p, _)| *p == cp).unwrap().1;
+    assert_eq!(c.flow[crate::world::Chunk::idx(lx, 21, lz)], 3);
+    let (cp, lx, lz) = crate::world::split(3, 0);
+    let c = &im.chunks.iter().find(|(p, _)| *p == cp).unwrap().1;
+    assert!((c.farm[&(crate::world::Chunk::idx(lx, 21, lz) as u16)] - 0.6).abs() < 1e-6);
+    assert!((c.farm[&(crate::world::Chunk::idx(lx, 20, lz) as u16)] - 24.0).abs() < 1e-6);
+    let (cp, lx, lz) = crate::world::split(0, 0);
+    let c = &im.chunks.iter().find(|(p, _)| *p == cp).unwrap().1;
+    let ch = &c.chests[&(crate::world::Chunk::idx(lx, 21, lz) as u16)];
+    assert_eq!((ch[0].id, ch[0].n), (1, 12));
+    assert_eq!((ch[3].id, ch[3].g), (900, 3 * 16_777_216 + 77));
+    // 存檔的檔案讀得回來
+    let t = std::env::temp_dir().join(format!("voxel-websave-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&t);
+    let dir = t.join("main");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("player.txt"), "1 2 3 0 0 0 1 0.5 0 20").unwrap();
+    let old = crate::websave::install(&im, &dir).unwrap().unwrap();
+    assert!(old.ends_with("main-old-1") && old.join("player.txt").exists(), "原本的世界留著");
+    let p = crate::save::load_player(&dir).unwrap();
+    assert_eq!((p[0], p[1], p[2], p[6], p[7], p[8]), (0.5, 21.0, -1.75, 7.0, 0.6, 1.0));
+    let bag = crate::save::load_bag(&dir).unwrap();
+    assert_eq!((bag.s[0].id, bag.s[0].n), (1, 5));
+    assert_eq!((bag.s[2].id, bag.s[2].g), (900, 2 * 16_777_216 + 12345));
+    let r = crate::rpg::Rpg::from_text(&crate::save::load_rpg(&dir).unwrap());
+    assert_eq!((r.job, r.lv, r.xp), (Some(0), 8, 120));
+    assert_eq!(r.fac[0], Some(0));
+    assert_eq!(r.tree[0][..3], [2, 0, 1]);
+    assert_eq!(r.bar[0].map(|b| crate::rpg::SKILLS[b[1]].key), Some("charge"));
+    let f = crate::farm::Farm::from_text(&crate::save::load_farm(&dir).unwrap());
+    assert_eq!(f.hours, (6.0 + 0.6f32 as f64) * 24.0);
+    assert!(f.discovered >> 9 & 1 == 1 && f.harvested[0] == 4 && f.buffs[0] == 30.0);
+    let pets = crate::pets::Pets::from_text(&crate::save::load_pets(&dir).unwrap(), 1);
+    let pet = pets.list.iter().find(|p| !p.wild).unwrap();
+    assert_eq!((pet.s, pet.name.as_str(), pet.aff, pet.mode), (0, "小黑 二號", 60, 1));
+    assert!((pet.x - 1.5).abs() < 1e-4 && (pet.z - 1.5).abs() < 1e-4);
+    assert_eq!(file("coins.txt"), "345");
+    let q = crate::village::Quests::from_text(&file("quests.txt"));
+    assert_eq!((q.ch, q.list.len(), q.day[2]), (1, 1, Some(6)));
+    let d = crate::dungeon::from_text(&file("dungeons.txt"));
+    assert_eq!((d.len(), d[0].e, d[1].t), (2, [22, 20, 22], [-98, 6, 0]));
+    assert_eq!(crate::village::spots_from(&file("npcs.txt")).len(), 4);
+    assert!(file("world.txt").starts_with("w7\n1\n") && file("world.txt").ends_with("1\n"), "打倒過史萊姆王、和平模式");
+    let a = crate::prog::Prog::from_text(&std::fs::read_to_string(t.join("achievements.txt")).unwrap());
+    assert_eq!((a.kill, a.reg, a.boss[0], a.kk[4], a.gr), (33, 3, 1, 10, 2));
+    assert_eq!(std::fs::read_to_string(t.join("tut.txt")).unwrap(), "7");
+    // 再匯入一次:留著的資料夾換下一個名字,成就不會變少
+    let old2 = crate::websave::install(&im, &dir).unwrap().unwrap();
+    assert!(old2.ends_with("main-old-2"));
+    std::fs::remove_dir_all(&t).unwrap();
+    // 不是網頁版存檔的檔案
+    assert!(crate::websave::parse("{\"a\":1}").is_err());
+    assert!(crate::websave::parse("not json").is_err());
+}

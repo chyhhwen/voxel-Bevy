@@ -19,6 +19,9 @@ pub enum TalkHit {
     Peace,
     Tut,
     Quit,
+    /// 換成拖進來的網頁版世界 / 不換
+    Import,
+    NoImport,
 }
 
 fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size: f32, c: Color) {
@@ -162,6 +165,9 @@ pub const HELP: &str = "移動 W A S D · 跳 空白鍵 · 跑 Shift · 看 滑�
 
 pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(12), width: px(640), ..default() }).with_children(|c| {
+        if let Some(im) = &g.import {
+            import_box(c, font, im, g.import_go);
+        }
         c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
             btn(r, font, if g.peace { "和平模式:開" } else { "和平模式:關" }, TalkHit::Peace, g.peace);
             text(r, font, "開著時不會生怪物,也叫不出 Boss", 13.0, DIM);
@@ -170,9 +176,35 @@ pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
             btn(r, font, "重新看新手引導", TalkHit::Tut, false);
             text(r, font, if g.tut.is_some() { "引導正在進行(畫面上方)" } else { "" }, 13.0, DIM);
         });
+        text(c, font, "網頁版的舊存檔:在網頁版匯出 voxel-save.json,拖進這個視窗就能換過來。做法寫在 README", 13.0, DIM);
         text(c, font, "操作", 15.0, Color::srgb(1.0, 0.92, 0.7));
         text(c, font, HELP, 13.0, Color::WHITE);
         c.spawn(Node { margin: UiRect::top(px(8)), ..default() }).with_children(|r| btn(r, font, "存檔並離開", TalkHit::Quit, false));
+    });
+}
+
+/// 拖進網頁版存檔後的確認框
+fn import_box(c: &mut ChildSpawnerCommands, font: &UiFont, im: &crate::websave::Import, going: bool) {
+    c.spawn((
+        Node { flex_direction: FlexDirection::Column, row_gap: px(8), padding: UiRect::all(px(12)), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(6)), ..default() },
+        BorderColor::all(GOLD),
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
+    ))
+    .with_children(|b| {
+        text(b, font, "要換成網頁版的世界嗎?", 16.0, GOLD);
+        let who = if im.name.is_empty() { String::new() } else { format!("{}:", im.name) };
+        text(b, font, format!("{who}{}", im.sum), 13.0, Color::WHITE);
+        let keep = crate::websave::free_backup(std::path::Path::new("saves"));
+        let keep = keep.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        text(b, font, format!("現在這個世界會整個留在 saves/{keep},成就和新手引導會合在一起。換好遊戲會自己重開。"), 13.0, DIM);
+        b.spawn(Node { column_gap: px(12), ..default() }).with_children(|r| {
+            if going {
+                text(r, font, "換世界中…", 14.0, GOLD);
+            } else {
+                btn(r, font, "換成這個世界", TalkHit::Import, true);
+                btn(r, font, "取消", TalkHit::NoImport, false);
+            }
+        });
     });
 }
 
@@ -201,5 +233,7 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
         TalkHit::Quit => {
             exit.write(AppExit::Success);
         }
+        TalkHit::Import => g.import_go = g.import.is_some(),
+        TalkHit::NoImport => g.import = None,
     }
 }
