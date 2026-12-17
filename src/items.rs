@@ -31,7 +31,7 @@ pub const STAFF: Id = 800;
 pub const BOOK0: Id = 810;
 pub const SCROLL: Id = 820;
 pub const SCROLL2: Id = 821;
-/// Boss 召喚石(860 + 區域):在那一區右鍵叫出牠的 Boss
+/// Boss 召喚石(860 + 區域):在那一區的祭壇旁邊右鍵叫出牠的 Boss(arena.rs)
 pub const BOSS0: Id = 860;
 pub const BOSS_N: [&str; 5] = ["史萊姆王", "古樹王", "沙漠法老", "熔岩巨獸", "冰霜巨人"];
 /// 藍圖(700 + k):一次蓋好一棟建築;名字和市集價格
@@ -758,6 +758,10 @@ fn how0(id: Id) -> String {
     }
     if let Some(j) = farm::dish_of(id) {
         return format!("右鍵吃掉:{}", farm::fx_text(&farm::DISHES[j]));
+    }
+    if (BOSS0..BOSS0 + BOSS_N.len() as Id).contains(&id) {
+        let k = (id - BOSS0) as usize;
+        return format!("帶到{}的祭壇(小地圖上的紅色菱形),站在祭壇旁邊右鍵叫出{}", crate::terrain::REGION_NAMES[k], BOSS_N[k]);
     }
     if (MAT0..MAT0 + 5).contains(&id) {
         let k = (id - MAT0) as usize;

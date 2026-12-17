@@ -397,7 +397,7 @@ pub fn talk(q: &Quests, i: usize, w: &Now, creative: bool, job: bool, count: &dy
             } else {
                 let mut s = format!("「{}」還在{}作亂,拜託你了。", BOSS_N[r], REGION_NAMES[r]);
                 if o.step > 0 {
-                    s += &format!("召喚石:{},在{}右鍵叫出來。{}", stone_recipe(r), REGION_NAMES[r], dun_hint(r));
+                    s += &format!("召喚石:{},帶到{}的祭壇右鍵叫出來。{}", stone_recipe(r), REGION_NAMES[r], dun_hint(r));
                 }
                 s
             };
@@ -414,9 +414,10 @@ pub fn talk(q: &Quests, i: usize, w: &Now, creative: bool, job: bool, count: &dy
             } else {
                 let r = off[1..].parse::<usize>().unwrap_or(0);
                 format!(
-                    "{}打倒{}收集素材,做成召喚石把牠叫出來。召喚石:{}。{}{}",
+                    "{}打倒{}收集素材,做成召喚石,在{}的祭壇把牠叫出來。召喚石:{}。{}{}",
                     MAIN_TXT[r],
                     KINDS[REG_MOBS[r]].n,
+                    REGION_NAMES[r],
                     stone_recipe(r),
                     dun_hint(r),
                     if w.peace { "(現在是和平模式,沒有怪物:在設定關掉才打得到)" } else { "" }

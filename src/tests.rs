@@ -1442,6 +1442,68 @@ fn dungeons_one_per_region_with_a_treasure_chest() {
 }
 
 #[test]
+fn boss_arenas_one_per_region_with_an_altar() {
+    use crate::arena;
+    use crate::block::*;
+    for seed in [SEED, 20_261_216] {
+        let g = terrain::Gen::new(seed);
+        let mut w = World::default();
+        let r = crate::dungeon::HALF / crate::world::CW;
+        for cz in -r - 1..=r {
+            for cx in -r - 1..=r {
+                w.chunks.insert((cx, cz), g.generate((cx, cz)));
+            }
+        }
+        let dun = crate::dungeon::build(&mut w, &g, seed);
+        let avoid: Vec<(i32, i32)> = dun.iter().map(|d| (d.e[0], d.e[2])).collect();
+        let t0 = std::time::Instant::now();
+        let list = arena::build(&mut w, &g, seed, &avoid);
+        println!("seed {seed}: {} 座 {:?} ms {list:?}", list.len(), t0.elapsed().as_millis());
+        assert_eq!(list.len(), 5, "每個地區都要有一座:{list:?}");
+        for o in &list {
+            let [x, y, z] = o.a;
+            assert_eq!(g.region_at_world(x, z) as usize, o.r);
+            // 祭壇:兩格朱紅柱站在台子上,台子在石台地板上
+            assert_eq!(w.get(x, y, z), LACQUER);
+            assert_eq!(w.get(x, y + 1, z), LACQUER);
+            assert!(solid(w.get(x, y - 1, z)) && solid(w.get(x, y - 2, z)));
+            // 石台上是平的、空的(Boss 站得下)
+            let f = y - 2;
+            for (dx, dz) in [(5, 0), (-5, 0), (0, 5), (0, -5), (3, 3)] {
+                assert!(solid(w.get(x + dx, f, z + dz)), "{o:?} 地板 {dx},{dz}");
+                for k in 1..=4 {
+                    assert_eq!(w.get(x + dx, f + k, z + dz), AIR, "{o:?} {dx},{dz} 上面 {k}");
+                }
+            }
+            for (k, q) in list.iter().enumerate() {
+                assert!(std::ptr::eq(q, o) || (q.a[0] - x).pow(2) + (q.a[2] - z).pow(2) > 400, "{k} 太近");
+            }
+        }
+        assert_eq!(arena::from_text(&arena::to_text(&list)), list);
+    }
+}
+
+#[test]
+fn boss_only_comes_out_at_its_altar() {
+    use crate::arena::{Arena, summon_at};
+    let list = [Arena { r: 0, a: [40, 23, -10] }, Arena { r: 2, a: [-90, 30, 60] }];
+    // 祭壇旁邊:Boss 從石台中間出來
+    assert_eq!(summon_at(&list, 0, "史萊姆王", [42.0, 21.0, -10.5]), Ok([40.5, 22.0, -9.5]));
+    // 在石台上但離祭壇太遠
+    let e = summon_at(&list, 0, "史萊姆王", [48.0, 21.0, -10.0]).unwrap_err();
+    assert!(e.contains("走到中間的祭壇"), "{e}");
+    // 在別的地方:說往哪裡走、多遠
+    let e = summon_at(&list, 0, "史萊姆王", [0.5, 21.0, -10.5]).unwrap_err();
+    assert!(e.contains("往東走約 40 格"), "{e}");
+    let e = summon_at(&list, 2, "沙漠法老", [-90.5, 30.0, 0.5]).unwrap_err();
+    assert!(e.contains("往南走約 60 格"), "{e}");
+    // 這一區沒有場地:照舊在原地
+    assert_eq!(summon_at(&list, 1, "古樹王", [1.0, 2.0, 3.0]), Ok([1.0, 2.0, 3.0]));
+    assert_eq!(crate::arena::dir8(1.0, -1.0), "東北");
+    assert_eq!(crate::arena::dir8(-1.0, 0.0), "西");
+}
+
+#[test]
 fn creative_catalog_has_only_real_items() {
     let mut n = 0;
     for (name, ids) in crate::creative::catalog() {
@@ -1895,7 +1957,7 @@ fn ecs_villagers_and_players_are_entities() {
     use crate::village::Spot;
     let mut w = bevy::ecs::world::World::new();
     let sp = |x: f32| Spot { x, y: 10.0, z: 2.0, a: 0.0 };
-    w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), peace: false, born_npcs: (0..4).map(|i| sp(i as f32)).collect(), wipe_npcs: false, prog_t: 1.0 });
+    w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), arenas: Vec::new(), peace: false, born_npcs: (0..4).map(|i| sp(i as f32)).collect(), wipe_npcs: false, prog_t: 1.0 });
     w.insert_resource(crate::people::People::default());
     let n = |w: &mut bevy::ecs::world::World| w.query::<&Person>().iter(w).count();
     w.run_system_once(|st: bevy::prelude::Res<crate::Story>, q: Folk| assert_eq!(crate::people::spots(&st, &q).len(), 4, "還沒變成實體也看得到")).unwrap();

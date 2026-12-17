@@ -216,6 +216,18 @@ pub fn draw(time: Res<Time>, world: Res<crate::world::World>, clock: Res<crate::
             }
         }
     }
+    // Boss 祭壇:紅色的菱形,金邊
+    for a in &story.arenas {
+        let (cx, cz) = (sx(a.a[0] as f32 + 0.5), (a.a[2] as f32 + 0.5 - z0 as f32) * PX as f32);
+        for dz in -6i32..=6 {
+            for dx in -6i32..=6 {
+                let d = dx.abs() + dz.abs();
+                if d <= 6 {
+                    put(data, cx + dx as f32, cz + dz as f32, if d >= 5 { [255, 210, 90] } else { [200, 40, 40] });
+                }
+            }
+        }
+    }
     for pt in pets.view().0.into_iter().filter(|q| !q.wild) {
         disc(data, pt.x, pt.z, 2.0, [255, 255, 255], None);
     }

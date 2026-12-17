@@ -1,0 +1,229 @@
+//! Boss 的場地:每個地區一座圓形石台,正中間一座祭壇。拿那一區的召喚石站在祭壇旁邊右鍵,
+//! Boss 才會出來(在石台上)。跟地城一樣每個世界蓋一次(舊世界第一次開時補上),存在 arenas.txt。
+//! 只蓋在沒動過的地上;都是普通方塊,所以網頁版和連線的人看到的一樣。
+
+use crate::block::*;
+use crate::dungeon::HALF;
+use crate::terrain::{Gen, OFF, REGION_NAMES, WATER_LVL};
+use crate::world::{CH, World};
+
+/// 石台半徑(格)
+pub const R: i32 = 10;
+/// 離祭壇幾格內(水平)才叫得出 Boss
+pub const NEAR: f32 = 4.5;
+
+/// 地板 · 圍牆和柱子 · 地板上的一圈花紋,照地區
+const PAL: [[u8; 3]; 5] = [
+    [PAVING, STONE, GRAVEL],
+    [GRAVEL, CEDAR, PAVING],
+    [PAVING, PLASTER, SAND],
+    [BASALT, BASALT, MAGMA],
+    [SNOWB, STONE, PAVING],
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arena {
+    pub r: usize,
+    /// 祭壇:正中間那根朱紅柱的格子(石台地板在它下面兩格)
+    pub a: [i32; 3],
+}
+
+impl Arena {
+    /// Boss 從這裡往你面對的方向出來(石台地板上一格)
+    pub fn base(&self) -> [f32; 3] {
+        [self.a[0] as f32 + 0.5, (self.a[1] - 1) as f32, self.a[2] as f32 + 0.5]
+    }
+}
+
+pub fn to_text(list: &[Arena]) -> String {
+    let mut s = String::from("arena1\n");
+    for o in list {
+        s += &format!("{} {} {} {}\n", o.r, o.a[0], o.a[1], o.a[2]);
+    }
+    s
+}
+pub fn from_text(t: &str) -> Vec<Arena> {
+    t.lines()
+        .skip(1)
+        .filter_map(|l| {
+            let v: Vec<i32> = l.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+            (v.len() == 4 && (0..5).contains(&v[0])).then(|| Arena { r: v[0] as usize, a: [v[1], v[2], v[3]] })
+        })
+        .collect()
+}
+
+/// 沒動過的地(跟地城一樣)
+fn ok(b: u8) -> bool {
+    matches!(b, STONE | COAL | IRON | DIAMOND | DIRT | SAND | GRAVEL | GRASS | SNOWB | BASALT | MAGMA)
+}
+
+/// 這一欄沒動過的地面頂端(樹下面也算);−1:上面有別的東西或是水
+fn ground(w: &World, x: i32, z: i32) -> i32 {
+    let mut y = CH - 1;
+    while y > 0 {
+        let b = w.get(x, y, z);
+        if matches!(b, AIR | TALL | LEAF | WOOD | CACTUS) {
+            y -= 1;
+            continue;
+        }
+        return if ok(b) { y } else { -1 };
+    }
+    -1
+}
+
+/// 圓裡面的每一欄(含邊上那一圈)
+fn cells() -> impl Iterator<Item = (i32, i32, f32)> {
+    (-R..=R).flat_map(|dz| (-R..=R).map(move |dx| (dx, dz, ((dx * dx + dz * dz) as f32).sqrt()))).filter(|&(_, _, d)| d <= R as f32 + 0.5)
+}
+
+/// 方位(小地圖上方是北:−z 北、+x 東)
+pub fn dir8(dx: f32, dz: f32) -> &'static str {
+    const N: [&str; 8] = ["北", "東北", "東", "東南", "南", "西南", "西", "西北"];
+    let a = dx.atan2(-dz).rem_euclid(std::f32::consts::TAU);
+    N[((a / std::f32::consts::FRAC_PI_4 + 0.5) as usize) % 8]
+}
+
+/// 在 (cx, cz) 蓋得下嗎:每一欄都在地區 r、是沒動過的地、在水面上。回傳地面最高和最低
+fn fit(w: &World, tg: &Gen, r: usize, cx: i32, cz: i32) -> Option<(i32, i32, Vec<i32>)> {
+    let mut hs = Vec::new();
+    for (dx, dz, _) in cells() {
+        let (x, z) = (cx + dx, cz + dz);
+        if tg.region_at_world(x, z) as usize != r {
+            return None;
+        }
+        let h = ground(w, x, z);
+        if h <= WATER_LVL {
+            return None;
+        }
+        hs.push(h);
+    }
+    // 旁邊一圈不能有水、岩漿、冰(會流進來或很滑)
+    for dz in -R - 2..=R + 2 {
+        for dx in -R - 2..=R + 2 {
+            if dx * dx + dz * dz > (R + 2) * (R + 2) {
+                continue;
+            }
+            let h = ground(w, cx + dx, cz + dz).max(WATER_LVL);
+            for y in h - 1..=h + 1 {
+                if matches!(w.get(cx + dx, y, cz + dz), WATER | LAVA | ICE) {
+                    return None;
+                }
+            }
+        }
+    }
+    let (lo, hi) = (*hs.iter().min()?, *hs.iter().max()?);
+    Some((lo, hi, hs))
+}
+
+/// 這個世界的 Boss 場地,每個找得到地方的地區一座。avoid:不要靠近的地方(地城入口、村民、出生點)。
+/// w 要有 −HALF..HALF 那一整塊的區塊
+pub fn build(w: &mut World, tg: &Gen, seed: u32, avoid: &[(i32, i32)]) -> Vec<Arena> {
+    let mut st = seed ^ 0x2545_f491;
+    let mut rnd = move || {
+        st ^= st << 13;
+        st ^= st >> 17;
+        st ^= st << 5;
+        (st >> 8) as f32 / (1u32 << 24) as f32
+    };
+    let mut out = Vec::new();
+    for r in 0..REGION_NAMES.len() {
+        // 最平的那塊;夠平(高低差 3 格內)就不找了
+        let mut best: Option<(i32, i32, i32, Vec<i32>)> = None;
+        for _ in 0..3000 {
+            let (cx, cz) = if r == 0 {
+                let a = rnd() * std::f32::consts::TAU;
+                let k = 38.0 + rnd() * 14.0;
+                ((a.cos() * k) as i32, (a.sin() * k) as i32)
+            } else {
+                let m = HALF - R - 6;
+                let cx = (rnd() * (2 * m) as f32) as i32 - m;
+                let cz = (rnd() * (2 * m) as f32) as i32 - m;
+                let (rr, t, _) = tg.region_info(cx + OFF, cz + OFF);
+                if rr as usize != r || t < 0.5 {
+                    continue;
+                }
+                (cx, cz)
+            };
+            if cx.abs() > HALF - R - 4 || cz.abs() > HALF - R - 4 {
+                continue;
+            }
+            if avoid.iter().any(|&(x, z)| (x - cx).pow(2) + (z - cz).pow(2) < (R + 8).pow(2)) || cx * cx + cz * cz < 28 * 28 {
+                continue;
+            }
+            let Some((lo, hi, hs)) = fit(w, tg, r, cx, cz) else { continue };
+            if best.as_ref().is_none_or(|b| hi - lo < b.2) {
+                best = Some((cx, cz, hi - lo, hs));
+            }
+            if hi - lo <= 3 {
+                break;
+            }
+        }
+        let Some((cx, cz, _, mut hs)) = best else { continue };
+        // 地板高度:欄的中位數(挖掉的和填起來的差不多)
+        hs.sort_unstable();
+        let f = hs[hs.len() / 2].min(CH - 16);
+        let [floor, wall, accent] = PAL[r];
+        for (dx, dz, d) in cells() {
+            let (x, z) = (cx + dx, cz + dz);
+            let h = ground(w, x, z);
+            // 底下填起來(低的那邊像一座台子),上面清空
+            for y in (h + 1).max(1)..f {
+                w.set(x, y, z, if y == f - 1 || d > R as f32 - 0.5 { wall } else { DIRT });
+            }
+            for y in f + 1..=h.max(f + 13).min(CH - 1) {
+                w.set(x, y, z, AIR);
+            }
+            w.set(x, f, z, if (5.5..6.5).contains(&d) || d <= 2.5 { accent } else { floor });
+            // 外圈一道矮牆,四個方向留門
+            if d > R as f32 - 0.5 && dx.abs() > 1 && dz.abs() > 1 {
+                w.set(x, f + 1, z, wall);
+            }
+        }
+        // 八根柱子,頂上石燈籠
+        for k in 0..8 {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4 + std::f32::consts::FRAC_PI_8;
+            let (x, z) = (cx + (a.cos() * (R - 2) as f32).round() as i32, cz + (a.sin() * (R - 2) as f32).round() as i32);
+            for y in f + 1..=f + 3 {
+                w.set(x, y, z, wall);
+            }
+            w.set(x, f + 4, z, TOURO);
+        }
+        // 祭壇:3×3 的台子,中間一根朱紅柱,四個角落石燈籠
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                w.set(cx + dx, f + 1, cz + dz, wall);
+                if dx != 0 && dz != 0 {
+                    w.set(cx + dx, f + 2, cz + dz, TOURO);
+                }
+            }
+        }
+        w.set(cx, f + 2, cz, LACQUER);
+        w.set(cx, f + 3, cz, LACQUER);
+        out.push(Arena { r, a: [cx, f + 2, cz] });
+    }
+    out
+}
+
+/// 拿地區 r 的召喚石站在 p 時,Boss 要從哪裡出來;Err:為什麼不行。
+/// 這個地區沒有場地(找不到地方蓋)就照舊:在那一區哪裡都行(p 原封不動)
+pub fn summon_at(list: &[Arena], r: usize, n: &str, p: [f32; 3]) -> Result<[f32; 3], String> {
+    let Some(o) = list.iter().find(|o| o.r == r) else { return Ok(p) };
+    let b = o.base();
+    let (dx, dz) = (b[0] - p[0], b[2] - p[2]);
+    let d = (dx * dx + dz * dz).sqrt();
+    if d <= NEAR && (p[1] - b[1]).abs() < 4.0 {
+        return Ok(b);
+    }
+    if d <= R as f32 + 1.0 {
+        return Err(format!("走到中間的祭壇旁邊再用({n}的召喚石)"));
+    }
+    Err(format!("{n}要在{}的祭壇叫出來:往{}走約 {} 格(小地圖上的紅色記號)", REGION_NAMES[r], dir8(dx, dz), d.round() as i32))
+}
+
+/// 村民用:這個地區的祭壇在出生點(村子中間)的哪個方向
+pub fn hint(list: &[Arena], r: usize) -> String {
+    list.iter()
+        .find(|o| o.r == r)
+        .map(|o| format!("祭壇在出生點往{}約 {} 格。", dir8(o.a[0] as f32, o.a[2] as f32), ((o.a[0] * o.a[0] + o.a[2] * o.a[2]) as f32).sqrt().round() as i32))
+        .unwrap_or_default()
+}

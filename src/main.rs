@@ -1,6 +1,7 @@
 //! VOXEL 電腦版。遊戲規則(方塊、地形、世界、光、網格、物理、存檔)在其他檔案,不碰畫面;
 //! 遊戲狀態是一份份 Bevy 資源(下面「遊戲狀態」),這裡接上畫面、輸入、日夜和介面。
 
+mod arena;
 mod block;
 mod drops;
 mod dropview;
@@ -245,6 +246,8 @@ pub struct Story {
     /// 每種藍圖蓋過幾棟(成就用)
     pub built: [u16; 5],
     pub dungeons: Vec<dungeon::Dun>,
+    /// Boss 的場地和祭壇(每個地區一座)
+    pub arenas: Vec<arena::Arena>,
     /// 和平模式:不生怪物、叫不出 Boss(設定)
     pub peace: bool,
     /// 村民是實體(people::Person + village::Spot);這裡只放還沒變成實體的(people::sync 生成)
@@ -602,7 +605,7 @@ fn setup(
     let blend = materials.add(VoxelMaterial { u: VoxelUniform::default(), tex, blend: true });
     let saved = save::load_player(&dir);
     let terrain_gen0 = Arc::new(terrain::Gen::new(SEED));
-    let (dungeons, npcs) = make_world(&dir, &terrain_gen0, saved.is_none());
+    let (dungeons, npcs, arenas) = make_world(&dir, &terrain_gen0, saved.is_none());
     let prog = save::load_text(dir.parent().unwrap_or(&dir), "achievements.txt").map_or_else(prog::Prog::new, |t| prog::Prog::from_text(&t));
     let quests = save::load_text(&dir, "quests.txt").map(|t| village::Quests::from_text(&t)).unwrap_or_default();
     let tut = match save::load_text(dir.parent().unwrap_or(&dir), "tut.txt") {
@@ -662,7 +665,7 @@ fn setup(
     commands.insert_resource(pets);
     commands.insert_resource(worn);
     commands.insert_resource(Wallet { coins });
-    commands.insert_resource(Story { boss_beaten, built, dungeons, peace, born_npcs: npcs, wipe_npcs: false, prog_t: 1.0 });
+    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, born_npcs: npcs, wipe_npcs: false, prog_t: 1.0 });
     commands.insert_resource(prog);
     commands.insert_resource(quests);
     commands.insert_resource(Tut { on: tut, ..default() });
@@ -1417,7 +1420,7 @@ fn interact(
         }
         return;
     }
-    // 召喚石:在對的地區叫出 Boss
+    // 召喚石:在那一區的祭壇旁邊叫出 Boss
     if (items::BOSS0..items::BOSS0 + items::BOSS_N.len() as Id).contains(&held) {
         if once {
             let r = (held - items::BOSS0) as usize;
@@ -1426,12 +1429,23 @@ fn interact(
                 return;
             }
             let p = me.body.pos;
+            if g.story.peace {
+                inv.show_hint("和平模式不能叫 Boss", 2.0);
+                return;
+            }
             if g.net.guest() {
                 // 怪物是房主的:請房主叫(成功了房主會說,召喚石才拿掉)
                 g.net.ask_boss(r, p, me.yaw, me.pitch);
                 inv.swing = 0.18;
                 return;
             }
+            let p = match arena::summon_at(&g.story.arenas, r, items::BOSS_N[r], p) {
+                Ok(p) => p,
+                Err(why) => {
+                    inv.show_hint(why, 3.0);
+                    return;
+                }
+            };
             let here = g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
             let peace = g.story.peace;
             let Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut g;
@@ -2175,12 +2189,13 @@ fn world_from_text(t: &str) -> (u8, [u16; 5], bool) {
     (bb, built, l.next().is_some_and(|v| v.trim() == "1"))
 }
 
-/// 世界第一次開:蓋村子(只有新世界)、挖地城、放村民。舊存檔第一次開也補上地城和村民
-fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) -> (Vec<dungeon::Dun>, Vec<village::Spot>) {
+/// 世界第一次開:蓋村子(只有新世界)、挖地城、蓋 Boss 場地、放村民。舊存檔第一次開也補上地城、場地和村民
+fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) -> (Vec<dungeon::Dun>, Vec<village::Spot>, Vec<arena::Arena>) {
     let dun = save::load_text(dir, "dungeons.txt").map(|t| dungeon::from_text(&t));
     let npcs = save::load_text(dir, "npcs.txt").map(|t| village::spots_from(&t)).filter(|l| !l.is_empty());
-    if let (Some(d), Some(n)) = (&dun, &npcs) {
-        return (d.clone(), n.clone());
+    let ars = save::load_text(dir, "arenas.txt").map(|t| arena::from_text(&t));
+    if let (Some(d), Some(n), Some(a)) = (&dun, &npcs, &ars) {
+        return (d.clone(), n.clone(), a.clone());
     }
     let t0 = std::time::Instant::now();
     let mut w = World::default();
@@ -2200,6 +2215,10 @@ fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) -> (Vec<dun
     if let Err(e) = save::save_text(dir, "npcs.txt", &village::spots_text(&spots)) {
         error!("村民存檔失敗: {e}");
     }
+    let ars = ars.unwrap_or_else(|| {
+        let avoid: Vec<(i32, i32)> = list.iter().map(|d| (d.e[0], d.e[2])).chain(spots.iter().map(|s| (s.x.floor() as i32, s.z.floor() as i32))).collect();
+        arena::build(&mut w, tg, SEED, &avoid)
+    });
     let mut saved = 0;
     for (cp, c) in &w.chunks {
         if c.dirty {
@@ -2212,12 +2231,18 @@ fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) -> (Vec<dun
     if let Err(e) = save::save_text(dir, "dungeons.txt", &dungeon::to_text(&list)) {
         error!("地城存檔失敗: {e}");
     }
-    info!("新世界:村子 {n} 棟、地城 {} 座,存了 {saved} 個區塊,{:.0} ms", list.len(), t0.elapsed().as_secs_f32() * 1000.0);
+    if let Err(e) = save::save_text(dir, "arenas.txt", &arena::to_text(&ars)) {
+        error!("Boss 場地存檔失敗: {e}");
+    }
+    info!("新世界:村子 {n} 棟、地城 {} 座、Boss 場地 {} 座,存了 {saved} 個區塊,{:.0} ms", list.len(), ars.len(), t0.elapsed().as_secs_f32() * 1000.0);
     for d in &list {
         info!("地城 {} 入口 {:?} 寶箱 {:?}", terrain::REGION_NAMES[d.r], d.e, d.t);
     }
+    for a in &ars {
+        info!("Boss 場地 {} 祭壇 {:?}", terrain::REGION_NAMES[a.r], a.a);
+    }
     info!("村民 {} 個:{:?}", spots.len(), spots.iter().map(|s| (s.x, s.y, s.z)).collect::<Vec<_>>());
-    (list, spots)
+    (list, spots, ars)
 }
 
 /// 成就要看的:世界、職業、寵物現在的樣子

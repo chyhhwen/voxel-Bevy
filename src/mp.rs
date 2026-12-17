@@ -983,19 +983,25 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
                 let ok = [&m["px"], &m["py"], &m["pz"]].iter().all(|v| v.is_number()) && (0..3).map(|i| (said[i] - q.p[i]).powi(2)).sum::<f32>() < 16.0;
                 let p = if ok { said } else { q.p };
                 let a = if m["pa"].is_number() { num(&m["pa"]) } else { q.a };
-                let here = g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
-                let peace = g.story.peace;
-                let crate::Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut *g;
-                match crate::mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_boss(world, r as usize, here, peace, p, a) {
-                    Ok(s) => {
-                        send(&net.links[k], &json!({"t": "boss", "ok": items::BOSS0 + r as Id}), false);
-                        let say = format!("{name}:{s}");
-                        net.all(&json!({"t": "boss", "say": say}), None, false);
-                        inv.toast(say.clone());
-                        net.sys(say);
-                        None
-                    }
+                // 要站在那一區的祭壇旁邊(Boss 在石台上出來)
+                match crate::arena::summon_at(&g.story.arenas, r as usize, items::BOSS_N[r as usize], p) {
                     Err(why) => Some(why),
+                    Ok(p) => {
+                        let here = g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
+                        let peace = g.story.peace;
+                        let crate::Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut *g;
+                        match crate::mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_boss(world, r as usize, here, peace, p, a) {
+                            Ok(s) => {
+                                send(&net.links[k], &json!({"t": "boss", "ok": items::BOSS0 + r as Id}), false);
+                                let say = format!("{name}:{s}");
+                                net.all(&json!({"t": "boss", "say": say}), None, false);
+                                inv.toast(say.clone());
+                                net.sys(say);
+                                None
+                            }
+                            Err(why) => Some(why),
+                        }
+                    }
                 }
             };
             if let Some(no) = no {
@@ -1412,6 +1418,7 @@ fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, chunks: Vec<(
     g.drops.clear();
     g.story.clear_npcs();
     g.story.dungeons.clear();
+    g.story.arenas.clear();
     g.mining.at = None;
     me.body = crate::physics::Player::new(net.spawn);
     me.ready = false;
