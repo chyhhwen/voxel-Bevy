@@ -1439,8 +1439,9 @@ fn interact(
                 inv.swing = 0.18;
                 return;
             }
-            let p = match arena::summon_at(&g.story.arenas, r, items::BOSS_N[r], p) {
-                Ok(p) => p,
+            let (p, home) = match arena::summon_at(&g.story.arenas, r, items::BOSS_N[r], p) {
+                Ok(Some(c)) => (c, Some(c)),
+                Ok(None) => (p, None),
                 Err(why) => {
                     inv.show_hint(why, 3.0);
                     return;
@@ -1449,7 +1450,7 @@ fn interact(
             let here = g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
             let peace = g.story.peace;
             let Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut g;
-            match mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_boss(world, r, here, peace, p, me.yaw + std::f32::consts::PI) {
+            match mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_boss(world, r, here, peace, p, me.yaw + std::f32::consts::PI, home) {
                 Ok(s) => {
                     inv.take_held();
                     inv.toast(s);
@@ -1701,6 +1702,11 @@ fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f32; 3], dt:
     let b = g.world.get(c[0], c[1], c[2]);
     if b == block::AIR || c[1] < 1 {
         g.mining.at = None;
+        return;
+    }
+    if arena::locked(&g.story.arenas, c) {
+        g.mining.at = None;
+        inv.show_hint("祭壇挖不壞", 1.2);
         return;
     }
     if inv.creative {

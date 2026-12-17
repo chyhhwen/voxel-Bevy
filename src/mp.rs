@@ -867,7 +867,7 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             net.players.push(Other::new(id, &name, col, s));
             // 世界:先把影子對齊(之前改的會在世界後面以 ed 送到,一樣的就沒事)
             let bytes = pack_region(&g.world);
-            let f = json!({"g": farm_g(&g.world), "disc": disc_list(g), "h": g.farm.harvested.to_vec(), "day": g.clock.day, "tod": g.clock.tod, "wx": crate::weather::to_web(g.clock.weather), "wxr": g.clock.wx, "npc": [], "dun": []});
+            let f = json!({"g": farm_g(&g.world), "disc": disc_list(g), "h": g.farm.harvested.to_vec(), "day": g.clock.day, "tod": g.clock.tod, "wx": crate::weather::to_web(g.clock.weather), "wxr": g.clock.wx, "npc": [], "dun": [], "alt": crate::arena::to_json(&g.story.arenas)});
             send(&net.links[k], &json!({"t": "wbeg", "n": bytes.len(), "f": f}), false);
             net.links[k].world = Some((bytes, 0));
             net.links[k].ready = true;
@@ -898,7 +898,25 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
         }
         "ed" => {
             if let Some(e) = m["e"].as_array() {
-                apply_edits(net, &mut g.world, e, m["g"].as_array().map(|v| &v[..]), true);
+                // 客人挖祭壇:不收(影子記成客人那邊的樣子,下次 scan 就把原本的方塊送回去)
+                let ars = g.story.arenas.clone();
+                let e: Vec<Value> = e
+                    .chunks(2)
+                    .filter(|p| {
+                        let Some((x, y, z)) = p.first().map(int).and_then(wcell) else { return true };
+                        if !crate::arena::locked(&ars, [x, y, z]) {
+                            return true;
+                        }
+                        let (cp, lx, lz) = crate::world::split(x, z);
+                        if let (Some(sh), Some(id)) = (net.shadow.get_mut(&cp), p.get(1).map(int)) {
+                            sh[Chunk::idx(lx, y, lz)] = id as u8;
+                        }
+                        false
+                    })
+                    .flatten()
+                    .cloned()
+                    .collect();
+                apply_edits(net, &mut g.world, &e, m["g"].as_array().map(|v| &v[..]), true);
             }
         }
         "hit" => {
@@ -986,11 +1004,12 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
                 // 要站在那一區的祭壇旁邊(Boss 在石台上出來)
                 match crate::arena::summon_at(&g.story.arenas, r as usize, items::BOSS_N[r as usize], p) {
                     Err(why) => Some(why),
-                    Ok(p) => {
+                    Ok(home) => {
+                        let p = home.unwrap_or(p);
                         let here = g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
                         let peace = g.story.peace;
                         let crate::Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut *g;
-                        match crate::mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_boss(world, r as usize, here, peace, p, a) {
+                        match crate::mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_boss(world, r as usize, here, peace, p, a, home) {
                             Ok(s) => {
                                 send(&net.links[k], &json!({"t": "boss", "ok": items::BOSS0 + r as Id}), false);
                                 let say = format!("{name}:{s}");
@@ -1418,7 +1437,7 @@ fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, chunks: Vec<(
     g.drops.clear();
     g.story.clear_npcs();
     g.story.dungeons.clear();
-    g.story.arenas.clear();
+    g.story.arenas = crate::arena::from_json(&f["alt"]);
     g.mining.at = None;
     me.body = crate::physics::Player::new(net.spawn);
     me.ready = false;

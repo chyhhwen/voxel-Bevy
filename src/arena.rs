@@ -11,6 +11,8 @@ use crate::world::{CH, World};
 pub const R: i32 = 10;
 /// 離祭壇幾格內(水平)才叫得出 Boss
 pub const NEAR: f32 = 4.5;
+/// 祭壇叫出來的 Boss 離石台中心最遠幾格(圍牆在 R,再往外走會被擋住)
+pub const LEASH: f32 = R as f32 - 1.0;
 
 /// 地板 · 圍牆和柱子 · 地板上的一圈花紋,照地區
 const PAL: [[u8; 3]; 5] = [
@@ -33,6 +35,21 @@ impl Arena {
     pub fn base(&self) -> [f32; 3] {
         [self.a[0] as f32 + 0.5, (self.a[1] - 1) as f32, self.a[2] as f32 + 0.5]
     }
+}
+
+/// 連線時傳給客人的(網頁版的座標:加 OFF)
+pub fn to_json(list: &[Arena]) -> Vec<[i32; 4]> {
+    list.iter().map(|o| [o.r as i32, o.a[0] + OFF, o.a[1], o.a[2] + OFF]).collect()
+}
+pub fn from_json(v: &serde_json::Value) -> Vec<Arena> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let v: Vec<i64> = e.as_array()?.iter().filter_map(|x| x.as_i64()).collect();
+            (v.len() == 4 && (0..5).contains(&v[0])).then(|| Arena { r: v[0] as usize, a: [(v[1] - OFF as i64) as i32, v[2] as i32, (v[3] - OFF as i64) as i32] })
+        })
+        .collect()
 }
 
 pub fn to_text(list: &[Arena]) -> String {
@@ -204,15 +221,20 @@ pub fn build(w: &mut World, tg: &Gen, seed: u32, avoid: &[(i32, i32)]) -> Vec<Ar
     out
 }
 
-/// 拿地區 r 的召喚石站在 p 時,Boss 要從哪裡出來;Err:為什麼不行。
-/// 這個地區沒有場地(找不到地方蓋)就照舊:在那一區哪裡都行(p 原封不動)
-pub fn summon_at(list: &[Arena], r: usize, n: &str, p: [f32; 3]) -> Result<[f32; 3], String> {
-    let Some(o) = list.iter().find(|o| o.r == r) else { return Ok(p) };
+/// 祭壇挖不壞:台子、柱子、燈籠,和台子底下那層地板
+pub fn locked(list: &[Arena], [x, y, z]: [i32; 3]) -> bool {
+    list.iter().any(|o| (x - o.a[0]).abs() <= 1 && (z - o.a[2]).abs() <= 1 && (o.a[1] - 2..=o.a[1] + 1).contains(&y))
+}
+
+/// 拿地區 r 的召喚石站在 p 時:Some(石台中心) = Boss 從這裡出來、也待在這座石台;Err:為什麼不行。
+/// 這個地區沒有場地(找不到地方蓋)就照舊:None = 在那一區哪裡都行
+pub fn summon_at(list: &[Arena], r: usize, n: &str, p: [f32; 3]) -> Result<Option<[f32; 3]>, String> {
+    let Some(o) = list.iter().find(|o| o.r == r) else { return Ok(None) };
     let b = o.base();
     let (dx, dz) = (b[0] - p[0], b[2] - p[2]);
     let d = (dx * dx + dz * dz).sqrt();
     if d <= NEAR && (p[1] - b[1]).abs() < 4.0 {
-        return Ok(b);
+        return Ok(Some(b));
     }
     if d <= R as f32 + 1.0 {
         return Err(format!("走到中間的祭壇旁邊再用({n}的召喚石)"));

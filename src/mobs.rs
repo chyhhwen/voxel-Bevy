@@ -316,6 +316,8 @@ pub struct Mob {
     pub pt: f32,
     /// 骷髏射手橫著走:正負是方向,大小是還要走幾秒
     pub sf: f32,
+    /// 在祭壇叫出來的 Boss:石台中心(不會走出 arena::LEASH 格)
+    pub home: Option<[f32; 3]>,
 }
 
 impl Mob {
@@ -324,7 +326,7 @@ impl Mob {
     }
     pub fn new(id: u32, k: usize, x: f32, y: f32, z: f32) -> Mob {
         let hp = KINDS[k].hp;
-        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0 }
+        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None }
     }
 }
 
@@ -1617,6 +1619,17 @@ impl<'a> Herd<'a> {
                 let (kx, kz) = (m.kx * h, m.kz * h);
                 body_move(w, m, kx, m.vy * h, kz);
             }
+            // 祭壇叫出來的 Boss 待在石台上:往外走(或被打飛)超過圈邊就停在原地
+            if let Some(c) = m.home {
+                let out_now = (m.x - c[0]).hypot(m.z - c[2]);
+                if out_now > crate::arena::LEASH && out_now > (px - c[0]).hypot(pz - c[2]) {
+                    m.x = px;
+                    m.z = pz;
+                    m.kx = 0.0;
+                    m.kz = 0.0;
+                    m.wp.clear();
+                }
+            }
             let moved = (m.x - px).hypot(m.z - pz);
             m.ws += moved * 5.0;
             m.moving = moved > 1e-4;
@@ -2047,7 +2060,8 @@ impl Herd<'_> {
     pub fn boss_near(&self, p: [f32; 3], r: f32) -> Option<&Mob> {
         boss_near(self.list.iter().map(|m| &**m), p, r)
     }
-    pub fn spawn_boss(&mut self, w: &World, r: usize, here: usize, peace: bool, p: [f32; 3], a: f32) -> Result<String, String> {
+    /// home:在祭壇叫的,Boss 待在這座石台上(石台中心)
+    pub fn spawn_boss(&mut self, w: &World, r: usize, here: usize, peace: bool, p: [f32; 3], a: f32, home: Option<[f32; 3]>) -> Result<String, String> {
         let why = self.boss_why_not(r, here, peace);
         if !why.is_empty() {
             return Err(why);
@@ -2073,6 +2087,7 @@ impl Herd<'_> {
                         self.st.seq += 1;
                         let mut m = Mob::new(self.st.seq, k, px, gy as f32, pz);
                         m.ck = 1.5;
+                        m.home = home;
                         self.list.push(Held::New(m));
                         return Ok(format!("{} 出現了!", kd.n));
                     }

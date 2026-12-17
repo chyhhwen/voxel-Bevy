@@ -1488,7 +1488,7 @@ fn boss_only_comes_out_at_its_altar() {
     use crate::arena::{Arena, summon_at};
     let list = [Arena { r: 0, a: [40, 23, -10] }, Arena { r: 2, a: [-90, 30, 60] }];
     // 祭壇旁邊:Boss 從石台中間出來
-    assert_eq!(summon_at(&list, 0, "史萊姆王", [42.0, 21.0, -10.5]), Ok([40.5, 22.0, -9.5]));
+    assert_eq!(summon_at(&list, 0, "史萊姆王", [42.0, 21.0, -10.5]), Ok(Some([40.5, 22.0, -9.5])));
     // 在石台上但離祭壇太遠
     let e = summon_at(&list, 0, "史萊姆王", [48.0, 21.0, -10.0]).unwrap_err();
     assert!(e.contains("走到中間的祭壇"), "{e}");
@@ -1498,7 +1498,11 @@ fn boss_only_comes_out_at_its_altar() {
     let e = summon_at(&list, 2, "沙漠法老", [-90.5, 30.0, 0.5]).unwrap_err();
     assert!(e.contains("往南走約 60 格"), "{e}");
     // 這一區沒有場地:照舊在原地
-    assert_eq!(summon_at(&list, 1, "古樹王", [1.0, 2.0, 3.0]), Ok([1.0, 2.0, 3.0]));
+    assert_eq!(summon_at(&list, 1, "古樹王", [1.0, 2.0, 3.0]), Ok(None));
+    // 祭壇挖不壞:台子、柱子、燈籠、台子底下的地板;旁邊的石台可以挖
+    assert!(crate::arena::locked(&list, [40, 23, -10]) && crate::arena::locked(&list, [41, 22, -9]) && crate::arena::locked(&list, [39, 21, -11]));
+    assert!(!crate::arena::locked(&list, [42, 21, -10]) && !crate::arena::locked(&list, [40, 25, -10]));
+    assert_eq!(crate::arena::from_json(&serde_json::json!(crate::arena::to_json(&list))), list);
     assert_eq!(crate::arena::dir8(1.0, -1.0), "東北");
     assert_eq!(crate::arena::dir8(-1.0, 0.0), "西");
 }
@@ -1557,9 +1561,9 @@ fn boss_needs_its_region_and_drops_when_beaten() {
     let mut mm = crate::mobs::Mobs::new(7);
     let mut m = mobs::Herd::alone(&mut mm);
     let p = [0.5, 21.0, 0.5];
-    assert!(m.spawn_boss(&w, 0, 1, false, p, 0.0).is_err(), "在別的地區叫不出來");
-    assert!(m.spawn_boss(&w, 0, 0, true, p, 0.0).is_err(), "和平模式叫不出來");
-    assert!(m.spawn_boss(&w, 0, 0, false, p, 0.0).is_ok());
+    assert!(m.spawn_boss(&w, 0, 1, false, p, 0.0, None).is_err(), "在別的地區叫不出來");
+    assert!(m.spawn_boss(&w, 0, 0, true, p, 0.0, None).is_err(), "和平模式叫不出來");
+    assert!(m.spawn_boss(&w, 0, 0, false, p, 0.0, None).is_ok());
     assert!(m.boss_near(p, 48.0).is_some());
     let mut out = crate::mobs::Out::default();
     let i = m.list.iter().position(|q| q.kind().boss.is_some()).unwrap();
@@ -2203,6 +2207,33 @@ fn mobs_flank_from_both_sides() {
     }
     println!("三隻散開的角度:{:.0} 度", spread.to_degrees());
     assert!(spread > 1.2, "從不同方向圍過來:{:.0} 度", spread.to_degrees());
+}
+
+#[test]
+fn altar_boss_stays_on_its_arena() {
+    // 你站在石台外面 14 格:祭壇叫的 Boss 追到圈邊就停;沒有 home 的照舊追過來
+    let w = flat_world(3, 10);
+    let e = env(&w, false, false, &dark);
+    let home = [0.5, 11.0, 0.5];
+    let mut far = [0.0f32; 2];
+    for (n, h) in [(0, Some(home)), (1, None)] {
+        let mut mm = Mobs::new(5);
+        let mut m = mobs::Herd::alone(&mut mm);
+        let i = m.add(Mobs::boss_kind(4), [home[0], 11.0, home[2]]);
+        m.list[i].home = h;
+        let mut me = Player::new([home[0] + 14.0, 11.0, home[2]]);
+        let mut hp = Health::default();
+        hp.wall = 999.0;
+        let mut out = Out::default();
+        for _ in 0..500 {
+            m.tick(&e, &mut me, &mut hp, 0.02, &mut out);
+            let b = m.list.iter().find(|x| x.kind().boss.is_some()).unwrap();
+            far[n] = far[n].max((b.x - home[0]).hypot(b.z - home[2]));
+        }
+    }
+    println!("離石台中心最遠:有 home {:.1} 格、沒有 {:.1} 格", far[0], far[1]);
+    assert!(far[0] <= crate::arena::LEASH + 0.01, "{far:?}");
+    assert!(far[1] > crate::arena::LEASH + 1.5, "沒有 home 的追出去了:{far:?}");
 }
 
 #[test]
