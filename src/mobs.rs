@@ -318,6 +318,8 @@ pub struct Mob {
     pub sf: f32,
     /// 在祭壇叫出來的 Boss:石台中心(不會走出 arena::LEASH 格)
     pub home: Option<[f32; 3]>,
+    /// 回血累積的零頭(每秒回不到 1 點時先存著)
+    pub rh: f32,
 }
 
 impl Mob {
@@ -326,7 +328,7 @@ impl Mob {
     }
     pub fn new(id: u32, k: usize, x: f32, y: f32, z: f32) -> Mob {
         let hp = KINDS[k].hp;
-        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None }
+        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, rh: 0.0 }
     }
 }
 
@@ -1628,6 +1630,16 @@ impl<'a> Herd<'a> {
                     m.kx = 0.0;
                     m.kz = 0.0;
                     m.wp.clear();
+                }
+                // 石台上沒有人(都在圍牆外、或倒下了)就慢慢回血:站在牆外放箭打不死牠
+                let near = |p: &[f32; 3]| crate::arena::on_arena(c, *p);
+                if m.hp < m.mx && !(me_ok && near(&me.pos)) && !env.others.iter().any(near) {
+                    m.rh += crate::arena::HEAL * m.mx as f32 * h;
+                    let n = m.rh as i32;
+                    m.rh -= n as f32;
+                    m.hp = (m.hp + n).min(m.mx);
+                } else {
+                    m.rh = 0.0;
                 }
             }
             let moved = (m.x - px).hypot(m.z - pz);

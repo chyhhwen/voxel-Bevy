@@ -2237,6 +2237,37 @@ fn altar_boss_stays_on_its_arena() {
 }
 
 #[test]
+fn altar_boss_heals_only_when_nobody_is_on_its_arena() {
+    // 冰霜巨人剩 3/4 血,過 5 秒:你在圍牆外 14 格 → 回血;你在石台上 3 格 → 不回;沒有 home 的不回
+    let w = flat_world(3, 10);
+    let e = env(&w, false, false, &dark);
+    let home = [0.5, 11.0, 0.5];
+    let mut got = vec![];
+    let mut mx = 0;
+    for (h, dx) in [(Some(home), 14.0), (Some(home), 3.0), (None, 14.0)] {
+        let mut mm = Mobs::new(5);
+        let mut m = mobs::Herd::alone(&mut mm);
+        let i = m.add(Mobs::boss_kind(4), [home[0], 11.0, home[2]]);
+        m.list[i].home = h;
+        mx = m.list[i].mx;
+        m.list[i].hp = mx * 3 / 4;
+        let mut me = Player::new([home[0] + dx, 11.0, home[2]]);
+        let mut hp = Health::default();
+        hp.wall = 999.0;
+        let mut out = Out::default();
+        for _ in 0..250 {
+            m.tick(&e, &mut me, &mut hp, 0.02, &mut out);
+        }
+        let b = m.list.iter().find(|x| x.kind().boss.is_some()).unwrap();
+        got.push(b.hp - mx * 3 / 4);
+    }
+    let want = (crate::arena::HEAL * mx as f32 * 5.0) as i32;
+    println!("5 秒回了:在牆外 {} 點(預期約 {want})、在石台上 {}、沒有 home {}", got[0], got[1], got[2]);
+    assert!((got[0] - want).abs() <= 1, "{got:?}");
+    assert!(got[1] <= 0 && got[2] <= 0, "{got:?}");
+}
+
+#[test]
 fn boss_roars_at_half_and_uses_a_second_move() {
     let w = flat_world(2, 10);
     let e = env(&w, false, false, &dark);

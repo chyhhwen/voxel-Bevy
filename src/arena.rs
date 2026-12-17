@@ -13,6 +13,13 @@ pub const R: i32 = 10;
 pub const NEAR: f32 = 4.5;
 /// 祭壇叫出來的 Boss 離石台中心最遠幾格(圍牆在 R,再往外走會被擋住)
 pub const LEASH: f32 = R as f32 - 1.0;
+/// 石台上沒有人時,Boss 每秒回最大血量的這麼多(0.03 = 約 33 秒回滿)
+pub const HEAL: f32 = 0.03;
+
+/// p 站在這座石台上:圍牆以內(站在牆上也算)、上下 6 格內
+pub fn on_arena(home: [f32; 3], p: [f32; 3]) -> bool {
+    (p[0] - home[0]).hypot(p[2] - home[2]) <= R as f32 + 0.5 && (p[1] - home[1]).abs() < 6.0
+}
 
 /// 地板 · 圍牆和柱子 · 地板上的一圈花紋,照地區
 const PAL: [[u8; 3]; 5] = [
