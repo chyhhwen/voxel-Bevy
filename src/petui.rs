@@ -12,6 +12,13 @@ use crate::ui::{DIM, Hit, Icons, Inv, UiFont, icon};
 use crate::Me;
 
 const PINK: Color = Color::srgb(1.0, 0.48, 0.58);
+/// 怪物的名牌:一般怪物白色、Boss 金色
+const MOB_TAG: Color = Color::srgb(1.0, 0.94, 0.9);
+const BOSS_TAG: Color = Color::srgb(1.0, 0.8, 0.28);
+/// 名牌幾格內看得到(最後 2 格慢慢淡掉):寵物 9、怪物 16(跟牠發現你一樣遠)、Boss 32
+const PET_TAG_R: f32 = 9.0;
+pub const MOB_TAG_R: f32 = 16.0;
+pub const BOSS_TAG_R: f32 = 32.0;
 const OK: Color = Color::srgb(0.55, 0.9, 0.55);
 
 /// 寵物頁上按得到的東西
@@ -299,35 +306,49 @@ pub fn type_name(
 #[derive(Component)]
 pub struct NameTag(usize);
 
-/// 頭上的名牌:9 格內、看得到的自己的寵物,名字和好感
+/// 頭上的名牌:看得到的自己的寵物(名字和好感)、怪物(名字),牆後面的不顯示
 pub fn name_tags(
     mut commands: Commands,
     world: Res<crate::world::World>, pets: crate::pets::PetsRef,
+    mob_q: Query<&crate::mobs::Mob>,
     cam: Single<(&Camera, &GlobalTransform), With<Me>>,
     font: Res<UiFont>,
-    mut tags: Query<(&NameTag, &mut Node, &mut Text, &mut TextColor, &mut Visibility)>,
+    mut tags: Query<(&NameTag, &mut Node, &mut Text, &mut TextColor, &mut TextShadow, &mut Visibility)>,
 ) {
     let (camera, ctf) = cam.into_inner();
     let eye = ctf.translation();
     let mut shown = Vec::new();
+    // (字, 頭頂的位置, 幾格內看得到, 顏色)
+    let mut want: Vec<(String, Vec3, f32, Color)> = Vec::new();
     for q in pets.view().0.into_iter().filter(|q| !q.wild) {
-        let top = Vec3::new(q.x, q.y + q.h() + 0.35, q.z);
+        want.push((format!("{} {}", q.name, q.hearts()), Vec3::new(q.x, q.y + q.h() + 0.35, q.z), PET_TAG_R, PINK));
+    }
+    for m in &mob_q {
+        let kd = m.kind();
+        // 血條上面一點(血條在模型頂上 0.18 格)
+        let top = Vec3::new(m.x, m.y + (kd.h() + 0.18) * kd.sy + 0.3, m.z);
+        let (r, c) = if kd.boss.is_some() { (BOSS_TAG_R, BOSS_TAG) } else { (MOB_TAG_R, MOB_TAG) };
+        want.push((kd.n.to_string(), top, r, c));
+    }
+    for (s, top, r, c) in want {
         let d = top.distance(eye);
-        if d > 9.0 || crate::mobs::line_blocked(&world, eye.to_array(), top.to_array()) {
+        if d > r || crate::mobs::line_blocked(&world, eye.to_array(), top.to_array()) {
             continue;
         }
         let Ok(sp) = camera.world_to_viewport(ctf, top) else { continue };
-        shown.push((format!("{} {}", q.name, q.hearts()), sp, ((9.0 - d) / 2.0).min(1.0)));
+        shown.push((s, sp, c.with_alpha(((r - d) / 2.0).min(1.0))));
     }
     let mut n = 0;
-    for (tag, mut node, mut txt, mut col, mut vis) in &mut tags {
-        if let Some((s, sp, a)) = shown.get(tag.0) {
+    for (tag, mut node, mut txt, mut col, mut shadow, mut vis) in &mut tags {
+        if let Some((s, sp, c)) = shown.get(tag.0) {
             if txt.0 != *s {
                 txt.0 = s.clone();
             }
             node.left = px(sp.x - 60.0);
             node.top = px(sp.y - 10.0);
-            col.0 = PINK.with_alpha(*a);
+            col.0 = *c;
+            // 黑色的影子:天空、雪地上也看得清楚,跟字一起淡掉
+            shadow.color = Color::BLACK.with_alpha(0.75 * c.alpha());
             *vis = Visibility::Visible;
         } else {
             *vis = Visibility::Hidden;
@@ -339,6 +360,7 @@ pub fn name_tags(
             Text::new(""),
             font.tf(13.0),
             TextColor(Color::NONE),
+            TextShadow::default(),
             TextLayout::justify(Justify::Center),
             Node { position_type: PositionType::Absolute, width: px(120), ..default() },
             Visibility::Hidden,
