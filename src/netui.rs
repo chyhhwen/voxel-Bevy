@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use bevy::window::{Ime, PrimaryWindow};
 
 use crate::mp::{MAX, Other, Role, Typing};
-use crate::people::{BODY, EYES, SHIRT, bake};
+use crate::people::{BODY, EYES, PLAYER, Pose, SHIRT, bake};
 use crate::ui::{DIM, GOLD, Hit, Inv, UiFont};
 use crate::{Game, Me};
 
@@ -302,21 +302,21 @@ pub struct BuddyTag(u32);
 
 #[derive(Resource, Default)]
 pub struct Buddies {
-    mats: HashMap<u32, Handle<StandardMaterial>>,
+    mats: HashMap<u32, Handle<crate::mobview::CharMaterial>>,
+    /// 每個人現在的擺法,和慢慢變的「拿著東西」「在飛」(0..1)
+    poses: HashMap<u32, (Pose, f32, f32)>,
 }
-
-/// 腳(0、1)和手(2、3)轉的支點高度
-const PIVOT: [f32; 4] = [0.72, 0.72, 1.34, 1.34];
 
 #[allow(clippy::too_many_arguments)]
 pub fn draw_players(
     mut commands: Commands,
+    time: Res<Time>,
     world: Res<crate::world::World>, chunks: Res<crate::Chunks>, clock: Res<crate::Clock>,
     inv: Res<Inv>,
     font: Res<UiFont>,
     mut b: ResMut<Buddies>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut mats: ResMut<Assets<crate::mobview::CharMaterial>>,
     cam: Single<(&Camera, &GlobalTransform), With<Me>>,
     fresh: Query<(Entity, &Other), Added<Other>>,
     all: Query<&Other>,
@@ -327,27 +327,17 @@ pub fn draw_players(
     let others: Vec<&Other> = all.iter().collect();
     // 新來的:做身體和名牌
     for (e, q) in &fresh {
-        let mat = mats.add(StandardMaterial { unlit: true, ..default() });
+        let mat = mats.add(crate::mobview::CharMaterial::new(false));
         b.mats.insert(q.id, mat.clone());
-        let mut still: Vec<[f32; 8]> = vec![BODY[2], BODY[5]];
-        still.extend_from_slice(&EYES);
-        for x in still.iter_mut() {
-            x[7] = 0.0;
-        }
-        let parts: [([f32; 8], u8); 4] = [(BODY[0], 0), (BODY[1], 1), (BODY[3], 2), (BODY[4], 3)];
-        commands
-            .entity(e)
-            .with_children(|c| {
-                if let Some(m) = bake(&still, 1, q.col, 0.0) {
-                    c.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), Transform::default()));
+        let mut all: Vec<[f32; 8]> = BODY.to_vec();
+        all.extend_from_slice(&EYES);
+        commands.entity(e).with_children(|c| {
+            for k in 0..6u8 {
+                if let Some(m) = bake(&all, PLAYER, q.col, k as f32) {
+                    c.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), Transform::default(), BuddyLimb(q.id, k)));
                 }
-                for (mut bx, k) in parts {
-                    bx[7] = 0.0;
-                    if let Some(m) = bake(&[bx], 1, q.col, 0.0) {
-                        c.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), Transform::default(), BuddyLimb(q.id, k)));
-                    }
-                }
-            });
+            }
+        });
         commands.spawn((
             Text::new(""),
             font.tf(14.0),
@@ -363,30 +353,60 @@ pub fn draw_players(
     let gone: Vec<u32> = b.mats.keys().copied().filter(|id| !here(*id)).collect();
     for id in gone {
         b.mats.remove(&id);
+        b.poses.remove(&id);
     }
     let (camera, ctf) = cam.into_inner();
     let eye = ctf.translation();
     let (sun_el, dayf, _) = crate::sun_now(clock.tod);
+    let sun = crate::mobview::sun_vec(&clock);
     let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * if clock.weather != 0 { 0.72 } else { 1.0 };
     let sky = (light * 0.7 + dayf * 0.4).min(1.0);
+    let t = time.elapsed_secs() % 3600.0;
+    let k = (time.delta_secs() * 8.0).min(1.0);
+    let Buddies { mats: bm, poses } = &mut *b;
     for (q, mut tf, mut vis) in &mut bodies {
-        tf.translation = Vec3::from_array(q.p);
-        tf.rotation = Quat::from_rotation_y(q.a);
+        // 走路:腳前後、手反著擺;站著:呼吸、手輕輕晃;拿著東西:右手舉在前面;飛:腳往後、手張開;被打:往後仰
+        let st = poses.entry(q.id).or_insert((Pose::default(), 0.0, 0.0));
+        st.1 += ((q.held != 0) as u8 as f32 - st.1) * k;
+        st.2 += (q.fly as u8 as f32 - st.2) * k;
+        let (hold, fly) = (st.1, st.2);
+        let ph = q.id as f32 * 1.3;
+        let s = q.t.sin() * q.amp;
+        let still = 1.0 - q.amp;
+        let br = (t * 1.7 + ph).sin() * 0.035 * still;
+        let mut p = Pose {
+            legs: [s * 0.75, -s * 0.75],
+            arms: [[-s * 0.6 + br, 0.05], [s * 0.6 - br, 0.05]],
+            head: [0.0, q.b.clamp(-1.0, 1.0), 0.0],
+            bob: (t * 1.8 + ph).sin() * 0.01 * still,
+        };
+        // 右手拿著東西:舉在前面,走路只擺一點
+        p.arms[0][0] = p.arms[0][0] * (1.0 - hold * 0.7) - 0.45 * hold;
+        for i in 0..2 {
+            p.legs[i] += (0.3 + 0.1 * i as f32 - p.legs[i]) * fly;
+            p.arms[i][1] += 0.3 * fly;
+        }
+        let hurt = (q.ht / 0.25).clamp(0.0, 1.0);
+        p.arms[0][1] += 0.5 * hurt;
+        p.arms[1][1] += 0.5 * hurt;
+        st.0 = p;
+        // 腳張開的時候身體低一點(腳才踩在地上);飛的時候上下飄
+        let drop = 0.72 * (1.0 - p.legs[0].cos());
+        let float = (t * 2.2 + ph).sin() * 0.05 * fly;
+        tf.translation = Vec3::from_array(q.p) + Vec3::Y * (float - drop);
+        tf.rotation = Quat::from_rotation_y(q.a) * Quat::from_rotation_x(-0.35 * hurt);
         *vis = if q.dead { Visibility::Hidden } else { Visibility::Visible };
         let tq = chunks.torch_at(q.p[0].floor() as i32, q.p[1] as i32 + 1, q.p[2].floor() as i32) as f32 / 14.0;
         let br = sky.max((sky + tq * tq * 0.9).min(1.0));
-        if let Some(mut m) = b.mats.get(&q.id).and_then(|h| mats.get_mut(h)) {
-            m.base_color = if q.ht > 0.0 { Color::srgb(1.0, 0.45, 0.45) } else { Color::srgb(br, br, br) };
+        if let Some(mut m) = bm.get(&q.id).and_then(|h| mats.get_mut(h)) {
+            let tint = if q.ht > 0.0 { Vec4::new(1.0, 0.45, 0.45, 1.0) } else { Vec4::new(br, br, br, 1.0) };
+            m.u = crate::mobview::CharUniform { tint, sun };
         }
     }
     for (l, mut tf) in &mut limbs {
-        let Some(q) = others.iter().find(|q| q.id == l.0) else { continue };
-        let s = (q.t).sin() * 0.7 * q.amp;
-        let ang = if l.1 == 0 || l.1 == 3 { s } else { -s };
-        let rot = Quat::from_rotation_x(ang);
-        let y0 = PIVOT[l.1 as usize];
-        tf.rotation = rot;
-        tf.translation = Vec3::new(0.0, y0, 0.0) + rot * Vec3::new(0.0, -y0, 0.0);
+        if let Some(st) = poses.get(&l.0) {
+            *tf = st.0.tf(l.1);
+        }
     }
     for (e, tag, mut node, mut txt, mut col, mut vis) in &mut tags {
         let Some(q) = others.iter().find(|q| q.id == tag.0) else {

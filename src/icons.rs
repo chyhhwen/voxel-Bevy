@@ -1267,7 +1267,31 @@ fn pet_icon(d: &crate::mobs::Kind) -> Icon {
         let (pa, pb) = (&d.parts[a], &d.parts[b]);
         (pa[0] + pa[3]).partial_cmp(&(pb[0] + pb[3])).unwrap()
     });
-    let pal = |c: usize| -> C { [d.pal[c][0] as f32, d.pal[c][1] as f32, d.pal[c][2] as f32] };
+    // 新的花紋號碼(25 以後)對回小圖的畫法;欄 4 是發光的項圈、水晶、舌頭這些
+    let pat = match d.pat {
+        26 | 37 => 6,
+        27 | 40 => 5,
+        29 => 3,
+        31 => 1,
+        35 => 2,
+        36 => 4,
+        38 => 7,
+        p if p <= 7 => p,
+        _ => 0,
+    };
+    let pal = |c: usize| -> C {
+        if c >= 4 {
+            return match d.pat {
+                25 => [170.0, 130.0, 250.0],
+                26 => [140.0, 200.0, 255.0],
+                28 => [245.0, 128.0, 143.0],
+                29 => [220.0, 36.0, 36.0],
+                31 => [250.0, 200.0, 66.0],
+                _ => [246.0, 246.0, 242.0],
+            };
+        }
+        [d.pal[c][0] as f32, d.pal[c][1] as f32, d.pal[c][2] as f32]
+    };
     sprite(|s| {
         for &j in &order {
             let q = &d.parts[j];
@@ -1283,24 +1307,24 @@ fn pet_icon(d: &crate::mobs::Kind) -> Icon {
             for y in ya..yb {
                 for x in xa..xb {
                     let mut c = q[6] as usize;
-                    if d.pat == 1 && c == 0 && (x * 7 + y * 13).rem_euclid(5) == 0 {
+                    if pat == 1 && c == 0 && (x * 7 + y * 13).rem_euclid(5) == 0 {
                         c = 1; // 牛的斑點
-                    } else if d.pat == 2 && c == 0 && (x - xa).rem_euclid(3) == 1 {
+                    } else if pat == 2 && c == 0 && (x - xa).rem_euclid(3) == 1 {
                         c = 1; // 蜜蜂的條紋
-                    } else if d.pat == 3 && c == 0 && (x + y).rem_euclid(3) == 0 {
+                    } else if pat == 3 && c == 0 && (x + y).rem_euclid(3) == 0 {
                         c = 1; // 虎斑
-                    } else if d.pat == 4 && c == 0 && (x.rem_euclid(3) == 0 || y.rem_euclid(3) == 0) {
+                    } else if pat == 4 && c == 0 && (x.rem_euclid(3) == 0 || y.rem_euclid(3) == 0) {
                         c = 1; // 龜殼
-                    } else if d.pat == 5 && c == 0 && y == yb - 1 {
+                    } else if pat == 5 && c == 0 && y == yb - 1 {
                         c = 2; // 龍的白肚子
-                    } else if d.pat == 6 && fl & 8 != 0 && (x as f32) < xa as f32 + (xb - xa) as f32 * 0.35 {
+                    } else if pat == 6 && fl & 8 != 0 && (x as f32) < xa as f32 + (xb - xa) as f32 * 0.35 {
                         c = 1; // 狐狸的白尾巴尖
                     }
                     s.set(x as f32, y as f32, shade_c(pal(c), if far { 0.72 } else if y == ya { 1.12 } else { 1.0 }));
                 }
             }
             if fl & 16 != 0 {
-                let eye = if d.pat == 7 { [250.0, 208.0, 60.0] } else { PX_OUTLINE };
+                let eye = if pat == 7 { [250.0, 208.0, 60.0] } else { PX_OUTLINE };
                 s.set((xb - 2) as f32, ya as f32 + (yb - ya) as f32 * 0.35, eye);
             }
         }

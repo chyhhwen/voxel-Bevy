@@ -1,6 +1,23 @@
 // 方塊的打光,照網頁版 GL_FS 的 light() / skyColor() 公式。
 // 顏色在「網頁的色彩空間」算(材質原始值),最後轉成線性給 Bevy。
 
+import bevy_pbr::render::mesh_view_bindings as view_bindings;
+import bevy_pbr::render::mesh_view_types;
+import bevy_pbr::render::shadows;
+
+/// 太陽的影子:1 照得到、0 被擋住(房子、樹、怪物投下來的)
+fn sun_shadow(wp: vec4<f32>, n: vec3<f32>, frag: vec2<f32>) -> f32 {
+    if (view_bindings::lights.n_directional_lights == 0u) {
+        return 1.0;
+    }
+    if ((view_bindings::lights.directional_lights[0].flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u) {
+        return 1.0;
+    }
+    let m = view_bindings::view.view_from_world;
+    let view_z = dot(vec4<f32>(m[0].z, m[1].z, m[2].z, m[3].z), wp);
+    return shadows::fetch_directional_shadow(0u, wp, n, view_z, frag);
+}
+
 struct Voxel {
     sun: vec4<f32>,   // xyz 往太陽的單位向量,w 太陽高度 -1..1
     zen: vec4<f32>,   // 天頂顏色,w 環境光(light)
@@ -164,6 +181,9 @@ fn fragment(in: In) -> @location(0) vec4<f32> {
         diff = select(0.0, 0.35 + 0.65 * max(u.sun.y, 0.0), u.sun.w > 0.0);
     }
     diff = diff * smoothstep(0.15, 0.85, skyv);
+    if (diff > 0.0) {
+        diff = diff * sun_shadow(in.world_position, n, in.frag.xy);
+    }
     var c: vec3<f32>;
     if (plant) {
         c = base * (amb * 0.8 * ao + diff * dayf * 0.5 * (0.6 + 0.4 * ao));

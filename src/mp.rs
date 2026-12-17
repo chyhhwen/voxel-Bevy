@@ -77,6 +77,13 @@ pub struct Other {
 }
 
 impl Other {
+    /// 示範用:要它走去哪、朝哪、抬頭多少(跟收到連線的位置一樣慢慢過去)
+    pub(crate) fn steer(&mut self, to: [f32; 3], a: f32, b: f32) {
+        self.to = to;
+        self.ta = a;
+        self.tb = b;
+    }
+
     pub(crate) fn new(id: u32, name: &str, col: usize, p: [f32; 3]) -> Other {
         Other { id, name: name.into(), col, p, a: 0.0, b: 0.0, to: p, ta: 0.0, tb: 0.0, amp: 0.0, t: 0.0, fly: false, dead: false, held: 0, ht: 0.0, cr: false, j: -1, lv: 0 }
     }

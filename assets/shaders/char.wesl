@@ -1,0 +1,46 @@
+// 角色(怪物、動物、村民、其他玩家)的打光:頂點顏色是本來的顏色(已經畫好每面的明暗),
+// 再加上太陽照到的那一面變亮、被擋住(影子)的地方不加。tint 是周圍的亮度(天光 + 火把,跟方塊一樣算)。
+
+import bevy_pbr::render::mesh_view_bindings as view_bindings;
+import bevy_pbr::render::mesh_view_types;
+import bevy_pbr::render::shadows;
+
+struct Char {
+    tint: vec4<f32>, // 周圍的亮度(發怒的 Boss 綠藍變少 = 變紅)
+    sun: vec4<f32>,  // xyz 往太陽的方向,w 太陽的強度(白天 × 晴天)
+};
+
+@group(3) @binding(0) var<uniform> u: Char;
+
+struct In {
+    @builtin(position) frag: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(5) color: vec4<f32>,
+};
+
+/// 太陽的影子:1 照得到、0 被擋住
+fn sun_shadow(wp: vec4<f32>, n: vec3<f32>, frag: vec2<f32>) -> f32 {
+    if (view_bindings::lights.n_directional_lights == 0u) {
+        return 1.0;
+    }
+    if ((view_bindings::lights.directional_lights[0].flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u) {
+        return 1.0;
+    }
+    let m = view_bindings::view.view_from_world;
+    let view_z = dot(vec4<f32>(m[0].z, m[1].z, m[2].z, m[3].z), wp);
+    return shadows::fetch_directional_shadow(0u, wp, n, view_z, frag);
+}
+
+@fragment
+fn fragment(in: In) -> @location(0) vec4<f32> {
+    let n = normalize(in.world_normal);
+    var diff = max(dot(n, u.sun.xyz), 0.0) * u.sun.w;
+    if (diff > 0.0) {
+        diff = diff * sun_shadow(in.world_position, n, in.frag.xy);
+    }
+    // 背光的一面暗一點、照到的一面亮一點(在網頁的色彩空間算,再轉回線性)
+    let k = u.tint.rgb * (0.72 + 0.5 * diff);
+    let c = pow(clamp(in.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2)) * k;
+    return vec4<f32>(pow(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2)), in.color.a);
+}

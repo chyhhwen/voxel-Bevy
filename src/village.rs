@@ -23,8 +23,8 @@ pub struct Npc {
 pub const NPCS: [Npc; 4] = [
     Npc { n: "村長", look: 0, col: 4, hi: "村子平靜的日子,都靠你們這些冒險者了。" },
     Npc { n: "農夫阿禾", look: 1, col: 2, hi: "種田最要緊的是耐心,還有水。" },
-    Npc { n: "獵人阿武", look: 1, col: 1, hi: "晚上怪物比較多,出門記得帶火把。" },
-    Npc { n: "牧場小雪", look: 1, col: 7, hi: "動物吃到最愛的食物,會跟你更親喔。" },
+    Npc { n: "獵人阿武", look: 2, col: 1, hi: "晚上怪物比較多,出門記得帶火把。" },
+    Npc { n: "牧場小雪", look: 3, col: 7, hi: "動物吃到最愛的食物,會跟你更親喔。" },
 ];
 
 const MAIN_TXT: [&str; 5] = [

@@ -1736,6 +1736,7 @@ fn ecs_mobs_are_entities() {
     w.insert_resource(crate::pets::Pets::new(1));
     w.insert_resource(crate::mobview::MobLook::default());
     w.insert_resource(Assets::<StandardMaterial>::default());
+    w.insert_resource(Assets::<crate::mobview::CharMaterial>::default());
     let k = melee_kind();
     {
         let mut st = w.resource_mut::<Mobs>();
@@ -1787,6 +1788,7 @@ fn ecs_pets_and_allies_are_entities() {
     w.insert_resource(Pets::new(1));
     w.insert_resource(crate::mobview::MobLook::default());
     w.insert_resource(Assets::<StandardMaterial>::default());
+    w.insert_resource(Assets::<crate::mobview::CharMaterial>::default());
     {
         let mut st = w.resource_mut::<Mobs>();
         let mut h = mobs::Herd::alone(&mut st);
@@ -1836,6 +1838,7 @@ fn ecs_drops_are_entities() {
     w.insert_resource(Drops::default());
     w.insert_resource(crate::dropview::DropLook::default());
     w.insert_resource(Assets::<StandardMaterial>::default());
+    w.insert_resource(Assets::<crate::mobview::CharMaterial>::default());
     {
         let mut d = w.resource_mut::<Drops>();
         for i in 0..DROP_MAX + 5 {
@@ -1924,4 +1927,129 @@ fn ecs_villagers_and_players_are_entities() {
     })
     .unwrap();
     assert_eq!(m(&mut w), 0);
+}
+
+/// 把程式畫的圖倒出來(美術圖):`VOXEL_ART_DIR=目錄 cargo test export_art -- --ignored`。
+/// 寫原始 RGBA 和名字表,再用別的工具拼成 PNG。平常 cargo test 不跑。
+#[test]
+#[ignore]
+fn export_art() {
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+    let Some(dir) = std::env::var_os("VOXEL_ART_DIR") else { return };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(dir.join("icons")).unwrap();
+    let tex = crate::textures::make();
+    std::fs::write(dir.join("textures.rgba"), &tex).unwrap();
+    // 每一層是哪些方塊的哪一面
+    let mut used: Vec<Vec<String>> = vec![Vec::new(); crate::textures::LAYERS];
+    for b in 1..=255u8 {
+        let id = b as crate::items::Id;
+        if !crate::items::exists(id) {
+            continue;
+        }
+        for (f, side) in ["上", "側", "下"].iter().enumerate() {
+            let l = crate::textures::layer(b, f);
+            let s = format!("{}({side})", crate::items::name(id));
+            if l < used.len() && !used[l].contains(&s) {
+                used[l].push(s);
+            }
+        }
+    }
+    let mut t = String::new();
+    for (l, v) in used.iter().enumerate() {
+        writeln!(t, "{l}\t{}", v.join("、")).unwrap();
+    }
+    std::fs::write(dir.join("textures.txt"), t).unwrap();
+    let icons = crate::icons::make(&tex);
+    let mut ids: Vec<_> = icons.keys().copied().collect();
+    ids.sort();
+    let mut list = std::fs::File::create(dir.join("icons.txt")).unwrap();
+    for id in ids {
+        let ic = &icons[&id];
+        std::fs::write(dir.join("icons").join(format!("{id}.rgba")), &ic.rgba).unwrap();
+        let name = if crate::items::exists(id) { crate::items::name(id) } else { "" };
+        writeln!(list, "{id}\t{}\t{name}", ic.size).unwrap();
+    }
+    // 角色模型:不動的樣子,每個檔是幾段網格(0 一般、1 發光、2 半透明)
+    use bevy::mesh::{Indices, Mesh, VertexAttributeValues};
+    std::fs::create_dir_all(dir.join("models")).unwrap();
+    let dump = |out: &mut Vec<u8>, m: &Mesh, kind: u32, sc: [f32; 3]| {
+        let get = |a| match m.attribute(a) {
+            Some(VertexAttributeValues::Float32x3(v)) => v.iter().map(|x| x.to_vec()).collect::<Vec<_>>(),
+            Some(VertexAttributeValues::Float32x4(v)) => v.iter().map(|x| x.to_vec()).collect::<Vec<_>>(),
+            _ => panic!("缺屬性"),
+        };
+        let (pos, nrm, col) = (get(Mesh::ATTRIBUTE_POSITION), get(Mesh::ATTRIBUTE_NORMAL), get(Mesh::ATTRIBUTE_COLOR));
+        let idx: Vec<u32> = match m.indices() {
+            Some(Indices::U32(v)) => v.clone(),
+            Some(Indices::U16(v)) => v.iter().map(|&x| x as u32).collect(),
+            None => (0..pos.len() as u32).collect(),
+        };
+        for x in [kind, pos.len() as u32, idx.len() as u32] {
+            out.extend(x.to_le_bytes());
+        }
+        for i in 0..pos.len() {
+            for k in 0..3 {
+                out.extend((pos[i][k] * sc[k]).to_le_bytes());
+            }
+            for v in nrm[i].iter().chain(col[i].iter()) {
+                out.extend(v.to_le_bytes());
+            }
+        }
+        for i in idx {
+            out.extend(i.to_le_bytes());
+        }
+    };
+    let mut list = String::new();
+    let groups: [(&str, &[crate::mobs::Kind], bool); 3] =
+        [("怪物", &crate::mobs::KINDS[..], false), ("召喚", &crate::mobs::ALLY_KINDS[..], true), ("寵物", &crate::pets::LOOKS[..], true)];
+    let mut n = 0;
+    for (g, kinds, pet) in groups {
+        for (i, kd) in kinds.iter().enumerate() {
+            let mut out = Vec::new();
+            for (_, ms) in crate::mobview::bake(kd, pet) {
+                for (slot, kind) in [(0, 0), (1, 1), (4, 2)] {
+                    if let Some(m) = &ms[slot] {
+                        dump(&mut out, m, kind, [kd.sx, kd.sy, kd.sx]);
+                    }
+                }
+            }
+            let name = if g == "寵物" { crate::pets::PETS[i].n } else { kd.n };
+            let g = if g == "怪物" && i >= 9 { "Boss" } else { g };
+            std::fs::write(dir.join("models").join(format!("{n}.bin")), out).unwrap();
+            writeln!(list, "{n}\t{g}\t{name}").unwrap();
+            n += 1;
+        }
+    }
+    use crate::people::{BODY, EYES};
+    for q in crate::village::NPCS.iter() {
+        let mut all: Vec<[f32; 8]> = BODY.to_vec();
+        all.extend_from_slice(crate::people::look_parts(q.look));
+        all.extend_from_slice(&EYES);
+        let mut out = Vec::new();
+        for sw in 0..6 {
+            if let Some(m) = crate::people::bake(&all, q.look, q.col, sw as f32) {
+                dump(&mut out, &m, 0, [1.0; 3]);
+            }
+        }
+        std::fs::write(dir.join("models").join(format!("{n}.bin")), out).unwrap();
+        writeln!(list, "{n}\t村民\t{}", q.n).unwrap();
+        n += 1;
+    }
+    for col in 0..8 {
+        let mut all: Vec<[f32; 8]> = BODY.to_vec();
+        all.extend_from_slice(&EYES);
+        for x in all.iter_mut() {
+            x[7] = 0.0;
+        }
+        let mut out = Vec::new();
+        if let Some(m) = crate::people::bake(&all, crate::people::PLAYER, col, 0.0) {
+            dump(&mut out, &m, 0, [1.0; 3]);
+        }
+        std::fs::write(dir.join("models").join(format!("{n}.bin")), out).unwrap();
+        writeln!(list, "{n}\t玩家\t玩家顏色{}", col + 1).unwrap();
+        n += 1;
+    }
+    std::fs::write(dir.join("models.txt"), list).unwrap();
 }

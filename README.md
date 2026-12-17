@@ -30,8 +30,8 @@
 
 <table>
 <tr>
-<td width="50%"><img src="screenshots/village.png" alt="村長和小地圖"><br><sub>村長和小地圖</sub></td>
-<td width="50%"><img src="screenshots/mobs.png" alt="怪物"><br><sub>怪物</sub></td>
+<td width="50%"><img src="screenshots/village.png" alt="村長揮手打招呼"><br><sub>村長看到你會揮手</sub></td>
+<td width="50%"><img src="screenshots/mobs.png" alt="石巨人、影子、史萊姆、樹精"><br><sub>石巨人、影子、史萊姆、樹精</sub></td>
 </tr>
 <tr>
 <td><img src="screenshots/farm.png" alt="田和作物"><br><sub>種田</sub></td>
@@ -120,19 +120,20 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 <details>
 <summary><b>🛠️ 開發:改之前要知道的</b></summary>
 
-- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 40 個檔、25,995 行,`cargo test` 64 個測試。
+- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 40 個檔、28,073 行,`cargo test` 64 個測試。
 
 - **新系統只拿自己要的資源**。`Game` 是全部資源的組合,只給 `movement`、`interact`、`mp::system` 這些串起整個遊戲的系統用;拿太多 Bevy 就沒辦法讓系統一起跑。
 - **會一次改一整批的實體,用「借成一排」**:`g.herd()`(怪物、箭、召喚的動物)、`g.pets.pen()`(動物)、`drops::pile()`(地上的東西)。新的先放 `born`、拿掉的記在 `gone`,第一串最後的 `sync` 才真的生成、拿掉實體。只看的系統用 `Query<&Mob>` 這類。
 - **動物要拿 `pets::PetsMut` 或 `PetsRef`**,不要只拿 `Res<Pets>`:那裡面已經沒有動物了。
 - **村民用 `people::spots(&story, &folk)` 看**(照編號排)。進朋友的世界用 `story.clear_npcs()`。
+- **村民和玩家的身體零件,第 8 個數字是部位**:0 身體、1/2 腳、3/4 手、5 頭。動作用 `people::Pose` 繞關節轉,一起玩的人的動作只從現有的連線資料算,沒有多傳東西。
 - **一起玩的人在 `mp::system` 外面要看 `Game.player_q`**。`Net.players` 只在 `mp::system` 裡面有東西:開頭從實體抄進來,最後寫回去。
 - **規則檔不碰畫面**(`world.rs`、`mobs.rs`、`farm.rs`、`pets.rs`、`rpg.rs` 這些),`cargo test` 不用開視窗;系統可以用 `run_system_once` 測(`tests.rs` 最後的 `ecs_` 測試)。
 - **方塊和物品編號跟網頁版一樣,只能往後加**:存檔和讀網頁版存檔都靠它。
 - **中文字型是子集**:畫面要加不常用的字,要重做 `assets/fonts/voxel-tc.otf` 的子集,不然會顯示空白。
 - **連線版本 `NET_VER = 7`**:網頁版改版本號,`mp.rs` 也要改。
 - **連線測試**:`tests/net/` 是假的網頁版玩家。先在那裡 `npm install`,再 `bash tests/net/run.sh host` 或 `guest`。
-- **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`…),`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午。
+- **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`…),`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。
 
 </details>
 
@@ -140,6 +141,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 每個版本一行,新的在上面。還沒 commit 的寫「v(待定)」。
 
+- **v(待定)**:怪物、Boss、召喚獸、寵物、村民、玩家照參考圖重畫,材質更細;村民和玩家加上動作。
 - **v(待定)**:README 改成網頁版的寫法:最上面放截圖,玩法改成表格,細節收進可展開的區塊。
 - **v(待定)**:改成 ECS 第 5 段:村民和一起玩的人變成實體;README 精簡。
 - **v(待定)**:改成 ECS 第 4 段:召喚的動物、寵物、野生動物變成實體。

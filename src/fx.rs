@@ -115,7 +115,7 @@ pub fn draw(
 ) {
     for (i, p) in fx.parts.iter().enumerate() {
         if i == look.pool.len() {
-            let e = commands.spawn((Mesh3d(look.cube.clone()), MeshMaterial3d(Handle::<StandardMaterial>::default()), Transform::default(), Visibility::Hidden, FxPart)).id();
+            let e = commands.spawn((Mesh3d(look.cube.clone()), MeshMaterial3d(Handle::<StandardMaterial>::default()), Transform::default(), Visibility::Hidden, FxPart, bevy::light::NotShadowCaster)).id();
             look.pool.push(e);
             continue;
         }

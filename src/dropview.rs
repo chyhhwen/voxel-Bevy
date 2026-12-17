@@ -68,7 +68,7 @@ pub fn sync(
         commands.spawn((Transform::from_xyz(d.p[0], d.p[1], d.p[2]), Visibility::Hidden, d)).with_children(|c| {
             if let Some(m) = mat {
                 for i in 0..3 {
-                    c.spawn((Mesh3d(quad.clone()), MeshMaterial3d(m.clone()), Transform::default(), Visibility::Hidden, DropSprite(i)));
+                    c.spawn((Mesh3d(quad.clone()), MeshMaterial3d(m.clone()), Transform::default(), Visibility::Hidden, DropSprite(i), bevy::light::NotShadowCaster));
                 }
             }
         });

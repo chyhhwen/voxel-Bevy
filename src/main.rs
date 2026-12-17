@@ -114,7 +114,7 @@ impl Material for VoxelMaterial {
         false
     }
     fn enable_shadows() -> bool {
-        false
+        true
     }
 }
 
@@ -370,6 +370,7 @@ fn main() {
                 ..default()
             }),
             MaterialPlugin::<VoxelMaterial>::default(),
+            MaterialPlugin::<mobview::CharMaterial>::default(),
         ))
         .insert_resource(ClearColor(Color::srgb(0.55, 0.7, 0.9)))
         .insert_resource(AutoSave(Timer::from_seconds(5.0, TimerMode::Repeating)))
@@ -405,6 +406,8 @@ fn main() {
                 hud,
                 dropview::place,
                 mobview::place,
+                mobview::dying,
+                mobview::sun_light,
                 petui::name_tags,
                 people::draw,
                 minimap::toggle,
@@ -630,7 +633,7 @@ fn setup(
         Transform::from_xyz(pos[0], pos[1] + physics::EYE, pos[2]),
         Me { body: physics::Player::new(pos), yaw, pitch, jump_cd: 0.0, ready: false, from_save: saved.is_some(), space_t: -9.0 },
     ));
-    commands.spawn((Mesh3d(meshes.add(sky_mesh())), MeshMaterial3d(solid), Transform::default(), SkyBox));
+    commands.spawn((Mesh3d(meshes.add(sky_mesh())), MeshMaterial3d(solid), Transform::default(), SkyBox, bevy::light::NotShadowCaster));
 
     let font: Handle<Font> = assets.load("fonts/voxel-tc.otf");
     let ui_font = UiFont(font.clone());
@@ -957,7 +960,7 @@ fn clock(
 }
 
 /// 太陽:高度、白天的程度、方向(跟 clock 一樣算)
-fn sun_now(tod: f32) -> (f32, f32, [f32; 3]) {
+pub fn sun_now(tod: f32) -> (f32, f32, [f32; 3]) {
     let sun_a = (tod - 0.25) * std::f32::consts::TAU;
     let sun_el = sun_a.sin();
     let dayf = (sun_el * 1.6 + 0.5).clamp(0.0, 1.0);
@@ -1804,7 +1807,11 @@ fn finish_meshing(mut commands: Commands, mut ch: ResMut<Chunks>, world: Res<Wor
             if buf.is_empty() {
                 continue;
             }
-            es[k] = Some(commands.spawn((Mesh3d(meshes.add(to_mesh(buf))), MeshMaterial3d(mat), tf)).id());
+            let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(buf))), MeshMaterial3d(mat), tf));
+            if k == 1 {
+                e.insert(bevy::light::NotShadowCaster); // 水和玻璃不擋太陽
+            }
+            es[k] = Some(e.id());
         }
         ch.entities.insert(cp, es);
     }
@@ -2460,6 +2467,10 @@ fn screenshot_and_quit(
     mut inv: ResMut<Inv>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
     mut demo: Local<bool>,
+    mut posed: Local<bool>,
+    (mut shots, mut last_shot): (Local<u32>, Local<f32>),
+    mut crowd: Local<Option<(Vec3, Vec3, Vec3, f32)>>,
+    mut vt: ResMut<Time<Virtual>>,
 ) {
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
     let (mut me, tf) = me.into_inner();
@@ -2541,7 +2552,7 @@ fn screenshot_and_quit(
                 inv.chest = Some([x, y, z]);
             }
             // mobs:清出一塊平地(只在示範用的世界)
-            if want.contains("mobs") || want.contains("fight") || want.split(',').any(|x| matches!(x, "pets" | "petfeed" | "eggs")) {
+            if want.contains("mobs") || want.contains("fight") || want.split(',').any(|x| matches!(x, "pets" | "petfeed" | "eggs" | "poses" | "crowd")) {
                 let p = me.body.pos.map(|v| v.floor() as i32);
                 for x in p[0] - 10..=p[0] + 10 {
                     for z in p[2] - 10..=p[2] + 10 {
@@ -2774,11 +2785,101 @@ fn screenshot_and_quit(
                 m.ws += 0.05;
             }
         }
+        // poses:四隻同一種怪物(VOXEL_POSE_K,預設 0)排一排:走路、出手、剛被打、截圖前 0.45 秒打倒(倒下中)
+        if want.split(',').any(|x| x == "poses") {
+            let k = std::env::var("VOXEL_POSE_K").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(mobs::KINDS.len() - 1);
+            let base = me.yaw + std::f32::consts::PI;
+            let p = me.body.pos;
+            let Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut g;
+            let mut herd = mobs::herd(mobs, mob_q, arrow_q, ally_q);
+            // VOXEL_POSE_KS=6,5,4,3:改成這幾種排一排站著(拍跟參考圖的對照)
+            let ks: Option<Vec<usize>> = std::env::var("VOXEL_POSE_KS")
+                .ok()
+                .map(|v| v.split(',').filter_map(|x| x.trim().parse::<usize>().ok()).map(|x| x.min(mobs::KINDS.len() - 1)).collect());
+            let n = ks.as_ref().map_or(4, |v| v.len());
+            while !*posed && herd.list.len() < n {
+                herd.add(ks.as_ref().map_or(k, |v| v[herd.list.len()]), p);
+            }
+            let sxm = ks.as_ref().map_or(mobs::KINDS[k].sx, |v| v.iter().map(|&i| mobs::KINDS[i].sx).fold(0.0, f32::max));
+            let d: f32 = std::env::var("VOXEL_POSE_D").ok().and_then(|v| v.parse().ok()).unwrap_or(4.5);
+            for (j, m) in herd.list.iter_mut().enumerate() {
+                let a = base + (j as f32 - (n as f32 - 1.0) / 2.0) * 1.6 * sxm.max(1.0) * 1.2 / d;
+                let (x, z) = (p[0] + a.sin() * d, p[2] + a.cos() * d);
+                let (cx, cz) = (x.floor() as i32, z.floor() as i32);
+                let mut y = world::CH - 1;
+                while y > 0 && !block::solid(world.get(cx, y, cz)) {
+                    y -= 1;
+                }
+                (m.x, m.y, m.z, m.vy, m.bn, m.kx, m.kz) = (x, y as f32 + 1.0, z, 0.0, 0.0, 0.0, 0.0);
+                m.ck = 99.0;
+                m.sc = 99.0;
+                m.moving = j == 0 && ks.is_none();
+                m.ws += 0.05;
+                if ks.is_some() {
+                    (m.at, m.ht) = (0.0, 0.0);
+                    continue;
+                }
+                // VOXEL_POSE_LOOP:出手、被打每秒重來一次(做動圖);平常停在中間
+                let lp = std::env::var_os("VOXEL_POSE_LOOP").is_some();
+                m.at = match (j, lp) {
+                    (1, false) => 0.175,
+                    (1, true) => (0.35 - t % 1.0).max(0.0),
+                    _ => 0.0,
+                };
+                m.ht = match (j, lp) {
+                    (2, false) => 0.2,
+                    (2, true) => (0.25 - t % 1.0).max(0.0),
+                    _ => 0.0,
+                };
+            }
+            let kill_at: f32 = std::env::var("VOXEL_POSE_KILL").ok().and_then(|v| v.parse().ok()).unwrap_or(at - 0.45);
+            if !*posed && ks.is_none() && t > kill_at && herd.list.len() >= 4 {
+                herd.list[3].hp = 0;
+                herd.kill(3);
+                *posed = true;
+            }
+        }
+        // crowd:八個一起玩的人排一排(衣服八種顏色),各做一種動作:走路、站著、拿東西、拿東西走、抬頭低頭轉身、飛、被打、轉一圈
+        if want.split(',').any(|x| x == "crowd") {
+            let (c, fwd, right, yaw) = *crowd.get_or_insert_with(|| {
+                let f = Vec3::new(-me.yaw.sin(), 0.0, -me.yaw.cos());
+                let r = Vec3::new(me.yaw.cos(), 0.0, -me.yaw.sin());
+                let p = Vec3::from_array(me.body.pos);
+                (Vec3::new(p.x, p.y.floor(), p.z) + f * 8.5, f, r, me.yaw)
+            });
+            if g.player_q.is_empty() {
+                for k in 0..8u32 {
+                    let at = c + right * (k as f32 - 3.5) * 1.3;
+                    commands.spawn((Transform::from_translation(at), Visibility::Hidden, mp::Other::new(100 + k, &format!("玩家{}", k + 1), k as usize, at.to_array())));
+                }
+            }
+            use std::f32::consts::PI;
+            for (_, mut o) in g.player_q.iter_mut() {
+                let k = o.id.wrapping_sub(100) as usize;
+                let home = c + right * (k as f32 - 3.5) * 1.3;
+                let walk = matches!(k, 0 | 3);
+                let w = (t * 2.2 + k as f32).sin();
+                let to = if walk { home + fwd * w * 1.2 } else if k == 5 { home + Vec3::Y * 1.2 } else { home };
+                let toward = if walk && (t * 2.2 + k as f32).cos() > 0.0 { yaw + PI } else { yaw };
+                let (a, b) = match k {
+                    4 => (yaw + (t * 0.7).sin() * 0.7, (t * 1.3).sin() * 0.9),
+                    7 => (yaw + t * 0.9, 0.0),
+                    _ => (toward, -0.15),
+                };
+                o.steer(to.to_array(), a, b);
+                o.held = if matches!(k, 2 | 3) { block::PLANK as Id } else { 0 };
+                o.fly = k == 5;
+                if k == 6 {
+                    o.ht = (0.25 - t % 1.5).max(0.0);
+                }
+            }
+        }
         // boss:第一個地區的 Boss 站在前面,掉了一半血
         if want.split(',').any(|x| x == "boss") && g.herd().boss_near(me.body.pos, 48.0).is_none() {
             let p = me.body.pos;
             let a = me.yaw + std::f32::consts::PI;
-            let k = mobs::Mobs::boss_kind(0);
+            // VOXEL_BOSS_I=0..4:換成第幾個地區的 Boss(拍對照圖用)
+            let k = mobs::Mobs::boss_kind(std::env::var("VOXEL_BOSS_I").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
             let Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut g;
             let mut mobs = mobs::herd(mobs, mob_q, arrow_q, ally_q);
             let d = 8.0;
@@ -2833,6 +2934,13 @@ fn screenshot_and_quit(
             g.health.dead = true;
         }
     }
+    // VOXEL_SLOW=0.25:連拍前把遊戲時間放慢(截圖慢的電腦上連拍,動圖才不會跳格)
+    if t > demo_at + 0.5
+        && let Some(k) = std::env::var("VOXEL_SLOW").ok().and_then(|s| s.parse::<f32>().ok())
+        && vt.relative_speed() != k
+    {
+        vt.set_relative_speed(k);
+    }
     // 視角和時間只在擺場景前固定,之後交給玩家(實際按鍵測試要能轉頭、快轉)
     let pin = t <= demo_at + 0.5;
     if pin && let Ok(s) = std::env::var("VOXEL_LOOK") {
@@ -2851,11 +2959,28 @@ fn screenshot_and_quit(
             me.body.g = 0.0;
         }
     }
-    // VOXEL_NPC=i:站在第 i 個村民前面看著他
-    if pin && t > 1.0 && let Some(i) = std::env::var("VOXEL_NPC").ok().and_then(|s| s.parse::<usize>().ok())
+    // VOXEL_NPC=i:站在第 i 個村民前面看著他(VOXEL_NPC_AT=秒:那時才走過去,拍村民揮手)
+    let npc_at: f32 = std::env::var("VOXEL_NPC_AT").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0);
+    if pin && t > npc_at && let Some(i) = std::env::var("VOXEL_NPC").ok().and_then(|s| s.parse::<usize>().ok())
         && let Some(sp) = people::spots(&g.story, &g.npc_q).get(i).copied()
     {
         me.body.pos = [sp.x + sp.a.sin() * 3.5, sp.y, sp.z + sp.a.cos() * 3.5];
+        // VOXEL_NPC_CLEAR:把村民和鏡頭中間的樹葉、樹幹清掉(只在截圖的世界)
+        if std::env::var_os("VOXEL_NPC_CLEAR").is_some() {
+            for k in 0..=10 {
+                let d = 0.6 + k as f32 * 0.35;
+                let (cx, cz) = (sp.x + sp.a.sin() * d, sp.z + sp.a.cos() * d);
+                for x in cx.floor() as i32 - 1..=cx.floor() as i32 + 1 {
+                    for z in cz.floor() as i32 - 1..=cz.floor() as i32 + 1 {
+                        for y in sp.y.floor() as i32..sp.y.floor() as i32 + 6 {
+                            if g.world.get(x, y, z) != block::AIR {
+                                g.world.set(x, y, z, block::AIR);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         me.yaw = sp.a;
         me.pitch = -0.1;
         me.body.flying = true;
@@ -2866,12 +2991,22 @@ fn screenshot_and_quit(
     {
         g.clock.tod = tod;
     }
+    // VOXEL_SHOT_N=n:從第 at 秒起連拍 n 張(檔名後面加 _00、_01…,做動圖用)
+    let n_shots: u32 = std::env::var("VOXEL_SHOT_N").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
     if t > at && !*shot {
-        *shot = true;
         let path = std::env::var("VOXEL_SHOT").unwrap();
-        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+        if n_shots == 0 {
+            *shot = true;
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+        } else {
+            let stem = path.strip_suffix(".png").unwrap_or(&path).to_string();
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(format!("{stem}_{:02}.png", *shots)));
+            *shots += 1;
+            *shot = *shots >= n_shots;
+            *last_shot = t;
+        }
     }
-    if t > at + 3.0 {
+    if t > at.max(*last_shot) + 3.0 {
         exit.write(AppExit::Success);
     }
 }
