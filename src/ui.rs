@@ -189,6 +189,14 @@ const DIM: Color = Color::srgba(1.0, 1.0, 1.0, 0.6);
 const MISS: Color = Color::srgb(1.0, 0.45, 0.4);
 
 /// 準心周圍、快捷欄、面板、拖曳中的小圖。setup 時呼叫一次。
+/// 一顆心(外框)和裡面的紅色(半顆就一半寬)
+#[derive(Component)]
+pub struct Heart;
+#[derive(Component)]
+pub struct HeartFill(pub usize);
+pub const HEART_BG: Color = Color::srgb(0.227, 0.082, 0.125);
+pub const HEART_RED: Color = Color::srgb(0.886, 0.271, 0.361);
+
 pub fn spawn(commands: &mut Commands, font: &UiFont) {
     // 準心下面的提示
     commands
@@ -227,6 +235,20 @@ pub fn spawn(commands: &mut Commands, font: &UiFont) {
         })
         .with_children(|p| {
             p.spawn((Text::new(""), font.tf(15.0), TextShadow::default(), TextLayout::justify(Justify::Center), HeldText));
+            // 血量:10 顆心(一顆 2 點),在快捷欄左上
+            p.spawn(Node { width: px(332), column_gap: px(3), ..default() }).with_children(|row| {
+                for i in 0..10 {
+                    row.spawn((
+                        Node { width: px(13), height: px(13), border_radius: BorderRadius::all(px(3)), overflow: Overflow::clip(), ..default() },
+                        BackgroundColor(HEART_BG),
+                        Outline::new(px(1), px(0), Color::srgba(0.0, 0.0, 0.0, 0.5)),
+                        Heart,
+                    ))
+                    .with_children(|h| {
+                        h.spawn((Node { width: percent(100), height: percent(100), ..default() }, BackgroundColor(HEART_RED), HeartFill(i)));
+                    });
+                }
+            });
             p.spawn(Node { column_gap: px(4), ..default() }).with_children(|row| {
                 for i in 0..HOT {
                     row.spawn((

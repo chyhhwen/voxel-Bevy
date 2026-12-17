@@ -40,6 +40,8 @@ impl Buffers {
 pub struct MeshData {
     pub solid: Buffers,
     pub blend: Buffers,
+    /// 這個區塊的火把光(照 Chunk::idx 排),給怪物生成和亮度用
+    pub torch: Vec<u8>,
 }
 
 /// 遮住角落光線的方塊(網頁版 solidB:不透明整格,樹葉也算)
@@ -232,7 +234,16 @@ pub fn build(p: &Pad) -> MeshData {
             }
         }
     }
-    cx.out
+    let mut out = cx.out;
+    out.torch = vec![0; crate::world::CHUNK_LEN];
+    for y in 0..CH {
+        for z in 0..CW {
+            for x in 0..CW {
+                out.torch[crate::world::Chunk::idx(x, y, z)] = p.torch_at(x, y, z) as u8;
+            }
+        }
+    }
+    out
 }
 
 fn flags_for(p: &Pad, b: u8, x: i32, y: i32, z: i32) -> u32 {

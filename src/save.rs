@@ -122,7 +122,8 @@ pub fn load_chunk(dir: &Path, cp: ChunkPos) -> Option<Chunk> {
 }
 
 /// 玩家和世界狀態,一行文字:x y z 水平角 仰角 快捷欄 第幾天 時間(0..1) 天氣
-pub const STATE_LEN: usize = 9;
+/// 位置 xyz、面向 yaw pitch、選的格子、第幾天、時間、天氣、血量(第 2 段以前的存檔沒有血量,當成滿的)
+pub const STATE_LEN: usize = 10;
 
 pub fn save_player(dir: &Path, v: [f32; STATE_LEN]) -> io::Result<()> {
     fs::create_dir_all(dir)?;
@@ -132,7 +133,10 @@ pub fn save_player(dir: &Path, v: [f32; STATE_LEN]) -> io::Result<()> {
 
 pub fn load_player(dir: &Path) -> Option<[f32; STATE_LEN]> {
     let s = fs::read_to_string(dir.join("player.txt")).ok()?;
-    let v: Vec<f32> = s.split_whitespace().filter_map(|t| t.parse().ok()).collect();
+    let mut v: Vec<f32> = s.split_whitespace().filter_map(|t| t.parse().ok()).collect();
+    if v.len() == 9 {
+        v.push(crate::mobs::HP_MAX as f32);
+    }
     v.try_into().ok()
 }
 

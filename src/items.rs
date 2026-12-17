@@ -23,6 +23,9 @@ pub const BUCKET: Id = 161;
 pub const WATER_BUCKET: Id = 162;
 pub const FERT: Id = 163;
 pub const LAVA_BUCKET: Id = 164;
+/// 各區域怪物掉的素材(850 + 區域):史萊姆凝膠、樹精之心、沙漠琥珀、熔岩核心、寒冰結晶
+pub const MAT0: Id = 850;
+pub const MATS: [(&str, u32); 5] = [("史萊姆凝膠", 8), ("樹精之心", 20), ("沙漠琥珀", 20), ("熔岩核心", 30), ("寒冰結晶", 30)];
 /// 兩種斜坡物品:放下去才決定是哪一塊(方向、轉角)
 pub const STEEP: Id = slope_id(0, 0, 0) as Id;
 pub const GENTLE: Id = slope_id(1, 0, 0) as Id;
@@ -154,6 +157,9 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     it.insert(WATER_BUCKET, m("裝水的水桶", 1, 0));
     it.insert(FERT, m("肥料", 0, 4));
     it.insert(LAVA_BUCKET, m("裝岩漿的水桶", 1, 0));
+    for (k, (name, sell)) in MATS.iter().enumerate() {
+        it.insert(MAT0 + k as Id, m(name, 0, *sell));
+    }
     it
 });
 
@@ -598,7 +604,7 @@ pub fn how(id: Id) -> String {
                 "鎬:挖石頭和礦石,{}",
                 ["", "能挖石頭、煤礦", "也能挖鐵礦", "也能挖鑽石礦", "什麼礦都能挖,最快"][t as usize]
             ),
-            Tool::Sword => format!("劍:打怪物,每下 {} 點傷害(第 3 段有怪物)", it.dmg),
+            Tool::Sword => format!("劍:打怪物,每下 {} 點傷害", it.dmg),
             Tool::Axe => "斧頭:砍木頭、木板很快".into(),
             Tool::Shovel => "鏟子:挖泥土、沙土、草地很快".into(),
             Tool::Hoe => "鋤頭:翻土種菜(第 5 段種田才能用)".into(),
@@ -610,7 +616,7 @@ pub fn how(id: Id) -> String {
         LAVA_BUCKET => "右鍵把岩漿倒出來(碰到水變成火山岩)",
         WATER_BUCKET => "右鍵把水倒出來",
         FERT => "對耕地施肥(第 5 段種田才能用)",
-        BOW => "弓(第 3 段有怪物和射箭)",
+        BOW => "右鍵射箭(背包裡要有箭)",
         ARROW => "弓的箭,用木頭做",
         DARK_CORE => "怪物掉的,可以做火把和肥料",
         STICK => "做工具和火把的材料",
@@ -621,6 +627,11 @@ pub fn how(id: Id) -> String {
     };
     if !s.is_empty() {
         return s.into();
+    }
+    if (MAT0..MAT0 + 5).contains(&id) {
+        let k = (id - MAT0) as usize;
+        let mob = ["史萊姆", "樹精", "木乃伊", "熔岩怪", "雪怪"][k];
+        return format!("{}的{}掉的素材,可以賣錢", crate::terrain::REGION_NAMES[k], mob);
     }
     let b = id as u8;
     let s = match b {

@@ -8,6 +8,8 @@ mod icons;
 mod items;
 mod light;
 mod mesh;
+mod mobs;
+mod mobview;
 mod physics;
 mod save;
 mod terrain;
@@ -118,6 +120,21 @@ struct Game {
     mine: Option<([i32; 3], f32)>,
     /// 按住 E 連續放方塊的間隔
     use_cd: f32,
+    /// 每個區塊的火把光(畫網格時順便算好的),怪物生成和亮度用
+    torch: HashMap<ChunkPos, Vec<u8>>,
+    mobs: mobs::Mobs,
+    health: mobs::Health,
+}
+
+impl Game {
+    /// 火把光 0–14(區塊還沒畫好就當 0)
+    fn torch_at(&self, x: i32, y: i32, z: i32) -> u8 {
+        if !(0..world::CH).contains(&y) {
+            return 0;
+        }
+        let (cp, lx, lz) = world::split(x, z);
+        self.torch.get(&cp).map_or(0, |t| t[world::Chunk::idx(lx, y, lz)])
+    }
 }
 
 impl Game {
@@ -131,7 +148,7 @@ impl Game {
 }
 
 #[derive(Component)]
-struct Me {
+pub struct Me {
     body: physics::Player,
     yaw: f32,
     pitch: f32,
@@ -158,6 +175,15 @@ struct RainDrop {
 #[derive(Resource)]
 struct AutoSave(Timer);
 
+/// 受傷時畫面四周變紅
+#[derive(Component)]
+struct DmgOverlay;
+/// 「你被擊倒了」
+#[derive(Component)]
+struct DeadOverlay;
+#[derive(Component)]
+struct RespawnButton;
+
 fn main() {
     App::new()
         .add_plugins((
@@ -169,7 +195,7 @@ fn main() {
         ))
         .insert_resource(ClearColor(Color::srgb(0.55, 0.7, 0.9)))
         .insert_resource(AutoSave(Timer::from_seconds(5.0, TimerMode::Repeating)))
-        .add_systems(Startup, setup)
+        .add_systems(Startup, (setup, mobview::setup))
         .add_systems(
             Update,
             (
@@ -181,6 +207,7 @@ fn main() {
                 clock,
                 movement,
                 interact,
+                combat_ui,
                 simulate,
                 tick_drops)
                     .chain(),
@@ -189,6 +216,7 @@ fn main() {
                 ui::draw,
                 hud,
                 draw_drops,
+                draw_mobs,
                 weather_fx,
                 autosave)
                     .chain(),
@@ -351,6 +379,9 @@ fn setup(
         },
         mine: None,
         use_cd: 0.0,
+        torch: HashMap::new(),
+        mobs: mobs::Mobs::new(SEED ^ 0x5eed),
+        health: mobs::Health::with_hp(saved.map_or(mobs::HP_MAX, |v| v[9] as i32)),
     });
 
     let (pos, yaw, pitch, slot) = match saved {
@@ -400,6 +431,51 @@ fn setup(
         Node { position_type: PositionType::Absolute, right: px(12), top: px(8), ..default() },
         HudAim,
     ));
+    // 受傷變紅(四周)、被擊倒
+    commands.spawn((
+        Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() },
+        BackgroundGradient::default(),
+        Visibility::Hidden,
+        DmgOverlay,
+    ));
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(100),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(60.0 / 255.0, 6.0 / 255.0, 14.0 / 255.0, 0.6)),
+            GlobalZIndex(5),
+            Visibility::Hidden,
+            DeadOverlay,
+        ))
+        .with_children(|p| {
+            p.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: px(10),
+                padding: UiRect::axes(px(34), px(24)),
+                border_radius: BorderRadius::all(px(12)),
+                ..default()
+            })
+            .insert(BackgroundColor(Color::srgba(0.08, 0.09, 0.12, 0.85)))
+            .with_children(|c| {
+                c.spawn((Text::new("你被擊倒了"), tf(22.0)));
+                c.spawn((Text::new("背包裡的東西都還在,會在出生點重生"), tf(13.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.7))));
+                c.spawn((
+                    Node { padding: UiRect::axes(px(22), px(8)), border_radius: BorderRadius::all(px(8)), ..default() },
+                    BackgroundColor(Color::srgb(0.25, 0.55, 0.95)),
+                    RespawnButton,
+                ))
+                .with_children(|b| {
+                    b.spawn((Text::new("重生(R)"), tf(16.0)));
+                });
+            });
+        });
     // 雨和雪(畫面上的小點,跟網頁版一樣畫在最上層)
     for i in 0..160 {
         let x = (i as f32 * 97.31) % 1.0;
@@ -421,9 +497,10 @@ fn grab_cursor(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     inv: Res<Inv>,
+    g: Res<Game>,
 ) {
-    if inv.open {
-        return; // 面板開著:Esc 先關面板(ui::keys)
+    if inv.open || g.health.dead {
+        return; // 面板開著:Esc 先關面板(ui::keys);被擊倒時要按重生
     }
     if keys.just_pressed(KeyCode::Escape) {
         cursor.grab_mode = CursorGrabMode::None;
@@ -493,6 +570,7 @@ fn stream_chunks(mut commands: Commands, mut g: ResMut<Game>, mut me: Single<&mu
     for cp in far {
         let chunk = g.world.chunks.remove(&cp).unwrap();
         g.world.forget_chunk(cp);
+        g.torch.remove(&cp);
         g.pending.remove(&cp);
         g.tasks.remove(&cp);
         if chunk.dirty
@@ -613,31 +691,49 @@ fn clock(
     clear.0 = Color::srgb(h.x, h.y, h.z);
 }
 
-fn movement(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, g: Res<Game>, me: Single<(&mut Me, &mut Transform)>) {
+/// 太陽:高度、白天的程度、方向(跟 clock 一樣算)
+fn sun_now(tod: f32) -> (f32, f32, [f32; 3]) {
+    let sun_a = (tod - 0.25) * std::f32::consts::TAU;
+    let sun_el = sun_a.sin();
+    let dayf = (sun_el * 1.6 + 0.5).clamp(0.0, 1.0);
+    (sun_el, dayf, Vec3::new(sun_a.cos(), sun_el, 0.15).normalize().to_array())
+}
+
+/// 走路、跳、飛,加上同一個小步裡的戰鬥:摔傷、岩漿、怪物、箭
+fn movement(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut g: ResMut<Game>,
+    mut inv: ResMut<Inv>,
+    me: Single<(&mut Me, &mut Transform)>,
+) {
     let (mut me, mut tf) = me.into_inner();
     let dt = time.delta_secs().min(0.1);
+    let dead = g.health.dead;
     if me.ready {
         let mut mu = 0.0;
         let mut mv = 0.0;
-        if keys.pressed(KeyCode::KeyW) {
-            mv += 1.0;
-        }
-        if keys.pressed(KeyCode::KeyS) {
-            mv -= 1.0;
-        }
-        if keys.pressed(KeyCode::KeyD) {
-            mu += 1.0;
-        }
-        if keys.pressed(KeyCode::KeyA) {
-            mu -= 1.0;
+        if !dead {
+            if keys.pressed(KeyCode::KeyW) {
+                mv += 1.0;
+            }
+            if keys.pressed(KeyCode::KeyS) {
+                mv -= 1.0;
+            }
+            if keys.pressed(KeyCode::KeyD) {
+                mu += 1.0;
+            }
+            if keys.pressed(KeyCode::KeyA) {
+                mu -= 1.0;
+            }
         }
         let l: f32 = (mu * mu + mv * mv) as f32;
         if l > 1.0 {
             mu /= l.sqrt();
             mv /= l.sqrt();
         }
-        // C:飛(第 7 段的創造模式做好之前,先用來到處看)
-        if keys.just_pressed(KeyCode::KeyC) {
+        // C:飛(第 7 段的創造模式做好之前,先用來到處看;飛的時候不會受傷、怪物不理你)
+        if keys.just_pressed(KeyCode::KeyC) && !dead {
             me.body.flying = !me.body.flying;
             me.body.g = 0.0;
         }
@@ -649,7 +745,7 @@ fn movement(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, g: Res<Game>, me: 
             (false, true) => 7.0,
             (false, false) => 5.0,
         };
-        let lift = if !me.body.flying {
+        let lift = if !me.body.flying || dead {
             0.0
         } else if keys.pressed(KeyCode::Space) {
             1.0
@@ -659,7 +755,7 @@ fn movement(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, g: Res<Game>, me: 
             0.0
         };
         me.jump_cd -= dt;
-        if keys.pressed(KeyCode::Space) && !me.body.flying {
+        if keys.pressed(KeyCode::Space) && !me.body.flying && !dead {
             let wet = physics::in_water(&g.world, &me.body);
             if wet || me.jump_cd <= 0.0 {
                 let Me { body, .. } = &mut *me;
@@ -672,14 +768,34 @@ fn movement(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, g: Res<Game>, me: 
         let a = me.yaw + std::f32::consts::PI;
         let steps = (dt / 0.02).ceil().max(1.0) as i32;
         let h = dt / steps as f32;
+        let (sun_el, dayf, sun) = sun_now(g.tod);
+        let mut out = mobs::Out::default();
+        let Game { world, mobs, health, torch, terrain_gen, .. } = &mut *g;
+        let torch_at = |x: i32, y: i32, z: i32| -> u8 {
+            if !(0..world::CH).contains(&y) {
+                return 0;
+            }
+            let (cp, lx, lz) = world::split(x, z);
+            torch.get(&cp).map_or(0, |t| t[world::Chunk::idx(lx, y, lz)])
+        };
+        let region = |x: i32, z: i32| terrain_gen.region_at_world(x, z);
         for _ in 0..steps {
             let Me { body, .. } = &mut *me;
-            let _hurt = physics::step(&g.world, body, h, a, -mu, mv, speed, lift); // 血量在第 3 段
+            let creative = body.flying;
+            let fell = physics::step(world, body, h, a, -mu, mv, speed, lift);
+            health.hurt(fell, None, body, creative);
+            health.lava(world, body, h, creative);
+            let env = mobs::Env { world, dayf, sun_el, sun, torch: &torch_at, region: &region, creative };
+            mobs.tick(&env, body, health, h, &mut out);
         }
+        let feet = me.body.pos;
+        give_loot(&mut g, &mut inv, feet, out);
     }
     let p = me.body.pos;
+    let sh = g.health.shake_t;
+    let (jx, jy) = if sh > 0.0 { (g.rnd() - 0.5, g.rnd() - 0.5) } else { (0.0, 0.0) };
     tf.translation = Vec3::new(p[0], p[1] + physics::EYE, p[2]);
-    tf.rotation = Quat::from_euler(EulerRot::YXZ, me.yaw, me.pitch, 0.0);
+    tf.rotation = Quat::from_euler(EulerRot::YXZ, me.yaw + jx * sh * 0.03, me.pitch + jy * sh * 0.03, 0.0);
 }
 
 /// 按住左鍵(或 F)挖、右鍵(或 E)用手上的東西;看著的方塊畫外框
@@ -697,7 +813,7 @@ fn interact(
     let (me, tf) = me.into_inner();
     let dt = time.delta_secs().min(0.1);
     g.use_cd = (g.use_cd - dt).max(0.0);
-    if inv.open || !grabbed(&cursor) || !me.ready {
+    if inv.open || !grabbed(&cursor) || !me.ready || g.health.dead {
         g.mine = None;
         return;
     }
@@ -719,8 +835,20 @@ fn interact(
         );
     }
 
+    // ---- 打怪:準心附近有怪物就打牠(按一下打一下),沒有才挖 ----
+    let p = me.body.pos;
+    let aimed = g.mobs.under_aim(p, look).is_some();
+    if aimed && (mouse.just_pressed(MouseButton::Left) || keys.just_pressed(KeyCode::KeyF)) {
+        let dmg = items::info(held).dmg.max(1);
+        let mut out = mobs::Out::default();
+        g.mobs.melee(p, look, dmg, &mut out);
+        inv.swing = 0.18;
+        give_loot(&mut g, &mut inv, p, out);
+    }
     // ---- 挖 ----
-    if mouse.pressed(MouseButton::Left) || keys.pressed(KeyCode::KeyF) {
+    if aimed {
+        g.mine = None;
+    } else if mouse.pressed(MouseButton::Left) || keys.pressed(KeyCode::KeyF) {
         mine(&mut g, &mut inv, me, eye, look, dt);
     } else {
         g.mine = None;
@@ -744,7 +872,16 @@ fn interact(
     }
     let it = items::info(held);
     if it.bow {
-        inv.show_hint("射箭要等第 3 段(怪物和戰鬥)", 1.5);
+        // 弓:一次射一支,背包裡要有箭(飛的時候不用)
+        if mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyE) {
+            if me.body.flying || inv.bag.take(items::ARROW, 1) {
+                inv.dirty = true;
+                g.mobs.shoot(me.body.pos, look);
+                inv.swing = 0.18;
+            } else {
+                inv.show_hint("背包裡沒有箭(木頭可以做箭)", 1.5);
+            }
+        }
         return;
     }
     let Some(o) = o else { return };
@@ -781,6 +918,19 @@ fn interact(
     if items::placeable(held) && edit::place(&mut g.world, &me.body, &o, held as u8, look) {
         inv.take_held();
         inv.swing = 0.18;
+    }
+}
+
+/// 打倒怪物拿到的:暗核進背包(滿了掉腳邊),區域素材掉在地上
+fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::Out) {
+    if out.core > 0 {
+        let left = inv.give(items::DARK_CORE, out.core as u16, 0);
+        if left > 0 {
+            g.drops.at_feet(feet, Slot::new(items::DARK_CORE, left));
+        }
+    }
+    for (id, p) in out.drops {
+        g.drops.spawn(Slot::new(id, 1), p, [0.0, 3.0, 0.0], 0.4);
     }
 }
 
@@ -1001,11 +1151,12 @@ fn finish_meshing(mut commands: Commands, mut g: ResMut<Game>, mut meshes: ResMu
             done.push((*cp, data));
         }
     }
-    for (cp, data) in done {
+    for (cp, mut data) in done {
         g.tasks.remove(&cp);
         if !g.world.chunks.contains_key(&cp) {
             continue;
         }
+        g.torch.insert(cp, std::mem::take(&mut data.torch));
         let old = g.entities.remove(&cp).unwrap_or([None, None]);
         for e in old.into_iter().flatten() {
             commands.entity(e).despawn();
@@ -1072,9 +1223,15 @@ fn hud(
             m.u.mine = mine;
         }
     }
-    aim.0 = match physics::target(&g.world, tf.translation.to_array(), tf.forward().to_array(), false) {
-        Some(h) => block::name(g.world.get(h.block[0], h.block[1], h.block[2])).to_string(),
-        None => String::new(),
+    let look = tf.forward().to_array();
+    aim.0 = if let Some(i) = g.mobs.under_aim(me.body.pos, look) {
+        let m = &g.mobs.list[i];
+        format!("{}  {} / {}", m.kind().n, m.hp.max(0), m.kind().hp)
+    } else {
+        match physics::target(&g.world, tf.translation.to_array(), look, false) {
+            Some(h) => block::name(g.world.get(h.block[0], h.block[1], h.block[2])).to_string(),
+            None => String::new(),
+        }
     };
 }
 
@@ -1118,6 +1275,124 @@ fn weather_fx(
     }
 }
 
+/// 血量的心、受傷變紅、被擊倒的畫面;按重生(或 R)回出生點
+#[allow(clippy::too_many_arguments)]
+fn combat_ui(
+    mut g: ResMut<Game>,
+    keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
+    mut me: Single<&mut Me>,
+    mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+    mut inv: ResMut<Inv>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    button: Query<(&ComputedNode, &UiGlobalTransform), With<RespawnButton>>,
+    mut hearts: Query<(&ui::HeartFill, &mut Node)>,
+    mut row: Query<&mut Visibility, (With<ui::Heart>, Without<DmgOverlay>, Without<DeadOverlay>)>,
+    mut dmg: Single<(&mut BackgroundGradient, &mut Visibility), (With<DmgOverlay>, Without<DeadOverlay>)>,
+    mut dead_ui: Single<&mut Visibility, (With<DeadOverlay>, Without<DmgOverlay>, Without<ui::Heart>)>,
+) {
+    let creative = me.body.flying;
+    let hp = g.health.hp;
+    for (h, mut n) in hearts.iter_mut() {
+        let v = hp - h.0 as i32 * 2;
+        n.width = percent(if v >= 2 { 100.0 } else if v > 0 { 50.0 } else { 0.0 });
+    }
+    for mut v in row.iter_mut() {
+        *v = if creative { Visibility::Hidden } else { Visibility::Inherited };
+    }
+    // 四周的紅:被擊倒、剛被打、血少的時候一直微微閃
+    let h = &g.health;
+    let t = time.elapsed_secs();
+    let o = if h.dead {
+        0.55
+    } else if h.hurt_t > 0.0 {
+        h.hurt_t / 0.35 * 0.6
+    } else if hp < 7 && !creative {
+        0.16 + 0.05 * (t * 4.0).sin()
+    } else {
+        0.0
+    };
+    let (grad, vis) = &mut *dmg;
+    if o > 0.0 {
+        **vis = Visibility::Visible;
+        grad.0 = vec![Gradient::Radial(RadialGradient::new(
+            UiPosition::CENTER,
+            RadialGradientShape::FarthestCorner,
+            vec![
+                ColorStop::new(Color::srgba(190.0 / 255.0, 20.0 / 255.0, 40.0 / 255.0, 0.0), percent(35)),
+                ColorStop::new(Color::srgba(190.0 / 255.0, 20.0 / 255.0, 40.0 / 255.0, 0.55 * o), percent(100)),
+            ],
+        ))];
+    } else {
+        **vis = Visibility::Hidden;
+    }
+    let dead = g.health.dead;
+    **dead_ui = if dead { Visibility::Visible } else { Visibility::Hidden };
+    if !dead {
+        return;
+    }
+    // 被擊倒:放開滑鼠,關掉背包,等按重生
+    if grabbed(&cursor) || inv.open {
+        ui::set_open(&mut inv, &mut cursor, false);
+        cursor.grab_mode = CursorGrabMode::None;
+        cursor.visible = true;
+    }
+    let pressed = mouse.just_pressed(MouseButton::Left)
+        && window.physical_cursor_position().is_some_and(|c| button.iter().any(|(n, tf)| n.contains_point(*tf, c)));
+    if pressed || keys.just_pressed(KeyCode::KeyR) || keys.just_pressed(KeyCode::Enter) {
+        g.health.respawn();
+        g.mobs.clear();
+        g.mine = None;
+        me.body = physics::Player::new([0.5, 0.0, 0.5]);
+        me.ready = false;
+        me.from_save = false;
+        cursor.grab_mode = CursorGrabMode::Locked;
+        cursor.visible = false;
+    }
+}
+
+/// 怪物、箭、血條(亮度跟地上的東西一樣看天色,再加上火把光)
+#[allow(clippy::too_many_arguments)]
+fn draw_mobs(
+    mut commands: Commands,
+    time: Res<Time>,
+    g: Res<Game>,
+    cam: Single<&Transform, With<Me>>,
+    me: Single<&Me>,
+    mut look: ResMut<mobview::MobLook>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut q: Query<(&mut Transform, &mut Visibility), (Without<Me>, Without<mobview::MobPart>)>,
+    mut parts: Query<(&mobview::MobPart, &mut Transform), Without<Me>>,
+    children: Query<&Children>,
+    mut mesh_q: Query<&mut Mesh3d, With<mobview::MobMesh>>,
+) {
+    // 跟方塊的打光一樣:天光 × 0.7 + 白天的太陽,火把旁邊再亮起來
+    let (sun_el, dayf, _) = sun_now(g.tod);
+    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * if g.weather != 0 { 0.72 } else { 1.0 };
+    let sky = (light * 0.7 + dayf * 0.4).min(1.0);
+    let bright = |p: Vec3| -> f32 {
+        let t = g.torch_at(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32) as f32 / 14.0;
+        sky.max((sky + t * t * 0.9).min(1.0))
+    };
+    let p = me.body.pos;
+    mobview::draw(
+        &mut commands,
+        time.elapsed_secs() % 3600.0,
+        (&g.mobs.list, &g.mobs.arrows),
+        **cam,
+        Vec3::new(p[0], p[1], p[2]),
+        bright,
+        &mut look,
+        &mut mats,
+        &mut q,
+        &mut parts,
+        &children,
+        &mut mesh_q,
+    );
+}
+
+/// 天色的亮度(地上的東西、怪物用)
 fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
     let dir = g.dir.clone();
     let mut n = 0;
@@ -1134,7 +1409,7 @@ fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
     }
     if me.ready {
         let p = me.body.pos;
-        let v = [p[0], p[1], p[2], me.yaw, me.pitch, inv.sel as f32, g.day as f32, g.tod, g.weather as f32];
+        let v = [p[0], p[1], p[2], me.yaw, me.pitch, inv.sel as f32, g.day as f32, g.tod, g.weather as f32, g.health.hp.max(1) as f32];
         if let Err(e) = save::save_player(&dir, v) {
             error!("玩家存檔失敗: {e}");
         }
@@ -1204,6 +1479,13 @@ fn screenshot_and_quit(
                 (items::COAL_ITEM, 7), (items::IRON_INGOT, 5), (111, 1), (121, 1), (130, 1),
                 (block::GLASS as Id, 20), (block::LANTERN as Id, 3), (items::BUCKET, 1), (items::DIAMOND_ITEM, 2), (block::SAND as Id, 30),
             ];
+            if want.contains("fight") {
+                inv.bag.give(if items::exists(124) { 124 } else { 121 }, 1, 0);
+            }
+            if want.contains("mobs") || want.contains("kit") || want.contains("fight") {
+                inv.bag.give(items::BOW, 1, 0);
+                inv.bag.give(items::ARROW, 16, 0);
+            }
             for (id, n) in kit {
                 if items::exists(id) {
                     inv.bag.give(id, n, 0);
@@ -1229,6 +1511,28 @@ fn screenshot_and_quit(
                 g.world.chest_changed(x, y, z);
                 inv.chest = Some([x, y, z]);
             }
+            // mobs:清出一塊平地(只在示範用的世界)
+            if want.contains("mobs") || want.contains("fight") {
+                let p = me.body.pos.map(|v| v.floor() as i32);
+                for x in p[0] - 10..=p[0] + 10 {
+                    for z in p[2] - 10..=p[2] + 10 {
+                        for y in p[1] - 1..world::CH {
+                            g.world.set(x, y, z, if y == p[1] - 1 { block::GRASS } else { block::AIR });
+                        }
+                    }
+                }
+            }
+            // fight:前面放三隻會追人的(不固定位置,真的會走過來打你)
+            if want.contains("fight") {
+                let k = mobs::KINDS.iter().position(|k| k.shoot == 0).unwrap_or(0);
+                let f = tf.forward();
+                let p = me.body.pos;
+                g.mobs.clear();
+                for (d, side) in [(5.0, 0.0), (8.0, -2.5), (8.0, 2.5)] {
+                    let (x, z) = (p[0] + f.x * d - f.z * side, p[2] + f.z * d + f.x * side);
+                    g.mobs.add(k, [x, p[1] + 0.5, z]);
+                }
+            }
             if want.contains("bag") || want.contains("chest") {
                 inv.info = Some(6);
                 set_open_demo(&mut inv, &mut cursor);
@@ -1238,6 +1542,42 @@ fn screenshot_and_quit(
             && let Some(h) = &hit
         {
             g.mine = Some((h.block, 0.55));
+        }
+        // mobs:九種怪物排成半圈站在前面(每幀擺回原位、不會曬傷),幾隻掉了血、一隻剛被打
+        if want.contains("mobs") {
+            // VOXEL_MOBS_SHIFT:整排往旁邊轉幾格,看畫面外的那幾隻
+            let shift: f32 = std::env::var("VOXEL_MOBS_SHIFT").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+            let base = me.yaw + std::f32::consts::PI + shift * 0.26;
+            let p = me.body.pos;
+            while g.mobs.list.len() < mobs::KINDS.len() {
+                let k = g.mobs.list.len();
+                g.mobs.add(k, p);
+            }
+            let Game { mobs, world, .. } = &mut *g;
+            for (k, m) in mobs.list.iter_mut().enumerate() {
+                let a = base + (k as f32 - 4.0) * 0.26;
+                let d = 7.0;
+                let (x, z) = (p[0] + a.sin() * d, p[2] + a.cos() * d);
+                let (cx, cz) = (x.floor() as i32, z.floor() as i32);
+                let mut y = world::CH - 1;
+                while y > 0 && (!block::solid(world.get(cx, y, cz)) || world.get(cx, y, cz) == block::LEAF || world.get(cx, y, cz) == block::WOOD) {
+                    y -= 1;
+                }
+                (m.x, m.y, m.z, m.vy, m.bn) = (x, y as f32 + 1.0, z, 0.0, 0.0);
+                m.hp = if k % 3 == 1 { m.kind().hp / 2 } else { m.kind().hp };
+                m.ht = if k == 4 { 0.2 } else { 0.0 };
+                m.moving = k % 2 == 0;
+                m.ws += 0.05;
+            }
+        }
+        // hurt:血剩 6 點、剛被打;dead:被擊倒的畫面
+        if want.contains("hurt") {
+            g.health.hp = 6;
+            g.health.hurt_t = 0.2;
+        }
+        if want.contains("dead") {
+            g.health.hp = 0;
+            g.health.dead = true;
         }
     }
     if let Ok(s) = std::env::var("VOXEL_LOOK") {

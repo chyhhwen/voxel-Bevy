@@ -82,9 +82,12 @@ fn save_roundtrip_and_rejects_bad_files() {
     save::save_chunk(&dir, (-2, 9), &c).unwrap();
     assert_eq!(save::load_chunk(&dir, (-2, 9)).unwrap().blocks, c.blocks);
     assert!(save::load_chunk(&dir, (0, 0)).is_none());
-    let st = [1.5, 30.0, -2.25, 0.5, -0.1, 3.0, 7.0, 0.5, 1.0];
+    let st = [1.5, 30.0, -2.25, 0.5, -0.1, 3.0, 7.0, 0.5, 1.0, 13.0];
     save::save_player(&dir, st).unwrap();
     assert_eq!(save::load_player(&dir), Some(st));
+    // 第 2 段以前的存檔(9 個數字,沒有血量):血量當成滿的
+    std::fs::write(dir.join("player.txt"), "1.5 30 -2.25 0.5 -0.1 3 7 0.5 1").unwrap();
+    assert_eq!(save::load_player(&dir).unwrap()[9], 20.0);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -437,4 +440,227 @@ fn drops_fall_rest_get_picked_and_burn() {
         d.tick(&w, 0.02, None, &mut bag, |_, _| true);
     }
     assert!(d.list.is_empty(), "岩漿燒掉");
+}
+
+// ---- 第 3 階段:戰鬥 ----
+
+use crate::mobs::{self, Env, Health, KINDS, Mobs, Out};
+
+fn env<'a>(w: &'a World, day: bool, creative: bool, torch: &'a dyn Fn(i32, i32, i32) -> u8) -> Env<'a> {
+    static REGION: fn(i32, i32) -> u8 = |_, _| 0;
+    Env {
+        world: w,
+        dayf: if day { 1.0 } else { 0.0 },
+        sun_el: if day { 1.0 } else { -1.0 },
+        sun: [0.0, 1.0, 0.0],
+        torch,
+        region: &REGION,
+        creative,
+    }
+}
+
+fn dark(_: i32, _: i32, _: i32) -> u8 {
+    0
+}
+
+/// 地面上第一隻不射箭的怪物
+fn melee_kind() -> usize {
+    KINDS.iter().position(|k| k.shoot == 0).unwrap()
+}
+
+fn run(m: &mut Mobs, e: &Env, me: &mut Player, hp: &mut Health, secs: f32) -> Out {
+    let mut out = Out::default();
+    let mut t = 0.0;
+    while t < secs {
+        physics::step(e.world, me, 0.02, 0.0, 0.0, 0.0, 4.3, 0.0);
+        m.tick(e, me, hp, 0.02, &mut out);
+        t += 0.02;
+    }
+    out
+}
+
+#[test]
+fn mobs_chase_and_hit_you() {
+    let w = flat_world(2, 10);
+    let e = env(&w, false, false, &dark);
+    let mut m = Mobs::new(1);
+    let k = melee_kind();
+    m.add(k, [14.5, 11.0, 8.5]);
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let mut hp = Health::default();
+    run(&mut m, &e, &mut me, &mut hp, 6.0);
+    let mb = m.list.iter().find(|x| x.k == k).unwrap();
+    let d = (mb.x - me.pos[0]).hypot(mb.z - me.pos[2]);
+    assert!(d < 2.5, "追過來了:距離 {d}");
+    assert!(hp.hp < mobs::HP_MAX, "被打到:血 {}", hp.hp);
+    // 飛行中(先當成創造模式)不會被打
+    let e2 = env(&w, false, true, &dark);
+    let mut hp2 = Health::default();
+    run(&mut m, &e2, &mut me, &mut hp2, 3.0);
+    assert_eq!(hp2.hp, mobs::HP_MAX);
+}
+
+#[test]
+fn melee_kills_and_drops_cores_and_materials() {
+    let k = KINDS.iter().position(|k| k.mat != 0).unwrap();
+    let kd = &KINDS[k];
+    let mut m = Mobs::new(7);
+    let mut out = Out::default();
+    for _ in 0..40 {
+        m.add(k, [10.5, 11.0, 8.5]);
+        // 第一下沒打死、第二下打死
+        assert!(m.melee([8.5, 11.0, 8.5], [1.0, 0.0, 0.0], kd.hp - 1, &mut out));
+        assert_eq!(m.list.len(), 1, "還沒打倒");
+        assert_eq!(m.list[0].hp, 1);
+        assert!(m.melee([8.5, 11.0, 8.5], [1.0, 0.0, 0.0], 5, &mut out));
+        assert!(m.list.is_empty(), "打倒了");
+    }
+    assert_eq!(out.killed.len(), 40);
+    assert!(out.core >= kd.core * 40 && out.core <= (kd.core + 1) * 40, "暗核 {}", out.core);
+    assert!(out.drops.iter().all(|(id, _)| *id == kd.mat));
+    let n = out.drops.len();
+    assert!((12..=36).contains(&n), "素材大約六成會掉:{n} / 40");
+    // 背對著打不到
+    m.add(k, [10.5, 11.0, 8.5]);
+    assert!(!m.melee([8.5, 11.0, 8.5], [-1.0, 0.0, 0.0], 99, &mut out));
+    // 太遠打不到
+    m.list[0].x = 13.0;
+    assert!(!m.melee([8.5, 11.0, 8.5], [1.0, 0.0, 0.0], 99, &mut out));
+}
+
+#[test]
+fn arrows_hit_mobs_and_stop_at_walls() {
+    let mut w = flat_world(2, 10);
+    let k = KINDS.iter().position(|k| k.hp > 7).unwrap();
+    // 創造模式:怪物站著不動,只看箭
+    let e = env(&w, false, true, &dark);
+    let mut m = Mobs::new(3);
+    m.add(k, [16.5, 11.0, 8.5]);
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let mut hp = Health::default();
+    m.shoot(me.pos, [1.0, 0.0, 0.0]);
+    run(&mut m, &e, &mut me, &mut hp, 1.0);
+    assert!(m.arrows.is_empty());
+    assert_eq!(m.list[0].hp, KINDS[k].hp - 7, "一箭 7 點");
+    // 中間有牆:箭停在牆上
+    for y in 11..15 {
+        w.set(12, y, 8, STONE);
+    }
+    let e = env(&w, false, true, &dark);
+    m.shoot(me.pos, [1.0, 0.0, 0.0]);
+    run(&mut m, &e, &mut me, &mut hp, 1.0);
+    assert_eq!(m.list[0].hp, KINDS[k].hp - 7, "牆擋住了");
+}
+
+#[test]
+fn falling_lava_regen_and_respawn() {
+    let mut w = flat_world(1, 10);
+    // 從 10 格高掉下來會受傷
+    let mut me = Player::new([8.5, 21.0, 8.5]);
+    let mut hp = Health::default();
+    let mut t = 0.0;
+    while t < 3.0 {
+        let fell = physics::step(&w, &mut me, 0.02, 0.0, 0.0, 0.0, 4.3, 0.0);
+        hp.hurt(fell, None, &mut me, false);
+        t += 0.02;
+    }
+    assert!(hp.hp < mobs::HP_MAX && hp.hp > 10, "摔傷:血 {}", hp.hp);
+    // 3 格高不會
+    let mut me = Player::new([8.5, 14.0, 8.5]);
+    let mut hp2 = Health::default();
+    t = 0.0;
+    while t < 2.0 {
+        let fell = physics::step(&w, &mut me, 0.02, 0.0, 0.0, 0.0, 4.3, 0.0);
+        hp2.hurt(fell, None, &mut me, false);
+        t += 0.02;
+    }
+    assert_eq!(hp2.hp, mobs::HP_MAX);
+    // 岩漿:馬上 −2,之後每半秒 −2
+    w.set(8, 11, 8, LAVA);
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let mut hp = Health::default();
+    hp.lava(&w, &mut me, 0.02, false);
+    assert_eq!(hp.hp, 18);
+    for _ in 0..25 {
+        hp.lava(&w, &mut me, 0.02, false);
+    }
+    assert_eq!(hp.hp, 16);
+    // 沒被打時每 4 秒回 1 點
+    let mut hp = Health::with_hp(10);
+    for _ in 0..205 {
+        hp.tick(0.02, false);
+    }
+    assert_eq!(hp.hp, 11);
+    // 打到 0 就倒下,不會再扣、不會回血;重生回滿
+    hp.hurt(50, None, &mut me, false);
+    assert!(hp.dead && hp.hp == 0);
+    for _ in 0..500 {
+        hp.tick(0.02, false);
+    }
+    assert_eq!(hp.hp, 0);
+    hp.respawn();
+    assert!(!hp.dead && hp.hp == mobs::HP_MAX);
+    // 箭會把你往後打飛,一般的近身打不會
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    hp.hurt(1, Some((7.5, 8.5)), &mut me, false);
+    assert!(me.vx > 4.0);
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    hp.hurt(1, None, &mut me, false);
+    assert_eq!(me.vx, 0.0);
+}
+
+#[test]
+fn sunlight_burns_mobs_but_shade_does_not() {
+    let mut w = flat_world(2, 10);
+    // 一隻站在太陽下、一隻在厚屋頂下(三層石頭算地道,白天不會走掉)
+    for x in 18..=22 {
+        for z in 6..=10 {
+            for y in 16..=18 {
+                w.set(x, y, z, STONE);
+            }
+        }
+    }
+    let e = env(&w, true, true, &dark);
+    let mut m = Mobs::new(5);
+    let k = KINDS.iter().position(|k| k.hp > 12).unwrap();
+    m.add(k, [10.5, 11.0, 8.5]);
+    m.add(k, [20.5, 11.0, 8.5]);
+    let mut me = Player::new([30.5, 11.0, 30.5]);
+    // 最後一隻在地道裡,白天慢慢走掉的規則只看最後一隻
+    assert!(mobs::underground(&w, 20, 11, 8));
+    let mut hp = Health::default();
+    run(&mut m, &e, &mut me, &mut hp, 1.7);
+    assert_eq!(m.list[0].hp, KINDS[k].hp - 6, "曬了 1.6 秒扣 6");
+    assert_eq!(m.list[1].hp, KINDS[k].hp, "屋頂下不會曬傷");
+}
+
+#[test]
+fn mobs_spawn_only_in_the_dark_at_night() {
+    let w = flat_world(2, 10);
+    let lit = |_: i32, _: i32, _: i32| 14u8;
+    let me = [8.5, 11.0, 8.5];
+    // 火把照到的地方不會生
+    let e = env(&w, false, false, &lit);
+    let mut m = Mobs::new(9);
+    for _ in 0..200 {
+        m.spawn(&e, me, false);
+    }
+    assert!(m.list.is_empty(), "亮處不生");
+    // 暗的地方會生,10–30 格外、站在地面上,最多 14 隻
+    let e = env(&w, false, false, &dark);
+    for _ in 0..200 {
+        m.spawn(&e, me, false);
+    }
+    assert_eq!(m.list.len(), mobs::MOB_MAX);
+    for mb in &m.list {
+        let d = (mb.x - me[0]).hypot(mb.z - me[2]);
+        assert!((9.0..=31.0).contains(&d), "距離 {d}");
+        assert_eq!(mb.y, 11.0);
+    }
+    // 平地沒有地道:白天晚上都不會在地底生
+    let mut m = Mobs::new(9);
+    for _ in 0..200 {
+        m.spawn(&e, me, true);
+    }
+    assert!(m.list.is_empty());
 }

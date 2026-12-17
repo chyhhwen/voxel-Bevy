@@ -557,6 +557,10 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
             }
         }),
     );
+    // 各區域的素材:凝膠(有光的水滴)、樹精之心、琥珀、熔岩核心、冰晶
+    for k in 0..5 {
+        m.insert(items::MAT0 + k as Id, mat_icon(k));
+    }
     const TIER_C: [C; 5] = [[0.0; 3], [168.0, 128.0, 76.0], [140.0, 140.0, 140.0], [226.0, 226.0, 226.0], [96.0, 226.0, 216.0]];
     for id in items::all() {
         if let Some((k, t)) = items::info(id).tool {
@@ -639,4 +643,62 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
         }
     }
     m
+}
+
+const MAT_COL: [C; 5] = [[110.0, 206.0, 94.0], [112.0, 150.0, 60.0], [236.0, 164.0, 56.0], [255.0, 110.0, 32.0], [150.0, 214.0, 255.0]];
+
+/// 網頁版 matIcon
+fn mat_icon(k: usize) -> Icon {
+    let col = MAT_COL[k];
+    if k == 0 {
+        return sprite(|s| {
+            for y in 0..16 {
+                for x in 0..16 {
+                    let (xf, yf) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let (a, b) = ((xf - 7.5) / 6.3, (yf - 10.0) / 5.0);
+                    if a * a + b * b >= 1.0 && !((xf - 7.5).abs() < (yf - 3.6) * 0.75 && (4..8).contains(&y)) {
+                        continue;
+                    }
+                    let bb = b.max(-0.95);
+                    let d = -0.5 * a - 0.5 * bb + 0.707 * (1.0 - a * a - bb * bb).max(0.0).sqrt();
+                    let c = if d > 0.86 {
+                        [176.0, 234.0, 160.0]
+                    } else if d > 0.5 {
+                        col
+                    } else if d > 0.08 {
+                        shade_c(col, 0.74)
+                    } else {
+                        shade_c(col, 0.52)
+                    };
+                    s.set(x as f32, y as f32, c);
+                }
+            }
+            s.set(5.0, 6.0, [255.0, 255.0, 255.0]);
+            s.set(6.0, 6.0, [176.0, 234.0, 160.0]);
+            s.set(5.0, 7.0, [176.0, 234.0, 160.0]);
+        });
+    }
+    let inside = |x: f32, y: f32| -> bool {
+        match k {
+            1 => (x - 5.0).hypot(y - 6.0) < 3.3 || (x - 10.0).hypot(y - 6.0) < 3.3 || (y >= 6.0 && (x - 7.5).abs() < (14.0 - y) * 0.85),
+            2 => (x - 7.5).hypot(y - 9.5) < 4.6 || ((x - 7.5).abs() < (y - 1.5) * 0.6 && y < 9.5),
+            3 => (x - 7.5).hypot(y - 7.5) < 5.6,
+            _ => (x - 7.5).abs() * 1.7 + (y - 7.5).abs() < 8.5,
+        }
+    };
+    sprite(|s| {
+        for y in 0..16 {
+            for x in 0..16 {
+                let (xf, yf) = (x as f32, y as f32);
+                if !inside(xf, yf) {
+                    continue;
+                }
+                let l = 1.25 - (xf + yf) * 0.03;
+                let hot = if k == 3 { (1.0 - (xf - 7.5).hypot(yf - 7.5) / 4.0).max(0.0) } else { 0.0 };
+                s.set(xf, yf, [(col[0] * l + hot * 80.0).min(255.0), (col[1] * l + hot * 120.0).min(255.0), (col[2] * l + hot * 60.0).min(255.0)]);
+            }
+        }
+        s.set(5.0, 6.0, [255.0, 255.0, 255.0]);
+        s.set(6.0, 5.0, [255.0, 255.0, 240.0]);
+    })
 }
