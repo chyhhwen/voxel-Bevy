@@ -180,6 +180,10 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     for (j, d) in farm::DISHES.iter().enumerate() {
         it.insert(farm::DISH0 + j as Id, m(d.n, 16, 0));
     }
+    // 寵物帶回來的料理材料(第 6 段)
+    for (k, n) in ["雞蛋", "牛奶", "蜂蜜", "松露"].iter().enumerate() {
+        it.insert(crate::pets::ITEM_EGG + k as Id, m(n, 0, 0));
+    }
     it
 });
 
@@ -633,6 +637,13 @@ pub fn chest_put_all(bag: &mut Bag, chest: &mut [Slot]) -> bool {
 // ---- 一句話說明這東西做什麼(網頁版 itemHow,只留已經搬過來的) ----
 
 pub fn how(id: Id) -> String {
+    let s = how0(id);
+    // 寵物最愛吃的,加一句(網頁版也是)
+    let fans: Vec<&str> = crate::pets::PETS.iter().filter(|d| d.food == id).map(|d| d.n).collect();
+    if fans.is_empty() || s.is_empty() { s } else { format!("{s} · {}最愛吃", fans.join("、")) }
+}
+
+fn how0(id: Id) -> String {
     let it = info(id);
     if id == 0 || it.name.is_empty() {
         return String::new();
@@ -685,6 +696,15 @@ pub fn how(id: Id) -> String {
     }
     if farm::produce_crop(id).is_some() {
         return "可以在料理頁(背包的「料理」)煮成料理".into();
+    }
+    if id == crate::pets::ITEM_MILK {
+        return "料理材料,也是貓最愛喝的".into();
+    }
+    if (crate::pets::ITEM_EGG..=crate::pets::ITEM_TRUFFLE).contains(&id) {
+        return "料理材料,也可以賣錢".into();
+    }
+    if (22..=24).contains(&id) {
+        return "放在地上會孵出寵物,旁邊放火把孵得快一倍".into();
     }
     if let Some(j) = farm::dish_of(id) {
         return format!("右鍵吃掉:{}", farm::fx_text(&farm::DISHES[j]));

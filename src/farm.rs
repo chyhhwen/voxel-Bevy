@@ -7,6 +7,7 @@
 
 use crate::block::*;
 use crate::items::{Bag, Id};
+use crate::pets;
 use crate::world::{CH, World};
 
 pub const SEED0: Id = 200;
@@ -125,7 +126,7 @@ pub const CROPS: [Crop; 32] = [
     Crop { n: "星光果", arch: Arch::Star, ic: "star", s: 2, g: 16.0, r: 0.0, w: false, p: 400, sd: 200, a: 26, b: 27, f: [255.0, 228.0, 90.0], l: [70.0, 138.0, 50.0], x: None, glow: true, tall: false, big: false },
     Crop { n: "月光花", arch: Arch::Flower, ic: "moon", s: 12, g: 14.0, r: 0.0, w: false, p: 350, sd: 175, a: 28, b: 24, f: [140.0, 204.0, 255.0], l: [70.0, 138.0, 50.0], x: None, glow: true, tall: false, big: false },
 ];
-pub const DISHES: [Dish; 25] = [
+pub const DISHES: [Dish; 33] = [
     Dish { n: "麵包", i: &[(0, 3)], heal: 4, p: 30, fx: &[], ic: "bread", col: [214.0, 160.0, 90.0] },
     Dish { n: "烤馬鈴薯", i: &[(2, 2)], heal: 5, p: 28, fx: &[], ic: "plate", col: [206.0, 160.0, 90.0] },
     Dish { n: "白飯", i: &[(6, 2)], heal: 5, p: 30, fx: &[], ic: "bowl", col: [246.0, 244.0, 236.0] },
@@ -151,6 +152,15 @@ pub const DISHES: [Dish; 25] = [
     Dish { n: "玫瑰花茶", i: &[(28, 1), (23, 1)], heal: 6, p: 250, fx: &[(Fx::Breed, 300.0), (Fx::Night, 120.0)], ic: "cup", col: [220.0, 90.0, 120.0] },
     Dish { n: "星光甜點", i: &[(30, 1), (10, 1), (7, 1)], heal: 20, p: 800, fx: &[(Fx::Run, 300.0), (Fx::Jump, 300.0), (Fx::Night, 300.0), (Fx::Yield, 300.0), (Fx::Breed, 300.0)], ic: "starcake", col: [255.0, 226.0, 110.0] },
     Dish { n: "月光花茶", i: &[(31, 1), (23, 1)], heal: 10, p: 700, fx: &[(Fx::Night, 300.0), (Fx::Breed, 400.0)], ic: "cup", col: [150.0, 200.0, 255.0] },
+    // 寵物帶回來的材料(編號 500 以上 = 物品編號)
+    Dish { n: "煎蛋", i: &[(500, 1)], heal: 3, p: 20, fx: &[], ic: "egg", col: [250.0, 214.0, 80.0] },
+    Dish { n: "番茄炒蛋", i: &[(3, 1), (500, 1)], heal: 6, p: 45, fx: &[(Fx::Dig, 120.0)], ic: "plate", col: [236.0, 120.0, 60.0] },
+    Dish { n: "布丁", i: &[(500, 1), (501, 1)], heal: 6, p: 55, fx: &[(Fx::Jump, 120.0)], ic: "pudding", col: [246.0, 206.0, 110.0] },
+    Dish { n: "熱牛奶", i: &[(501, 1)], heal: 3, p: 22, fx: &[(Fx::Hp, 120.0)], ic: "cup", col: [248.0, 246.0, 240.0] },
+    Dish { n: "奶茶", i: &[(23, 1), (501, 1)], heal: 5, p: 95, fx: &[(Fx::Run, 120.0), (Fx::Night, 120.0)], ic: "cup", col: [206.0, 164.0, 116.0] },
+    Dish { n: "蜂蜜水", i: &[(502, 1)], heal: 4, p: 45, fx: &[(Fx::Breed, 180.0)], ic: "cup", col: [242.0, 186.0, 60.0] },
+    Dish { n: "蜂蜜蛋糕", i: &[(0, 2), (500, 1), (502, 1)], heal: 12, p: 170, fx: &[(Fx::Yield, 300.0)], ic: "cake", col: [236.0, 172.0, 60.0] },
+    Dish { n: "松露燉飯", i: &[(6, 2), (503, 1)], heal: 14, p: 280, fx: &[(Fx::Dig, 300.0), (Fx::Yield, 300.0)], ic: "bowl", col: [214.0, 190.0, 150.0] },
 ];
 
 pub fn seed_crop(id: Id) -> Option<usize> {
@@ -162,9 +172,9 @@ pub fn produce_crop(id: Id) -> Option<usize> {
 pub fn dish_of(id: Id) -> Option<usize> {
     (DISH0..DISH0 + DISHES.len() as Id).contains(&id).then(|| (id - DISH0) as usize)
 }
-/// 料理材料用的物品(作物編號 → 收成的作物)
+/// 料理材料用的物品(作物編號 → 收成的作物;100 以上就是物品編號,像雞蛋、牛奶)
 pub fn ing_id(c: usize) -> Id {
-    CROP_ITEM0 + c as Id
+    if c >= 100 { c as Id } else { CROP_ITEM0 + c as Id }
 }
 
 /// 第幾階:市集買得到的是 1,雜交出來的是兩個親代裡高的那個 +1
@@ -209,8 +219,9 @@ impl Default for Farm {
 }
 
 impl Farm {
+    /// 認得這種作物(料理材料 100 以上的不是作物,一律算認得)
     pub fn known(&self, c: usize) -> bool {
-        self.discovered >> c & 1 != 0
+        c >= 100 || (c < 32 && self.discovered >> c & 1 != 0)
     }
     pub fn buff(&self, f: Fx) -> bool {
         self.buffs[f as usize] > 0.0
@@ -270,12 +281,18 @@ pub struct Env<'a> {
     pub sun_up: bool,
     /// 這格的火把光 0–14
     pub torch: &'a dyn Fn(i32, i32, i32) -> u8,
+    /// 這種能力的寵物在 (x, y, z) 的 r 格內嗎(兔子、蜜蜂、烏龜)
+    pub pet: &'a dyn Fn(pets::Abil, [f32; 3], f32) -> bool,
+    /// 還能孵幾隻(寵物上限扣掉已有的)
+    pub hatch_room: usize,
 }
 
 /// 種田的消息:發現新品種
 #[derive(Debug, PartialEq)]
 pub enum News {
     Found(usize),
+    /// 蛋孵出來了:哪種蛋、在哪(那格已經變成空氣)
+    Hatch(u8, [i32; 3]),
 }
 
 // ---- 環境 ----
@@ -363,6 +380,10 @@ pub fn grow_info(w: &World, (x, y, z): (i32, i32, i32), env: &Env) -> (f32, Vec<
         rate *= 1.5;
         notes.push("施肥");
     }
+    if (env.pet)(pets::Abil::Grow, [x as f32 + 0.5, y as f32, z as f32 + 0.5], 6.0) {
+        rate *= 1.3;
+        notes.push("兔子幫忙");
+    }
     (rate, notes)
 }
 
@@ -384,6 +405,17 @@ pub fn tip(w: &World, [x, y, z]: [i32; 3], env: &Env) -> Option<String> {
     } else {
         match b {
             TALL => "雜草 · 拔掉有機會掉種子".into(),
+            22..=24 => {
+                let pct = ((w.farm_v(x, y, z) * 100.0) as i32).min(99);
+                let more = if env.hatch_room == 0 {
+                    " · 寵物太多了,孵不出來"
+                } else if (env.torch)(x, y, z) >= 12 {
+                    " · 火把保暖中,孵得快一倍"
+                } else {
+                    " · 旁邊放火把孵得快一倍"
+                };
+                format!("{} · 孵化 {pct}%{more}", name(b))
+            }
             BED => "床 · 晚上右鍵睡到天亮".into(),
             SPRINK => "灑水器 · 周圍 3×3的耕地保持濕潤".into(),
             SPRINK2 => "高級灑水器 · 周圍 5×5的耕地保持濕潤".into(),
@@ -413,7 +445,10 @@ pub fn tick(w: &mut World, f: &mut Farm, env: &Env, rnd: &mut dyn FnMut() -> f32
         let b = w.get(x, y, z);
         if is_farm(b) {
             let mut v = w.farm_v(x, y, z);
-            if near_water(w, x, y, z) || (env.rain && sky_open(w, x, y, z)) {
+            if near_water(w, x, y, z)
+                || (env.rain && sky_open(w, x, y, z))
+                || (env.pet)(pets::Abil::Wet, [x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5], 3.0)
+            {
                 v = 24.0;
             } else {
                 v = (v - dh).max(0.0);
@@ -431,7 +466,8 @@ pub fn tick(w: &mut World, f: &mut Farm, env: &Env, rnd: &mut dyn FnMut() -> f32
             w.set_farm_v(x, y, z, v);
             if y + 1 < CH
                 && w.get(x, y + 1, z) == AIR
-                && let Some(c) = try_breed(w, (x, y + 1, z), dh, v > 0.0, breed, rnd)
+                && let pollen = (env.pet)(pets::Abil::Pollen, [x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5], 8.0)
+                && let Some(c) = try_breed(w, (x, y + 1, z), dh, v > 0.0, breed, pollen, rnd)
                 && f.discovered >> c & 1 == 0
             {
                 f.discovered |= 1 << c;
@@ -452,6 +488,17 @@ pub fn tick(w: &mut World, f: &mut Farm, env: &Env, rnd: &mut dyn FnMut() -> f32
                 w.set(x, y, z, crop_id(c, st));
             }
             w.set_farm_v(x, y, z, v);
+        } else if (22..=24).contains(&b) {
+            // 寵物蛋:慢慢孵,旁邊有火把快一倍
+            let fast = if (env.torch)(x, y, z) >= 12 { 2.0 } else { 1.0 };
+            let v = w.farm_v(x, y, z) + dh / pets::egg_hours(b) * fast;
+            let hatched = news.iter().filter(|n| matches!(n, News::Hatch(..))).count();
+            if v >= 1.0 && hatched < env.hatch_room {
+                w.set(x, y, z, AIR);
+                news.push(News::Hatch(b, [x, y, z]));
+            } else {
+                w.set_farm_v(x, y, z, v.min(1.0));
+            }
         }
     }
     news
@@ -464,6 +511,7 @@ fn try_breed(
     dh: f32,
     wet: bool,
     breed: bool,
+    pollen: bool,
     rnd: &mut dyn FnMut() -> f32,
 ) -> Option<usize> {
     let mut ripe = Vec::new();
@@ -481,7 +529,7 @@ fn try_breed(
     let j = (i + 1 + (rnd() * (n - 1) as f32) as usize % (n - 1)) % n;
     let (a, b) = (ripe[i], ripe[j]);
     let child = hybrid(a, b)?;
-    let lambda = if a == b { 0.6 } else { 1.5 / tier(child) as f32 } * if wet { 1.0 } else { 0.3 } * if breed { 2.5 } else { 1.0 };
+    let lambda = if a == b { 0.6 } else { 1.5 / tier(child) as f32 } * if wet { 1.0 } else { 0.3 } * if breed { 2.5 } else { 1.0 } * if pollen { 2.0 } else { 1.0 };
     if rnd() >= 1.0 - (-lambda * dh).exp() {
         return None;
     }
@@ -580,6 +628,8 @@ pub struct Harvest {
     pub crop: usize,
     pub n: u16,
     pub seeds: u16,
+    /// 稀有作物底下藏著一顆稀有寵物蛋
+    pub egg: bool,
 }
 
 /// 收成熟的作物:作物和種子。replant(右鍵收)就地重種,收成後會再長的從一半開始
@@ -590,6 +640,7 @@ pub fn harvest(w: &mut World, f: &mut Farm, [x, y, z]: [i32; 3], replant: bool, 
     let soil = w.get(x, y - 1, z);
     let n = 1 + (rnd() < 0.5) as u16 + f.buff(Fx::Yield) as u16 + (soil >= FARM_F && is_farm(soil) && rnd() < 0.5) as u16;
     let seeds = if replant { (rnd() < 0.3) as u16 } else { 1 + (rnd() < 0.5) as u16 };
+    let egg = tier(c) >= 4 && rnd() < 0.03;
     f.harvested[c] += 1;
     if replant {
         let st = if cr.r > 0.0 { ((cr.r * 3.0) as u8).min(2) } else { 0 };
@@ -598,7 +649,7 @@ pub fn harvest(w: &mut World, f: &mut Farm, [x, y, z]: [i32; 3], replant: bool, 
     } else {
         w.set(x, y, z, AIR);
     }
-    Harvest { crop: c, n, seeds }
+    Harvest { crop: c, n, seeds, egg }
 }
 
 /// 挖掉作物或雜草拿到的東西(作物、種子)。回傳 [(物品, 數量)] 和要顯示的話
@@ -621,13 +672,22 @@ pub fn break_plant(
     if b == TALL {
         // 雜草有時候藏著種子,通常是當季的
         w.set(x, y, z, AIR);
+        let mut got = Vec::new();
+        let mut msg = String::new();
         if rnd() < 0.35 {
             let mut c = (rnd() * 8.0) as usize % 8;
             if !in_season(c, season) {
                 c = (rnd() * 8.0) as usize % 8;
             }
-            return (vec![(SEED0 + c as Id, 1)], format!("撿到 {}種子", CROPS[c].n));
+            got.push((SEED0 + c as Id, 1));
+            msg = format!("撿到 {}種子", CROPS[c].n);
         }
+        // 網頁版:種子和蛋分開擲,可能兩個都拿到(蛋的訊息比較重要)
+        if rnd() < 0.015 {
+            got.push((EGG as Id, 1));
+            msg = "草叢裡藏著一顆寵物蛋!放在地上就會慢慢孵化".into();
+        }
+        return (got, msg);
     }
     (Vec::new(), String::new())
 }
@@ -637,6 +697,10 @@ pub fn harvest_loot(h: &Harvest) -> (Vec<(Id, u16)>, String) {
     if h.seeds > 0 {
         v.push((SEED0 + h.crop as Id, h.seeds));
         msg += &format!("  +{} 種子", h.seeds);
+    }
+    if h.egg {
+        v.push((EGG as Id + 1, 1));
+        msg = format!("在{}底下找到一顆稀有寵物蛋!", CROPS[h.crop].n);
     }
     (v, msg)
 }

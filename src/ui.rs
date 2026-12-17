@@ -64,6 +64,10 @@ pub struct Inv {
     pub page: Page,
     /// 重選派系:第一次按的時間(4 秒內再按一次才算)
     pub confirm_at: f32,
+    /// 寵物頁:正在改名字(哪隻、打到一半的字)
+    pub rename: Option<(u32, String)>,
+    /// 寵物頁:放生按了第一下(哪隻、什麼時候;3 秒內再按一次才算)
+    pub free_arm: (u32, f32),
 }
 
 pub struct Press {
@@ -97,6 +101,8 @@ impl Inv {
             tree_sel: None,
             page: Page::Bag,
             confirm_at: -9.0,
+            rename: None,
+            free_arm: (0, -9.0),
         }
     }
     pub fn clock_now(&self) -> f32 {
@@ -167,6 +173,8 @@ pub enum Hit {
     Job(JobHit),
     /// 料理頁、品種圖
     Farm(crate::farmui::FarmHit),
+    /// 寵物頁
+    Pet(crate::petui::PetHit),
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Btn {
@@ -529,6 +537,7 @@ fn draw_panel(
     font: &UiFont,
     rpg: &Rpg,
     farm: &crate::farm::Farm,
+    pets: (&crate::pets::Pets, u32, &[crate::petui::EggRow]),
 ) {
     commands.entity(root).despawn_children();
     let src = inv.press.as_ref().filter(|p| p.moved).map(|p| (p.area, p.k));
@@ -552,11 +561,12 @@ fn draw_panel(
                     (false, Page::Job) => "職業頁(J)",
                     (false, Page::Cook) => "料理",
                     (false, Page::Tree) => "品種圖",
+                    (false, Page::Pets) => "寵物(P)· 點名字可以改名",
                     (false, _) => "",
                 };
                 heading(t, font, title);
                 t.spawn(Node { column_gap: px(8), ..default() }).with_children(|b| {
-                    if inv.chest.is_none() && matches!(inv.page, Page::Bag | Page::Cook | Page::Tree) {
+                    if inv.chest.is_none() && matches!(inv.page, Page::Bag | Page::Cook | Page::Tree | Page::Pets) {
                         crate::farmui::tabs(b, inv, font);
                     }
                     if inv.chest.is_none() && inv.page == Page::Bag && rpg.job.is_some() {
@@ -572,6 +582,10 @@ fn draw_panel(
                     button(b, font, "關閉(Esc)", Btn::Close, false);
                 });
             });
+            if inv.chest.is_none() && inv.page == Page::Pets {
+                crate::petui::panel(p, inv, pets.0, pets.1, pets.2, icons, font);
+                return;
+            }
             if inv.chest.is_none() && matches!(inv.page, Page::Cook | Page::Tree) {
                 crate::farmui::panel(p, inv, farm, icons, font);
                 return;
@@ -680,6 +694,18 @@ pub fn keys(
     me: Single<&Me>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
+    if inv.rename.is_some() {
+        return; // 正在改寵物的名字:鍵盤給名字用
+    }
+    // P:寵物頁
+    if keys.just_pressed(KeyCode::KeyP) && !g.health.dead {
+        if inv.open && inv.chest.is_none() && inv.page == Page::Pets {
+            set_open(&mut inv, &mut cursor, false);
+        } else {
+            jobs::open_page(&mut inv, &mut cursor, Page::Pets);
+            inv.chest = None;
+        }
+    }
     let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
     for (i, k) in digits.iter().enumerate() {
         if keys.just_pressed(*k) {
@@ -754,7 +780,7 @@ pub fn set_open(inv: &mut Inv, cursor: &mut CursorOptions, open: bool) {
 pub fn panel_mouse(
     mouse: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
-    window: Single<&Window, With<PrimaryWindow>>,
+    mut window: Single<&mut Window, With<PrimaryWindow>>,
     hits: Query<(&Hit, &ComputedNode, &UiGlobalTransform, Option<&CalculatedClip>)>,
     mut list: Query<&mut ScrollPosition, With<CraftScroll>>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
@@ -916,6 +942,7 @@ pub fn panel_mouse(
         }
         Some(Hit::Job(h)) => jobs::press(h, &mut inv, &mut g, &me, &mut cursor),
         Some(Hit::Farm(h)) => crate::farmui::press(h, &mut inv),
+        Some(Hit::Pet(h)) => crate::petui::press(h, &mut inv, &mut g.pets, &mut window),
         Some(Hit::Craft(ri)) => {
             let r = &RECIPES[ri];
             if let Some(left) = items::craft(&mut inv.bag, r) {
@@ -971,13 +998,26 @@ pub fn draw(
         }
     }
 
+    // 寵物頁開著:每秒重畫一次(孵蛋的 %、寶寶長大)
+    if inv.open && inv.page == Page::Pets && (inv.clock - dt).floor() != inv.clock.floor() {
+        inv.dirty = true;
+    }
     let (root_e, mut root_node) = root.into_inner();
     root_node.display = if inv.open { Display::Flex } else { Display::None };
     if inv.dirty {
         inv.dirty = false;
         if inv.open {
             let chest = inv.chest.and_then(|c| g.world.chest_mut(c[0], c[1], c[2]).map(|s| *s));
-            draw_panel(&mut commands, root_e, &inv, chest.as_ref(), &icons, &font, &g.rpg, &g.farm);
+            let eggs: Vec<crate::petui::EggRow> = if inv.page == Page::Pets {
+                g.world
+                    .eggs()
+                    .into_iter()
+                    .map(|((x, y, z), egg, v)| crate::petui::EggRow { egg, x, z, warm: g.torch_at(x, y, z) >= 12, pct: ((v * 100.0) as i32).min(99) })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            draw_panel(&mut commands, root_e, &inv, chest.as_ref(), &icons, &font, &g.rpg, &g.farm, (&g.pets, g.day, &eggs));
         } else {
             commands.entity(root_e).despawn_children();
         }

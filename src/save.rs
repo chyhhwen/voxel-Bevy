@@ -236,3 +236,13 @@ pub fn save_farm(dir: &Path, text: &str) -> io::Result<()> {
 pub fn load_farm(dir: &Path) -> Option<String> {
     fs::read_to_string(dir.join("farm.txt")).ok()
 }
+
+/// 寵物:pets.rs 的文字格式(圖鑑、金幣、每隻你的寵物)
+pub fn save_pets(dir: &Path, text: &str) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    fs::write(dir.join("pets.txt"), text)
+}
+
+pub fn load_pets(dir: &Path) -> Option<String> {
+    fs::read_to_string(dir.join("pets.txt")).ok()
+}

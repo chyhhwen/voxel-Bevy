@@ -47,7 +47,7 @@ impl Kind {
     }
 }
 
-const fn k(
+pub const fn k(
     n: &'static str,
     hp: i32,
     sp: f32,
@@ -386,6 +386,8 @@ pub struct Env<'a> {
     pub region: &'a dyn Fn(i32, i32) -> u8,
     /// 飛行中(創造模式做好之前先當成創造模式:不會受傷、怪物不理你)
     pub creative: bool,
+    /// 怪物不會在這裡出生(小龍身邊)
+    pub no_spawn: &'a dyn Fn(f32, f32, f32) -> bool,
 }
 
 /// 這一步發生的事:要給背包的暗核、掉在地上的東西、打倒幾隻
@@ -469,11 +471,11 @@ pub struct Mobs {
 }
 
 /// 整格的實心方塊(怪物和箭用整格算,跟網頁版 solidAt 一樣)
-fn solid_at(w: &World, x: f32, y: f32, z: f32) -> bool {
+pub fn solid_at(w: &World, x: f32, y: f32, z: f32) -> bool {
     solid(w.get(x.floor() as i32, y.floor() as i32, z.floor() as i32))
 }
 
-fn body_hits(w: &World, x: f32, y: f32, z: f32, r: f32, ht: f32) -> bool {
+pub fn body_hits(w: &World, x: f32, y: f32, z: f32, r: f32, ht: f32) -> bool {
     for cy in y.floor() as i32..=(y + ht).floor() as i32 {
         for cz in (z - r).floor() as i32..=(z + r).floor() as i32 {
             for cx in (x - r).floor() as i32..=(x + r).floor() as i32 {
@@ -651,7 +653,7 @@ pub fn shadowed(w: &World, p: [f32; 3], d: [f32; 3]) -> bool {
 }
 
 /// 兩點之間有沒有實心方塊(每 1/4 格看一次)
-fn line_blocked(w: &World, a: [f32; 3], b: [f32; 3]) -> bool {
+pub fn line_blocked(w: &World, a: [f32; 3], b: [f32; 3]) -> bool {
     let d = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
     let n = (d * 4.0).ceil() as i32;
     (1..n).any(|i| {
@@ -717,6 +719,9 @@ impl Mobs {
                 }
             }
             if y < 0 || (env.torch)(x, y, z) > 6 || is_liquid(w.get(x, y, z)) || shape(w.get(x, y - 1, z)) != 0 {
+                continue;
+            }
+            if (env.no_spawn)(x as f32 + 0.5, y as f32, z as f32 + 0.5) {
                 continue;
             }
             let reg = (env.region)(x, z) as i8;

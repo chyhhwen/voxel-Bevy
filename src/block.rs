@@ -74,8 +74,9 @@ pub fn is_farm(b: u8) -> bool {
     (FARM..=FARM_FW).contains(&b)
 }
 /// 種田要一直算的格子:耕地和作物
+/// (寵物蛋 22–24 也記孵化進度)
 pub fn is_farm_cell(b: u8) -> bool {
-    is_farm(b) || b >= CROP0
+    is_farm(b) || b >= CROP0 || (22..=24).contains(&b)
 }
 /// 作物格是哪種作物、第幾階段(0 發芽 · 1 小苗 · 2 長大 · 3 成熟)
 pub fn crop_of(b: u8) -> usize {

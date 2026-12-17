@@ -455,6 +455,7 @@ use crate::mobs::{self, Env, Health, KINDS, Mobs, Out};
 
 fn env<'a>(w: &'a World, day: bool, creative: bool, torch: &'a dyn Fn(i32, i32, i32) -> u8) -> Env<'a> {
     static REGION: fn(i32, i32) -> u8 = |_, _| 0;
+    static NO: fn(f32, f32, f32) -> bool = |_, _, _| false;
     Env {
         world: w,
         dayf: if day { 1.0 } else { 0.0 },
@@ -463,6 +464,7 @@ fn env<'a>(w: &'a World, day: bool, creative: bool, torch: &'a dyn Fn(i32, i32, 
         torch,
         region: &REGION,
         creative,
+        no_spawn: &NO,
     }
 }
 
@@ -955,8 +957,11 @@ mod farming {
     fn dark(_: i32, _: i32, _: i32) -> u8 {
         0
     }
+    fn no_pet(_: crate::pets::Abil, _: [f32; 3], _: f32) -> bool {
+        false
+    }
     fn env(season: usize, rain: bool) -> Env<'static> {
-        Env { season, rain, sun_up: true, torch: &dark }
+        Env { season, rain, sun_up: true, torch: &dark, pet: &no_pet, hatch_room: 20 }
     }
     /// 固定的亂數(每次都一樣)
     fn rng(seed: u32) -> impl FnMut() -> f32 {
@@ -1113,8 +1118,11 @@ mod farming {
         for _ in 0..200 {
             w.set(5, 11, 5, TALL);
             let (got, _) = farm::break_plant(&mut w, &mut f, [5, 11, 5], 0, &mut r);
-            seeds += got.len();
-            if let Some(&(id, _)) = got.first() {
+            for &(id, _) in &got {
+                if id == EGG as Id {
+                    continue;
+                }
+                seeds += 1;
                 assert!(farm::seed_crop(id).is_some_and(|c| c < 8));
             }
         }
@@ -1201,5 +1209,149 @@ mod farming {
         for out in [BED as Id, 812, items::FERT] {
             assert!(items::RECIPES.iter().any(|r| r.out.0 == out), "{} 做得出來", items::name(out));
         }
+    }
+}
+
+// ---- 第 6 段:寵物 ----
+
+mod pets_t {
+    use super::flat_world;
+    use crate::block::*;
+    use crate::farm::{self, Env, Farm, News};
+    use crate::items::Id;
+    use crate::pets::{self, Abil, PETS, Pets};
+
+    fn kind(a: Abil) -> usize {
+        PETS.iter().position(|k| k.abil == a).unwrap()
+    }
+
+    #[test]
+    fn feeding_tames_and_pets_save_roundtrip() {
+        let mut ps = Pets::new(3);
+        let dog = ps.add(0, [5.5, 11.0, 5.5], true);
+        // 沒拿東西:告訴你牠愛吃什麼,不會馴服
+        let u = ps.use_on(dog, 0, 1, false);
+        assert!(u.hint.unwrap().0.contains("最愛吃"));
+        assert!(ps.list[dog].wild);
+        // 拿著最愛的食物一直餵,幾次之內一定馴服(每失敗一次機率變高)
+        let mut n = 0;
+        while ps.list[dog].wild {
+            let u = ps.use_on(dog, PETS[0].food, 1, false);
+            assert!(u.take, "每次餵都會吃掉一個");
+            n += 1;
+            assert!(n < 12, "餵了 {n} 次還沒馴服");
+        }
+        assert_eq!(ps.tamed_count(), 1);
+        assert!(ps.tamed_n() == 1 && ps.seen_n() == 1);
+        // 同一天再餵:吃飽了;隔天:好感 +15
+        assert!(ps.use_on(dog, PETS[0].food, 1, false).hint.unwrap().0.contains("吃飽"));
+        let before = ps.list[dog].aff;
+        assert!(ps.use_on(dog, PETS[0].food, 2, false).take);
+        assert_eq!(ps.list[dog].aff, before + 15);
+        // 創造模式:空手也能馴服
+        let cat = ps.add(1, [8.5, 11.0, 5.5], true);
+        ps.use_on(cat, 0, 2, true);
+        assert!(!ps.list[cat].wild);
+        // 改名、存檔再讀回來
+        let id = ps.list[cat].id;
+        ps.rename(id, "小 花");
+        ps.coins = 42;
+        ps.add(4, [1.5, 11.0, 1.5], true); // 野生的不存
+        let back = Pets::from_text(&ps.to_text(), 9);
+        assert_eq!(back.list.len(), 2);
+        assert_eq!(back.coins, 42);
+        assert_eq!(back.tamed, ps.tamed);
+        let c = back.list.iter().find(|p| p.s == 1).unwrap();
+        assert_eq!(c.name, "小 花");
+        assert_eq!(c.aff, ps.list[cat].aff);
+        // 壞掉的檔案不會讓遊戲當掉
+        assert!(Pets::from_text("亂七八糟\n1 2\nx y z", 1).list.is_empty());
+    }
+
+    #[test]
+    fn eggs_hatch_babies_and_morning_gifts() {
+        let mut ps = Pets::new(5);
+        let msg = ps.hatch(EGG, [3, 11, 3], 1);
+        assert!(msg.contains("寶寶"));
+        let b = &ps.list[0];
+        assert!(!b.wild && b.grown < 1.0 && pets::egg_pool(EGG).iter().any(|q| q.0 == b.s));
+        // 龍蛋一定是小龍
+        ps.hatch(EGG3, [4, 11, 3], 1);
+        assert_eq!(ps.list[1].s, pets::DRAGON);
+        // 兩天長大
+        ps.grow(48.0);
+        assert!(ps.list.iter().all(|p| p.grown >= 1.0));
+        // 雞下蛋、牛產奶(寶寶不會)
+        let w = flat_world(1, 10);
+        let mut f = Farm::default();
+        let mut ps = Pets::new(5);
+        let hen = ps.add(kind(Abil::Egg), [2.5, 11.0, 2.5], false);
+        let cow = ps.add(kind(Abil::Milk), [4.5, 11.0, 2.5], false);
+        ps.list[cow].grown = 0.6;
+        let m = ps.morning(&w, &mut f);
+        let got = |id: Id| m.gives.iter().find(|g| g.0 == id).map_or(0, |g| g.1);
+        assert!(got(pets::ITEM_EGG) >= 1);
+        assert_eq!(got(pets::ITEM_MILK), 0, "還是寶寶,不產奶");
+        assert_eq!(ps.list[hen].aff, 21, "每天早上好感 +1");
+        ps.list[cow].grown = 1.0;
+        let m = ps.morning(&w, &mut f);
+        assert!(m.gives.iter().any(|g| g.0 == pets::ITEM_MILK));
+        assert!(m.toasts[0].contains("寵物們帶來了"));
+    }
+
+    #[test]
+    fn eggs_on_the_ground_hatch_unless_too_many_pets() {
+        let mut w = flat_world(1, 10);
+        let mut f = Farm::default();
+        fn dark(_: i32, _: i32, _: i32) -> u8 {
+            0
+        }
+        fn no_pet(_: Abil, _: [f32; 3], _: f32) -> bool {
+            false
+        }
+        w.set(3, 11, 3, EGG);
+        assert_eq!(w.eggs().len(), 1);
+        let run = |w: &mut crate::world::World, f: &mut Farm, room: usize, h: f64| {
+            let e = Env { season: 0, rain: false, sun_up: true, torch: &dark, pet: &no_pet, hatch_room: room };
+            let mut s = 1u32;
+            let mut r = move || {
+                s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (s >> 8) as f32 / 16_777_216.0
+            };
+            let mut news = farm::tick(w, f, &e, &mut r);
+            let mut t = 0.0;
+            while t < h {
+                f.hours += 0.25;
+                t += 0.25;
+                news.extend(farm::tick(w, f, &e, &mut r));
+            }
+            news
+        };
+        // 寵物滿了:放了 20 小時還是蛋
+        let news = run(&mut w, &mut f, 0, 20.0);
+        assert!(!news.iter().any(|n| matches!(n, News::Hatch(..))));
+        assert_eq!(w.get(3, 11, 3), EGG);
+        assert!(w.farm_v(3, 11, 3) >= 0.99);
+        // 有位子了:孵出來,蛋不見
+        let news = run(&mut w, &mut f, 20, 1.0);
+        assert!(news.iter().any(|n| matches!(n, News::Hatch(EGG, [3, 11, 3]))));
+        assert_eq!(w.get(3, 11, 3), AIR);
+    }
+
+    #[test]
+    fn pet_helpers_and_pet_dishes() {
+        let mut ps = Pets::new(1);
+        let r = ps.add(kind(Abil::Grow), [5.5, 11.0, 5.5], false);
+        assert!(ps.near(Abil::Grow, [8.0, 11.0, 5.5], 6.0, 2.0));
+        assert!(!ps.near(Abil::Grow, [20.0, 11.0, 5.5], 6.0, 2.0));
+        assert!(!ps.near(Abil::Milk, [5.5, 11.0, 5.5], 6.0, 2.0));
+        ps.list[r].wild = true;
+        assert!(!ps.near(Abil::Grow, [5.5, 11.0, 5.5], 6.0, 2.0), "野生的不算");
+        // 寵物料理的材料(雞蛋、牛奶…)一律認得
+        let f = Farm::default();
+        assert_eq!(farm::ing_id(pets::ITEM_MILK as usize), pets::ITEM_MILK);
+        assert!(f.known(pets::ITEM_EGG as usize));
+        let with_egg = farm::DISHES.iter().filter(|d| d.i.iter().any(|q| q.0 as Id == pets::ITEM_EGG)).count();
+        assert!(with_egg >= 3);
     }
 }

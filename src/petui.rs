@@ -1,0 +1,350 @@
+//! 寵物頁(網頁版 drawPets):你的寵物、孵蛋中、圖鑑。還有頭上的名牌、改名字。
+
+use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::prelude::*;
+use bevy::window::{Ime, PrimaryWindow};
+
+use crate::farm::season_text;
+use crate::items;
+use crate::jobs::Page;
+use crate::pets::{self, PET_ICON0, PET_MAX, PETS, Pets};
+use crate::ui::{DIM, Hit, Icons, Inv, UiFont, icon};
+use crate::{Game, Me};
+
+const PINK: Color = Color::srgb(1.0, 0.48, 0.58);
+const OK: Color = Color::srgb(0.55, 0.9, 0.55);
+
+/// 寵物頁上按得到的東西
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum PetHit {
+    Mode(u32),
+    Call(u32),
+    Free(u32),
+    CallAll,
+    Rename(u32),
+}
+
+/// 正在孵的蛋(寵物頁的「孵蛋中」)
+pub struct EggRow {
+    pub egg: u8,
+    pub x: i32,
+    pub z: i32,
+    pub warm: bool,
+    pub pct: i32,
+}
+
+fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size: f32, c: Color) {
+    p.spawn((Text::new(s), font.tf(size), TextColor(c)));
+}
+fn btn(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, h: PetHit, warn: bool) {
+    p.spawn((
+        Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
+        BackgroundColor(if warn { Color::srgba(0.85, 0.3, 0.3, 0.9) } else { Color::srgba(1.0, 1.0, 1.0, 0.12) }),
+        Hit::Pet(h),
+    ))
+    .with_children(|c| text(c, font, label, 12.0, if warn { Color::WHITE } else { DIM }));
+}
+
+pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, pets: &Pets, day: u32, eggs: &[EggRow], icons: &Icons, font: &UiFont) {
+    let mine: Vec<&pets::Pet> = pets.list.iter().filter(|q| !q.wild).collect();
+    p.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+        text(
+            r,
+            font,
+            format!("我的寵物 {} / {PET_MAX} · 圖鑑 {} / {}(馴服過 {} 種)", mine.len(), pets.seen_n(), PETS.len(), pets.tamed_n()),
+            13.0,
+            DIM,
+        );
+        if !mine.is_empty() {
+            btn(r, font, "全部叫過來", PetHit::CallAll, false);
+        }
+        if pets.coins > 0 {
+            text(r, font, format!("鸚鵡撿回來的金幣 {}", pets.coins), 13.0, Color::srgb(1.0, 0.85, 0.4));
+        }
+    });
+    p.spawn(Node { column_gap: px(14), ..default() }).with_children(|row| {
+        // 左邊:我的寵物、孵蛋中
+        row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), width: px(470), height: px(470), overflow: Overflow::scroll_y(), ..default() })
+            .with_children(|l| {
+                if mine.is_empty() {
+                    text(
+                        l,
+                        font,
+                        "還沒有寵物。拿著野生動物最愛的食物對牠右鍵(有時要多餵幾次),牠就會跟你走。草叢、稀有作物和礦石裡偶爾藏著寵物蛋,放在地上就會孵化。",
+                        13.0,
+                        DIM,
+                    );
+                }
+                for q in &mine {
+                    pet_row(l, inv, q, day, icons, font);
+                }
+                if !eggs.is_empty() {
+                    text(l, font, "孵蛋中", 14.0, Color::WHITE);
+                    for e in eggs {
+                        l.spawn(Node { column_gap: px(8), align_items: AlignItems::Center, flex_shrink: 0.0, ..default() }).with_children(|r| {
+                            r.spawn((icon(icons, e.egg as items::Id), Node { width: px(22), height: px(22), ..default() }));
+                            let warm = if e.warm { " · 火把保暖" } else { "" };
+                            text(r, font, format!("{} · ({}, {}){warm}", crate::block::name(e.egg), e.x, e.z), 12.0, DIM);
+                            text(r, font, format!("{}%", e.pct), 12.0, Color::WHITE);
+                        });
+                    }
+                }
+            });
+        // 右邊:圖鑑
+        row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(4), width: px(290), height: px(470), overflow: Overflow::scroll_y(), ..default() })
+            .with_children(|r| {
+                text(r, font, "圖鑑", 14.0, Color::WHITE);
+                for (k, d) in PETS.iter().enumerate() {
+                    let seen = pets.seen >> k & 1 != 0;
+                    let tamed = pets.tamed >> k & 1 != 0;
+                    r.spawn((
+                        Node { column_gap: px(8), padding: UiRect::all(px(4)), border_radius: BorderRadius::all(px(5)), flex_shrink: 0.0, ..default() },
+                        BackgroundColor(if tamed { Color::srgba(0.4, 0.8, 0.4, 0.12) } else { Color::srgba(1.0, 1.0, 1.0, 0.04) }),
+                    ))
+                    .with_children(|c| {
+                        if seen {
+                            c.spawn((icon(icons, PET_ICON0 + k as items::Id), Node { width: px(32), height: px(32), flex_shrink: 0.0, ..default() }));
+                        } else {
+                            c.spawn(Node { width: px(32), height: px(32), justify_content: JustifyContent::Center, align_items: AlignItems::Center, flex_shrink: 0.0, ..default() })
+                                .with_children(|q| text(q, font, "?", 18.0, DIM));
+                        }
+                        c.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|x| {
+                            x.spawn(Node { column_gap: px(6), ..default() }).with_children(|t| {
+                                text(t, font, if seen { d.n } else { "???" }, 13.0, Color::WHITE);
+                                if tamed {
+                                    text(t, font, "✓ 馴服過", 11.0, OK);
+                                } else if seen {
+                                    text(t, font, "見過", 11.0, DIM);
+                                }
+                            });
+                            let wh = if d.w > 0.0 {
+                                let habs: Vec<&str> = d.hab.iter().map(|&h| pets::hab_name(h)).collect();
+                                format!("{} · {} · {}天", habs.join("、"), pets::time_name(d.time), season_text(d.sea))
+                            } else {
+                                "只能從龍蛋孵出來".into()
+                            };
+                            text(x, font, wh, 11.0, DIM);
+                            if seen {
+                                text(x, font, format!("最愛:{}", items::name(d.food)), 11.0, DIM);
+                            }
+                        });
+                    });
+                }
+            });
+    });
+}
+
+fn pet_row(p: &mut ChildSpawnerCommands, inv: &Inv, q: &pets::Pet, day: u32, icons: &Icons, font: &UiFont) {
+    let d = &PETS[q.s];
+    p.spawn((
+        Node { column_gap: px(8), padding: UiRect::all(px(6)), border_radius: BorderRadius::all(px(6)), flex_shrink: 0.0, ..default() },
+        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.07)),
+    ))
+    .with_children(|c| {
+        c.spawn((icon(icons, PET_ICON0 + q.s as items::Id), Node { width: px(44), height: px(44), flex_shrink: 0.0, ..default() }));
+        c.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(2), flex_grow: 1.0, ..default() }).with_children(|x| {
+            x.spawn(Node { column_gap: px(6), align_items: AlignItems::Center, ..default() }).with_children(|t| {
+                // 名字:點一下改名(正在改的顯示輸入中的字和游標)
+                let editing = inv.rename.as_ref().filter(|r| r.0 == q.id);
+                let (label, col) = match editing {
+                    Some((_, s)) => (format!("{s}▏"), Color::srgb(1.0, 1.0, 0.6)),
+                    None => (q.name.clone(), Color::WHITE),
+                };
+                t.spawn((
+                    Node {
+                        padding: UiRect::axes(px(4), px(1)),
+                        border_radius: BorderRadius::all(px(3)),
+                        ..default()
+                    },
+                    BackgroundColor(if editing.is_some() { Color::srgba(0.0, 0.0, 0.0, 0.5) } else { Color::NONE }),
+                    Hit::Pet(PetHit::Rename(q.id)),
+                ))
+                .with_children(|n| text(n, font, label, 15.0, col));
+                let baby = if q.grown < 1.0 { format!("寶寶 {}%", (q.grown * 100.0).round()) } else { String::new() };
+                text(t, font, format!("{}{baby}", d.n), 12.0, DIM);
+                text(t, font, q.hearts(), 13.0, PINK);
+            });
+            text(x, font, d.text, 12.0, Color::srgb(0.6, 0.85, 1.0));
+            let at = if q.mode == 1 { format!("待在 ({}, {})", q.hx.floor(), q.hz.floor()) } else { "跟著你".into() };
+            text(
+                x,
+                font,
+                format!(
+                    "最愛:{} · {} · {} · {at}",
+                    items::name(d.food),
+                    if q.fed == day { "今天餵過了" } else { "今天還沒餵" },
+                    if q.pat == day { "摸過了" } else { "還沒摸" }
+                ),
+                11.0,
+                DIM,
+            );
+            x.spawn(Node { column_gap: px(6), margin: UiRect::top(px(2)), ..default() }).with_children(|b| {
+                btn(b, font, if q.mode == 1 { "跟我走" } else { "待在這裡" }, PetHit::Mode(q.id), false);
+                btn(b, font, "叫過來", PetHit::Call(q.id), false);
+                let armed = inv.free_arm.0 == q.id && inv.clock_now() - inv.free_arm.1 < 3.0;
+                btn(b, font, if armed { "確定放生?" } else { "放生" }, PetHit::Free(q.id), armed);
+            });
+        });
+    });
+}
+
+/// 按下寵物頁上的東西
+pub fn press(h: PetHit, inv: &mut Inv, pets: &mut Pets, window: &mut Window) {
+    inv.dirty = true;
+    if !matches!(h, PetHit::Rename(_)) {
+        finish_rename(inv, pets, window, true);
+    }
+    match h {
+        PetHit::Mode(id) => pets.toggle_mode(id),
+        PetHit::Call(id) => {
+            if let Some(q) = pets.list.iter_mut().find(|q| q.id == id) {
+                q.mode = 0;
+            }
+            pets.calls.push(id);
+        }
+        PetHit::CallAll => {
+            let ids: Vec<u32> = pets.list.iter().filter(|q| !q.wild).map(|q| q.id).collect();
+            for q in pets.list.iter_mut().filter(|q| !q.wild) {
+                q.mode = 0;
+            }
+            pets.calls.extend(ids);
+        }
+        PetHit::Free(id) => {
+            let now = inv.clock_now();
+            if inv.free_arm.0 == id && now - inv.free_arm.1 < 3.0 {
+                inv.free_arm = (0, -9.0);
+                if let Some(msg) = pets.free(id) {
+                    inv.toast(msg);
+                }
+            } else {
+                inv.free_arm = (id, now); // 放生要按兩下
+            }
+        }
+        PetHit::Rename(id) => {
+            if inv.rename.as_ref().is_some_and(|r| r.0 == id) {
+                return;
+            }
+            finish_rename(inv, pets, window, true);
+            if let Some(q) = pets.list.iter().find(|q| q.id == id) {
+                inv.rename = Some((id, q.name.clone()));
+                window.ime_enabled = true;
+            }
+        }
+    }
+}
+
+/// 改名結束:keep 就存起來(空的不算)
+pub fn finish_rename(inv: &mut Inv, pets: &mut Pets, window: &mut Window, keep: bool) {
+    if let Some((id, s)) = inv.rename.take() {
+        if keep {
+            pets.rename(id, &s);
+        }
+        window.ime_enabled = false;
+        inv.dirty = true;
+    }
+}
+
+/// 改名字的時候:打字(中文輸入法打完的字也收)、Backspace、Enter 存、Esc 取消
+pub fn type_name(
+    mut keys: MessageReader<KeyboardInput>,
+    mut ime: MessageReader<Ime>,
+    mut inv: ResMut<Inv>,
+    mut g: ResMut<Game>,
+    mut window: Single<&mut Window, With<PrimaryWindow>>,
+) {
+    if inv.rename.is_none() {
+        keys.clear();
+        ime.clear();
+        return;
+    }
+    if !inv.open || inv.page != Page::Pets {
+        finish_rename(&mut inv, &mut g.pets, &mut window, true);
+        return;
+    }
+    let mut add = String::new();
+    let mut done: Option<bool> = None;
+    let mut back = 0;
+    for e in ime.read() {
+        if let Ime::Commit { value, .. } = e {
+            add += value;
+        }
+    }
+    for k in keys.read() {
+        if !k.state.is_pressed() {
+            continue;
+        }
+        match &k.logical_key {
+            Key::Enter => done = Some(true),
+            Key::Escape => done = Some(false),
+            Key::Backspace => back += 1,
+            Key::Character(c) if !window.ime_enabled || c.is_ascii() => add += c.as_str(),
+            Key::Space => add.push(' '),
+            _ => {}
+        }
+    }
+    if let Some((_, s)) = inv.rename.as_mut() {
+        for _ in 0..back {
+            s.pop();
+        }
+        for c in add.chars().filter(|c| !c.is_control()) {
+            if s.chars().count() < 8 {
+                s.push(c);
+            }
+        }
+        inv.dirty = true;
+    }
+    if let Some(keep) = done {
+        finish_rename(&mut inv, &mut g.pets, &mut window, keep);
+    }
+}
+
+#[derive(Component)]
+pub struct NameTag(usize);
+
+/// 頭上的名牌:9 格內、看得到的自己的寵物,名字和好感
+pub fn name_tags(
+    mut commands: Commands,
+    g: Res<Game>,
+    cam: Single<(&Camera, &GlobalTransform), With<Me>>,
+    font: Res<UiFont>,
+    mut tags: Query<(&NameTag, &mut Node, &mut Text, &mut TextColor, &mut Visibility)>,
+) {
+    let (camera, ctf) = cam.into_inner();
+    let eye = ctf.translation();
+    let mut shown = Vec::new();
+    for q in g.pets.list.iter().filter(|q| !q.wild) {
+        let top = Vec3::new(q.x, q.y + q.h() + 0.35, q.z);
+        let d = top.distance(eye);
+        if d > 9.0 || crate::mobs::line_blocked(&g.world, eye.to_array(), top.to_array()) {
+            continue;
+        }
+        let Ok(sp) = camera.world_to_viewport(ctf, top) else { continue };
+        shown.push((format!("{} {}", q.name, q.hearts()), sp, ((9.0 - d) / 2.0).min(1.0)));
+    }
+    let mut n = 0;
+    for (tag, mut node, mut txt, mut col, mut vis) in &mut tags {
+        if let Some((s, sp, a)) = shown.get(tag.0) {
+            if txt.0 != *s {
+                txt.0 = s.clone();
+            }
+            node.left = px(sp.x - 60.0);
+            node.top = px(sp.y - 10.0);
+            col.0 = PINK.with_alpha(*a);
+            *vis = Visibility::Visible;
+        } else {
+            *vis = Visibility::Hidden;
+        }
+        n = n.max(tag.0 + 1);
+    }
+    for k in n..shown.len() {
+        commands.spawn((
+            Text::new(""),
+            font.tf(13.0),
+            TextColor(Color::NONE),
+            TextLayout::justify(Justify::Center),
+            Node { position_type: PositionType::Absolute, width: px(120), ..default() },
+            Visibility::Hidden,
+            NameTag(k),
+        ));
+    }
+}

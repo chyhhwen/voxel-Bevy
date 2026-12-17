@@ -140,6 +140,10 @@ fn bake(kd: &Kind, pet: bool) -> Vec<(u8, [Option<Mesh>; 4])> {
                                 4 => fract(lp.x * 7.0) < 0.16 || fract(lp.z * 7.0) < 0.16,
                                 8 => fl == 0 && fract(lp.y * 12.0) < 0.35,
                                 9 => fract(lp.y * 9.0 + (lp.x + lp.z) * 3.0) < 0.22,
+                                // 寵物:牛的斑點、蜜蜂的條紋、虎斑
+                                1 => hash3((lp * 7.0).floor()) < 0.32,
+                                2 => fract(lp.z * 9.0) < 0.45,
+                                3 => fract(lp.z * 10.0 + lp.y * 4.0) < 0.3,
                                 _ => false,
                             };
                             if alt {
@@ -176,7 +180,12 @@ fn bake(kd: &Kind, pet: bool) -> Vec<(u8, [Option<Mesh>; 4])> {
                 let rect = |x0: f32, y0: f32, x1: f32, y1: f32, zz: f32| {
                     [Vec3::new(x0, y0, zz), Vec3::new(x1, y0, zz), Vec3::new(x1, y1, zz), Vec3::new(x0, y1, zz)]
                 };
-                if paint {
+                if pet && kd.pat == 7 {
+                    // 貓頭鷹:黃色的大眼睛,中間黑的
+                    let er = w.min(hh) * 0.17;
+                    lit.quad(rect(cx - er * 0.6, cy - er * 1.2, cx + er * 0.6, cy + er * 1.2, z), n, [0.98, 0.82, 0.25]);
+                    lit.quad(rect(cx - er * 0.45, cy - er * 0.45, cx + er * 0.45, cy + er * 0.45, z + 0.001), n, [0.05, 0.05, 0.05]);
+                } else if paint {
                     let (ex, ey) = (er * 0.6, er * 1.2);
                     lit.quad(rect(cx - ex, cy - ey, cx + ex, cy + ey, z), n, [0.149, 0.145, 0.188]);
                     // 亮點:外側上面
@@ -233,6 +242,8 @@ pub struct Body {
     pub hurt: bool,
     /// 血條:現在、滿(召喚的動物不畫)
     pub hp: Option<(i32, i32)>,
+    /// 寶寶小一點
+    pub scale: f32,
 }
 
 impl Body {
@@ -246,15 +257,37 @@ impl Body {
             ws: m.ws,
             hurt: m.ht > 0.0,
             hp: Some((m.hp, m.kind().hp)),
+            scale: 1.0,
         }
     }
     pub fn of_ally(a: &mobs::Ally) -> Body {
-        Body { look: KINDS.len() + a.k, id: a.id, p: Vec3::new(a.x, a.y, a.z), yaw: a.yaw, moving: a.moving, ws: a.ws, hurt: false, hp: None }
+        Body { look: KINDS.len() + a.k, id: a.id, p: Vec3::new(a.x, a.y, a.z), yaw: a.yaw, moving: a.moving, ws: a.ws, hurt: false, hp: None, scale: 1.0 }
+    }
+    /// 寵物和野生動物(接在召喚的動物後面)
+    pub fn of_pet(p: &crate::pets::Pet) -> Body {
+        Body {
+            look: KINDS.len() + ALLY_KINDS.len() + p.s,
+            id: p.id | 0x8000_0000,
+            p: Vec3::new(p.x, p.y, p.z),
+            yaw: p.a,
+            moving: p.amp > 0.5,
+            ws: p.t,
+            hurt: false,
+            hp: None,
+            scale: p.grown,
+        }
     }
 }
 
 fn kind_of(look: usize) -> &'static Kind {
-    if look < KINDS.len() { &KINDS[look] } else { &ALLY_KINDS[look - KINDS.len()] }
+    let n = KINDS.len() + ALLY_KINDS.len();
+    if look < KINDS.len() {
+        &KINDS[look]
+    } else if look < n {
+        &ALLY_KINDS[look - KINDS.len()]
+    } else {
+        &crate::pets::LOOKS[look - n]
+    }
 }
 
 struct Slot {
@@ -288,7 +321,7 @@ pub struct MobLook {
 
 pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
     let mut look = MobLook::default();
-    for (i, kd) in KINDS.iter().chain(ALLY_KINDS.iter()).enumerate() {
+    for (i, kd) in KINDS.iter().chain(ALLY_KINDS.iter()).chain(crate::pets::LOOKS.iter()).enumerate() {
         let groups = bake(kd, i >= KINDS.len()).into_iter().map(|(f, ms)| (f, ms.map(|m| m.map(|m| meshes.add(m))))).collect();
         look.kinds.push(groups);
         look.pool.push(Vec::new());
@@ -360,7 +393,7 @@ pub fn draw(
         let tf = Transform {
             translation: m.p,
             rotation: Quat::from_rotation_y(m.yaw),
-            scale: Vec3::new(kd.sx, kd.sy, kd.sx),
+            scale: Vec3::new(kd.sx, kd.sy, kd.sx) * m.scale,
         };
         if let Ok((mut t0, mut vis)) = q.get_mut(slot.root) {
             *t0 = tf;

@@ -15,6 +15,8 @@ mod light;
 mod mesh;
 mod mobs;
 mod mobview;
+mod pets;
+mod petui;
 mod physics;
 mod rpg;
 mod save;
@@ -135,12 +137,16 @@ struct Game {
     fx: fx::Fx,
     /// 種田:農場時鐘、發現的作物、料理效果
     farm: farm::Farm,
+    /// 寵物:野生動物、你的寵物、圖鑑
+    pets: pets::Pets,
     /// 要跳出來的通知(沒有背包可用的地方先放這裡,例如換季)
     say: Vec<String>,
     /// 睡覺後畫面從黑慢慢亮回來(1 → 0)
     sleep_fade: f32,
     /// 下一格就存檔(睡醒)
     save_now: bool,
+    /// 早上 6 點到了(或睡醒):寵物帶東西回來
+    morning: bool,
 }
 
 impl Game {
@@ -231,6 +237,7 @@ fn main() {
             Update,
             (
                 (grab_cursor,
+                petui::type_name,
                 ui::keys,
                 ui::panel_mouse,
                 look,
@@ -249,6 +256,7 @@ fn main() {
                 hud,
                 draw_drops,
                 draw_mobs,
+                petui::name_tags,
                 jobs::draw_fx,
                 jobs::hud,
                 weather_fx,
@@ -388,6 +396,7 @@ fn setup(
     let bag = save::load_bag(&dir).unwrap_or_else(items::Bag::new_kit);
     let rpg = save::load_rpg(&dir).map(|t| rpg::Rpg::from_text(&t)).unwrap_or_default();
     let farm = save::load_farm(&dir).map(|t| farm::Farm::from_text(&t)).unwrap_or_default();
+    let pets = save::load_pets(&dir).map_or_else(|| pets::Pets::new(SEED ^ 0x9e75), |t| pets::Pets::from_text(&t, SEED ^ 0x9e75));
     let (day, tod, weather) = match saved {
         Some(v) => ((v[6] as u32).max(1), v[7].rem_euclid(1.0), (v[8] as u8).min(2)),
         None => (1, 0.35, 0),
@@ -421,9 +430,11 @@ fn setup(
         rpg,
         fx: fx::Fx::default(),
         farm,
+        pets,
         say: Vec::new(),
         sleep_fade: 0.0,
         save_now: false,
+        morning: false,
     });
 
     let (pos, yaw, pitch, slot) = match saved {
@@ -680,8 +691,13 @@ fn clock(
     if g.tod + d_tod >= 1.0 {
         g.new_day();
     }
+    let was = g.tod;
     g.tod = (g.tod + d_tod) % 1.0;
+    if was < 0.25 && g.tod >= 0.25 {
+        g.morning = true;
+    }
     g.farm.hours += d_tod as f64 * 24.0;
+    g.pets.grow(d_tod * 24.0);
     g.cloud_t += dt * 0.35;
 
     let sun_a = (g.tod - 0.25) * std::f32::consts::TAU;
@@ -699,6 +715,10 @@ fn clock(
     light *= oc;
     if g.farm.buff(farm::Fx::Night) {
         light = light.max(0.62); // 夜視
+    }
+    let me_at = [me.body.pos[0], me.body.pos[1], me.body.pos[2]];
+    if dayf < 0.6 && g.pets.near(pets::Abil::Night, me_at, 12.0, 99.0) {
+        light = light.max(0.55); // 貓頭鷹在身邊:看得到一點夜路
     }
     zen *= oc;
     hor *= oc;
@@ -756,7 +776,7 @@ fn movement(
     if me.ready {
         let mut mu = 0.0;
         let mut mv = 0.0;
-        if !dead {
+        if !dead && inv.rename.is_none() {
             if keys.pressed(KeyCode::KeyW) {
                 mv += 1.0;
             }
@@ -818,7 +838,13 @@ fn movement(
         let (sun_el, dayf, sun) = sun_now(g.tod);
         let mut out = mobs::Out::default();
         let max_hp = g.max_hp();
-        let Game { world, mobs, health, torch, terrain_gen, rpg, .. } = &mut *g;
+        let season = g.season();
+        let mut pet_out = pets::Out::default();
+        let Game { world, mobs, health, torch, terrain_gen, rpg, pets, .. } = &mut *g;
+        // 小龍身邊 16 格(上下 16 格)不會生怪物
+        let dragons: Vec<[f32; 3]> = pets.list.iter().filter(|p| !p.wild && p.s == pets::DRAGON).map(|p| [p.x, p.y, p.z]).collect();
+        let no_spawn = |x: f32, y: f32, z: f32| dragons.iter().any(|d| (d[1] - y).abs() < 16.0 && (d[0] - x).powi(2) + (d[2] - z).powi(2) < 256.0);
+        let sky = pets::Sky { dayf, sun_el, season };
         health.set_max(max_hp);
         health.dr = rpg.eff(rpg::Ef::Dr);
         health.ud = rpg.eff(rpg::Ef::Ud) > 0.0;
@@ -836,9 +862,11 @@ fn movement(
             let fell = physics::step(world, body, h, a, -mu, mv, speed, lift);
             health.hurt(fell, None, body, creative);
             health.lava(world, body, h, creative);
-            let env = mobs::Env { world, dayf, sun_el, sun, torch: &torch_at, region: &region, creative };
+            let env = mobs::Env { world, dayf, sun_el, sun, torch: &torch_at, region: &region, creative, no_spawn: &no_spawn };
             mobs.tick(&env, body, health, h, &mut out);
             rpg.tick(h, creative, health.dead);
+            let lead = pets::Lead { x: body.pos[0], y: body.pos[1], z: body.pos[2], a, fly: creative, held: inv.held(), dead: health.dead };
+            pets.tick(world, &lead, mobs, &sky, h, &mut pet_out, &mut out);
         }
         if let Some(c) = health.guard.take() {
             out.puffs.push(mobs::Puff::glyph([me.body.pos[0], me.body.pos[1] + 1.0, me.body.pos[2]], c, 6, 0.8, 1.2));
@@ -848,6 +876,18 @@ fn movement(
         }
         let feet = me.body.pos;
         give_loot(&mut g, &mut inv, feet, out);
+        for t in pet_out.toasts {
+            inv.toast(t);
+        }
+        give_all(&mut g, &mut inv, feet, &pet_out.gives);
+        if std::mem::take(&mut g.morning) {
+            let Game { world, pets, farm, .. } = &mut *g;
+            let m = pets.morning(world, farm);
+            give_all(&mut g, &mut inv, feet, &m.gives);
+            for t in m.toasts {
+                inv.toast(t);
+            }
+        }
     }
     let p = me.body.pos;
     let sh = g.health.shake_t;
@@ -923,6 +963,30 @@ fn interact(
     let o = physics::target(&g.world, eye, look, held == items::BUCKET);
     let b = o.as_ref().map_or(block::AIR, |o| g.world.get(o.block[0], o.block[1], o.block[2]));
     let once = mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyE);
+    // 動物:餵、馴服、摸摸(比準心的方塊近才算)
+    let block_d = o.as_ref().map_or(f32::INFINITY, |o| dist3(eye, o.block));
+    if let Some(i) = g.pets.pick(eye, look, block_d) {
+        let day = g.day;
+        let u = g.pets.use_on(i, held, day, me.body.flying);
+        if u.used {
+            if once {
+                if u.take {
+                    inv.take_held();
+                }
+                if let Some((h, t)) = u.hint {
+                    inv.show_hint(h, t);
+                }
+                if let Some(t) = u.toast {
+                    inv.toast(t);
+                }
+                for f in &u.puffs {
+                    g.fx.puff(f);
+                }
+                inv.swing = 0.18;
+            }
+            return;
+        }
+    }
     if o.is_some() && b == block::BED {
         if once {
             sleep(&mut g, &mut inv);
@@ -1092,6 +1156,8 @@ fn sleep(g: &mut Game, inv: &mut Inv) {
     }
     g.tod = 0.25;
     g.farm.hours += hours as f64;
+    g.pets.grow(hours);
+    g.morning = true;
     g.mobs.list.clear();
     g.mobs.arrows.clear();
     g.health.hp = g.max_hp();
@@ -1192,6 +1258,18 @@ fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f32; 3], dt:
     let left = inv.give(id, 1, 0);
     if left > 0 {
         g.drops.at_feet(me.body.pos, Slot::new(id, left));
+    }
+    // 礦石裡偶爾藏著寵物蛋
+    let egg = if got == block::DIAMOND && g.rnd() < 0.08 {
+        Some((block::EGG3, "鑽石礦裡藏著一顆龍蛋!"))
+    } else if got == block::STONE && c[1] < 8 && g.rnd() < 0.005 {
+        Some((block::EGG3 - 1, "石頭裡挖出一顆稀有寵物蛋!"))
+    } else {
+        None
+    };
+    if let Some((e, msg)) = egg {
+        give_all(g, inv, me.body.pos, &[(e as Id, 1)]);
+        inv.toast(msg);
     }
 }
 
@@ -1344,7 +1422,9 @@ fn farming(g: &mut Game, inv: &mut Inv, dt: f32) {
     let season = g.season();
     let rain = g.weather == 1;
     let news = with_rnd(g, |g, rnd| {
-        let Game { world, farm, torch, .. } = g;
+        let Game { world, farm, torch, pets, .. } = g;
+        let near = |ab: pets::Abil, p: [f32; 3], r: f32| pets.near(ab, p, r, 4.0);
+        let hatch_room = pets::PET_MAX.saturating_sub(pets.tamed_count());
         let torch_at = |x: i32, y: i32, z: i32| -> u8 {
             if !(0..world::CH).contains(&y) {
                 return 0;
@@ -1352,12 +1432,20 @@ fn farming(g: &mut Game, inv: &mut Inv, dt: f32) {
             let (cp, lx, lz) = world::split(x, z);
             torch.get(&cp).map_or(0, |t| t[world::Chunk::idx(lx, y, lz)])
         };
-        let env = farm::Env { season, rain, sun_up: sun_el > 0.0, torch: &torch_at };
+        let env = farm::Env { season, rain, sun_up: sun_el > 0.0, torch: &torch_at, pet: &near, hatch_room };
         farm::tick(world, farm, &env, rnd)
     });
     for n in news {
-        let farm::News::Found(c) = n;
-        inv.toast(format!("發現新品種:{}!", farm::CROPS[c].n));
+        match n {
+            farm::News::Found(c) => inv.toast(format!("發現新品種:{}!", farm::CROPS[c].n)),
+            farm::News::Hatch(egg, at) => {
+                let day = g.day;
+                let msg = g.pets.hatch(egg, at, day);
+                let p = [at[0] as f32 + 0.5, at[1] as f32 + 0.5, at[2] as f32 + 0.5];
+                g.fx.puff(&mobs::Puff::new(p, 0xfff6d8, 12, 0.6, 1.6));
+                inv.toast(msg);
+            }
+        }
     }
 }
 
@@ -1484,14 +1572,27 @@ fn hud(
         }
     }
     let look = tf.forward().to_array();
-    aim.0 = if let Some(i) = g.mobs.under_aim(me.body.pos, look) {
+    let eye = tf.translation.to_array();
+    let block_d = physics::target(&g.world, eye, look, false).map_or(f32::INFINITY, |h| dist3(eye, h.block));
+    aim.0 = if let Some(i) = g.pets.pick(eye, look, block_d) {
+        g.pets.tip(i, inv.held(), g.day)
+    } else if let Some(i) = g.mobs.under_aim(me.body.pos, look) {
         let m = &g.mobs.list[i];
         format!("{}  {} / {}", m.kind().n, m.hp.max(0), m.kind().hp)
     } else {
         match physics::target(&g.world, tf.translation.to_array(), look, false) {
             Some(h) => {
                 let torch_at = |x: i32, y: i32, z: i32| g.torch_at(x, y, z);
-                let env = farm::Env { season: g.season(), rain: g.weather == 1, sun_up: sun_now(g.tod).0 > 0.0, torch: &torch_at };
+                let near = |ab: pets::Abil, p: [f32; 3], r: f32| g.pets.near(ab, p, r, 4.0);
+                let hatch_room = pets::PET_MAX.saturating_sub(g.pets.tamed_count());
+                let env = farm::Env {
+                    season: g.season(),
+                    rain: g.weather == 1,
+                    sun_up: sun_now(g.tod).0 > 0.0,
+                    torch: &torch_at,
+                    pet: &near,
+                    hatch_room,
+                };
                 farm::tip(&g.world, h.block, &env)
                     .unwrap_or_else(|| block::name(g.world.get(h.block[0], h.block[1], h.block[2])).to_string())
             }
@@ -1652,7 +1753,13 @@ fn draw_mobs(
     let p = me.body.pos;
     let mev = Vec3::new(p[0], p[1], p[2]);
     let bodies: Vec<mobview::Body> =
-        g.mobs.list.iter().map(|m| mobview::Body::of_mob(m, mev)).chain(g.mobs.allies.iter().map(mobview::Body::of_ally)).collect();
+        g.mobs
+        .list
+        .iter()
+        .map(|m| mobview::Body::of_mob(m, mev))
+        .chain(g.mobs.allies.iter().map(mobview::Body::of_ally))
+        .chain(g.pets.list.iter().map(mobview::Body::of_pet))
+        .collect();
     mobview::draw(
         &mut commands,
         time.elapsed_secs() % 3600.0,
@@ -1697,6 +1804,9 @@ fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
         }
         if let Err(e) = save::save_farm(&dir, &g.farm.to_text()) {
             error!("農場存檔失敗: {e}");
+        }
+        if let Err(e) = save::save_pets(&dir, &g.pets.to_text()) {
+            error!("寵物存檔失敗: {e}");
         }
         if let Err(e) = save::save_bag(&dir, &inv.bag) {
             error!("背包存檔失敗: {e}");
@@ -1827,7 +1937,7 @@ fn screenshot_and_quit(
                 inv.chest = Some([x, y, z]);
             }
             // mobs:清出一塊平地(只在示範用的世界)
-            if want.contains("mobs") || want.contains("fight") {
+            if want.contains("mobs") || want.contains("fight") || want.split(',').any(|x| matches!(x, "pets" | "petfeed" | "eggs")) {
                 let p = me.body.pos.map(|v| v.floor() as i32);
                 for x in p[0] - 10..=p[0] + 10 {
                     for z in p[2] - 10..=p[2] + 10 {
@@ -1905,6 +2015,44 @@ fn screenshot_and_quit(
             if want.split(',').any(|x| x == "bed") {
                 inv.bag.s[0] = Slot::new(block::BED as Id, 1);
             }
+            // pets:13 種排在前面(每幀擺回原位);petfeed:野生的狗、手上拿牠最愛的;eggs:三種蛋放在腳邊
+            if want.split(',').any(|x| x == "pets") {
+                let p = me.body.pos;
+                g.pets.list.clear();
+                for s in 0..pets::PETS.len() {
+                    let i = g.pets.add(s, p, false);
+                    if s % 4 == 3 {
+                        g.pets.list[i].grown = 0.6;
+                    }
+                    g.pets.list[i].aff = (s as i32 * 9) % 100;
+                }
+            }
+            if want.split(',').any(|x| x == "petpage") {
+                g.pets.seen |= 0x0fff;
+                g.pets.coins = 23;
+            }
+            if want.split(',').any(|x| x == "petfeed") {
+                let f = tf.forward();
+                let p = me.body.pos;
+                let i = g.pets.add(0, [p[0] + f.x * 3.0, p[1] + 0.5, p[2] + f.z * 3.0], true);
+                g.pets.list[i].a = me.yaw;
+                g.pets.list[i].still();
+                inv.bag.s[0] = Slot::new(pets::PETS[0].food, 5);
+                inv.bag.s[1] = Slot::new(pets::PETS[2].food, 5);
+                inv.sel = 0;
+            }
+            if want.split(',').any(|x| x == "eggs") {
+                let f = tf.forward();
+                let p = me.body.pos.map(|v| v.floor() as i32);
+                let (fx, fz) = (f.x.round() as i32, f.z.round() as i32);
+                for (k, e) in [block::EGG, block::EGG + 1, block::EGG3].into_iter().enumerate() {
+                    let k = k as i32 - 1;
+                    let (x, z) = (p[0] + fx * 3 - fz * k, p[2] + fz * 3 + fx * k);
+                    g.world.set(x, p[1], z, e);
+                    g.world.set_farm_v(x, p[1], z, 0.3 + 0.3 * (k + 1) as f32);
+                }
+                inv.bag.s[0] = Slot::new(block::TORCH as Id, 4);
+            }
             if want.split(',').any(|x| x == "tree") {
                 g.farm.discovered |= (1 << 8) | (1 << 9) | (1 << 12) | (1 << 16) | (1 << 21);
                 inv.tree_sel = Some(9);
@@ -1915,6 +2063,7 @@ fn screenshot_and_quit(
                 ("pickjob", jobs::Page::PickJob),
                 ("cook", jobs::Page::Cook),
                 ("tree", jobs::Page::Tree),
+                ("petpage", jobs::Page::Pets),
             ] {
                 if want.split(',').any(|x| x == w) {
                     jobs::open_page(&mut inv, &mut cursor, page);
@@ -1958,6 +2107,34 @@ fn screenshot_and_quit(
                 m.ws += 0.05;
             }
         }
+        if want.split(',').any(|x| x == "pets") && t <= at {
+            let base = me.yaw + std::f32::consts::PI;
+            let p = me.body.pos;
+            let Game { pets, world, .. } = &mut *g;
+            for (k, q) in pets.list.iter_mut().enumerate() {
+                let (row, col, n) = if k < 7 { (0, k, 7) } else { (1, k - 7, 6) };
+                let a = base + (col as f32 - (n - 1) as f32 / 2.0) * if row == 0 { 0.3 } else { 0.26 };
+                let d = if row == 0 { 4.5 } else { 7.5 };
+                let (x, z) = (p[0] + a.sin() * d, p[2] + a.cos() * d);
+                let y = (p[1].floor() as i32..world::CH).find(|&y| !block::solid(world.get(x.floor() as i32, y, z.floor() as i32))).unwrap_or(0);
+                (q.x, q.y, q.z) = (x, y as f32 + pets::PETS[q.s].fly * 0.6, z);
+                (q.hx, q.hy, q.hz) = (q.x, q.y, q.z);
+                q.mode = 1;
+                q.vy = 0.0;
+                q.still();
+                q.a = (p[0] - x).atan2(p[2] - z) + 0.5;
+            }
+        }
+        if want.split(',').any(|x| x == "petfeed") && t <= at {
+            let a = me.yaw + std::f32::consts::PI;
+            let p = me.body.pos;
+            if let Some(q) = g.pets.list.iter_mut().find(|q| q.wild) {
+                (q.x, q.y, q.z) = (p[0] + a.sin() * 3.4, p[1].floor(), p[2] + a.cos() * 3.4);
+                q.a = a + std::f32::consts::FRAC_PI_2;
+                q.vy = 0.0;
+                q.still();
+            }
+        }
         // hurt:血剩 6 點、剛被打;dead:被擊倒的畫面
         if want.contains("hurt") {
             g.health.hp = 6;
@@ -1990,4 +2167,10 @@ fn screenshot_and_quit(
     if t > at + 3.0 {
         exit.write(AppExit::Success);
     }
+}
+
+/// 眼睛到方塊中心的距離(動物在方塊後面就點不到)
+fn dist3(e: [f32; 3], b: [i32; 3]) -> f32 {
+    let d = [b[0] as f32 + 0.5 - e[0], b[1] as f32 + 0.5 - e[1], b[2] as f32 + 0.5 - e[2]];
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() - 0.5
 }

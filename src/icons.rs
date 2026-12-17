@@ -714,6 +714,7 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
         );
     }
     farm_icons(&mut m);
+    pet_icons(&mut m);
     m
 }
 
@@ -1221,5 +1222,161 @@ fn farm_icons(m: &mut HashMap<Id, Icon>) {
     }
     for (j, d) in DISHES.iter().enumerate() {
         m.insert(DISH0 + j as Id, dish_icon(d));
+    }
+}
+
+// ---- 寵物(第 6 段):蛋、雞蛋牛奶蜂蜜松露、每種動物的側面小圖 ----
+
+/// 站著的蛋,給 s1 就有斑點
+fn egg_icon(base: C, s1: Option<C>, s2: Option<C>, seed: u32, w0: f32) -> Icon {
+    let mut r = crate::textures::Rng::new(seed);
+    sprite(|s| {
+        for y in 1..15 {
+            let t = y as f32 - 9.5;
+            let w = w0 * (1.0 - (t / if t < 0.0 { 7.8 } else { 5.4 }).powi(2)).max(0.0).sqrt();
+            for x in 1..15 {
+                let dx = x as f32 - 7.5;
+                let sp = r.next();
+                if dx.abs() > w {
+                    continue;
+                }
+                let c = match (s1, s2) {
+                    (Some(a), _) if sp < 0.09 => a,
+                    (_, Some(b)) if sp < 0.14 => b,
+                    _ => shade_c(base, if dx < -w * 0.35 && t < 1.0 { 1.12 } else if dx > w * 0.4 { 0.82 } else { 1.0 }),
+                };
+                s.set(x as f32, y as f32, c);
+            }
+        }
+    })
+}
+
+/// 動物從右邊看過去的方塊(遠的那邊先畫)
+fn pet_icon(d: &crate::mobs::Kind) -> Icon {
+    let (mut z0, mut z1, mut y1) = (1e9f32, -1e9f32, 0.0f32);
+    for q in d.parts {
+        z0 = z0.min(q[2]);
+        z1 = z1.max(q[5]);
+        y1 = y1.max(q[4]);
+    }
+    let k = 14.0 / (z1 - z0).max(y1);
+    let ox = (16.0 - (z1 - z0) * k) / 2.0;
+    let mut order: Vec<usize> = (0..d.parts.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (pa, pb) = (&d.parts[a], &d.parts[b]);
+        (pa[0] + pa[3]).partial_cmp(&(pb[0] + pb[3])).unwrap()
+    });
+    let pal = |c: usize| -> C { [d.pal[c][0] as f32, d.pal[c][1] as f32, d.pal[c][2] as f32] };
+    sprite(|s| {
+        for &j in &order {
+            let q = &d.parts[j];
+            let fl = q[7] as u32;
+            let far = q[0] + q[3] < -0.02;
+            let xa = jround(ox + (q[2] - z0) * k);
+            let xb = (xa + 1).max(jround(ox + (q[5] - z0) * k));
+            let yb = (jround(15.0 - q[4] * k) + 1).max(jround(15.0 - q[1] * k));
+            let mut ya = jround(15.0 - q[4] * k);
+            if fl & 4 != 0 && q[3] - q[0] > 0.12 {
+                ya = jround(ya as f32 - (q[3] - q[0]) * k * 0.8); // 大翅膀:畫高一點
+            }
+            for y in ya..yb {
+                for x in xa..xb {
+                    let mut c = q[6] as usize;
+                    if d.pat == 1 && c == 0 && (x * 7 + y * 13).rem_euclid(5) == 0 {
+                        c = 1; // 牛的斑點
+                    } else if d.pat == 2 && c == 0 && (x - xa).rem_euclid(3) == 1 {
+                        c = 1; // 蜜蜂的條紋
+                    } else if d.pat == 3 && c == 0 && (x + y).rem_euclid(3) == 0 {
+                        c = 1; // 虎斑
+                    } else if d.pat == 4 && c == 0 && (x.rem_euclid(3) == 0 || y.rem_euclid(3) == 0) {
+                        c = 1; // 龜殼
+                    } else if d.pat == 5 && c == 0 && y == yb - 1 {
+                        c = 2; // 龍的白肚子
+                    } else if d.pat == 6 && fl & 8 != 0 && (x as f32) < xa as f32 + (xb - xa) as f32 * 0.35 {
+                        c = 1; // 狐狸的白尾巴尖
+                    }
+                    s.set(x as f32, y as f32, shade_c(pal(c), if far { 0.72 } else if y == ya { 1.12 } else { 1.0 }));
+                }
+            }
+            if fl & 16 != 0 {
+                let eye = if d.pat == 7 { [250.0, 208.0, 60.0] } else { PX_OUTLINE };
+                s.set((xb - 2) as f32, ya as f32 + (yb - ya) as f32 * 0.35, eye);
+            }
+        }
+    })
+}
+
+fn pet_icons(m: &mut HashMap<Id, Icon>) {
+    use crate::pets::{ITEM_EGG, ITEM_HONEY, ITEM_MILK, ITEM_TRUFFLE, LOOKS, PET_ICON0};
+    let eggs: [(Id, C, C, Option<C>); 3] = [
+        (22, [240.0, 228.0, 198.0], [156.0, 112.0, 70.0], Some([118.0, 168.0, 88.0])),
+        (23, [168.0, 214.0, 240.0], [240.0, 198.0, 72.0], Some([252.0, 252.0, 255.0])),
+        (24, [74.0, 44.0, 114.0], [255.0, 122.0, 242.0], Some([128.0, 86.0, 180.0])),
+    ];
+    for (id, base, s1, s2) in eggs {
+        m.insert(id, egg_icon(base, Some(s1), s2, 300 + id as u32, 4.9));
+    }
+    m.insert(ITEM_EGG, egg_icon([244.0, 234.0, 214.0], None, None, 310, 4.2));
+    m.insert(
+        ITEM_MILK,
+        sprite(|s| {
+            for y in 6..15 {
+                for x in 4..12 {
+                    s.set(x as f32, y as f32, if x == 4 { [255.0; 3] } else if x > 9 { [212.0, 218.0, 226.0] } else { [244.0, 246.0, 248.0] });
+                }
+            }
+            for y in 3..6 {
+                for x in 6..10 {
+                    s.set(x as f32, y as f32, if x < 7 { [255.0; 3] } else { [222.0, 228.0, 236.0] });
+                }
+            }
+            for x in 6..10 {
+                s.set(x as f32, 2.0, [70.0, 130.0, 220.0]);
+            }
+            for x in 4..12 {
+                s.set(x as f32, 10.0, [110.0, 170.0, 240.0]);
+                s.set(x as f32, 11.0, [90.0, 150.0, 226.0]);
+            }
+        }),
+    );
+    m.insert(
+        ITEM_HONEY,
+        sprite(|s| {
+            for y in 6..15 {
+                for x in 3..13 {
+                    s.set(x as f32, y as f32, if x < 5 { [255.0, 214.0, 110.0] } else if x > 10 { [206.0, 136.0, 30.0] } else { [240.0, 176.0, 50.0] });
+                }
+            }
+            for x in 3..13 {
+                s.set(x as f32, 5.0, [226.0, 206.0, 170.0]);
+                s.set(x as f32, 4.0, [196.0, 166.0, 126.0]);
+            }
+            s.set(6.0, 8.0, [255.0, 238.0, 176.0]);
+            s.set(6.0, 9.0, [255.0, 238.0, 176.0]);
+        }),
+    );
+    m.insert(
+        ITEM_TRUFFLE,
+        sprite(|s| {
+            let mut r = crate::textures::Rng::new(97);
+            for y in 4..14 {
+                for x in 3..13 {
+                    let (dx, dy) = ((x as f32 - 7.5) / 5.0, (y as f32 - 9.0) / 4.6);
+                    if dx * dx + dy * dy < 1.0 - r.next() * 0.18 {
+                        let c = if r.next() < 0.25 {
+                            [120.0, 92.0, 70.0]
+                        } else if dx + dy < -0.4 {
+                            [100.0, 74.0, 56.0]
+                        } else {
+                            [74.0, 52.0, 40.0]
+                        };
+                        s.set(x as f32, y as f32, c);
+                    }
+                }
+            }
+        }),
+    );
+    for (i, d) in LOOKS.iter().enumerate() {
+        m.insert(PET_ICON0 + i as Id, pet_icon(d));
     }
 }

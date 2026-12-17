@@ -196,6 +196,22 @@ impl World {
         out
     }
 
+    /// 載入的區塊裡正在孵的寵物蛋:位置、哪種蛋、孵了多少
+    pub fn eggs(&self) -> Vec<(Cell, u8, f32)> {
+        let mut out = Vec::new();
+        for (cp, c) in self.chunks.iter() {
+            for (&k, &v) in c.farm.iter() {
+                let b = c.blocks[k as usize];
+                if (22..=24).contains(&b) {
+                    let k = k as i32;
+                    out.push(((cp.0 * CW + k % CW, k / (CW * CW), cp.1 * CW + (k / CW) % CW), b, v));
+                }
+            }
+        }
+        out.sort_unstable_by_key(|e| e.0);
+        out
+    }
+
     /// 這格的箱子(沒放過東西就給一個空的)。不是箱子回傳 None。改了要記得 `chest_changed`。
     pub fn chest_mut(&mut self, x: i32, y: i32, z: i32) -> Option<&mut [Slot; CHEST_SLOTS]> {
         if !(0..CH).contains(&y) || !is_chest(self.get(x, y, z)) {
