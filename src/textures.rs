@@ -1,0 +1,786 @@
+//! 16×16 像素材質,照網頁版 makeTextures / pxTextures 一筆一筆搬過來(同樣的亂數種子,同樣的圖)。
+//! 256 層:第 L 層在 data[L*1024 ..],每格 RGBA。哪個方塊哪一面用哪一層見 `layer()`。
+
+use crate::block::*;
+
+pub const TEX: usize = 16;
+pub const LAYERS: usize = 256;
+pub const CRACK0: usize = 96;
+pub const TALL_L: usize = 240;
+pub const EGG_L: usize = 241;
+pub const CHEST_L: usize = 106;
+const REG_L: [usize; 4] = [0, 51, 110, 111];
+
+type Px = [f32; 4];
+
+fn rgb(r: f32, g: f32, b: f32) -> Px {
+    [r, g, b, 255.0]
+}
+fn shade(c: Px, k: f32) -> Px {
+    [(c[0] * k).min(255.0), (c[1] * k).min(255.0), (c[2] * k).min(255.0), 255.0]
+}
+
+/// 網頁版的 seeded():mulberry32,讓材質每次都長一樣
+struct Rng(u32);
+impl Rng {
+    fn new(s: u32) -> Self {
+        Rng(s)
+    }
+    fn next(&mut self) -> f32 {
+        self.0 = self.0.wrapping_add(0x6D2B_79F5);
+        let s = self.0;
+        let mut t = (s ^ (s >> 15)).wrapping_mul(1 | s);
+        t = t.wrapping_add((t ^ (t >> 7)).wrapping_mul(61 | t)) ^ t;
+        ((t ^ (t >> 14)) as f64 / 4_294_967_296.0) as f32
+    }
+}
+
+/// 方塊的第一層:x3 是三個面(0 上、1 側、2 下)
+pub fn base(b: u8) -> usize {
+    match b {
+        _ if b < 32 => b as usize * 3,
+        _ if b < SLAB_ROOF => 244 + (b as usize - 32) * 3,
+        ICE => REG_L[1] + 2,
+        CACTUS..=LAVA => REG_L[(b.min(MAGMA) - CACTUS) as usize],
+        _ if is_chest(b) => CHEST_L,
+        SLAB_WOOD | SLAB_WOOD_T => PLANK as usize * 3,
+        _ => ROOF as usize * 3,
+    }
+}
+/// 方塊某一面用的層(f:0 上、1 側、2 下)
+pub fn layer(b: u8, f: usize) -> usize {
+    if b == SNOWB && f == 2 {
+        return DIRT as usize * 3 + 2;
+    }
+    if b == TALL {
+        return TALL_L;
+    }
+    base(b) + if (BASALT..=ICE).contains(&b) { 0 } else { f }
+}
+
+struct Tex {
+    data: Vec<u8>,
+}
+impl Tex {
+    fn paint(&mut self, layer: usize, mut f: impl FnMut(usize, usize) -> Px) {
+        let o = layer * TEX * TEX * 4;
+        for y in 0..TEX {
+            for x in 0..TEX {
+                let c = f(x, y);
+                let i = o + (y * TEX + x) * 4;
+                for k in 0..4 {
+                    self.data[i + k] = c[k].clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+    fn all(&mut self, id: u8, mut f: impl FnMut(usize, usize) -> Px) {
+        for q in 0..3 {
+            self.paint(id as usize * 3 + q, &mut f);
+        }
+    }
+}
+
+/// 底色加亮度抖動和隨機斑點
+fn speckled(base: Px, spread: f32, specks: Vec<(f32, Px)>) -> impl FnMut(&mut Rng) -> Px {
+    move |r: &mut Rng| {
+        let p = r.next();
+        for (chance, col) in &specks {
+            if p < *chance {
+                return shade(*col, 1.0 + (r.next() - 0.5) * spread * 0.6);
+            }
+        }
+        shade(base, 1.0 + (r.next() - 0.5) * spread)
+    }
+}
+
+/// 幾團相連的格子(礦石、石頭斑)。照加入順序回傳,不重複
+fn blobs(r: &mut Rng, n: usize, size: usize) -> Vec<usize> {
+    let mut set = Vec::new();
+    for _ in 0..n {
+        let mut x = (1.0 + r.next() * 13.0) as i32;
+        let mut y = (1.0 + r.next() * 13.0) as i32;
+        for _ in 0..size {
+            let k = (y * 16 + x) as usize;
+            if !set.contains(&k) {
+                set.push(k);
+            }
+            x = (x + (r.next() * 3.0) as i32 - 1).clamp(0, 15);
+            y = (y + (r.next() * 3.0) as i32 - 1).clamp(0, 15);
+        }
+    }
+    set
+}
+
+fn grass_pix() -> impl FnMut(&mut Rng) -> Px {
+    speckled(rgb(84., 138., 50.), 0.16, vec![(0.2, rgb(68., 116., 40.)), (0.3, rgb(104., 158., 62.))])
+}
+fn dirt_pix() -> impl FnMut(&mut Rng) -> Px {
+    speckled(
+        rgb(134., 96., 67.),
+        0.14,
+        vec![(0.03, rgb(118., 110., 102.)), (0.2, rgb(106., 75., 52.)), (0.3, rgb(156., 114., 82.))],
+    )
+}
+
+/// 石頭的像素(礦石的底):dark 是深色斑塊
+fn stone_pixels(r: &mut Rng, dark: &[usize]) -> Vec<Px> {
+    let mut s = speckled(rgb(128., 128., 128.), 0.12, vec![(0.08, rgb(148., 148., 148.))]);
+    let mut px = Vec::with_capacity(256);
+    for i in 0..256 {
+        px.push(if dark.contains(&i) { shade(rgb(106., 106., 108.), 1.0 + (r.next() - 0.5) * 0.1) } else { s(r) });
+    }
+    px
+}
+
+pub fn make() -> Vec<u8> {
+    let mut t = Tex { data: vec![0; LAYERS * TEX * TEX * 4] };
+    // 草地:綠色頂、側面泥土上一圈不整齊的綠邊、底下泥土
+    {
+        let mut r = Rng::new(11);
+        let mut g = grass_pix();
+        t.paint(GRASS as usize * 3, |_, _| g(&mut r));
+    }
+    {
+        let mut r = Rng::new(12);
+        let (mut g, mut d) = (grass_pix(), dirt_pix());
+        let mut fringe = [0usize; 16];
+        for f in fringe.iter_mut() {
+            let a = (r.next() < 0.5) as usize;
+            let b = (r.next() < 0.25) as usize;
+            *f = 3 + a + b;
+        }
+        t.paint(GRASS as usize * 3 + 1, |x, y| {
+            if y < fringe[x] {
+                let c = g(&mut r);
+                shade(c, if y == fringe[x] - 1 { 0.86 } else { 1.0 })
+            } else {
+                d(&mut r)
+            }
+        });
+    }
+    {
+        let mut r = Rng::new(13);
+        let mut d = dirt_pix();
+        t.paint(GRASS as usize * 3 + 2, |_, _| d(&mut r));
+    }
+    {
+        let mut r = Rng::new(21);
+        let mut d = dirt_pix();
+        t.all(DIRT, |_, _| d(&mut r));
+    }
+    {
+        let mut r = Rng::new(31);
+        let mut s = speckled(rgb(219., 206., 160.), 0.08, vec![(0.14, rgb(199., 184., 138.)), (0.24, rgb(233., 224., 184.))]);
+        t.all(SAND, |_, _| s(&mut r));
+    }
+    // 石頭和礦石
+    {
+        let mut r = Rng::new(41);
+        let dark = blobs(&mut r, 5, 6);
+        let mut s = speckled(rgb(128., 128., 128.), 0.12, vec![(0.08, rgb(148., 148., 148.))]);
+        t.all(STONE, |x, y| {
+            if dark.contains(&(y * 16 + x)) {
+                shade(rgb(106., 106., 108.), 1.0 + (r.next() - 0.5) * 0.1)
+            } else {
+                s(&mut r)
+            }
+        });
+    }
+    for (id, seed, col, hi, lo) in [
+        (COAL, 51, rgb(40., 40., 42.), rgb(70., 70., 74.), rgb(24., 24., 26.)),
+        (IRON, 52, rgb(214., 172., 142.), rgb(236., 204., 178.), rgb(168., 124., 96.)),
+        (DIAMOND, 53, rgb(92., 226., 220.), rgb(196., 255., 250.), rgb(36., 160., 164.)),
+    ] {
+        let mut rr = Rng::new(seed);
+        // 網頁版的順序:先決定石頭斑和礦點,再畫像素
+        let dark = blobs(&mut rr, 5, 6);
+        let spots = blobs(&mut rr, 5, 3);
+        let mut px = stone_pixels(&mut rr, &dark);
+        for i in spots {
+            px[i] = if rr.next() < 0.25 {
+                hi
+            } else if rr.next() < 0.35 {
+                lo
+            } else {
+                col
+            };
+        }
+        t.all(id, |x, y| px[y * 16 + x]);
+    }
+    // 木頭:側面樹皮、上下年輪
+    {
+        let mut r = Rng::new(61);
+        let mut cols = [0f32; 16];
+        for c in cols.iter_mut() {
+            *c = if r.next() < 0.3 { 0.78 } else { 1.0 + (r.next() - 0.5) * 0.16 };
+        }
+        let bark = |r: &mut Rng, x: usize| shade(rgb(106., 84., 50.), cols[x] * (1.0 + (r.next() - 0.5) * 0.1));
+        t.paint(WOOD as usize * 3 + 1, |x, _| bark(&mut r, x));
+        for f in [0, 2] {
+            t.paint(WOOD as usize * 3 + f, |x, y| {
+                let d = (x as f32 - 7.5).abs().max((y as f32 - 7.5).abs());
+                if d > 6.6 {
+                    bark(&mut r, x)
+                } else {
+                    let c = if (d.floor() as i32) % 2 == 1 { rgb(160., 127., 78.) } else { rgb(180., 146., 92.) };
+                    shade(c, 1.0 + (r.next() - 0.5) * 0.08)
+                }
+            });
+        }
+    }
+    // 樹葉:看得穿的洞(顏色維持綠色,遠處不會變黑)
+    {
+        let mut r = Rng::new(71);
+        let mut g = speckled(rgb(60., 122., 42.), 0.16, vec![(0.24, rgb(42., 94., 30.)), (0.34, rgb(84., 150., 58.))]);
+        t.all(LEAF, |_, _| {
+            let c = g(&mut r);
+            if r.next() < 0.2 { [60., 122., 42., 0.] } else { c }
+        });
+    }
+    // 玻璃:亮框、兩道反光、裡面幾乎全透明
+    t.all(GLASS, |x, y| {
+        let (xi, yi) = (x as i32, y as i32);
+        if x == 0 || y == 0 || x == 15 || y == 15 {
+            [184., 208., 222., 125.]
+        } else if (xi - yi == 3 && x > 4 && x < 10) || (xi - yi == 5 && x > 8 && x < 12) {
+            [236., 246., 252., 105.]
+        } else {
+            [205., 232., 245., 12.]
+        }
+    });
+    // 火把:2 格寬的棍子加火焰
+    t.all(TORCH, |x, y| {
+        if !(7..=8).contains(&x) || y < 6 {
+            return [0.; 4];
+        }
+        if y < 8 {
+            return if y == 6 {
+                if x == 7 { rgb(255., 250., 205.) } else { rgb(255., 214., 92.) }
+            } else if x == 7 {
+                rgb(255., 206., 80.)
+            } else {
+                rgb(245., 160., 40.)
+            };
+        }
+        if x == 7 { rgb(138., 104., 60.) } else { rgb(104., 76., 42.) }
+    });
+    make_cracks(&mut t);
+    make_farm(&mut t);
+    make_japan(&mut t);
+    make_chest(&mut t);
+    make_region(&mut t);
+    pixel_look(&mut t);
+    t.data
+}
+
+/// 挖掘裂痕:從中間長出的細線,分十步往外露出
+fn make_cracks(t: &mut Tex) {
+    let mut r = Rng::new(81);
+    let mut cells: Vec<(usize, f32)> = Vec::new();
+    fn walk(r: &mut Rng, cells: &mut Vec<(usize, f32)>, mut x: f32, mut y: f32, mut ang: f32, len: i32, depth: i32) {
+        for k in 0..len {
+            ang += (r.next() - 0.5) * 0.9;
+            x += ang.cos();
+            y += ang.sin();
+            let (cx, cy) = (x.round(), y.round());
+            if cx < 0.0 || cy < 0.0 || cx > 15.0 || cy > 15.0 {
+                return;
+            }
+            let key = (cy * 16.0 + cx) as usize;
+            if !cells.iter().any(|c| c.0 == key) {
+                cells.push((key, (cx - 7.5).hypot(cy - 7.5)));
+            }
+            if depth < 2 && r.next() < 0.18 {
+                let turn = if r.next() < 0.5 { 1.0 } else { -1.0 } * (0.8 + r.next() * 0.6);
+                walk(r, cells, x, y, ang + turn, len - k - 1, depth + 1);
+            }
+        }
+    }
+    for b in 0..5 {
+        let a = b as f32 * 1.256 + r.next() * 0.7;
+        walk(&mut r, &mut cells, 7.5, 7.5, a, 9, 0);
+    }
+    let max_d = cells.iter().map(|c| c.1).fold(0.0, f32::max);
+    for st in 0..10 {
+        let lim = max_d * (st + 1) as f32 / 10.0;
+        t.paint(CRACK0 + st, |x, y| match cells.iter().find(|c| c.0 == y * 16 + x) {
+            Some(c) if c.1 <= lim => [20., 16., 12., 255.],
+            _ => [0.; 4],
+        });
+    }
+}
+
+fn make_farm(t: &mut Tex) {
+    for (id, wet, fert) in [(FARM, false, false), (FARM_W, true, false), (FARM_F, false, true), (FARM_FW, true, true)] {
+        let mut r = Rng::new(200 + id as u32);
+        let k = if wet { 0.62 } else { 1.0 };
+        let mut d = dirt_pix();
+        t.paint(id as usize * 3, |_, y| {
+            if fert && r.next() < 0.1 {
+                return if r.next() < 0.5 { rgb(226., 222., 196.) } else { rgb(120., 170., 80.) };
+            }
+            let furrow = if y % 4 == 3 { 0.72 } else if y % 4 == 0 { 1.12 } else { 1.0 };
+            shade(rgb(112., 78., 50.), k * furrow * (1.0 + (r.next() - 0.5) * 0.16))
+        });
+        let wk = if wet { 0.75 } else { 1.0 };
+        t.paint(id as usize * 3 + 1, |_, _| shade(d(&mut r), wk));
+        t.paint(id as usize * 3 + 2, |_, _| shade(d(&mut r), wk));
+    }
+    {
+        let mut r = Rng::new(216);
+        for q in 0..3 {
+            t.paint(WATER as usize * 3 + q, |x, y| {
+                shade(rgb(58., 110., 200.), 1.0 + ((x as f32 + y as f32 * 0.5) * 0.9).sin() * 0.08 + (r.next() - 0.5) * 0.06)
+            });
+        }
+    }
+    {
+        let mut r = Rng::new(221);
+        let sh = [1.0, 0.94, 1.04, 0.97];
+        let off = [0, 6, 2, 9];
+        for q in 0..3 {
+            t.paint(PLANK as usize * 3 + q, |x, y| {
+                let b = y >> 2;
+                let seam = (x + off[b]) % 16 == 0 || y % 4 == 3;
+                let grain = if (x * 7 + y * 3) % 11 == 0 { 0.9 } else { 1.0 };
+                shade(rgb(176., 136., 80.), (if seam { 0.72 } else { sh[b] }) * (1.0 + (r.next() - 0.5) * 0.08) * grain)
+            });
+        }
+    }
+    for (id, base) in [(SPRINK, rgb(150., 156., 164.)), (SPRINK2, rgb(222., 188., 80.))] {
+        t.all(id, |x, y| {
+            if x % 5 == 2 && y % 5 == 2 {
+                shade(base, 0.6)
+            } else {
+                shade(base, if (x + y) % 7 == 0 { 1.15 } else { 1.0 })
+            }
+        });
+    }
+    t.paint(BED as usize * 3, |x, y| {
+        if x == 0 || x == 15 || y == 0 || y == 15 {
+            rgb(150., 110., 64.)
+        } else if y < 5 {
+            rgb(244., 242., 236.)
+        } else if (x + y) % 6 == 0 {
+            rgb(176., 44., 40.)
+        } else {
+            rgb(200., 58., 48.)
+        }
+    });
+    t.paint(BED as usize * 3 + 1, |_, y| {
+        if y < 6 {
+            rgb(200., 58., 48.)
+        } else if y < 7 {
+            rgb(244., 242., 236.)
+        } else {
+            shade(rgb(150., 110., 64.), if y > 13 { 0.75 } else { 1.0 })
+        }
+    });
+    t.paint(BED as usize * 3 + 2, |_, _| rgb(120., 88., 52.));
+    // 雜草:一叢草葉
+    {
+        let mut r = Rng::new(231);
+        let mut px = [[0f32; 4]; 256];
+        for _ in 0..9 {
+            let x = 1.0 + r.next() * 14.0;
+            let lean = (r.next() - 0.5) * 0.5;
+            let h = 5.0 + r.next() * 9.0;
+            let mut q = 0.0;
+            while q < h {
+                let xx = (x + lean * q).round();
+                let yy = 15.0 - q;
+                if (0.0..16.0).contains(&xx) {
+                    let c = if q > h - 3.0 {
+                        rgb(118., 176., 70.)
+                    } else if r.next() < 0.3 {
+                        rgb(60., 110., 40.)
+                    } else {
+                        rgb(84., 146., 54.)
+                    };
+                    px[yy as usize * 16 + xx as usize] = c;
+                }
+                q += 1.0;
+            }
+        }
+        t.paint(TALL_L, |x, y| px[y * 16 + x]);
+    }
+    // 寵物蛋:有斑點的蛋殼(方塊三面 + 平面圖)
+    let looks: [(u8, Px, Px, Px); 3] = [
+        (22, rgb(240., 228., 198.), rgb(156., 112., 70.), rgb(118., 168., 88.)),
+        (23, rgb(168., 214., 240.), rgb(240., 198., 72.), rgb(252., 252., 255.)),
+        (24, rgb(74., 44., 114.), [255., 122., 242., 200.], rgb(128., 86., 180.)),
+    ];
+    for (id, base, s1, s2) in looks {
+        let mut r = Rng::new(240 + id as u32);
+        let mut spots: Vec<(usize, u8)> = Vec::new();
+        let put = |spots: &mut Vec<(usize, u8)>, k: usize, kind: u8| {
+            if let Some(e) = spots.iter_mut().find(|e| e.0 == k) {
+                e.1 = kind;
+            } else {
+                spots.push((k, kind));
+            }
+        };
+        for n in 0..18 {
+            let x = (r.next() * 16.0) as usize;
+            let y = (r.next() * 16.0) as usize;
+            let kind = if n % 3 != 0 { 1 } else { 2 };
+            put(&mut spots, y * 16 + x, kind);
+            if r.next() < 0.4 {
+                put(&mut spots, y * 16 + (x + 1).min(15), kind);
+            }
+        }
+        let px = |r: &mut Rng, x: usize, y: usize| match spots.iter().find(|e| e.0 == y * 16 + x).map(|e| e.1) {
+            Some(1) => s1,
+            Some(2) => s2,
+            _ => shade(base, 1.0 + (r.next() - 0.5) * 0.08),
+        };
+        for q in 0..3 {
+            t.paint(id as usize * 3 + q, |x, y| px(&mut r, x, y));
+        }
+        t.paint(EGG_L + (id - EGG) as usize, |x, y| {
+            let tt = y as f32 - 11.0;
+            let w = 4.2 * (1.0 - (tt / if tt < 0.0 { 5.8 } else { 4.3 }).powi(2)).max(0.0).sqrt();
+            if y > 4 && (x as f32 - 7.5).abs() <= w { px(&mut r, x, y) } else { [0.; 4] }
+        });
+    }
+}
+
+fn make_japan(t: &mut Tex) {
+    let jit = |r: &mut Rng, c: Px, s: f32| shade(c, 1.0 + (r.next() - 0.5) * s);
+    let lay = |t: &mut Tex, b: u8, f: usize, fun: &mut dyn FnMut(usize, usize) -> Px| t.paint(base(b) + f, fun);
+    // 屋瓦
+    {
+        let mut r = Rng::new(301);
+        let col = [rgb(58., 62., 72.), rgb(140., 147., 160.), rgb(112., 118., 131.), rgb(86., 92., 105.)];
+        lay(t, ROOF, 0, &mut |x, y| {
+            let k = if y % 4 == 3 { 0.66 } else if y % 4 == 0 { 1.08 } else { 1.0 };
+            jit(&mut r, shade(col[x & 3], k), 0.07)
+        });
+        lay(t, ROOF, 1, &mut |x, y| {
+            let c = if y % 4 == 3 {
+                rgb(50., 54., 62.)
+            } else if y % 4 == 0 {
+                rgb(150., 156., 168.)
+            } else if (x & 3) == 1 || (x & 3) == 2 {
+                rgb(116., 122., 134.)
+            } else {
+                rgb(92., 98., 110.)
+            };
+            jit(&mut r, c, 0.06)
+        });
+        lay(t, ROOF, 2, &mut |x, _| jit(&mut r, if (x & 3) == 3 { rgb(52., 36., 24.) } else { rgb(112., 80., 50.) }, 0.1));
+    }
+    {
+        let mut r = Rng::new(302);
+        for f in 0..3 {
+            lay(t, PLASTER, f, &mut |_, _| {
+                if r.next() < 0.04 { jit(&mut r, rgb(220., 215., 202.), 0.04) } else { jit(&mut r, rgb(237., 233., 223.), 0.03) }
+            });
+        }
+    }
+    {
+        let mut r = Rng::new(303);
+        let mut cols = [0f32; 16];
+        for c in cols.iter_mut() {
+            *c = if r.next() < 0.25 { 0.82 } else { 1.0 + (r.next() - 0.5) * 0.1 };
+        }
+        lay(t, TIMBER, 1, &mut |x, _| jit(&mut r, shade(rgb(108., 72., 45.), cols[x]), 0.05));
+        for f in [0, 2] {
+            lay(t, TIMBER, f, &mut |x, y| {
+                let d = (x as f32 - 7.5).abs().max((y as f32 - 7.5).abs());
+                if d > 6.6 {
+                    rgb(74., 50., 31.)
+                } else {
+                    jit(&mut r, if (d.floor() as i32) % 2 == 1 { rgb(122., 86., 54.) } else { rgb(104., 71., 44.) }, 0.05)
+                }
+            });
+        }
+    }
+    {
+        let mut r = Rng::new(304);
+        let mut crack = Vec::new();
+        for _ in 0..40 {
+            let a = (r.next() * 16.0) as usize;
+            let b = (r.next() * 16.0) as usize;
+            crack.push(a * 16 + b);
+        }
+        for f in 0..3 {
+            lay(t, CEDAR, f, &mut |x, y| {
+                if (x & 3) == 3 {
+                    rgb(27., 25., 24.)
+                } else if crack.contains(&(y * 16 + x)) {
+                    rgb(22., 20., 20.)
+                } else {
+                    jit(&mut r, if (x & 3) == 0 { rgb(58., 53., 50.) } else { rgb(45., 41., 39.) }, 0.12)
+                }
+            });
+        }
+    }
+    for f in 0..3 {
+        lay(t, SHOJI, f, &mut |x, y| {
+            if x == 0 || y == 0 || x == 15 || y == 15 {
+                [118., 86., 54., 255.]
+            } else if x == 5 || x == 10 || y == 4 || y == 8 || y == 12 {
+                [146., 110., 70., 255.]
+            } else {
+                [246., 242., 229., 205.]
+            }
+        });
+    }
+    {
+        let mut r = Rng::new(305);
+        lay(t, TATAMI, 0, &mut |x, y| {
+            if !(2..=13).contains(&x) {
+                if x == 0 || x == 15 { rgb(40., 48., 38.) } else { rgb(64., 78., 58.) }
+            } else {
+                jit(&mut r, shade(rgb(184., 184., 114.), if y & 1 == 1 { 0.94 } else { 1.04 }), 0.05)
+            }
+        });
+        let straw = |r: &mut Rng, y: usize| jit(r, shade(rgb(200., 176., 116.), if y % 3 == 2 { 0.88 } else { 1.0 }), 0.08);
+        lay(t, TATAMI, 1, &mut |_, y| if y < 2 { jit(&mut r, rgb(176., 178., 108.), 0.05) } else { straw(&mut r, y) });
+        lay(t, TATAMI, 2, &mut |_, y| straw(&mut r, y));
+    }
+    {
+        let mut r = Rng::new(306);
+        let mut cols = [0f32; 16];
+        for c in cols.iter_mut() {
+            *c = if r.next() < 0.2 { 0.92 } else { 1.0 };
+        }
+        for f in 0..3 {
+            lay(t, LACQUER, f, &mut |x, _| jit(&mut r, shade(rgb(212., 70., 42.), cols[x]), 0.05));
+        }
+    }
+    {
+        let mut r = Rng::new(307);
+        lay(t, GRAVEL, 0, &mut |x, y| {
+            if r.next() < 0.08 {
+                return jit(&mut r, rgb(170., 167., 158.), 0.1);
+            }
+            let k = (y + (x >> 3)) % 4;
+            let c = if k == 0 {
+                rgb(184., 181., 172.)
+            } else if k == 1 {
+                rgb(232., 230., 222.)
+            } else {
+                rgb(214., 211., 202.)
+            };
+            jit(&mut r, c, 0.05)
+        });
+        for f in [1, 2] {
+            lay(t, GRAVEL, f, &mut |_, _| {
+                if r.next() < 0.2 { jit(&mut r, rgb(176., 173., 164.), 0.1) } else { jit(&mut r, rgb(206., 203., 194.), 0.06) }
+            });
+        }
+    }
+    {
+        let mut r = Rng::new(308);
+        let mut sh = [0f32; 8];
+        for s in sh.iter_mut() {
+            *s = 0.9 + r.next() * 0.2;
+        }
+        for f in 0..3 {
+            lay(t, PAVING, f, &mut |x, y| {
+                let row = y >> 3;
+                let jx = if row == 1 { (x + 4) & 15 } else { x };
+                let gap = (y & 7) == 7 || (jx & 7) == 7;
+                if gap { rgb(98., 96., 90.) } else { jit(&mut r, shade(rgb(156., 153., 145.), sh[row * 2 + (jx >> 3)]), 0.06) }
+            });
+        }
+    }
+    lay(t, LANTERN, 0, &mut |_, _| rgb(44., 36., 32.));
+    lay(t, LANTERN, 2, &mut |_, _| rgb(44., 36., 32.));
+    lay(t, LANTERN, 1, &mut |_, y| {
+        if !(3..=12).contains(&y) {
+            rgb(40., 33., 30.)
+        } else if y == 5 || y == 8 || y == 11 {
+            [176., 40., 32., 236.]
+        } else {
+            [214., 58., 44., 236.]
+        }
+    });
+    {
+        let mut r = Rng::new(309);
+        let stone = |r: &mut Rng| if r.next() < 0.12 { jit(r, rgb(128., 126., 120.), 0.08) } else { jit(r, rgb(160., 158., 151.), 0.06) };
+        lay(t, TOURO, 0, &mut |_, _| stone(&mut r));
+        lay(t, TOURO, 2, &mut |_, _| stone(&mut r));
+        lay(t, TOURO, 1, &mut |x, y| {
+            if (5..=7).contains(&y) && (6..=9).contains(&x) { [255., 206., 120., 236.] } else { stone(&mut r) }
+        });
+    }
+}
+
+fn make_chest(t: &mut Tex) {
+    let mut r = Rng::new(401);
+    let w = rgb(164., 112., 58.);
+    let wl = rgb(188., 134., 74.);
+    let wd = rgb(136., 90., 45.);
+    let e = rgb(84., 53., 26.);
+    let s = rgb(50., 31., 15.);
+    let i_ = rgb(206., 210., 216.);
+    let id_ = rgb(128., 132., 140.);
+    let wood = |r: &mut Rng, c: Px, x: usize, y: usize| {
+        shade(c, (1.0 + (r.next() - 0.5) * 0.1) * if (x * 5 + y * 11) % 13 == 0 { 0.88 } else { 1.0 })
+    };
+    let latch_edge = |x: usize, y: usize| ((x == 7 || x == 8) && (y == 0 || y == 15)) || ((x == 0 || x == 15) && (y == 7 || y == 8));
+    for (f, front) in [(1, false), (3, true)] {
+        t.paint(CHEST_L + f, |x, y| {
+            if x == 0 || x == 15 {
+                return if (5..=8).contains(&y) { if y == 5 { i_ } else { id_ } } else { e };
+            }
+            if front && (x == 7 || x == 8) && (5..=8).contains(&y) {
+                return if y == 5 || y == 8 { id_ } else if x == 7 { i_ } else { rgb(96., 98., 104.) };
+            }
+            if y < 2 || x == 1 || x == 14 || y == 2 || y == 15 {
+                return e;
+            }
+            if y == 7 {
+                return s;
+            }
+            if y == 3 {
+                return wood(&mut r, wl, x, y);
+            }
+            if y == 6 || y == 11 {
+                return wood(&mut r, wd, x, y);
+            }
+            wood(&mut r, w, x, y)
+        });
+    }
+    t.paint(CHEST_L, |x, y| {
+        if x == 0 || x == 15 || y == 0 || y == 15 {
+            return if latch_edge(x, y) { i_ } else { e };
+        }
+        if x == 1 || x == 14 || y == 1 || y == 14 {
+            return e;
+        }
+        let c = if y == 5 || y == 9 { wd } else if y == 2 || y == 6 || y == 10 { wl } else { w };
+        wood(&mut r, c, x, y)
+    });
+    t.paint(CHEST_L + 2, |x, y| {
+        if x == 0 || x == 15 || y == 0 || y == 15 {
+            return if latch_edge(x, y) { id_ } else { e };
+        }
+        if x == 1 || x == 14 || y == 1 || y == 14 { e } else { wood(&mut r, shade(w, 0.72), x, y) }
+    });
+}
+
+fn make_region(t: &mut Tex) {
+    // 仙人掌:有稜的綠色側面加淡色刺、圓頂
+    let mut r = Rng::new(501);
+    let mut spine = Vec::new();
+    for _ in 0..14 {
+        let a = (r.next() * 16.0) as usize;
+        let b = (r.next() * 4.0) as usize;
+        spine.push(a * 16 + (b * 4 + 3));
+    }
+    let ribs = |x: usize| if x % 4 == 1 { 0.78 } else if x % 4 == 3 { 1.12 } else { 1.0 };
+    t.paint(REG_L[0], |x, y| {
+        let d = (x as f32 - 7.5).hypot(y as f32 - 7.5);
+        if d > 7.4 { rgb(70., 120., 50.) } else { shade(rgb(94., 156., 66.), (1.05 - d * 0.03) * (0.94 + r.next() * 0.12)) }
+    });
+    t.paint(REG_L[0] + 1, |x, y| {
+        if spine.contains(&(y * 16 + x)) { rgb(236., 232., 196.) } else { shade(rgb(84., 146., 58.), ribs(x) * (0.94 + r.next() * 0.12)) }
+    });
+    t.paint(REG_L[0] + 2, |_, _| shade(rgb(150., 126., 84.), 0.9 + r.next() * 0.2));
+    // 雪塊:頂上雪、側面雪邊加泥土
+    let mut r = Rng::new(511);
+    let mut snow = speckled(rgb(236., 242., 248.), 0.06, vec![(0.1, rgb(214., 224., 236.)), (0.16, rgb(250., 252., 255.))]);
+    let mut dirt = speckled(rgb(134., 96., 67.), 0.14, vec![(0.2, rgb(106., 75., 52.)), (0.3, rgb(156., 114., 82.))]);
+    let mut fringe = [0usize; 16];
+    for f in fringe.iter_mut() {
+        let a = (r.next() < 0.5) as usize;
+        let b = (r.next() < 0.3) as usize;
+        *f = 4 + a + b;
+    }
+    t.paint(REG_L[1], |_, _| snow(&mut r));
+    t.paint(REG_L[1] + 1, |x, y| if y < fringe[x] { snow(&mut r) } else { dirt(&mut r) });
+    // 冰塊:淡藍加白紋
+    let mut r = Rng::new(517);
+    let ice = [rgb(150., 196., 230.), rgb(172., 214., 240.), rgb(198., 230., 248.), rgb(236., 246., 252.)];
+    t.paint(REG_L[1] + 2, |x, y| {
+        let s = (x + y * 2 + 3) % 11;
+        let tt = (x as i32 * 2 - y as i32 + 40) % 13;
+        let k = if s == 0 || tt == 0 {
+            3
+        } else if s < 3 || tt < 2 {
+            2
+        } else if r.next() < 0.55 {
+            1
+        } else {
+            0
+        };
+        shade(ice[k], 0.97 + r.next() * 0.06)
+    });
+    // 火山岩、岩漿石
+    let mut r = Rng::new(521);
+    let mut basalt = speckled(rgb(52., 46., 46.), 0.2, vec![(0.06, rgb(96., 60., 44.)), (0.2, rgb(72., 66., 66.))]);
+    t.paint(REG_L[2], |_, _| basalt(&mut r));
+    let mut r = Rng::new(531);
+    let hot = blobs(&mut r, 6, 9);
+    t.paint(REG_L[3], |x, y| {
+        if hot.contains(&(y * 16 + x)) { shade(rgb(255., 128., 30.), 0.9 + r.next() * 0.25) } else { shade(rgb(70., 34., 26.), 0.85 + r.next() * 0.3) }
+    });
+}
+
+/// 網頁版 pxTextures:把草、土、石、沙、葉、木的每一層依亮度排名,換成固定的四階色(像素風)
+fn pixel_look(t: &mut Tex) {
+    let h = |c: u32| rgb((c >> 16) as f32, ((c >> 8) & 255) as f32, (c & 255) as f32);
+    let ramp = |a: [u32; 4]| a.map(h);
+    let leaf = ramp([0xa8e08a, 0x6cc070, 0x4fa860, 0x3f9454]);
+    let dirt = ramp([0xb88456, 0x9c6634, 0x845530, 0x6e4426]);
+    let stone = ramp([0xb6b8c2, 0x9a9ca8, 0x80828e, 0x686a78]);
+    let sand = ramp([0xf6e2b0, 0xecc896, 0xddb07a, 0xc99a62]);
+    let bark = ramp([0x9c6634, 0x845530, 0x6e4426, 0x5a3820]);
+    let ring = ramp([0xecc896, 0xe2ad72, 0xc98b4e, 0x9c6634]);
+    let lum = |c: [u8; 3]| 0.3 * c[0] as f32 + 0.59 * c[1] as f32 + 0.11 * c[2] as f32;
+    // pick 回傳這格屬於哪一組(0 不改)
+    let poster = |t: &mut Tex, layer: usize, pick: &dyn Fn([u8; 3], usize) -> usize, ramps: &[[Px; 4]]| {
+        let o = layer * 1024;
+        let mut groups: Vec<Vec<(f32, usize)>> = vec![Vec::new(); ramps.len() + 1];
+        for i in 0..256 {
+            let c = [t.data[o + i * 4], t.data[o + i * 4 + 1], t.data[o + i * 4 + 2]];
+            let g = pick(c, i);
+            if g > 0 {
+                groups[g].push((lum(c), i));
+            }
+        }
+        for (g, l) in groups.iter_mut().enumerate() {
+            if g == 0 || l.is_empty() {
+                continue;
+            }
+            l.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+            let n = l.len() as f32;
+            for (k, &(_, i)) in l.iter().enumerate() {
+                let q = k as f32 / n;
+                let tone = if q < 0.07 { 0 } else if q < 0.8 { 1 } else if q < 0.95 { 2 } else { 3 };
+                let c = ramps[g - 1][tone];
+                for ch in 0..3 {
+                    t.data[o + i * 4 + ch] = c[ch] as u8;
+                }
+            }
+        }
+    };
+    let green = |c: [u8; 3]| c[1] as f32 > c[0] as f32 * 1.08;
+    let g3 = GRASS as usize * 3;
+    poster(t, g3, &|_, _| 1, &[leaf]);
+    poster(t, g3 + 1, &|c, _| if green(c) { 1 } else { 2 }, &[leaf, dirt]);
+    poster(t, g3 + 2, &|_, _| 1, &[dirt]);
+    for f in 0..3 {
+        poster(t, DIRT as usize * 3 + f, &|_, _| 1, &[dirt]);
+        poster(t, STONE as usize * 3 + f, &|_, _| 1, &[stone]);
+        poster(t, SAND as usize * 3 + f, &|_, _| 1, &[sand]);
+        poster(t, LEAF as usize * 3 + f, &|_, _| 1, &[leaf]);
+    }
+    poster(t, WOOD as usize * 3 + 1, &|_, _| 1, &[bark]);
+    for f in [0, 2] {
+        poster(
+            t,
+            WOOD as usize * 3 + f,
+            &|_, i| {
+                let d = ((i & 15) as f32 - 7.5).abs().max(((i >> 4) as f32 - 7.5).abs());
+                if d > 6.6 { 1 } else { 2 }
+            },
+            &[bark, ring],
+        );
+    }
+}

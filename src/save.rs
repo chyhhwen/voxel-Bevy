@@ -1,6 +1,7 @@
 //! 存檔寫在硬碟,一個改過的區塊一個檔:`saves/<世界>/c_<x>_<z>.bin`。
-//! 內容是「方塊編號、連續幾格」兩個位元組一組(跟網頁版 voxelW4 一樣的壓法,只是不轉 base64)。
+//! 內容先是方塊,再是液體離源頭幾格,各自用「值、連續幾格」兩個位元組一組壓(跟網頁版 voxelW4 一樣的壓法)。
 //! 沒改過的區塊不存,讀不到檔就重新生成。
+//! VXC2 是第 1 段的格式(方塊編號改成跟網頁版一樣),骨架版的 VXC1 讀不進來,所以存在另一個資料夾。
 
 use std::fs;
 use std::io;
@@ -8,43 +9,55 @@ use std::path::{Path, PathBuf};
 
 use crate::world::{CHUNK_LEN, Chunk, ChunkPos};
 
-const MAGIC: &[u8; 4] = b"VXC1";
+const MAGIC: &[u8; 4] = b"VXC2";
 
 pub fn chunk_path(dir: &Path, cp: ChunkPos) -> PathBuf {
     dir.join(format!("c_{}_{}.bin", cp.0, cp.1))
 }
 
-pub fn encode(c: &Chunk) -> Vec<u8> {
-    let mut out = Vec::with_capacity(1024);
-    out.extend_from_slice(MAGIC);
+fn rle(out: &mut Vec<u8>, v: &[u8]) {
     let mut i = 0;
-    while i < c.blocks.len() {
-        let id = c.blocks[i];
+    while i < v.len() {
+        let id = v[i];
         let mut run = 1;
-        while run < 255 && i + run < c.blocks.len() && c.blocks[i + run] == id {
+        while run < 255 && i + run < v.len() && v[i + run] == id {
             run += 1;
         }
         out.push(id);
         out.push(run as u8);
         i += run;
     }
+}
+
+/// 解一段 RLE,剛好 CHUNK_LEN 格就停;回傳內容和用掉幾個位元組
+fn unrle(body: &[u8]) -> Option<(Vec<u8>, usize)> {
+    let mut v = Vec::with_capacity(CHUNK_LEN);
+    let mut used = 0;
+    while v.len() < CHUNK_LEN {
+        let pair = body.get(used..used + 2)?;
+        let (id, run) = (pair[0], pair[1] as usize);
+        if run == 0 || v.len() + run > CHUNK_LEN {
+            return None;
+        }
+        v.extend(std::iter::repeat_n(id, run));
+        used += 2;
+    }
+    Some((v, used))
+}
+
+pub fn encode(c: &Chunk) -> Vec<u8> {
+    let mut out = Vec::with_capacity(1024);
+    out.extend_from_slice(MAGIC);
+    rle(&mut out, &c.blocks);
+    rle(&mut out, &c.flow);
     out
 }
 
 pub fn decode(bytes: &[u8]) -> Option<Chunk> {
     let body = bytes.strip_prefix(MAGIC)?;
-    if body.len() % 2 != 0 {
-        return None;
-    }
-    let mut blocks = Vec::with_capacity(CHUNK_LEN);
-    for pair in body.chunks_exact(2) {
-        let (id, run) = (pair[0], pair[1] as usize);
-        if run == 0 || blocks.len() + run > CHUNK_LEN {
-            return None;
-        }
-        blocks.extend(std::iter::repeat_n(id, run));
-    }
-    (blocks.len() == CHUNK_LEN).then_some(Chunk { blocks, dirty: false })
+    let (blocks, n) = unrle(body)?;
+    let (flow, m) = unrle(&body[n..])?;
+    (n + m == body.len()).then_some(Chunk { blocks, flow, dirty: false })
 }
 
 /// 先寫暫存檔再改名,存到一半當掉也不會留下壞掉的區塊。
@@ -60,14 +73,16 @@ pub fn load_chunk(dir: &Path, cp: ChunkPos) -> Option<Chunk> {
     decode(&fs::read(chunk_path(dir, cp)).ok()?)
 }
 
-/// 玩家位置和視角,一行文字:x y z 水平角 仰角 快捷欄
-pub fn save_player(dir: &Path, v: [f32; 6]) -> io::Result<()> {
+/// 玩家和世界狀態,一行文字:x y z 水平角 仰角 快捷欄 第幾天 時間(0..1) 天氣
+pub const STATE_LEN: usize = 9;
+
+pub fn save_player(dir: &Path, v: [f32; STATE_LEN]) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let line = v.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(" ");
     fs::write(dir.join("player.txt"), line)
 }
 
-pub fn load_player(dir: &Path) -> Option<[f32; 6]> {
+pub fn load_player(dir: &Path) -> Option<[f32; STATE_LEN]> {
     let s = fs::read_to_string(dir.join("player.txt")).ok()?;
     let v: Vec<f32> = s.split_whitespace().filter_map(|t| t.parse().ok()).collect();
     v.try_into().ok()

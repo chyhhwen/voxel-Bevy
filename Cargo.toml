@@ -12,3 +12,12 @@ opt-level = 3
 
 [profile.dev]
 opt-level = 1
+
+# 自己的程式也開到 2:地形、光、網格在 opt-level 1 下慢好幾倍,走路會看到區塊一塊一塊冒出來
+[profile.dev.package.voxel-desktop]
+opt-level = 2
+
+# 中文斷字少了字典資料時,icu 在除錯模式每畫一次字就印一行警告(正式版不印)。
+# 斷行用不到那份字典,所以只對它關掉除錯檢查,讓終端機安靜。
+[profile.dev.package.icu_provider]
+debug-assertions = false

@@ -1,38 +1,39 @@
 //! 方塊世界:切成 16 × 64 × 16 的區塊,走到哪載到哪,所以地圖沒有邊界。
+//! 液體流動、沙子掉落、草地蔓延也在這裡(照網頁版 liqStep / fallStep / tickGrass)。
 //! 這個檔案不依賴 Bevy,邏輯都能用 `cargo test` 測。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use crate::block::{self, AIR, BEDROCK};
+use crate::block::*;
 
 pub const CW: i32 = 16; // 區塊寬(x、z)
 pub const CH: i32 = 64; // 世界高(y),跟網頁版一樣
 pub const CHUNK_LEN: usize = (CW * CH * CW) as usize;
 
 pub type ChunkPos = (i32, i32);
+pub type Cell = (i32, i32, i32);
 
 #[derive(Clone)]
 pub struct Chunk {
     pub blocks: Vec<u8>,
-    /// 玩家改過、還沒存檔。沒改過的區塊不存,下次直接重新生成。
+    /// 流動中的液體離源頭幾格(0 = 源頭或不是液體),網頁版的 flow
+    pub flow: Vec<u8>,
+    /// 改過、還沒存檔。沒改過的區塊不存,下次直接重新生成。
     pub dirty: bool,
 }
 
 impl Chunk {
     pub fn empty() -> Self {
-        Chunk { blocks: vec![AIR; CHUNK_LEN], dirty: false }
+        Chunk { blocks: vec![AIR; CHUNK_LEN], flow: vec![0; CHUNK_LEN], dirty: false }
     }
-
     #[inline]
     pub fn idx(x: i32, y: i32, z: i32) -> usize {
         (y * CW * CW + z * CW + x) as usize
     }
-
     #[inline]
     pub fn get(&self, x: i32, y: i32, z: i32) -> u8 {
         self.blocks[Self::idx(x, y, z)]
     }
-
     #[inline]
     pub fn set(&mut self, x: i32, y: i32, z: i32, id: u8) {
         self.blocks[Self::idx(x, y, z)] = id;
@@ -45,45 +46,325 @@ pub fn split(wx: i32, wz: i32) -> (ChunkPos, i32, i32) {
     ((wx.div_euclid(CW), wz.div_euclid(CW)), wx.rem_euclid(CW), wz.rem_euclid(CW))
 }
 
+/// 沒載入的地方和世界底下回傳這個:當成實心,物理和網格都不會「掉出去」或多畫一圈邊
+pub const OUTSIDE: u8 = STONE;
+
 #[derive(Default)]
 pub struct World {
     pub chunks: HashMap<ChunkPos, Chunk>,
+    /// 要重畫的區塊
+    pub remesh: HashSet<ChunkPos>,
+    wake_w: HashSet<Cell>,
+    wake_l: HashSet<Cell>,
+    wake_f: HashSet<Cell>,
+    tw: f32,
+    tl: f32,
+    tf: f32,
+    rng: u32,
+}
+
+const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+fn open(b: u8) -> bool {
+    b == AIR || b == TALL
+}
+fn falls(b: u8) -> bool {
+    b == SAND || b == GRAVEL
 }
 
 impl World {
-    /// 沒載入的區塊當成實心,物理和網格都不會「掉出去」或多畫一圈邊。
-    pub fn get(&self, wx: i32, wy: i32, wz: i32) -> u8 {
-        if wy < 0 {
-            return BEDROCK;
+    pub fn get(&self, x: i32, y: i32, z: i32) -> u8 {
+        if y < 0 {
+            return OUTSIDE;
         }
-        if wy >= CH {
+        if y >= CH {
             return AIR;
         }
-        let (cp, lx, lz) = split(wx, wz);
+        let (cp, lx, lz) = split(x, z);
         match self.chunks.get(&cp) {
-            Some(c) => c.get(lx, wy, lz),
-            None => BEDROCK,
+            Some(c) => c.get(lx, y, lz),
+            None => OUTSIDE,
+        }
+    }
+    pub fn loaded(&self, x: i32, z: i32) -> bool {
+        self.chunks.contains_key(&split(x, z).0)
+    }
+    pub fn flow(&self, (x, y, z): Cell) -> u8 {
+        if !(0..CH).contains(&y) {
+            return 0;
+        }
+        let (cp, lx, lz) = split(x, z);
+        self.chunks.get(&cp).map_or(0, |c| c.flow[Chunk::idx(lx, y, lz)])
+    }
+    fn set_flow(&mut self, (x, y, z): Cell, f: u8) {
+        let (cp, lx, lz) = split(x, z);
+        if let Some(c) = self.chunks.get_mut(&cp) {
+            c.flow[Chunk::idx(lx, y, lz)] = f;
+            c.dirty = true;
         }
     }
 
-    /// 改一格。回傳要重畫的區塊(自己,加上貼邊時的鄰居)。
-    pub fn set(&mut self, wx: i32, wy: i32, wz: i32, id: u8) -> Vec<ChunkPos> {
-        if !(0..CH).contains(&wy) {
-            return vec![];
+    /// 改一格,記下要重畫的區塊。改到光(透光、發光)時,15 格內的光都可能變,所以重畫周圍九個區塊
+    pub fn set(&mut self, x: i32, y: i32, z: i32, id: u8) -> bool {
+        if !(0..CH).contains(&y) {
+            return false;
         }
-        let (cp, lx, lz) = split(wx, wz);
-        let Some(c) = self.chunks.get_mut(&cp) else { return vec![] };
-        c.set(lx, wy, lz, id);
+        let (cp, lx, lz) = split(x, z);
+        let Some(c) = self.chunks.get_mut(&cp) else { return false };
+        let i = Chunk::idx(lx, y, lz);
+        let old = c.blocks[i];
+        c.blocks[i] = id;
+        c.flow[i] = 0;
         c.dirty = true;
-        let mut out = vec![cp];
-        if lx == 0 { out.push((cp.0 - 1, cp.1)); }
-        if lx == CW - 1 { out.push((cp.0 + 1, cp.1)); }
-        if lz == 0 { out.push((cp.0, cp.1 - 1)); }
-        if lz == CW - 1 { out.push((cp.0, cp.1 + 1)); }
-        out
+        let light = pass(old) != pass(id) || emit(old) != emit(id) || sky_pass(old) != sky_pass(id);
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let near_x = dx == 0 || (dx < 0 && lx == 0) || (dx > 0 && lx == CW - 1);
+                let near_z = dz == 0 || (dz < 0 && lz == 0) || (dz > 0 && lz == CW - 1);
+                if light || (near_x && near_z) {
+                    self.remesh.insert((cp.0 + dx, cp.1 + dz));
+                }
+            }
+        }
+        self.poke((x, y, z));
+        true
     }
 
-    pub fn solid(&self, wx: i32, wy: i32, wz: i32) -> bool {
-        block::is_solid(self.get(wx, wy, wz))
+    // ---- 液體和掉落的方塊 ----
+    fn poke_one(&mut self, p: Cell) {
+        if !(0..CH).contains(&p.1) {
+            return;
+        }
+        match self.get(p.0, p.1, p.2) {
+            WATER => {
+                self.wake_w.insert(p);
+            }
+            LAVA => {
+                self.wake_l.insert(p);
+            }
+            b if falls(b) => {
+                self.wake_f.insert(p);
+            }
+            _ => {}
+        }
+    }
+    /// 這格變了:它和旁邊六格可能要動
+    pub fn poke(&mut self, (x, y, z): Cell) {
+        self.poke_one((x, y, z));
+        for (dx, dz) in SIDES {
+            self.poke_one((x + dx, y, z + dz));
+        }
+        self.poke_one((x, y - 1, z));
+        self.poke_one((x, y + 1, z));
+    }
+    /// 剛載入的區塊:流動中的液體要重新檢查源頭還在不在
+    pub fn wake_chunk(&mut self, cp: ChunkPos) {
+        let Some(c) = self.chunks.get(&cp) else { return };
+        let mut cells = Vec::new();
+        for (i, &f) in c.flow.iter().enumerate() {
+            if f > 0 && is_liquid(c.blocks[i]) {
+                let i = i as i32;
+                cells.push((cp.0 * CW + i % CW, i / (CW * CW), cp.1 * CW + (i / CW) % CW));
+            }
+        }
+        for p in cells {
+            self.poke_one(p);
+        }
+    }
+    pub fn forget_chunk(&mut self, cp: ChunkPos) {
+        let gone = |p: &Cell| split(p.0, p.2).0 == cp;
+        self.wake_w.retain(|p| !gone(p));
+        self.wake_l.retain(|p| !gone(p));
+        self.wake_f.retain(|p| !gone(p));
+    }
+
+    /// 旁邊的液體看這格:源頭是 0,從上面流下來的也從 0 重新擴散
+    fn level(&self, p: Cell, id: u8) -> u8 {
+        if p.1 < CH - 1 && self.get(p.0, p.1 + 1, p.2) == id { 0 } else { self.flow(p) }
+    }
+    /// 這格液體會不會餵給旁邊(源頭,或底下有東西撐著)
+    fn spreads(&self, p: Cell, id: u8) -> bool {
+        if self.level(p, id) == 0 {
+            return true;
+        }
+        let dn = if p.1 > 0 { self.get(p.0, p.1 - 1, p.2) } else { STONE };
+        !open(dn) && dn != id
+    }
+    fn liq_set(&mut self, p: Cell, id: u8, f: u8) {
+        if self.set(p.0, p.1, p.2, id) {
+            self.set_flow(p, f);
+        }
+    }
+    fn liq_step(&mut self, p: Cell, id: u8) {
+        let reach = if id == WATER { 4 } else { 2 };
+        let (x, y, z) = p;
+        let up = if y < CH - 1 { self.get(x, y + 1, z) } else { AIR };
+        let dn = if y > 0 { self.get(x, y - 1, z) } else { STONE };
+        if id == LAVA {
+            // 岩漿碰到水變火山岩
+            let wet = up == WATER || dn == WATER || SIDES.iter().any(|&(dx, dz)| self.get(x + dx, y, z + dz) == WATER);
+            if wet {
+                self.set(x, y, z, BASALT);
+                return;
+            }
+        }
+        let mut f = self.flow(p);
+        if f > 0 {
+            // 流動中的格子:上面還有在餵,或旁邊有離源頭更近的?
+            let mut need = if up == id { 1 } else { 99 };
+            if need > 1 {
+                for (dx, dz) in SIDES {
+                    let q = (x + dx, y, z + dz);
+                    if self.get(q.0, q.1, q.2) == id && self.spreads(q, id) {
+                        need = need.min(self.level(q, id) + 1);
+                    }
+                }
+            }
+            if need > reach {
+                self.set(x, y, z, AIR); // 源頭沒了:乾掉
+                return;
+            }
+            if need != f {
+                f = need;
+                self.set_flow(p, f);
+                self.poke(p);
+            }
+        }
+        if y > 0 && open(dn) {
+            self.liq_set((x, y - 1, z), id, 1); // 先往下
+            return;
+        }
+        if y > 0 && dn == id {
+            return; // 往下流進自己:不往旁邊擴散
+        }
+        let lv = if up == id { 0 } else { f };
+        if lv >= reach {
+            return;
+        }
+        for (dx, dz) in SIDES {
+            let q = (x + dx, y, z + dz);
+            if !self.loaded(q.0, q.2) {
+                continue;
+            }
+            let b = self.get(q.0, q.1, q.2);
+            if open(b) {
+                self.liq_set(q, id, lv + 1);
+            } else if b == id && self.flow(q) > lv + 1 {
+                self.set_flow(q, lv + 1);
+                self.poke(q);
+            }
+        }
+    }
+    /// 沙子和白碎石往下掉一格(可以掉過雜草、水、岩漿)
+    fn fall_step(&mut self, (x, y, z): Cell) {
+        let b = self.get(x, y, z);
+        if !falls(b) || y == 0 {
+            return;
+        }
+        let dn = self.get(x, y - 1, z);
+        if open(dn) || is_liquid(dn) {
+            self.set(x, y - 1, z, b);
+            self.set(x, y, z, AIR);
+        }
+    }
+    fn run(&mut self, which: u8, cap: usize) {
+        let set = match which {
+            0 => &mut self.wake_f,
+            1 => &mut self.wake_w,
+            _ => &mut self.wake_l,
+        };
+        if set.is_empty() {
+            return;
+        }
+        let mut now: Vec<Cell> = set.drain().collect();
+        now.sort(); // 每次順序固定
+        let rest = now.split_off(cap.min(now.len()));
+        match which {
+            0 => self.wake_f.extend(rest),
+            1 => self.wake_w.extend(rest),
+            _ => self.wake_l.extend(rest),
+        }
+        for p in now {
+            match which {
+                0 => self.fall_step(p),
+                1 => {
+                    if self.get(p.0, p.1, p.2) == WATER {
+                        self.liq_step(p, WATER)
+                    }
+                }
+                _ => {
+                    if self.get(p.0, p.1, p.2) == LAVA {
+                        self.liq_step(p, LAVA)
+                    }
+                }
+            }
+        }
+    }
+    /// 掉落的方塊一秒約 16 格、水一秒 4 步、岩漿一秒 1 步
+    pub fn tick_liquids(&mut self, dt: f32) {
+        self.tf += dt;
+        if self.tf >= 0.06 {
+            self.tf = 0.0;
+            self.run(0, 1500);
+        }
+        self.tw += dt;
+        if self.tw >= 0.25 {
+            self.tw = 0.0;
+            self.run(1, 3000);
+        }
+        self.tl += dt;
+        if self.tl >= 1.0 {
+            self.tl = 0.0;
+            self.run(2, 1500);
+        }
+    }
+
+    fn rnd(&mut self) -> f32 {
+        self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (self.rng >> 8) as f32 / 16_777_216.0
+    }
+
+    /// 草地爬到裸露的泥土上、被蓋住的草變回泥土、雜草長出來又消失(冬天消失得快、不長新的)
+    pub fn tick_grass(&mut self, dt: f32, winter: bool) {
+        if self.chunks.is_empty() {
+            return;
+        }
+        let keys: Vec<ChunkPos> = self.chunks.keys().copied().collect();
+        // 網頁版:每 32³ 格每秒查 240 次
+        let total = (dt * 240.0 * (keys.len() * CHUNK_LEN) as f32 / 32768.0).round() as usize;
+        for _ in 0..total {
+            let cp = keys[(self.rnd() * keys.len() as f32) as usize % keys.len()];
+            let i = (self.rnd() * CHUNK_LEN as f32) as usize % CHUNK_LEN;
+            let (x, y, z) = (cp.0 * CW + i as i32 % CW, i as i32 / (CW * CW), cp.1 * CW + (i as i32 / CW) % CW);
+            let b = self.get(x, y, z);
+            if b == TALL {
+                if self.rnd() < if winter { 0.12 } else { 0.01 } {
+                    self.set(x, y, z, AIR);
+                }
+                continue;
+            }
+            if b != DIRT && b != GRASS {
+                continue;
+            }
+            let top = y == CH - 1;
+            let above = if top { AIR } else { self.get(x, y + 1, z) };
+            let opened = !solid(above) || above == GLASS || above == LEAF;
+            if if b == GRASS { !opened } else { opened && self.grass_near(x, y, z) } {
+                self.set(x, y, z, if b == GRASS { DIRT } else { GRASS });
+            } else if b == GRASS && above == AIR && !top && !winter && self.rnd() < 0.0015 {
+                self.set(x, y + 1, z, TALL);
+            }
+        }
+    }
+    fn grass_near(&self, x: i32, y: i32, z: i32) -> bool {
+        for dy in -1..=1 {
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    if (dx, dy, dz) != (0, 0, 0) && self.get(x + dx, y + dy, z + dz) == GRASS {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 }

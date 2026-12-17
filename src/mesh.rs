@@ -1,69 +1,459 @@
-//! 把一個區塊變成三角形:只畫旁邊是空氣的那一面。
-//! 每一面的亮度直接烤進頂點顏色(上亮、下暗、側面中間),所以不用打光。
+//! 把一個區塊變成網格。在背景執行緒跑,輸入是 light.rs 的 Pad(區塊和周圍的複本)。
+//!
+//! 每個頂點帶:位置、法線、uv(面內 0..1)、uv_b(材質層、樹的顏色亂數)、
+//! color(火把光 0–1、天光 0–1、角落陰影 AO、旗標/255)。著色器(assets/shaders/voxel.wesl)照網頁版的公式打光。
+//! 不透明和挖洞的(樹葉)放一個網格,半透明的(水、玻璃、紙拉門)放另一個。
 
-use crate::block;
-use crate::world::{CH, CW, ChunkPos, World};
+use crate::block::*;
+use crate::light::Pad;
+use crate::textures::{TALL_L, layer};
+use crate::world::{CH, CW};
+
+// 旗標(color.w × 255)
+pub const F_GRASS: u32 = 1;
+pub const F_LEAF: u32 = 2;
+pub const F_GLOW: u32 = 4; // 整面發光(火把)
+pub const F_SNOW: u32 = 8; // 這一欄最上面的方塊:冬天積雪
+pub const F_LAVA: u32 = 16; // 岩漿:流動的紅黃色帶
+pub const F_GLOW_A: u32 = 32; // 材質透明度 < .97 的像素發光(燈籠、石燈籠的火、龍蛋)
+pub const F_PLANT: u32 = 64; // 雜草:四面受光
+pub const F_WATER: u32 = 128; // 水面
+pub const F_SKY: u32 = 256; // 天空(畫在跟著相機的大盒子內側)
+pub const F_GLASS: u32 = 512; // 玻璃、紙拉門:照材質透明
 
 #[derive(Default)]
-pub struct MeshData {
-    pub positions: Vec<[f32; 3]>,
-    pub normals: Vec<[f32; 3]>,
-    pub colors: Vec<[f32; 4]>,
-    pub indices: Vec<u32>,
+pub struct Buffers {
+    pub pos: Vec<[f32; 3]>,
+    pub nrm: Vec<[f32; 3]>,
+    pub uv: Vec<[f32; 2]>,
+    pub uvb: Vec<[f32; 2]>,
+    pub col: Vec<[f32; 4]>,
+    pub idx: Vec<u32>,
 }
-
-impl MeshData {
-    pub fn faces(&self) -> usize {
-        self.positions.len() / 4
+impl Buffers {
+    pub fn is_empty(&self) -> bool {
+        self.idx.is_empty()
     }
 }
 
-/// 六個面:法向量、四個角(逆時針,從外面看)、亮度。
-const FACES: [([i32; 3], [[f32; 3]; 4], f32); 6] = [
-    ([1, 0, 0], [[1., 0., 1.], [1., 0., 0.], [1., 1., 0.], [1., 1., 1.]], 0.80),
-    ([-1, 0, 0], [[0., 0., 0.], [0., 0., 1.], [0., 1., 1.], [0., 1., 0.]], 0.80),
-    ([0, 1, 0], [[0., 1., 1.], [1., 1., 1.], [1., 1., 0.], [0., 1., 0.]], 1.00),
-    ([0, -1, 0], [[0., 0., 0.], [1., 0., 0.], [1., 0., 1.], [0., 0., 1.]], 0.50),
-    ([0, 0, 1], [[0., 0., 1.], [1., 0., 1.], [1., 1., 1.], [0., 1., 1.]], 0.65),
-    ([0, 0, -1], [[1., 0., 0.], [0., 0., 0.], [0., 1., 0.], [1., 1., 0.]], 0.65),
-];
+#[derive(Default)]
+pub struct MeshData {
+    pub solid: Buffers,
+    pub blend: Buffers,
+}
 
-/// 頂點座標是區塊內的座標,實體再用 Transform 移到區塊位置。
-pub fn build(world: &World, cp: ChunkPos) -> MeshData {
-    let mut m = MeshData::default();
-    let Some(chunk) = world.chunks.get(&cp) else { return m };
-    let (bx, bz) = (cp.0 * CW, cp.1 * CW);
+/// 遮住角落光線的方塊(網頁版 solidB:不透明整格,樹葉也算)
+fn occ(b: u8) -> bool {
+    opaque_cube(b) || b == LEAF
+}
+
+struct Ctx<'a> {
+    p: &'a Pad,
+    out: MeshData,
+}
+
+/// 面的一個頂點:位置 (格子內)、uv
+struct V {
+    p: [f32; 3],
+    uv: [f32; 2],
+}
+
+impl Ctx<'_> {
+    /// 在 a 格前面那一面的角落 AO(網頁版 cornerAO),fu、fv 是面上的位置
+    fn ao(&self, a: [i32; 3], axis: usize, fu: f32, fv: f32) -> f32 {
+        let u = if axis == 0 { [0, 0, 1] } else { [1, 0, 0] };
+        let v = if axis == 1 { [0, 0, 1] } else { [0, 1, 0] };
+        let o = |du: i32, dv: i32| {
+            let c = [a[0] + du * u[0] + dv * v[0], a[1] + du * u[1] + dv * v[1], a[2] + du * u[2] + dv * v[2]];
+            occ(self.p.get(c[0], c[1], c[2])) as i32 as f32
+        };
+        let (s0, s1, s2, s3) = (o(-1, 0), o(1, 0), o(0, -1), o(0, 1));
+        let corner = |sa: f32, sb: f32, du: i32, dv: i32| if sa * sb > 0.5 { 0.0 } else { 3.0 - sa - sb - o(du, dv) };
+        let v00 = corner(s0, s2, -1, -1);
+        let v10 = corner(s1, s2, 1, -1);
+        let v01 = corner(s0, s3, -1, 1);
+        let v11 = corner(s1, s3, 1, 1);
+        let m = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        0.42 + 0.58 * m(m(v00, v10, fu), m(v01, v11, fu), fv) / 3.0
+    }
+
+    /// 火把光和天光:在 q 這一點對周圍八格中心做三線性內插(跟網頁版的 3D 材質一樣)
+    fn lights(&self, q: [f32; 3]) -> (f32, f32) {
+        let s = [q[0] - 0.5, q[1] - 0.5, q[2] - 0.5];
+        let c = [s[0].floor() as i32, s[1].floor() as i32, s[2].floor() as i32];
+        let f = [s[0] - c[0] as f32, s[1] - c[1] as f32, s[2] - c[2] as f32];
+        let (mut t, mut k) = (0.0, 0.0);
+        for dy in 0..2 {
+            for dz in 0..2 {
+                for dx in 0..2 {
+                    let w = (if dx == 1 { f[0] } else { 1.0 - f[0] })
+                        * (if dy == 1 { f[1] } else { 1.0 - f[1] })
+                        * (if dz == 1 { f[2] } else { 1.0 - f[2] });
+                    if w == 0.0 {
+                        continue;
+                    }
+                    let (x, y, z) = (c[0] + dx, c[1] + dy, c[2] + dz);
+                    t += w * self.p.torch_at(x, y, z);
+                    k += w * self.p.sky_at(x, y, z);
+                }
+            }
+        }
+        (t / 14.0, k / 255.0)
+    }
+
+    /// 一面(三或四個頂點,逆時針朝外)。cell:方塊在區塊內的座標。
+    /// front:算 AO 用的那一格(面在格子邊上就是前面那格,在格子裡面就是自己)。ao:固定值就不算角落
+    #[allow(clippy::too_many_arguments)]
+    fn face(&mut self, blend: bool, cell: [i32; 3], vs: &[V], n: [f32; 3], lay: usize, flags: u32, front: [i32; 3], ao: Option<f32>, tree: f32) {
+        let axis = if n[0].abs() > 0.99 {
+            0
+        } else if n[1].abs() > 0.5 {
+            1
+        } else if n[0].abs() > n[2].abs() {
+            0
+        } else {
+            2
+        };
+        let mut cols = Vec::with_capacity(4);
+        for v in vs {
+            let wp = [cell[0] as f32 + v.p[0], cell[1] as f32 + v.p[1], cell[2] as f32 + v.p[2]];
+            let (t, s) = self.lights([wp[0] + n[0] * 0.5, wp[1] + n[1] * 0.5, wp[2] + n[2] * 0.5]);
+            let a = ao.unwrap_or_else(|| {
+                let fp = [wp[0] - front[0] as f32, wp[1] - front[1] as f32, wp[2] - front[2] as f32];
+                let (fu, fv) = match axis {
+                    0 => (fp[2], fp[1]),
+                    1 => (fp[0], fp[2]),
+                    _ => (fp[0], fp[1]),
+                };
+                self.ao(front, axis, fu.clamp(0.0, 1.0), fv.clamp(0.0, 1.0))
+            });
+            cols.push([t, s, a, flags as f32 / 255.0]);
+        }
+        let buf = if blend { &mut self.out.blend } else { &mut self.out.solid };
+        let base = buf.pos.len() as u32;
+        for (v, c) in vs.iter().zip(cols) {
+            buf.pos.push([cell[0] as f32 + v.p[0], cell[1] as f32 + v.p[1], cell[2] as f32 + v.p[2]]);
+            buf.nrm.push(n);
+            buf.uv.push(v.uv);
+            buf.uvb.push([lay as f32, tree]);
+            buf.col.push(c);
+        }
+        if vs.len() == 4 {
+            // 沿著亮度比較接近的對角線切,角落陰影才不會歪
+            let c = &buf.col[base as usize..];
+            if (c[0][2] + c[2][2]) >= (c[1][2] + c[3][2]) {
+                buf.idx.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+            } else {
+                buf.idx.extend([base, base + 1, base + 3, base + 1, base + 2, base + 3]);
+            }
+        } else {
+            buf.idx.extend([base, base + 1, base + 2]);
+        }
+    }
+}
+
+/// 網頁版 faceUV:f 是格子內的點;側面的 v 從上面算起
+fn face_uv(f: [f32; 3], axis: usize, n: [f32; 3]) -> [f32; 2] {
+    match axis {
+        0 => [if n[0] > 0.0 { f[2] } else { 1.0 - f[2] }, 1.0 - f[1]],
+        1 => [f[0], if n[1] > 0.0 { f[2] } else { 1.0 - f[2] }],
+        _ => [if n[2] > 0.0 { 1.0 - f[0] } else { f[0] }, 1.0 - f[1]],
+    }
+}
+
+const NORMALS: [[f32; 3]; 6] =
+    [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]];
+const STEP: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+
+/// 盒子的第 d 面四個角(逆時針朝外),座標在格子內
+fn box_face(d: usize, lo: [f32; 3], hi: [f32; 3]) -> [[f32; 3]; 4] {
+    let ([x0, y0, z0], [x1, y1, z1]) = (lo, hi);
+    match d {
+        0 => [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]],
+        1 => [[x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [x0, y0, z0]],
+        2 => [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]],
+        3 => [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+        4 => [[x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [x0, y0, z1]],
+        _ => [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]],
+    }
+}
+fn face_axis(d: usize) -> usize {
+    d / 2
+}
+/// 第 d 面用方塊的哪一層材質(0 上、1 側、2 下)
+fn face_f(d: usize) -> usize {
+    match d {
+        2 => 0,
+        3 => 2,
+        _ => 1,
+    }
+}
+
+fn hash(x: i32, z: i32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(0x9E37_79B9) ^ (z as u32).wrapping_mul(0x85EB_CA6B);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    (h & 0xFFFF) as f32 / 65536.0
+}
+
+/// 小模型的盒子(1/16 格)
+fn model_boxes(b: u8) -> Vec<[u8; 6]> {
+    match b {
+        TORCH => vec![[7, 0, 7, 9, 10, 9]],
+        LANTERN => vec![[4, 3, 4, 12, 13, 12], [5, 13, 5, 11, 16, 11], [5, 1, 5, 11, 3, 11]],
+        TOURO => vec![[3, 0, 3, 13, 3, 13], [6, 3, 6, 10, 8, 10], [4, 8, 4, 12, 12, 12], [2, 12, 2, 14, 14, 14], [7, 14, 7, 9, 16, 9]],
+        BED => vec![[0, 0, 0, 16, 9, 16]],
+        SPRINK => vec![[6, 0, 6, 10, 9, 10], [4, 9, 4, 12, 12, 12], [7, 12, 7, 9, 14, 9]],
+        SPRINK2 => vec![[6, 0, 6, 10, 9, 10], [3, 9, 3, 13, 12, 13], [7, 12, 7, 9, 15, 9]],
+        22..=24 => vec![[5, 0, 5, 11, 2, 11], [4, 2, 4, 12, 7, 12], [5, 7, 5, 11, 10, 11]],
+        _ if is_chest(b) => {
+            let latch = [[15, 7, 7, 16, 11, 9], [7, 7, 15, 9, 11, 16], [0, 7, 7, 1, 11, 9], [7, 7, 0, 9, 11, 1]];
+            vec![[1, 0, 1, 15, 14, 15], latch[(b - CHEST0) as usize]]
+        }
+        _ => vec![],
+    }
+}
+
+pub fn build(p: &Pad) -> MeshData {
+    let mut cx = Ctx { p, out: MeshData::default() };
     for y in 0..CH {
         for z in 0..CW {
             for x in 0..CW {
-                let id = chunk.get(x, y, z);
-                if !block::is_solid(id) {
-                    continue;
-                }
-                for (n, corners, shade) in FACES.iter() {
-                    let (nx, ny, nz) = (x + n[0], y + n[1], z + n[2]);
-                    // 區塊內就直接查,貼邊才問世界(鄰居沒載入時當實心,不畫)
-                    let neighbor = if (0..CW).contains(&nx) && (0..CW).contains(&nz) && (0..CH).contains(&ny) {
-                        chunk.get(nx, ny, nz)
-                    } else {
-                        world.get(bx + nx, ny, bz + nz)
-                    };
-                    if block::is_solid(neighbor) {
-                        continue;
-                    }
-                    // 顏色表寫的是 sRGB,頂點顏色要線性值,不轉的話整片會偏白
-                    let c = block::color(id, n[1] == 1).map(|v| (v * shade).powf(2.2));
-                    let col = [c[0], c[1], c[2], 1.0];
-                    let base = m.positions.len() as u32;
-                    for p in corners {
-                        m.positions.push([x as f32 + p[0], y as f32 + p[1], z as f32 + p[2]]);
-                        m.normals.push([n[0] as f32, n[1] as f32, n[2] as f32]);
-                        m.colors.push(col);
-                    }
-                    m.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                let b = p.get(x, y, z);
+                match draw(b) {
+                    Draw::None => {}
+                    Draw::Cube | Draw::Holey | Draw::Glass => cube(&mut cx, b, x, y, z),
+                    Draw::Liquid => liquid(&mut cx, b, x, y, z),
+                    Draw::Shape => shaped(&mut cx, b, x, y, z),
+                    Draw::Model => model(&mut cx, b, x, y, z),
+                    Draw::Cross => cross(&mut cx, b, x, y, z),
                 }
             }
         }
     }
-    m
+    cx.out
+}
+
+fn flags_for(p: &Pad, b: u8, x: i32, y: i32, z: i32) -> u32 {
+    let mut f = 0;
+    if b == GRASS {
+        f |= F_GRASS;
+    }
+    if b == LEAF {
+        f |= F_LEAF;
+    }
+    let snowy = !matches!(b, GLASS | MAGMA | LAVA) && !(FARM..=FARM_FW).contains(&b);
+    if snowy && y >= p.top_at(x, z) {
+        f |= F_SNOW;
+    }
+    if matches!(b, LANTERN | TOURO | EGG3) {
+        f |= F_GLOW_A;
+    }
+    if b == TORCH {
+        f |= F_GLOW;
+    }
+    f
+}
+
+fn cube(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
+    let p = cx.p;
+    let blend = draw(b) == Draw::Glass;
+    let flags = flags_for(p, b, x, y, z) | if blend { F_GLASS } else { 0 };
+    let tree = if b == LEAF { hash(x.div_euclid(4) + p.cp.0 * 4, z.div_euclid(4) + p.cp.1 * 4) } else { 0.0 };
+    for d in 0..6 {
+        let s = STEP[d];
+        let nb = p.get(x + s[0], y + s[1], z + s[2]);
+        if opaque_cube(nb) || (blend && nb == b) {
+            continue;
+        }
+        let n = NORMALS[d];
+        let axis = face_axis(d);
+        let vs: Vec<V> = box_face(d, [0.0; 3], [1.0; 3]).iter().map(|&q| V { p: q, uv: face_uv(q, axis, n) }).collect();
+        cx.face(blend, [x, y, z], &vs, n, layer(b, face_f(d)), flags, [x + s[0], y + s[1], z + s[2]], None, tree);
+    }
+}
+
+const WATER_Y: f32 = 0.875;
+
+fn liquid(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
+    let p = cx.p;
+    let blend = b == WATER;
+    let flags = if b == LAVA { F_LAVA | F_GLOW } else { F_WATER };
+    let top = if p.get(x, y + 1, z) == b { 1.0 } else { WATER_Y };
+    for d in 0..6 {
+        let s = STEP[d];
+        let nb = p.get(x + s[0], y + s[1], z + s[2]);
+        if nb == b || opaque_cube(nb) {
+            continue;
+        }
+        // 水碰到玻璃之類的就不畫(從水裡看出去由玻璃那面負責)
+        if blend && draw(nb) == Draw::Glass {
+            continue;
+        }
+        let n = NORMALS[d];
+        let axis = face_axis(d);
+        let vs: Vec<V> = box_face(d, [0.0; 3], [1.0, top, 1.0]).iter().map(|&q| V { p: q, uv: face_uv(q, axis, n) }).collect();
+        let front = if d == 2 && top < 1.0 { [x, y, z] } else { [x + s[0], y + s[1], z + s[2]] };
+        cx.face(blend, [x, y, z], &vs, n, layer(b, face_f(d)), flags, front, None, 0.0);
+    }
+}
+
+fn shaped(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
+    let p = cx.p;
+    let flags = flags_for(p, b, x, y, z);
+    let lay = |f: usize| layer(b, f);
+    let sh = shape(b);
+    if sh == 2 || sh == 3 {
+        let (lo, hi) = if sh == 2 { ([0.0, 0.0, 0.0], [1.0, 0.5, 1.0]) } else { ([0.0, 0.5, 0.0], [1.0, 1.0, 1.0]) };
+        for d in 0..6 {
+            let s = STEP[d];
+            // 在格子邊上的面:旁邊是整格就不畫;半磚中間那一面一定畫
+            let edge = !((sh == 2 && d == 2) || (sh == 3 && d == 3));
+            if edge && opaque_cube(p.get(x + s[0], y + s[1], z + s[2])) {
+                continue;
+            }
+            let n = NORMALS[d];
+            let axis = face_axis(d);
+            let vs: Vec<V> = box_face(d, lo, hi).iter().map(|&q| V { p: q, uv: face_uv(q, axis, n) }).collect();
+            let front = if edge { [x + s[0], y + s[1], z + s[2]] } else { [x, y, z] };
+            cx.face(false, [x, y, z], &vs, n, lay(face_f(d)), flags, front, None, 0.0);
+        }
+        return;
+    }
+    // ---- 斜坡:表面高度 h(fx, fz),角的地方沿對角線分兩塊 ----
+    let h = |fx: f32, fz: f32| slope_top(b, fx, fz);
+    let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let hs: Vec<f32> = corners.iter().map(|c| h(c[0], c[1])).collect();
+    let d = slope_dir(b);
+    // 兩個平面一樣高的那條對角線(直的斜坡兩條都可以)
+    let same = |c: [f32; 2]| (across(d, c[0], c[1]) - across((d + 1) & 3, c[0], c[1])).abs() < 1e-6;
+    let split02 = slope_kind(b) == 0 || (same(corners[0]) && same(corners[2]));
+    let tris: [[usize; 3]; 2] = if split02 { [[0, 3, 2], [0, 2, 1]] } else { [[0, 3, 1], [1, 3, 2]] };
+    for t in tris {
+        let ps: Vec<[f32; 3]> = t.iter().map(|&i| [corners[i][0], hs[i], corners[i][1]]).collect();
+        let e1 = [ps[1][0] - ps[0][0], ps[1][1] - ps[0][1], ps[1][2] - ps[0][2]];
+        let e2 = [ps[2][0] - ps[0][0], ps[2][1] - ps[0][1], ps[2][2] - ps[0][2]];
+        let mut n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if l < 1e-9 {
+            continue;
+        }
+        n = [n[0] / l, n[1] / l, n[2] / l];
+        // 斜面的材質沿著屋頂往下(網頁版:從法線推方向)
+        let sd = if n[0].abs() > n[2].abs() {
+            if n[0] < 0.0 { 0 } else { 2 }
+        } else if n[2] < 0.0 {
+            1
+        } else {
+            3
+        };
+        let flat = n[1] > 0.99;
+        let vs: Vec<V> = ps
+            .iter()
+            .map(|&q| {
+                let uv = if flat {
+                    face_uv(q, 1, n)
+                } else {
+                    match sd {
+                        0 => [q[2], 1.0 - q[0]],
+                        1 => [1.0 - q[0], 1.0 - q[2]],
+                        2 => [1.0 - q[2], q[0]],
+                        _ => [q[0], q[2]],
+                    }
+                };
+                V { p: q, uv }
+            })
+            .collect();
+        let f = if n[1] > 0.5 { 0 } else { 1 };
+        cx.face(false, [x, y, z], &vs, n, lay(f), flags, [x, y, z], None, 0.0);
+    }
+    // 四個側面:從底到表面的梯形
+    let sides: [(usize, [usize; 2]); 4] = [(0, [1, 2]), (1, [3, 0]), (4, [2, 3]), (5, [0, 1])];
+    for (dd, [a, c]) in sides {
+        let s = STEP[dd];
+        if opaque_cube(p.get(x + s[0], y + s[1], z + s[2])) || (hs[a] <= 0.0 && hs[c] <= 0.0) {
+            continue;
+        }
+        let n = NORMALS[dd];
+        let axis = face_axis(dd);
+        let (pa, pc) = (corners[a], corners[c]);
+        let mut qs = vec![[pa[0], 0.0, pa[1]]];
+        if hs[a] > 0.0 {
+            qs.push([pa[0], hs[a], pa[1]]);
+        }
+        if hs[c] > 0.0 {
+            qs.push([pc[0], hs[c], pc[1]]);
+        }
+        qs.push([pc[0], 0.0, pc[1]]);
+        // 確定朝外(逆時針):跟 box_face 一樣從底下開始往上
+        let vs: Vec<V> = qs.iter().map(|&q| V { p: q, uv: face_uv(q, axis, n) }).collect();
+        cx.face(false, [x, y, z], &vs, n, lay(1), flags, [x + s[0], y + s[1], z + s[2]], None, 0.0);
+    }
+    if !opaque_cube(p.get(x, y - 1, z)) {
+        let n = NORMALS[3];
+        let vs: Vec<V> = box_face(3, [0.0; 3], [1.0; 3]).iter().map(|&q| V { p: q, uv: face_uv(q, 1, n) }).collect();
+        cx.face(false, [x, y, z], &vs, n, lay(2), flags, [x, y - 1, z], None, 0.0);
+    }
+}
+
+fn model(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
+    let flags = flags_for(cx.p, b, x, y, z);
+    let chest = is_chest(b).then(|| b - CHEST0);
+    for (bi, bx) in model_boxes(b).iter().enumerate() {
+        let lo = [bx[0] as f32 / 16.0, bx[1] as f32 / 16.0, bx[2] as f32 / 16.0];
+        let hi = [bx[3] as f32 / 16.0, bx[4] as f32 / 16.0, bx[5] as f32 / 16.0];
+        for d in 0..6 {
+            let n = NORMALS[d];
+            let axis = face_axis(d);
+            let vs: Vec<V> = box_face(d, lo, hi)
+                .iter()
+                .map(|&q| {
+                    let mut uv = face_uv(q, axis, n);
+                    if b == BED && axis != 1 {
+                        uv[1] = 0.5625 - q[1]; // 床的側面:被子、床單、床架
+                    }
+                    V { p: q, uv }
+                })
+                .collect();
+            let mut lay = layer(b, face_f(d));
+            if let Some(cd) = chest {
+                // 箱子正面(鎖扣那面)用往後兩層的材質
+                let fd = [0usize, 4, 1, 5][cd as usize];
+                if bi == 0 && d == fd {
+                    lay += 2;
+                }
+            }
+            cx.face(false, [x, y, z], &vs, n, lay, flags, [x, y, z], Some(0.85), 0.0);
+        }
+    }
+}
+
+fn cross(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
+    if b != TALL {
+        return; // 作物的圖在第 5 段(種田)做
+    }
+    let flags = F_PLANT | F_GRASS;
+    let planes = [[[0.0, 0.0], [1.0, 1.0]], [[1.0, 0.0], [0.0, 1.0]]];
+    for [a, c] in planes {
+        for back in [false, true] {
+            let (s, e) = if back { (c, a) } else { (a, c) };
+            let dx = e[0] - s[0];
+            let dz = e[1] - s[1];
+            let n = [dz * std::f32::consts::FRAC_1_SQRT_2, 0.0, -dx * std::f32::consts::FRAC_1_SQRT_2];
+            let u0 = if back { 1.0 } else { 0.0 };
+            let vs = [
+                V { p: [s[0], 0.0, s[1]], uv: [u0, 1.0] },
+                V { p: [s[0], 1.0, s[1]], uv: [u0, 0.0] },
+                V { p: [e[0], 1.0, e[1]], uv: [1.0 - u0, 0.0] },
+                V { p: [e[0], 0.0, e[1]], uv: [1.0 - u0, 1.0] },
+            ];
+            // 雜草的 AO:底下暗、上面亮(網頁版 .45 + .55 × 高度),每個頂點另外算
+            let base = cx.out.solid.pos.len();
+            cx.face(false, [x, y, z], &vs, n, TALL_L, flags, [x, y, z], Some(1.0), 0.0);
+            for (i, v) in vs.iter().enumerate() {
+                cx.out.solid.col[base + i][2] = 0.45 + 0.55 * v.p[1];
+            }
+        }
+    }
 }
