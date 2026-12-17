@@ -1,4 +1,4 @@
-//! 怪物、箭、怪物血條畫在畫面上。
+//! 怪物、召喚的動物、箭和火球、怪物血條畫在畫面上。
 //! 怪物的樣子照網頁版:一個個方塊,顏色加上花紋、雜訊、臉上的眼睛,先烤進頂點顏色(網頁版在著色器裡每個像素算)。
 //! 會動的部分(走路擺腿、飄、晃)分成小物件,每幀照網頁版 petOff 移。
 
@@ -8,7 +8,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
-use crate::mobs::{self, KINDS, Kind};
+use crate::mobs::{self, ALLY_KINDS, KINDS, Kind};
 
 /// 旗標裡跟動畫有關的位元
 const ANIM: u8 = 1 | 4 | 8 | 32;
@@ -94,8 +94,9 @@ fn shade(n: Vec3) -> f32 {
     }
 }
 
-/// 烤一種怪物的網格:每組動畫一份(一般的、發光的)
-fn bake(kd: &Kind) -> Vec<(u8, [Option<Mesh>; 4])> {
+/// 烤一種怪物的網格:每組動畫一份(一般的、發光的)。
+/// pet:召喚的動物(網頁版寵物的畫法:眼睛小一點、一定是畫的,小龍的眼睛發光;花紋 5 鱗片和肚子、6 尾巴尖)
+fn bake(kd: &Kind, pet: bool) -> Vec<(u8, [Option<Mesh>; 4])> {
     let mut groups: HashMap<u8, (Buf, Buf)> = HashMap::new();
     let res = if matches!(kd.pat, 8 | 9 | 10) { 48.0 } else { 32.0 };
     let pal = |slot: usize| -> ([f32; 3], bool) {
@@ -123,6 +124,17 @@ fn bake(kd: &Kind) -> Vec<(u8, [Option<Mesh>; 4])> {
                         let mut lp = (ca + cb) * 0.5;
                         lp[d] = if s { b[d] } else { a[d] };
                         let mut slot = cslot;
+                        let mut scale = 1.0;
+                        if slot == 0 && kd.pat == 5 {
+                            if n.y < -0.5 {
+                                slot = 2;
+                            } else if ((lp.x * 14.0).floor() + (lp.y * 14.0).floor() + (lp.z * 14.0).floor()) as i32 % 2 == 0 {
+                                scale = 0.88;
+                            }
+                        }
+                        if slot == 0 && kd.pat == 6 && fl & 8 != 0 && lp.z < a.z + (b.z - a.z) * 0.3 {
+                            slot = 1;
+                        }
                         if slot == 0 {
                             let alt = match kd.pat {
                                 4 => fract(lp.x * 7.0) < 0.16 || fract(lp.z * 7.0) < 0.16,
@@ -137,7 +149,7 @@ fn bake(kd: &Kind) -> Vec<(u8, [Option<Mesh>; 4])> {
                             }
                         }
                         let (c, g) = pal(slot);
-                        let k = 0.94 + 0.1 * hash3((lp * 24.0).floor());
+                        let k = (0.94 + 0.1 * hash3((lp * 24.0).floor())) * scale;
                         let col = if g { c.map(|v| v * k * 1.1) } else { c.map(|v| v * k * shade(n)) };
                         let (q, _) = face_corners(ca, cb, d, s);
                         if g { &mut *glow } else { &mut *lit }.quad(q, n, col);
@@ -148,10 +160,14 @@ fn bake(kd: &Kind) -> Vec<(u8, [Option<Mesh>; 4])> {
         // 臉:前面兩隻眼睛(浮出來一點點)
         if fl & 16 != 0 {
             let (w, hh) = (b.x - a.x, b.y - a.y);
-            let er = w.min(hh) * 0.12;
+            let er = w.min(hh) * if pet { 0.09 } else { 0.12 };
             let ec = kd.pal[3];
-            let ecol = [ec[0] as f32 / 255.0, ec[1] as f32 / 255.0, ec[2] as f32 / 255.0];
-            let paint = ec[3] == 2;
+            let mut ecol = [ec[0] as f32 / 255.0, ec[1] as f32 / 255.0, ec[2] as f32 / 255.0];
+            let mut paint = ec[3] == 2;
+            if pet {
+                paint = kd.pat != 5;
+                ecol = [1.0, 0.85, 0.3];
+            }
             let cy = a.y + hh * 0.62;
             let z = b.z + 0.003;
             let n = Vec3::Z;
@@ -205,6 +221,42 @@ pub struct BarFront;
 #[derive(Component)]
 pub struct ArrowView;
 
+/// 畫面上的一隻(怪物或召喚的動物)
+pub struct Body {
+    /// 第幾種樣子(怪物 0..9,召喚的動物接在後面)
+    pub look: usize,
+    pub id: u32,
+    pub p: Vec3,
+    pub yaw: f32,
+    pub moving: bool,
+    pub ws: f32,
+    pub hurt: bool,
+    /// 血條:現在、滿(召喚的動物不畫)
+    pub hp: Option<(i32, i32)>,
+}
+
+impl Body {
+    pub fn of_mob(m: &mobs::Mob, me: Vec3) -> Body {
+        Body {
+            look: m.k,
+            id: m.id,
+            p: Vec3::new(m.x, m.y, m.z),
+            yaw: (me.x - m.x).atan2(me.z - m.z),
+            moving: m.moving,
+            ws: m.ws,
+            hurt: m.ht > 0.0,
+            hp: Some((m.hp, m.kind().hp)),
+        }
+    }
+    pub fn of_ally(a: &mobs::Ally) -> Body {
+        Body { look: KINDS.len() + a.k, id: a.id, p: Vec3::new(a.x, a.y, a.z), yaw: a.yaw, moving: a.moving, ws: a.ws, hurt: false, hp: None }
+    }
+}
+
+fn kind_of(look: usize) -> &'static Kind {
+    if look < KINDS.len() { &KINDS[look] } else { &ALLY_KINDS[look - KINDS.len()] }
+}
+
 struct Slot {
     root: Entity,
     /// 每個網格:物件、平常的、剛被打的
@@ -229,12 +281,15 @@ pub struct MobLook {
     arrow_mesh: Handle<Mesh>,
     arrow_mat: Handle<StandardMaterial>,
     glow: Handle<StandardMaterial>,
+    fires: Vec<Entity>,
+    fire_mesh: Handle<Mesh>,
+    fire_mat: Handle<StandardMaterial>,
 }
 
 pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
     let mut look = MobLook::default();
-    for kd in KINDS.iter() {
-        let groups = bake(kd).into_iter().map(|(f, ms)| (f, ms.map(|m| m.map(|m| meshes.add(m))))).collect();
+    for (i, kd) in KINDS.iter().chain(ALLY_KINDS.iter()).enumerate() {
+        let groups = bake(kd, i >= KINDS.len()).into_iter().map(|(f, ms)| (f, ms.map(|m| m.map(|m| meshes.add(m))))).collect();
         look.kinds.push(groups);
         look.pool.push(Vec::new());
     }
@@ -244,6 +299,8 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
     look.glow = mats.add(StandardMaterial { unlit: true, ..default() });
     look.arrow_mesh = meshes.add(Cuboid::new(0.05, 0.05, 0.6));
     look.arrow_mat = mats.add(StandardMaterial { base_color: Color::srgb_u8(0xd9, 0xd2, 0xc0), unlit: true, ..default() });
+    look.fire_mesh = meshes.add(Cuboid::new(0.32, 0.32, 0.32));
+    look.fire_mat = mats.add(StandardMaterial { base_color: Color::srgb(1.0, 0.62, 0.2), unlit: true, ..default() });
     commands.insert_resource(look);
 }
 
@@ -252,7 +309,7 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
 pub fn draw(
     commands: &mut Commands,
     t: f32,
-    list: (&[mobs::Mob], &[mobs::Arrow]),
+    list: (&[Body], &[mobs::Arrow]),
     eye: Transform,
     me: Vec3,
     bright: impl Fn(Vec3) -> f32,
@@ -264,13 +321,13 @@ pub fn draw(
     mesh_q: &mut Query<&mut Mesh3d, With<MobMesh>>,
 ) {
     let (mobs, arrows) = list;
-    let mut used = vec![0usize; KINDS.len()];
+    let mut used = vec![0usize; look.pool.len()];
     let mut bars = 0;
     for m in mobs {
-        let kd = m.kind();
-        let pool = &mut look.pool[m.k];
-        let n = used[m.k];
-        used[m.k] += 1;
+        let kd = kind_of(m.look);
+        let pool = &mut look.pool[m.look];
+        let n = used[m.look];
+        used[m.look] += 1;
         if n == pool.len() {
             let lit = mats.add(StandardMaterial { unlit: true, ..default() });
             let glow = look.glow.clone();
@@ -278,7 +335,7 @@ pub fn draw(
             let root = commands
                 .spawn((Transform::default(), Visibility::Visible, MobBody))
                 .with_children(|c| {
-                    for (f, ms) in &look.kinds[m.k] {
+                    for (f, ms) in &look.kinds[m.look] {
                         let mut e = c.spawn((Transform::default(), Visibility::Inherited, MobPart(*f)));
                         e.with_children(|cc| {
                             for (j, mat) in [(0, &lit), (1, &glow)] {
@@ -299,10 +356,10 @@ pub fn draw(
             slot.wa = 0.0;
         }
         slot.wa += ((if m.moving { 1.0 } else { 0.0 }) - slot.wa) * 0.25;
-        let yaw = (me.x - m.x).atan2(me.z - m.z);
+        let _ = me;
         let tf = Transform {
-            translation: Vec3::new(m.x, m.y, m.z),
-            rotation: Quat::from_rotation_y(yaw),
+            translation: m.p,
+            rotation: Quat::from_rotation_y(m.yaw),
             scale: Vec3::new(kd.sx, kd.sy, kd.sx),
         };
         if let Ok((mut t0, mut vis)) = q.get_mut(slot.root) {
@@ -317,11 +374,11 @@ pub fn draw(
                 }
             }
         }
-        let b = bright(Vec3::new(m.x, m.y + 1.0, m.z));
+        let b = bright(m.p + Vec3::Y);
         if let Some(mut mm) = mats.get_mut(&slot.lit) {
             mm.base_color = Color::srgb(b, b, b);
         }
-        let hurt = m.ht > 0.0;
+        let hurt = m.hurt;
         if hurt != slot.hurt {
             slot.hurt = hurt;
             for (e, a, h) in &slot.shown {
@@ -331,7 +388,9 @@ pub fn draw(
             }
         }
         // 血條(沒滿才有)
-        if m.hp < kd.hp {
+        if let Some((hp, full)) = m.hp
+            && hp < full
+        {
             if bars == look.bars.len() {
                 let bk = commands.spawn((Mesh3d(look.bar_quad.clone()), MeshMaterial3d(look.bar_mats.0.clone()), Transform::default(), Visibility::Visible, BarBack)).id();
                 let fr = commands.spawn((Mesh3d(look.bar_quad.clone()), MeshMaterial3d(look.bar_mats.1.clone()), Transform::default(), Visibility::Visible, BarFront)).id();
@@ -339,9 +398,9 @@ pub fn draw(
             }
             let (bk, fr) = look.bars[bars];
             bars += 1;
-            let top = Vec3::new(m.x, m.y + (kd.h() + 0.18) * kd.sy, m.z);
+            let top = m.p + Vec3::Y * (kd.h() + 0.18) * kd.sy;
             let (bw, bh) = (0.8, 0.07);
-            let f = (m.hp.max(0) as f32 / kd.hp as f32).clamp(0.0, 1.0);
+            let f = (hp.max(0) as f32 / full as f32).clamp(0.0, 1.0);
             let right = eye.rotation * Vec3::X;
             let toward = (eye.translation - top).normalize_or_zero() * 0.01;
             if let Ok((mut t0, mut vis)) = q.get_mut(bk) {
@@ -370,6 +429,26 @@ pub fn draw(
             }
         }
     }
+    // 火球、流星:發光的橘色方塊(會轉)
+    let mut nf = 0;
+    for a in arrows.iter().filter(|a| a.k > 0) {
+        if nf == look.fires.len() {
+            let e = commands.spawn((Mesh3d(look.fire_mesh.clone()), MeshMaterial3d(look.fire_mat.clone()), Transform::default(), Visibility::Visible, ArrowView)).id();
+            look.fires.push(e);
+        }
+        if let Ok((mut t0, mut vis)) = q.get_mut(look.fires[nf]) {
+            let sc = if a.k == 2 { 2.2 } else { 1.0 };
+            *t0 = Transform { translation: Vec3::new(a.x, a.y, a.z), rotation: Quat::from_euler(EulerRot::XYZ, t * 7.0, t * 5.0, 0.0), scale: Vec3::splat(sc) };
+            *vis = Visibility::Visible;
+        }
+        nf += 1;
+    }
+    for &e in look.fires.iter().skip(nf) {
+        if let Ok((_, mut vis)) = q.get_mut(e) {
+            *vis = Visibility::Hidden;
+        }
+    }
+    let arrows: Vec<&mobs::Arrow> = arrows.iter().filter(|a| a.k == 0).collect();
     for (i, a) in arrows.iter().enumerate() {
         if i == look.arrows.len() {
             let e = commands.spawn((Mesh3d(look.arrow_mesh.clone()), MeshMaterial3d(look.arrow_mat.clone()), Transform::default(), Visibility::Visible, ArrowView)).id();

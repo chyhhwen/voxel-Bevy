@@ -1,7 +1,8 @@
 //! 怪物、弓箭、玩家的血量。照網頁版 MOBK / spawnMob / tickEntities / hurtMob / hurtPlayer / melee / shoot。
 //! 不依賴 Bevy,`cargo test` 測得到。
 //!
-//! 一個人玩的版本:怪物只會找你;Boss 和召喚石、裝備掉落、職業加成等第 4、7 段再加。
+//! 一個人玩的版本:怪物只會找你;Boss 和召喚石、裝備掉落等第 7 段再加。
+//! 第 4 段加了:火球爆炸、貫穿箭、旋風斬、衝鋒、盾牆、光盾,和召喚出來幫你打的動物(Ally)。
 
 use crate::block::*;
 use crate::items::{self, Id};
@@ -181,6 +182,38 @@ pub struct Arrow {
     pub d: i32,
     /// 骷髏射的(穿過怪物、打你)
     pub mob: bool,
+    /// 0 箭 · 1 火球 · 2 流星(火球不會掉、碰到東西就爆開)
+    pub k: u8,
+    /// 爆炸範圍
+    pub br: f32,
+    /// 貫穿箭:已經打過的怪物(不會停)
+    pub pc: Option<Vec<u32>>,
+}
+
+impl Arrow {
+    pub fn new(p: [f32; 3], v: [f32; 3], life: f32, d: i32) -> Arrow {
+        Arrow { x: p[0], y: p[1], z: p[2], vx: v[0], vy: v[1], vz: v[2], life, d, mob: false, k: 0, br: 0.0, pc: None }
+    }
+}
+
+/// 一小團粒子(顏色 0xRRGGBB);glyph:飄得慢、留得久的(網頁版畫成符號)
+#[derive(Clone, Debug, PartialEq)]
+pub struct Puff {
+    pub p: [f32; 3],
+    pub col: u32,
+    pub n: u32,
+    pub spread: f32,
+    pub up: f32,
+    pub glyph: bool,
+}
+
+impl Puff {
+    pub fn new(p: [f32; 3], col: u32, n: u32, spread: f32, up: f32) -> Puff {
+        Puff { p, col, n, spread, up, glyph: false }
+    }
+    pub fn glyph(p: [f32; 3], col: u32, n: u32, spread: f32, up: f32) -> Puff {
+        Puff { p, col, n, spread, up, glyph: true }
+    }
 }
 
 /// 玩家的血量
@@ -194,22 +227,81 @@ pub struct Health {
     pub shake_t: f32,
     pub dead: bool,
     lava_t: f32,
+    /// 血量上限(20 + 職業給的)
+    pub max: i32,
+    /// 盾牆還剩幾秒(完全不受傷)
+    pub wall: f32,
+    /// 光盾還剩幾秒、還能擋幾點
+    pub ward: f32,
+    pub wd: i32,
+    /// 受傷減少的比例(守護者「厚皮」)
+    pub dr: f32,
+    /// 會被打倒時留 1 點血(守護者「不倒」),和它的冷卻
+    pub ud: bool,
+    pub ud_cd: f32,
+    /// 這一步被「不倒」救了(main 顯示通知後清掉)
+    pub saved: bool,
+    /// 盾牆、光盾擋下來了:要冒的粒子顏色(main 拿去畫)
+    pub guard: Option<u32>,
 }
 
 impl Default for Health {
     fn default() -> Self {
-        Health { hp: HP_MAX, hurt_t: 0.0, regen_t: 0.0, shake_t: 0.0, dead: false, lava_t: 0.0 }
+        Health {
+            hp: HP_MAX,
+            hurt_t: 0.0,
+            regen_t: 0.0,
+            shake_t: 0.0,
+            dead: false,
+            lava_t: 0.0,
+            max: HP_MAX,
+            wall: 0.0,
+            ward: 0.0,
+            wd: 0,
+            dr: 0.0,
+            ud: false,
+            ud_cd: 0.0,
+            saved: false,
+            guard: None,
+        }
     }
 }
 
 impl Health {
-    pub fn with_hp(hp: i32) -> Health {
-        Health { hp: hp.clamp(1, HP_MAX), ..Default::default() }
+    pub fn with_hp(hp: i32, max: i32) -> Health {
+        let max = max.max(1);
+        Health { hp: hp.clamp(1, max), max, ..Default::default() }
     }
-    /// 受傷。from:從哪裡被打(被往反方向打飛),None 不會飛
+    /// 職業改了血量上限:多出來的心是空的,少了就把多的血拿掉
+    pub fn set_max(&mut self, max: i32) {
+        self.max = max.max(1);
+        self.hp = self.hp.min(self.max);
+    }
+    /// 受傷。from:從哪裡被打(被往反方向打飛),None 不會飛。
+    /// 照網頁版 hurtPlayer:盾牆擋全部 → 厚皮減少 → 光盾先吸 → 扣血 → 不倒
     pub fn hurt(&mut self, n: i32, from: Option<(f32, f32)>, me: &mut Player, creative: bool) {
         if creative || self.dead || n <= 0 {
             return;
+        }
+        if self.wall > 0.0 {
+            self.guard = Some(0x9cc8ff);
+            return;
+        }
+        let mut n = n;
+        if self.dr > 0.0 {
+            n = ((n as f32 * (1.0 - self.dr)).round() as i32).max(1);
+        }
+        if self.ward > 0.0 && self.wd > 0 {
+            let a = n.min(self.wd);
+            self.wd -= a;
+            n -= a;
+            if self.wd <= 0 {
+                self.ward = 0.0;
+            }
+            self.guard = Some(0xfff3a0);
+            if n <= 0 {
+                return;
+            }
         }
         self.hp -= n;
         self.hurt_t = 0.35;
@@ -225,24 +317,37 @@ impl Health {
                 me.on_ground = false;
             }
         }
+        if self.hp <= 0 && self.ud && self.ud_cd <= 0.0 {
+            self.hp = 1;
+            self.ud_cd = 120.0;
+            self.saved = true;
+        }
         if self.hp <= 0 {
             self.hp = 0;
             self.dead = true;
         }
     }
-    /// 計時:變紅、晃動慢慢退,沒被打時每 4 秒回 1 點
+    /// 計時:變紅、晃動慢慢退,沒被打時每 4 秒回 1 點;盾牆、光盾倒數
     pub fn tick(&mut self, h: f32, creative: bool) {
         self.hurt_t = (self.hurt_t - h).max(0.0);
         self.shake_t = (self.shake_t - h).max(0.0);
-        if !self.dead && self.hp < HP_MAX {
+        self.wall = (self.wall - h).max(0.0);
+        self.ud_cd = (self.ud_cd - h).max(0.0);
+        if self.ward > 0.0 {
+            self.ward = (self.ward - h).max(0.0);
+            if self.ward == 0.0 {
+                self.wd = 0;
+            }
+        }
+        if !self.dead && self.hp < self.max {
             self.regen_t += h;
             if self.regen_t > 4.0 {
                 self.regen_t = 0.0;
-                self.hp = (self.hp + 1).min(HP_MAX);
+                self.hp = (self.hp + 1).min(self.max);
             }
         }
         if creative {
-            self.hp = HP_MAX;
+            self.hp = self.max;
         }
     }
     /// 泡在岩漿裡:馬上扣 2,之後每半秒再扣 2
@@ -261,8 +366,9 @@ impl Health {
         self.lava_t = 0.5;
         self.hurt(2, None, me, creative);
     }
+    /// 重生:血滿,上限和派系的效果留著
     pub fn respawn(&mut self) {
-        *self = Health::default();
+        *self = Health { hp: self.max, max: self.max, dr: self.dr, ud: self.ud, ..Default::default() };
     }
 }
 
@@ -288,12 +394,75 @@ pub struct Out {
     pub core: i32,
     pub drops: Vec<(Id, [f32; 3])>,
     pub killed: Vec<usize>,
+    /// 爆炸:位置和範圍(main 拿去炸方塊)
+    pub booms: Vec<([f32; 3], f32)>,
+    /// 技能的光圈:名字和位置(畫面用)
+    pub rings: Vec<(&'static str, [f32; 3])>,
+    pub puffs: Vec<Puff>,
+}
+
+/// 召喚出來的動物(順序:狗、狐狸、小龍)。半徑、身高、飛多高照網頁版 PETS
+pub static ALLY_KINDS: [Kind; 3] = [
+    k("狗", 1, 4.4, 5, 1.0, 1.0, 0, 0.0, -1, 0,
+        [[196, 150, 96, 0], [132, 94, 58, 0], [236, 228, 214, 0], [40, 30, 26, 2]], 0,
+        &[[-0.17, 0.3, -0.32, 0.17, 0.6, 0.3, 0.0, 0.0], [-0.15, 0.46, 0.26, 0.15, 0.76, 0.52, 0.0, 18.0],
+          [-0.08, 0.48, 0.52, 0.08, 0.6, 0.64, 2.0, 2.0], [-0.16, 0.7, 0.3, -0.08, 0.84, 0.38, 1.0, 2.0],
+          [0.08, 0.7, 0.3, 0.16, 0.84, 0.38, 1.0, 2.0], [-0.15, 0.0, 0.16, -0.06, 0.32, 0.25, 0.0, 1.0],
+          [0.06, 0.0, 0.16, 0.15, 0.32, 0.25, 0.0, 33.0], [-0.15, 0.0, -0.28, -0.06, 0.32, -0.19, 0.0, 33.0],
+          [0.06, 0.0, -0.28, 0.15, 0.32, -0.19, 0.0, 1.0], [-0.03, 0.5, -0.48, 0.03, 0.58, -0.3, 1.0, 8.0]]),
+    k("狐狸", 1, 4.8, 3, 1.0, 1.0, 0, 0.0, -1, 0,
+        [[226, 112, 42, 0], [246, 238, 226, 0], [46, 34, 30, 0], [182, 82, 32, 2]], 6,
+        &[[-0.13, 0.26, -0.3, 0.13, 0.5, 0.26, 0.0, 0.0], [-0.13, 0.38, 0.22, 0.13, 0.62, 0.44, 0.0, 18.0],
+          [-0.06, 0.4, 0.44, 0.06, 0.5, 0.56, 1.0, 2.0], [-0.13, 0.62, 0.28, -0.06, 0.74, 0.34, 0.0, 2.0],
+          [0.06, 0.62, 0.28, 0.13, 0.74, 0.34, 0.0, 2.0], [-0.11, 0.0, 0.14, -0.05, 0.27, 0.2, 2.0, 1.0],
+          [0.05, 0.0, 0.14, 0.11, 0.27, 0.2, 2.0, 33.0], [-0.11, 0.0, -0.26, -0.05, 0.27, -0.2, 2.0, 33.0],
+          [0.05, 0.0, -0.26, 0.11, 0.27, -0.2, 2.0, 1.0], [-0.07, 0.34, -0.64, 0.07, 0.48, -0.28, 0.0, 8.0]]),
+    k("小龍", 1, 5.0, 8, 1.0, 1.0, 0, 0.0, -1, 0,
+        [[122, 72, 192, 0], [92, 202, 192, 0], [242, 232, 202, 0], [255, 122, 242, 1]], 5,
+        &[[-0.18, 0.3, -0.4, 0.18, 0.6, 0.3, 0.0, 0.0], [-0.14, 0.44, 0.26, 0.14, 0.68, 0.54, 0.0, 18.0],
+          [-0.09, 0.44, 0.54, 0.09, 0.56, 0.66, 1.0, 2.0], [-0.12, 0.68, 0.3, -0.07, 0.8, 0.36, 2.0, 2.0],
+          [0.07, 0.68, 0.3, 0.12, 0.8, 0.36, 2.0, 2.0], [-0.62, 0.56, -0.2, -0.18, 0.6, 0.2, 3.0, 4.0],
+          [0.18, 0.56, -0.2, 0.62, 0.6, 0.2, 3.0, 4.0], [-0.05, 0.36, -0.8, 0.05, 0.46, -0.4, 0.0, 8.0],
+          [-0.15, 0.0, -0.3, -0.07, 0.32, -0.2, 0.0, 1.0], [0.07, 0.0, -0.3, 0.15, 0.32, -0.2, 0.0, 33.0]]),
+];
+/// 身體半徑、高、飛多高(0 = 走路)
+pub const ALLY_R: [f32; 3] = [0.2, 0.15, 0.2];
+pub const ALLY_H: [f32; 3] = [0.85, 0.75, 0.8];
+pub const ALLY_FLY: [f32; 3] = [0.0, 0.0, 1.9];
+
+#[derive(Clone, Debug)]
+pub struct Ally {
+    pub id: u32,
+    /// 哪一招叫出來的(同一招再叫,舊的就走了)
+    pub sk: usize,
+    /// ALLY_KINDS 的第幾種
+    pub k: usize,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub vy: f32,
+    pub yaw: f32,
+    /// 還能留幾秒
+    pub life: f32,
+    cd: f32,
+    think: f32,
+    foe: Option<u32>,
+    /// 攻擊、小龍火球的倍數;長老(火球吐得快)
+    dm: f32,
+    fm: f32,
+    el: bool,
+    row: usize,
+    go: bool,
+    gr: bool,
+    pub ws: f32,
+    pub moving: bool,
 }
 
 #[derive(Default)]
 pub struct Mobs {
     pub list: Vec<Mob>,
     pub arrows: Vec<Arrow>,
+    pub allies: Vec<Ally>,
     seq: u32,
     spawn_t: f32,
     rng: u32,
@@ -372,6 +541,71 @@ fn knock_slow(m: &mut Mob, h: f32) {
     }
 }
 
+/// 召喚的動物走一小步:轉向、撞牆就跳(會飛的往上),會飛的保持在地上 fly 格高
+fn ally_move(w: &World, a: &mut Ally, dx: f32, dz: f32, h: f32) {
+    let (r, ht, fly) = (ALLY_R[a.k], ALLY_H[a.k], ALLY_FLY[a.k]);
+    let (px, pz) = (a.x, a.z);
+    if dx != 0.0 || dz != 0.0 {
+        let want = dx.atan2(dz);
+        let mut d = want - a.yaw;
+        while d > std::f32::consts::PI {
+            d -= std::f32::consts::TAU;
+        }
+        while d < -std::f32::consts::PI {
+            d += std::f32::consts::TAU;
+        }
+        a.yaw += d.clamp(-h * 9.0, h * 9.0);
+    }
+    a.x += dx;
+    if body_hits(w, a.x, a.y, a.z, r, ht) {
+        a.x -= dx;
+    }
+    a.z += dz;
+    if body_hits(w, a.x, a.y, a.z, r, ht) {
+        a.z -= dz;
+    }
+    let blocked = (a.x - px).abs() + (a.z - pz).abs() < dx.abs() + dz.abs() - 1e-4;
+    if fly > 0.0 {
+        let mut gy = a.y.floor();
+        let mut n = 0;
+        while gy > 0.0 && n < 16 && !solid_at(w, a.x, gy - 0.5, a.z) {
+            gy -= 1.0;
+            n += 1;
+        }
+        let goal = gy + fly + (a.ws * 0.35).sin() * 0.12 + if blocked { 1.5 } else { 0.0 };
+        a.vy = ((goal - a.y) * 3.0).clamp(-2.5, 4.0);
+    } else {
+        a.vy = physics::fall_v(a.vy, h);
+        if is_liquid(w.get(a.x.floor() as i32, (a.y + 0.3).floor() as i32, a.z.floor() as i32)) {
+            a.vy = a.vy.max(2.0);
+        }
+        if blocked && a.gr {
+            a.vy = 6.8;
+        }
+    }
+    let dy = a.vy * h;
+    a.y += dy;
+    if body_hits(w, a.x, a.y, a.z, r, ht) {
+        a.y -= dy;
+        if dy < 0.0 {
+            a.gr = true;
+            let (y0, fy) = (a.y, a.y.floor());
+            if y0 - fy < 0.1 {
+                a.y = fy;
+                if body_hits(w, a.x, a.y, a.z, r, ht) {
+                    a.y = y0;
+                }
+            }
+        }
+        a.vy = 0.0;
+    } else {
+        a.gr = false;
+    }
+    let moved = (a.x - px).hypot(a.z - pz);
+    a.ws += h * if fly > 0.0 { 9.0 } else { 1.2 } + moved * 4.5 / h.max(0.016) * h;
+    a.moving = moved > 1e-4;
+}
+
 /// 頭上有三格以上的土或石頭(挖出來的地道;房子的屋頂、樹葉不算,所以白天家裡安全)
 pub fn underground(w: &World, x: i32, y: i32, z: i32) -> bool {
     let mut n = 0;
@@ -437,6 +671,7 @@ impl Mobs {
     pub fn clear(&mut self) {
         self.list.clear();
         self.arrows.clear();
+        self.allies.clear();
     }
     /// 放一隻(測試和示範用)
     pub fn add(&mut self, k: usize, p: [f32; 3]) -> usize {
@@ -553,19 +788,193 @@ impl Mobs {
         true
     }
 
-    /// 射一支箭(箭要先從背包拿掉)
-    pub fn shoot(&mut self, me: [f32; 3], look: [f32; 3]) {
-        self.arrows.push(Arrow {
-            x: me[0],
-            y: me[1] + 1.4,
-            z: me[2],
-            vx: look[0] * 24.0,
-            vy: look[1] * 24.0 + 2.0,
-            vz: look[2] * 24.0,
-            life: 4.0,
-            d: 7,
-            mob: false,
-        });
+    /// 射一支箭(箭要先從背包拿掉),傷害 d(弓手、鷹眼算好的)
+    pub fn shoot(&mut self, me: [f32; 3], look: [f32; 3], d: i32) {
+        self.fly([me[0], me[1] + 1.4, me[2]], [look[0] * 24.0, look[1] * 24.0 + 2.0, look[2] * 24.0], d, 0, 0.0, false);
+    }
+
+    /// 放出一支你的箭或火球。k:0 箭、1 火球、2 流星;br 爆炸範圍;pierce 穿過一路上的怪
+    pub fn fly(&mut self, p: [f32; 3], v: [f32; 3], d: i32, k: u8, br: f32, pierce: bool) {
+        let mut a = Arrow::new(p, v, if k > 0 { 2.5 } else { 4.0 }, d);
+        a.k = k;
+        a.br = br;
+        a.pc = pierce.then(Vec::new);
+        self.arrows.push(a);
+    }
+
+    /// 旋風斬:身邊 r 格內(上下 2.2 格)的都打
+    pub fn whirl(&mut self, p: [f32; 3], d: i32, r: f32, out: &mut Out) {
+        let mut i = self.list.len();
+        while i > 0 {
+            i -= 1;
+            let m = &self.list[i];
+            if (m.x - p[0]).hypot(m.z - p[2]) <= r && (m.y - p[1]).abs() <= 2.2 {
+                self.hurt(i, d, p[0], p[2], out);
+            }
+        }
+    }
+
+    /// 衝鋒:從 (x0, z0) 衝到 (x1, z1),路上的都打
+    #[allow(clippy::too_many_arguments)]
+    pub fn charge(&mut self, x0: f32, z0: f32, x1: f32, z1: f32, y: f32, d: i32, out: &mut Out) {
+        let (dx, dz) = (x1 - x0, z1 - z0);
+        let l2 = (dx * dx + dz * dz).max(1e-6);
+        let mut i = self.list.len();
+        while i > 0 {
+            i -= 1;
+            let m = &self.list[i];
+            let t = (((m.x - x0) * dx + (m.z - z0) * dz) / l2).clamp(0.0, 1.0);
+            let dist = (m.x - (x0 + dx * t)).hypot(m.z - (z0 + dz * t));
+            if dist <= 0.9 + 0.45 * m.kind().sx && (m.y - y).abs() <= 2.2 {
+                self.hurt(i, d, x0, z0, out);
+            }
+        }
+    }
+
+    /// 火球爆開:範圍 r 內的怪越近越痛(邊上剩一半);方塊交給 main 炸
+    pub fn boom(&mut self, p: [f32; 3], d: i32, r: f32, out: &mut Out) {
+        let mut i = self.list.len();
+        while i > 0 {
+            i -= 1;
+            let m = &self.list[i];
+            let dist = ((m.x - p[0]).powi(2) + (m.y + 0.9 - p[1]).powi(2) + (m.z - p[2]).powi(2)).sqrt();
+            if dist > r {
+                continue;
+            }
+            let n = ((d as f32 * (1.0 - dist / r * 0.5)).round() as i32).max(1);
+            self.hurt(i, n, p[0], p[2], out);
+        }
+        out.booms.push((p, r));
+        out.rings.push(("boom", p));
+        out.puffs.push(Puff::new(p, 0xff9a3a, 18, r * 0.6, 2.0));
+        out.puffs.push(Puff::new(p, 0xffe08a, 8, r * 0.4, 2.6));
+    }
+
+    /// 叫出 n 隻第 kind 種動物(同一招叫的舊的先走)
+    #[allow(clippy::too_many_arguments)]
+    pub fn summon(&mut self, sk: usize, kind: usize, n: usize, life: f32, p: [f32; 3], dm: f32, fm: f32, el: bool) {
+        self.allies.retain(|a| a.sk != sk);
+        for j in 0..n {
+            self.seq += 1;
+            let (ang, r) = (j as f32 * 2.1, if j > 0 { 0.7 } else { 0.0 });
+            self.allies.push(Ally {
+                id: self.seq,
+                sk,
+                k: kind,
+                x: p[0] + ang.cos() * r,
+                y: p[1],
+                z: p[2] + ang.sin() * r,
+                vy: 0.0,
+                yaw: 0.0,
+                life,
+                cd: 0.0,
+                think: 0.0,
+                foe: None,
+                dm,
+                fm,
+                el,
+                row: self.allies.len(),
+                go: false,
+                gr: false,
+                ws: 0.0,
+                moving: false,
+            });
+        }
+    }
+
+    /// 召喚的動物:時間到就走;找附近的怪咬(小龍吐火球),沒有就跟著你
+    fn tick_allies(&mut self, w: &World, me: &Player, h: f32, out: &mut Out) {
+        let mut i = self.allies.len();
+        while i > 0 {
+            i -= 1;
+            let a = &mut self.allies[i];
+            a.life -= h;
+            if a.life <= 0.0 {
+                out.puffs.push(Puff::new([a.x, a.y + 0.4, a.z], 0xc58cff, 12, 0.6, 1.6));
+                self.allies.remove(i);
+                continue;
+            }
+            a.cd -= h;
+            a.think -= h;
+            let kd = &ALLY_KINDS[a.k];
+            let (r, fly) = (ALLY_R[a.k], ALLY_FLY[a.k]);
+            let p = me.pos;
+            let gd = (p[0] - a.x).hypot(p[2] - a.z);
+            if gd > 20.0 || (p[1] - a.y).abs() > if fly > 0.0 { 18.0 } else { 10.0 } {
+                (a.x, a.y, a.z, a.vy) = (p[0] + 0.6, p[1] + fly * 0.5, p[2] + 0.6, 0.0);
+            }
+            if a.think <= 0.0 {
+                a.think = 0.25;
+                a.foe = None;
+                let mut best = 1e9;
+                for m in &self.list {
+                    let d = (m.x - a.x).hypot(m.z - a.z);
+                    if d < 10.0 && (m.x - p[0]).hypot(m.z - p[2]) < 12.0 && (m.y - a.y).abs() < 5.0 && d < best {
+                        best = d;
+                        a.foe = Some(m.id);
+                    }
+                }
+            }
+            let a = &self.allies[i];
+            let foe = a.foe.and_then(|id| self.list.iter().position(|m| m.id == id));
+            let (mut mx, mut mz) = (0.0, 0.0);
+            let mut bite = None;
+            let mut fire = None;
+            if let Some(j) = foe {
+                let m = &self.list[j];
+                let mk = m.kind();
+                let (dx, dz) = (m.x - a.x, m.z - a.z);
+                let md = dx.hypot(dz).max(1e-6);
+                if fly > 0.0 && a.cd <= 0.0 && md > 1.2 && md < 8.0 {
+                    let from = [a.x, a.y + 0.6, a.z];
+                    let to = [m.x, m.y + 0.9 * mk.sy, m.z];
+                    let v = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+                    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
+                    fire = Some((from, v.map(|c| c / l * 14.0), (8.0 * a.fm).round() as i32));
+                }
+                let reach = r + 0.45 + 0.3 * mk.sx;
+                if md > reach - 0.1 {
+                    let sp = kd.sp * 1.3 * h;
+                    (mx, mz) = (dx / md * sp, dz / md * sp);
+                }
+                if md < reach && (m.y - a.y).abs() < 2.0 && a.cd <= 0.0 {
+                    bite = Some((j, (kd.dmg as f32 * a.dm).round() as i32, [m.x, m.y + 0.6, m.z]));
+                }
+            } else {
+                let rad = 2.6 + a.row as f32 * 1.3 + r;
+                let a = &mut self.allies[i];
+                if gd > rad + 1.5 {
+                    a.go = true;
+                } else if gd < rad {
+                    a.go = false;
+                }
+                let (dx, dz) = (p[0] - a.x, p[2] - a.z);
+                let l = gd.max(1e-6);
+                if a.go {
+                    let sp = (kd.sp * 2.4).min(gd * 3.0) * h;
+                    (mx, mz) = (dx / l * sp, dz / l * sp);
+                } else if gd < rad - 1.0 {
+                    let sp = kd.sp * 0.5 * h;
+                    (mx, mz) = (-dx / l * sp, -dz / l * sp);
+                }
+            }
+            let a = &mut self.allies[i];
+            if let Some((from, v, d)) = fire {
+                a.cd = if a.el { 1.1 } else { 1.8 };
+                let mut f = Arrow::new(from, v, 1.5, d);
+                f.k = 1;
+                f.br = 2.4;
+                self.arrows.push(f);
+            }
+            if let Some((j, d, at)) = bite {
+                a.cd = 0.8;
+                let (ax, az) = (a.x, a.z);
+                out.puffs.push(Puff::new(at, 0xffffff, 5, 0.4, 1.0));
+                self.hurt(j, d, ax, az, out);
+            }
+            let a = &mut self.allies[i];
+            ally_move(w, a, mx, mz, h);
+        }
     }
 
     /// 一個小步(h 秒):怪物追你、打你、射箭,曬太陽、泡岩漿會受傷;箭飛;時間到就生新的
@@ -661,10 +1070,13 @@ impl Mobs {
                 let (dx, dy, dz) = (to[0] - from[0], to[1] - from[1], to[2] - from[2]);
                 let dd = dx.hypot(dz).max(1e-6);
                 let (v, t) = (18.0, dd / 18.0);
-                self.arrows.push(Arrow { x: from[0], y: from[1], z: from[2], vx: dx / dd * v, vy: dy / t + 8.0 * t, vz: dz / dd * v, life: 3.0, d: dmg, mob: true });
+                let mut a = Arrow::new(from, [dx / dd * v, dy / t + 8.0 * t, dz / dd * v], 3.0, dmg);
+                a.mob = true;
+                self.arrows.push(a);
             }
         }
         self.push_apart(w, me, hp.dead, h);
+        self.tick_allies(w, me, h, out);
 
         let mut i = self.arrows.len();
         while i > 0 {
@@ -675,21 +1087,41 @@ impl Mobs {
                 self.arrows.remove(i);
                 continue;
             }
-            a.vy -= 16.0 * h;
+            if a.k == 0 {
+                a.vy -= 16.0 * h;
+            }
             let (nx, ny, nz) = (a.x + a.vx * h, a.y + a.vy * h, a.z + a.vz * h);
             if ny < 0.0 || solid_at(w, nx, ny, nz) {
-                self.arrows.remove(i);
+                let a = self.arrows.remove(i);
+                if a.k > 0 {
+                    self.boom([a.x, a.y, a.z], a.d, a.br, out);
+                }
                 continue;
             }
             let a = a.clone();
             let mut hit = false;
             if !a.mob {
-                let j = self.list.iter().rposition(|m| {
+                let over = |m: &Mob| {
                     let kd = m.kind();
                     (m.x - nx).abs() < 0.45 * kd.sx && (m.z - nz).abs() < 0.45 * kd.sx && ny > m.y - 0.2 && ny < m.y + (kd.h() + 0.06) * kd.sy
-                });
-                if let Some(j) = j {
-                    self.hurt(j, a.d, me.pos[0], me.pos[2], out);
+                };
+                if let Some(mut pc) = a.pc.clone() {
+                    // 貫穿箭:一路上的每隻打一次,不會停
+                    let mut j = self.list.len();
+                    while j > 0 {
+                        j -= 1;
+                        if over(&self.list[j]) && !pc.contains(&self.list[j].id) {
+                            pc.push(self.list[j].id);
+                            self.hurt(j, a.d, a.x, a.z, out);
+                        }
+                    }
+                    self.arrows[i].pc = Some(pc);
+                } else if let Some(j) = self.list.iter().rposition(over) {
+                    if a.k > 0 {
+                        self.boom([nx, ny, nz], a.d, a.br, out);
+                    } else {
+                        self.hurt(j, a.d, me.pos[0], me.pos[2], out);
+                    }
                     hit = true;
                 }
             } else {

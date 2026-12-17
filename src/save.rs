@@ -178,3 +178,13 @@ pub fn load_drops(dir: &Path) -> Vec<(Slot, [f32; 3])> {
         })
         .collect()
 }
+
+/// 職業:rpg.rs 的文字格式(一行一項)。沒有這個檔 = 還沒選職業
+pub fn save_rpg(dir: &Path, text: &str) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    fs::write(dir.join("rpg.txt"), text)
+}
+
+pub fn load_rpg(dir: &Path) -> Option<String> {
+    fs::read_to_string(dir.join("rpg.txt")).ok()
+}

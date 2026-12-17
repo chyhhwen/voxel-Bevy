@@ -25,6 +25,11 @@ pub const FERT: Id = 163;
 pub const LAVA_BUCKET: Id = 164;
 /// 各區域怪物掉的素材(850 + 區域):史萊姆凝膠、樹精之心、沙漠琥珀、熔岩核心、寒冰結晶
 pub const MAT0: Id = 850;
+/// 法杖(魔法師)、技能書(四本,順序:劍士、弓手、魔法師、召喚師)、修練卷軸
+pub const STAFF: Id = 800;
+pub const BOOK0: Id = 810;
+pub const SCROLL: Id = 820;
+pub const SCROLL2: Id = 821;
 pub const MATS: [(&str, u32); 5] = [("史萊姆凝膠", 8), ("樹精之心", 20), ("沙漠琥珀", 20), ("熔岩核心", 30), ("寒冰結晶", 30)];
 /// 兩種斜坡物品:放下去才決定是哪一塊(方向、轉角)
 pub const STEEP: Id = slope_id(0, 0, 0) as Id;
@@ -160,6 +165,12 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     for (k, (name, sell)) in MATS.iter().enumerate() {
         it.insert(MAT0 + k as Id, m(name, 0, *sell));
     }
+    it.insert(STAFF, Info { dmg: 3, ..m("法杖", 1, 0) });
+    for (i, sk) in ["戰吼", "鷹眼", "治療術", "召喚狐狸"].iter().enumerate() {
+        it.insert(BOOK0 + i as Id, m(&format!("{sk}之書"), 16, 0));
+    }
+    it.insert(SCROLL, m("修練卷軸", 16, 0));
+    it.insert(SCROLL2, m("高級修練卷軸", 16, 0));
     it
 });
 
@@ -439,6 +450,13 @@ pub static RECIPES: LazyLock<Vec<Recipe>> = LazyLock::new(|| {
         r(&[(stone, 1)], (PAVING as Id, 1)),
         r(&[(shoji, 1), (torch, 1)], (LANTERN as Id, 1)),
         r(&[(stone, 4), (torch, 1)], (TOURO as Id, 1)),
+        // 職業(第 4 段)。治療術之書要小麥,等第 5 段種田再加
+        r(&[(STICK, 2), (COAL_ITEM, 1)], (STAFF, 1)),
+        r(&[(IRON_INGOT, 3), (plank, 4)], (BOOK0, 1)),
+        r(&[(ARROW, 16), (IRON_INGOT, 2)], (BOOK0 + 1, 1)),
+        r(&[(DIAMOND_ITEM, 1), (plank, 4)], (BOOK0 + 3, 1)),
+        r(&[(COAL_ITEM, 2), (plank, 2)], (SCROLL, 1)),
+        r(&[(DIAMOND_ITEM, 1), (IRON_INGOT, 2)], (SCROLL2, 1)),
     ]);
     v
 });
@@ -623,8 +641,15 @@ pub fn how(id: Id) -> String {
         COAL_ITEM => "做火把的材料",
         IRON_INGOT => "做鐵工具、水桶、澆水壺、灑水器",
         DIAMOND_ITEM => "做鑽石工具和高級灑水器,也很值錢",
+        STAFF => "魔法師的法杖:近戰每下 3 點傷害",
+        SCROLL => "右鍵讀:經驗 +40",
+        SCROLL2 => "右鍵讀:經驗 +200",
         _ => "",
     };
+    if (BOOK0..BOOK0 + 4).contains(&id) {
+        let job = ["劍士", "弓手", "魔法師", "召喚師"][(id - BOOK0) as usize];
+        return format!("右鍵讀:{job}學會「{}」", it.name.trim_end_matches("之書"));
+    }
     if !s.is_empty() {
         return s.into();
     }

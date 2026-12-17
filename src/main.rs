@@ -4,13 +4,16 @@
 mod block;
 mod drops;
 mod edit;
+mod fx;
 mod icons;
 mod items;
+mod jobs;
 mod light;
 mod mesh;
 mod mobs;
 mod mobview;
 mod physics;
+mod rpg;
 mod save;
 mod terrain;
 mod textures;
@@ -124,6 +127,10 @@ struct Game {
     torch: HashMap<ChunkPos, Vec<u8>>,
     mobs: mobs::Mobs,
     health: mobs::Health,
+    /// 職業、等級、魔力、技能
+    rpg: rpg::Rpg,
+    /// 技能的粒子和光圈
+    fx: fx::Fx,
 }
 
 impl Game {
@@ -195,7 +202,7 @@ fn main() {
         ))
         .insert_resource(ClearColor(Color::srgb(0.55, 0.7, 0.9)))
         .insert_resource(AutoSave(Timer::from_seconds(5.0, TimerMode::Repeating)))
-        .add_systems(Startup, (setup, mobview::setup))
+        .add_systems(Startup, (setup, mobview::setup, fx::setup))
         .add_systems(
             Update,
             (
@@ -207,6 +214,7 @@ fn main() {
                 clock,
                 movement,
                 interact,
+                jobs::cast,
                 combat_ui,
                 simulate,
                 tick_drops)
@@ -217,6 +225,8 @@ fn main() {
                 hud,
                 draw_drops,
                 draw_mobs,
+                jobs::draw_fx,
+                jobs::hud,
                 weather_fx,
                 autosave)
                     .chain(),
@@ -352,6 +362,7 @@ fn setup(
     let saved = save::load_player(&dir);
     let dir_for_drops = dir.clone();
     let bag = save::load_bag(&dir).unwrap_or_else(items::Bag::new_kit);
+    let rpg = save::load_rpg(&dir).map(|t| rpg::Rpg::from_text(&t)).unwrap_or_default();
     let (day, tod, weather) = match saved {
         Some(v) => ((v[6] as u32).max(1), v[7].rem_euclid(1.0), (v[8] as u8).min(2)),
         None => (1, 0.35, 0),
@@ -381,7 +392,9 @@ fn setup(
         use_cd: 0.0,
         torch: HashMap::new(),
         mobs: mobs::Mobs::new(SEED ^ 0x5eed),
-        health: mobs::Health::with_hp(saved.map_or(mobs::HP_MAX, |v| v[9] as i32)),
+        health: mobs::Health::with_hp(saved.map_or(rpg.max_hp(), |v| v[9] as i32), rpg.max_hp()),
+        rpg,
+        fx: fx::Fx::default(),
     });
 
     let (pos, yaw, pitch, slot) = match saved {
@@ -744,7 +757,7 @@ fn movement(
             (true, false) => 8.0,
             (false, true) => 7.0,
             (false, false) => 5.0,
-        };
+        } * if me.body.flying { 1.0 } else { 1.0 + g.rpg.eff(rpg::Ef::Ms) };
         let lift = if !me.body.flying || dead {
             0.0
         } else if keys.pressed(KeyCode::Space) {
@@ -770,7 +783,10 @@ fn movement(
         let h = dt / steps as f32;
         let (sun_el, dayf, sun) = sun_now(g.tod);
         let mut out = mobs::Out::default();
-        let Game { world, mobs, health, torch, terrain_gen, .. } = &mut *g;
+        let Game { world, mobs, health, torch, terrain_gen, rpg, .. } = &mut *g;
+        health.set_max(rpg.max_hp());
+        health.dr = rpg.eff(rpg::Ef::Dr);
+        health.ud = rpg.eff(rpg::Ef::Ud) > 0.0;
         let torch_at = |x: i32, y: i32, z: i32| -> u8 {
             if !(0..world::CH).contains(&y) {
                 return 0;
@@ -787,6 +803,13 @@ fn movement(
             health.lava(world, body, h, creative);
             let env = mobs::Env { world, dayf, sun_el, sun, torch: &torch_at, region: &region, creative };
             mobs.tick(&env, body, health, h, &mut out);
+            rpg.tick(h, creative, health.dead);
+        }
+        if let Some(c) = health.guard.take() {
+            out.puffs.push(mobs::Puff::glyph([me.body.pos[0], me.body.pos[1] + 1.0, me.body.pos[2]], c, 6, 0.8, 1.2));
+        }
+        if std::mem::take(&mut health.saved) {
+            inv.toast("不倒!留下 1 點血");
         }
         let feet = me.body.pos;
         give_loot(&mut g, &mut inv, feet, out);
@@ -839,7 +862,9 @@ fn interact(
     let p = me.body.pos;
     let aimed = g.mobs.under_aim(p, look).is_some();
     if aimed && (mouse.just_pressed(MouseButton::Left) || keys.just_pressed(KeyCode::KeyF)) {
-        let dmg = items::info(held).dmg.max(1);
+        let it = items::info(held);
+        let sword = matches!(it.tool, Some((items::Tool::Sword, _)));
+        let dmg = g.rpg.melee(it.dmg.max(1), sword);
         let mut out = mobs::Out::default();
         g.mobs.melee(p, look, dmg, &mut out);
         inv.swing = 0.18;
@@ -876,11 +901,28 @@ fn interact(
         if mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyE) {
             if me.body.flying || inv.bag.take(items::ARROW, 1) {
                 inv.dirty = true;
-                g.mobs.shoot(me.body.pos, look);
+                let r = g.rnd();
+                let d = g.rpg.arrow_dmg(r);
+                g.mobs.shoot(me.body.pos, look, d);
                 inv.swing = 0.18;
             } else {
                 inv.show_hint("背包裡沒有箭(木頭可以做箭)", 1.5);
             }
+        }
+        return;
+    }
+    // 技能書、修練卷軸:右鍵讀
+    if (rpg::book_skill(held).is_some() || rpg::scroll_xp(held) > 0)
+        && (mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyE))
+    {
+        match g.rpg.read(held) {
+            Ok(msg) => {
+                inv.take_held();
+                inv.toast(msg);
+                inv.swing = 0.18;
+            }
+            Err(msg) if !msg.is_empty() => inv.show_hint(msg, 1.8),
+            Err(_) => {}
         }
         return;
     }
@@ -921,8 +963,30 @@ fn interact(
     }
 }
 
-/// 打倒怪物拿到的:暗核進背包(滿了掉腳邊),區域素材掉在地上
+/// 打倒怪物拿到的:暗核進背包(滿了掉腳邊),區域素材掉在地上;經驗;火球炸開的方塊;特效
 fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::Out) {
+    for &k in &out.killed {
+        g.rpg.kill(k);
+    }
+    for &(p, r) in &out.booms {
+        let mut seed = g.rng;
+        let mut rnd = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / 16_777_216.0
+        };
+        let drops = rpg::boom_blocks(&mut g.world, p, r, &mut rnd);
+        g.rng = seed;
+        for (id, q) in drops {
+            let (vx, vz) = ((g.rnd() - 0.5) * 4.0, (g.rnd() - 0.5) * 4.0);
+            g.drops.spawn(Slot::new(id, 1), q, [vx, 3.5, vz], 0.4);
+        }
+    }
+    for (name, p) in &out.rings {
+        g.fx.ring(name, *p);
+    }
+    for f in &out.puffs {
+        g.fx.puff(f);
+    }
     if out.core > 0 {
         let left = inv.give(items::DARK_CORE, out.core as u16, 0);
         if left > 0 {
@@ -1288,18 +1352,21 @@ fn combat_ui(
     window: Single<&Window, With<PrimaryWindow>>,
     button: Query<(&ComputedNode, &UiGlobalTransform), With<RespawnButton>>,
     mut hearts: Query<(&ui::HeartFill, &mut Node)>,
-    mut row: Query<&mut Visibility, (With<ui::Heart>, Without<DmgOverlay>, Without<DeadOverlay>)>,
+    mut row: Query<(&ui::Heart, &mut Visibility), (Without<DmgOverlay>, Without<DeadOverlay>)>,
     mut dmg: Single<(&mut BackgroundGradient, &mut Visibility), (With<DmgOverlay>, Without<DeadOverlay>)>,
     mut dead_ui: Single<&mut Visibility, (With<DeadOverlay>, Without<DmgOverlay>, Without<ui::Heart>)>,
 ) {
     let creative = me.body.flying;
     let hp = g.health.hp;
+    let max = g.health.max;
     for (h, mut n) in hearts.iter_mut() {
         let v = hp - h.0 as i32 * 2;
         n.width = percent(if v >= 2 { 100.0 } else if v > 0 { 50.0 } else { 0.0 });
     }
-    for mut v in row.iter_mut() {
-        *v = if creative { Visibility::Hidden } else { Visibility::Inherited };
+    // 生命上限多少就顯示幾顆心(一顆 2 點)
+    let shown = ((max + 1) / 2) as usize;
+    for (h, mut v) in row.iter_mut() {
+        *v = if creative || h.0 >= shown { Visibility::Hidden } else { Visibility::Inherited };
     }
     // 四周的紅:被擊倒、剛被打、血少的時候一直微微閃
     let h = &g.health;
@@ -1376,10 +1443,13 @@ fn draw_mobs(
         sky.max((sky + t * t * 0.9).min(1.0))
     };
     let p = me.body.pos;
+    let mev = Vec3::new(p[0], p[1], p[2]);
+    let bodies: Vec<mobview::Body> =
+        g.mobs.list.iter().map(|m| mobview::Body::of_mob(m, mev)).chain(g.mobs.allies.iter().map(mobview::Body::of_ally)).collect();
     mobview::draw(
         &mut commands,
         time.elapsed_secs() % 3600.0,
-        (&g.mobs.list, &g.mobs.arrows),
+        (&bodies, &g.mobs.arrows),
         **cam,
         Vec3::new(p[0], p[1], p[2]),
         bright,
@@ -1412,6 +1482,11 @@ fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
         let v = [p[0], p[1], p[2], me.yaw, me.pitch, inv.sel as f32, g.day as f32, g.tod, g.weather as f32, g.health.hp.max(1) as f32];
         if let Err(e) = save::save_player(&dir, v) {
             error!("玩家存檔失敗: {e}");
+        }
+        if g.rpg.job.is_some()
+            && let Err(e) = save::save_rpg(&dir, &g.rpg.to_text())
+        {
+            error!("職業存檔失敗: {e}");
         }
         if let Err(e) = save::save_bag(&dir, &inv.bag) {
             error!("背包存檔失敗: {e}");
@@ -1468,6 +1543,35 @@ fn screenshot_and_quit(
     // VOXEL_DEMO=bag,chest,drops,mine:截圖前擺好背包、箱子、地上的東西、挖到一半的裂痕
     let want = std::env::var("VOXEL_DEMO").unwrap_or_default();
     let demo_at: f32 = std::env::var("VOXEL_DEMO_AT").ok().and_then(|s| s.parse().ok()).unwrap_or(at - 3.0);
+    // VOXEL_JOB=0..3、VOXEL_LV、VOXEL_FAC=0/1:截圖用的職業(兩招都會、派系點滿能點的)
+    if let Some(j) = std::env::var("VOXEL_JOB").ok().and_then(|s| s.parse::<usize>().ok()).filter(|&j| j < 4)
+        && g.rpg.job != Some(j)
+    {
+        let r = &mut g.rpg;
+        r.pick_job(j);
+        r.lv = std::env::var("VOXEL_LV").ok().and_then(|s| s.parse().ok()).unwrap_or(1).clamp(1, rpg::LV_MAX);
+        let second = rpg::JOBS[j].sk[1];
+        if !r.learn.contains(&second) {
+            r.learn.push(second);
+        }
+        if let Some(f) = std::env::var("VOXEL_FAC").ok().and_then(|s| s.parse().ok())
+            && r.pick_fac(f)
+        {
+            for _ in 0..30 {
+                for i in 0..5 {
+                    r.buy(i);
+                }
+            }
+        }
+        r.mp = r.max_mp() as f32;
+        r.news.clear();
+        let mx = r.max_hp();
+        g.health.set_max(mx);
+        g.health.hp = mx;
+        if inv.open && inv.page != jobs::Page::Bag {
+            ui::set_open(&mut inv, &mut cursor, false);
+        }
+    }
     if !want.is_empty() && me.ready && t > demo_at {
         let eye = tf.translation.to_array();
         let look = tf.forward().to_array();
@@ -1536,6 +1640,17 @@ fn screenshot_and_quit(
             if want.contains("bag") || want.contains("chest") {
                 inv.info = Some(6);
                 set_open_demo(&mut inv, &mut cursor);
+            }
+            // job:職業頁;fac:選派系;pickjob:換職業
+            for (w, page) in [("job", jobs::Page::Job), ("fac", jobs::Page::PickFac), ("pickjob", jobs::Page::PickJob)] {
+                if want.split(',').any(|x| x == w) {
+                    jobs::open_page(&mut inv, &mut cursor, page);
+                }
+            }
+            // VOXEL_CAST=0 或 1:這時候放一招(Z 或 V)
+            if let Some(i) = std::env::var("VOXEL_CAST").ok().and_then(|s| s.parse::<usize>().ok()) {
+                let look = tf.forward().to_array();
+                jobs::cast_now(&mut g, &mut inv, &mut me, look, i.min(1));
             }
         }
         if want.contains("mine")

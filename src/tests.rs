@@ -538,7 +538,7 @@ fn arrows_hit_mobs_and_stop_at_walls() {
     m.add(k, [16.5, 11.0, 8.5]);
     let mut me = Player::new([8.5, 11.0, 8.5]);
     let mut hp = Health::default();
-    m.shoot(me.pos, [1.0, 0.0, 0.0]);
+    m.shoot(me.pos, [1.0, 0.0, 0.0], 7);
     run(&mut m, &e, &mut me, &mut hp, 1.0);
     assert!(m.arrows.is_empty());
     assert_eq!(m.list[0].hp, KINDS[k].hp - 7, "一箭 7 點");
@@ -547,7 +547,7 @@ fn arrows_hit_mobs_and_stop_at_walls() {
         w.set(12, y, 8, STONE);
     }
     let e = env(&w, false, true, &dark);
-    m.shoot(me.pos, [1.0, 0.0, 0.0]);
+    m.shoot(me.pos, [1.0, 0.0, 0.0], 7);
     run(&mut m, &e, &mut me, &mut hp, 1.0);
     assert_eq!(m.list[0].hp, KINDS[k].hp - 7, "牆擋住了");
 }
@@ -586,7 +586,7 @@ fn falling_lava_regen_and_respawn() {
     }
     assert_eq!(hp.hp, 16);
     // 沒被打時每 4 秒回 1 點
-    let mut hp = Health::with_hp(10);
+    let mut hp = Health::with_hp(10, mobs::HP_MAX);
     for _ in 0..205 {
         hp.tick(0.02, false);
     }
@@ -663,4 +663,276 @@ fn mobs_spawn_only_in_the_dark_at_night() {
         m.spawn(&e, me, true);
     }
     assert!(m.list.is_empty());
+}
+
+// ---- 第 4 階段:職業技能 ----
+
+use crate::rpg::{self, FAC_LV, JOBS, LV_MAX, News, Rpg, SKILLS};
+
+fn job(j: usize, lv: i32) -> Rpg {
+    let mut r = Rpg::default();
+    r.pick_job(j);
+    r.lv = lv;
+    r.mp = r.max_mp() as f32;
+    r
+}
+
+/// 放一招:回傳結果和這一下的 Out
+fn cast_at(r: &mut Rpg, i: usize, w: &World, me: &mut Player, m: &mut Mobs, hp: &mut Health, look: [f32; 3]) -> (Result<usize, String>, Out) {
+    let mut out = Out::default();
+    let mut seed = 7u32;
+    let mut rnd = move || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / 16_777_216.0
+    };
+    let mut c = rpg::Cast { world: w, me, look, mobs: m, hp, creative: false, out: &mut out, rnd: &mut rnd };
+    let res = r.cast(i, &mut c);
+    (res, out)
+}
+
+#[test]
+fn levels_xp_mana_and_job_change() {
+    let mut r = Rpg::default();
+    assert!(!r.pick_job(0).is_empty(), "第一次選職業給起始裝備");
+    assert_eq!(r.lv, 1);
+    let mp0 = r.max_mp();
+    r.gain_xp(rpg::xp_need(1));
+    assert_eq!((r.lv, r.xp), (2, 0));
+    assert!(r.news.contains(&News::LevelUp(2, 1)));
+    assert!(r.max_mp() > mp0, "升級魔力上限變多");
+    // 到 Lv 5 多一顆心、可以選派系
+    let hp4 = { r.lv = 4; r.max_hp() };
+    r.xp = 0;
+    r.news.clear();
+    r.gain_xp(rpg::xp_need(4));
+    assert_eq!(r.lv, 5);
+    assert_eq!(r.max_hp(), hp4 + 2);
+    assert!(r.news.contains(&News::FacReady));
+    // 最高等級停住
+    r.gain_xp(1_000_000);
+    assert_eq!((r.lv, r.xp), (LV_MAX, 0));
+    // 魔力會回來,死掉時不回
+    r.mp = 0.0;
+    r.tick(1.0, false, true);
+    assert_eq!(r.mp, 0.0);
+    r.tick(1.0, false, false);
+    assert!(r.mp > 0.5);
+    // 換職業:等級留著,不再給裝備;換回來也一樣
+    assert!(r.pick_job(2).is_empty());
+    assert_eq!(r.lv, LV_MAX);
+    assert!(r.learn.contains(&JOBS[2].sk[0]));
+    assert!(r.pick_job(0).is_empty());
+    // 擊倒、讀卷軸
+    let mut r = job(1, 1);
+    r.kill(0);
+    assert!(r.xp > 0);
+    assert!(r.read(rpg::SCROLL).is_ok());
+    assert!(r.read(items::BOOK0).is_err(), "弓手讀不了劍士的書");
+}
+
+#[test]
+fn books_teach_the_second_skill() {
+    let mut r = job(0, 1);
+    let roar = JOBS[0].sk[1];
+    let book = SKILLS[roar].book;
+    assert_eq!(rpg::book_skill(book), Some(roar));
+    assert!(r.read(book).is_ok());
+    assert!(r.learn.contains(&roar));
+    assert!(r.read(book).is_err(), "讀第二次沒用");
+    assert!(r.news.contains(&News::Learned(roar)));
+    // 每本書都有合成方法(812 要等第 5 段的小麥)
+    for s in SKILLS.iter().filter(|s| !s.fac && s.book != 0) {
+        if s.book != 812 {
+            assert!(items::RECIPES.iter().any(|x| x.out.0 == s.book), "{} 之書做得出來", s.n);
+        }
+    }
+}
+
+#[test]
+fn faction_tree_points_and_reset() {
+    let mut r = job(0, 4);
+    assert!(!r.pick_fac(0), "Lv 5 才能選");
+    r.lv = 10;
+    assert!(r.pick_fac(0));
+    assert_eq!(r.points(), 10 - FAC_LV + 1);
+    let f = r.faction().unwrap();
+    // 有前置的節點要先點前置
+    if let Some((i, n)) = f.nodes.iter().enumerate().find(|(_, n)| n.need.is_some()) {
+        assert!(!r.buy(i), "先點「{}」", f.nodes[n.need.unwrap()].n);
+    }
+    let mut bought = 0;
+    for _ in 0..20 {
+        for i in 0..5 {
+            if r.buy(i) {
+                bought += 1;
+            }
+        }
+    }
+    assert_eq!(bought, 6, "點數用完就停");
+    assert_eq!(r.points(), 0);
+    assert!(!r.why_not(0).is_empty());
+    // 存檔再讀回來一樣
+    let back = Rpg::from_text(&r.to_text());
+    assert_eq!(back.to_text(), r.to_text());
+    assert_eq!(back.tree, r.tree);
+    // 重選:點數全部還回來
+    r.reset_fac();
+    assert!(r.faction().is_none());
+    assert_eq!(r.points(), 6);
+    assert!(Rpg::from_text("job x\nlv 99").job.is_none(), "亂寫的存檔不讀");
+}
+
+#[test]
+fn whirl_hits_around_you_and_costs_mana_and_cooldown() {
+    let w = flat_world(2, 10);
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let mut m = Mobs::new(3);
+    let mut hp = Health::default();
+    let k = melee_kind();
+    m.add(k, [10.0, 11.0, 8.5]);
+    m.add(k, [7.0, 11.0, 8.5]);
+    m.add(k, [16.0, 11.0, 8.5]);
+    let mut r = job(0, 30);
+    let mp = r.mp;
+    let (res, out) = cast_at(&mut r, 0, &w, &mut me, &mut m, &mut hp, [1.0, 0.0, 0.0]);
+    assert_eq!(res, Ok(rpg::WHIRL));
+    assert!(r.mp < mp, "花了魔力");
+    assert!(out.rings.iter().any(|x| x.0 == "whirl"));
+    let near: Vec<i32> = m.list.iter().filter(|x| x.x < 12.0).map(|x| x.hp).collect();
+    let far = m.list.iter().find(|x| x.x > 12.0).unwrap();
+    assert!(out.killed.len() + near.iter().filter(|&&h| h < KINDS[k].hp).count() == 2, "身邊兩隻都打到");
+    assert_eq!(far.hp, KINDS[k].hp, "遠的打不到");
+    let (again, _) = cast_at(&mut r, 0, &w, &mut me, &mut m, &mut hp, [1.0, 0.0, 0.0]);
+    assert!(again.unwrap_err().contains("還要"), "冷卻中");
+    r.cd = [0.0; 16];
+    r.mp = 0.0;
+    let (no_mp, _) = cast_at(&mut r, 0, &w, &mut me, &mut m, &mut hp, [1.0, 0.0, 0.0]);
+    assert!(no_mp.unwrap_err().contains("魔力不夠"));
+    let (locked, _) = cast_at(&mut r, 1, &w, &mut me, &mut m, &mut hp, [1.0, 0.0, 0.0]);
+    assert!(locked.unwrap_err().contains("還沒學會"));
+}
+
+#[test]
+fn fireball_explodes_on_mobs_and_breaks_blocks() {
+    let mut w = flat_world(2, 10);
+    let e = env(&w, true, true, &dark);
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let mut m = Mobs::new(4);
+    let mut hp = Health::default();
+    let k = melee_kind();
+    m.add(k, [14.5, 11.0, 8.5]);
+    let mut r = job(2, 30);
+    let (res, _) = cast_at(&mut r, 0, &w, &mut me, &mut m, &mut hp, [1.0, -0.05, 0.0]);
+    assert_eq!(res, Ok(rpg::FIRE));
+    assert_eq!(m.arrows.iter().filter(|a| a.k == 1).count(), 1);
+    let out = run(&mut m, &e, &mut me, &mut hp, 1.5);
+    assert_eq!(out.booms.len(), 1, "火球炸了");
+    assert!(m.list.iter().all(|x| x.hp < KINDS[k].hp), "炸到怪物");
+    drop(e);
+    // 爆炸會炸掉天然的方塊
+    let (p, rr) = out.booms[0];
+    let stone_before = (0..CW).flat_map(|x| (0..CW).map(move |z| (x, z))).filter(|&(x, z)| w.get(x, 10, z) == STONE).count();
+    let mut s = 1u32;
+    let mut rnd = move || {
+        s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (s >> 8) as f32 / 16_777_216.0
+    };
+    let drops = rpg::boom_blocks(&mut w, [p[0], 10.9, p[2]], rr.max(3.0), &mut rnd);
+    let stone_after = (0..CW).flat_map(|x| (0..CW).map(move |z| (x, z))).filter(|&(x, z)| w.get(x, 10, z) == STONE).count();
+    assert!(stone_after < stone_before, "地面炸出洞:{stone_before} → {stone_after}");
+    assert!(drops.len() <= 6);
+}
+
+#[test]
+fn pierce_arrow_goes_through_mobs() {
+    let w = flat_world(2, 10);
+    let e = env(&w, false, true, &dark);
+    let mut me = Player::new([4.5, 11.0, 8.5]);
+    let mut m = Mobs::new(5);
+    let mut hp = Health::default();
+    let k = KINDS.iter().position(|x| x.hp > 30).unwrap_or(0);
+    m.add(k, [9.5, 11.0, 8.5]);
+    m.add(k, [12.5, 11.0, 8.5]);
+    m.fly([4.5, 12.4, 8.5], [32.0, 0.6, 0.0], 5, 0, 0.0, true);
+    run(&mut m, &e, &mut me, &mut hp, 0.6);
+    assert_eq!(m.list.len(), 2);
+    let hit = m.list.iter().filter(|x| x.hp < KINDS[k].hp).count();
+    assert_eq!(hit, 2, "兩隻都射穿");
+    m.list.clear();
+    m.add(k, [9.5, 11.0, 8.5]);
+    m.add(k, [12.5, 11.0, 8.5]);
+    m.arrows.clear();
+    m.fly([4.5, 12.4, 8.5], [32.0, 0.6, 0.0], 5, 0, 0.0, false);
+    run(&mut m, &e, &mut me, &mut hp, 0.6);
+    let hp_now: Vec<(f32, i32)> = m.list.iter().map(|x| (x.x, x.hp)).collect();
+    assert_eq!(m.list.len(), 2);
+    let hit = m.list.iter().filter(|x| x.hp < KINDS[k].hp).count();
+    assert_eq!(hit, 1, "普通的箭停在第一隻:{hp_now:?} k={k} hp={}", KINDS[k].hp);
+}
+
+#[test]
+fn summoned_dog_fights_and_its_kills_count() {
+    let w = flat_world(2, 10);
+    let e = env(&w, false, false, &dark);
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let mut m = Mobs::new(6);
+    let mut hp = Health::default();
+    hp.wall = 99.0; // 只看狗
+    let mut r = job(3, 10);
+    let (res, _) = cast_at(&mut r, 0, &w, &mut me, &mut m, &mut hp, [1.0, 0.0, 0.0]);
+    assert_eq!(res, Ok(rpg::DOG));
+    assert_eq!(m.allies.len(), 1);
+    let k = melee_kind();
+    m.add(k, [13.5, 11.0, 12.5]);
+    let mut killed = 0;
+    for _ in 0..30 {
+        killed += run(&mut m, &e, &mut me, &mut hp, 1.0).killed.len();
+        if killed > 0 {
+            break;
+        }
+    }
+    assert_eq!(killed, 1, "狗把怪物咬倒了");
+    assert_eq!(hp.hp, mobs::HP_MAX, "盾牆擋住了");
+    // 召喚的時間到了就走
+    run(&mut m, &e, &mut me, &mut hp, 35.0);
+    assert!(m.allies.is_empty());
+}
+
+#[test]
+fn wall_ward_toughness_and_undying() {
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let mut h = Health::with_hp(30, 30);
+    h.wall = 1.0;
+    h.hurt(10, None, &mut me, false);
+    assert_eq!(h.hp, 30, "盾牆完全不受傷");
+    assert!(h.guard.is_some());
+    h.wall = 0.0;
+    h.ward = 5.0;
+    h.wd = 6;
+    h.hurt(4, None, &mut me, false);
+    assert_eq!((h.hp, h.wd), (30, 2), "光盾先擋");
+    h.hurt(5, None, &mut me, false);
+    assert_eq!((h.hp, h.wd), (27, 0), "光盾破了剩下的扣血");
+    h.dr = 0.5;
+    h.hurt(10, None, &mut me, false);
+    assert_eq!(h.hp, 22, "厚皮少一半");
+    h.ud = true;
+    h.hurt(100, None, &mut me, false);
+    assert_eq!((h.hp, h.dead, h.saved), (1, false, true), "不倒留 1 點");
+    h.hurt(100, None, &mut me, false);
+    assert!(h.dead, "冷卻中就倒了");
+    let r = job(0, 10);
+    assert_eq!(r.max_hp(), mobs::HP_MAX + 4 + 4, "劍士 +2 心、Lv 10 +2 心");
+}
+
+#[test]
+fn skill_effects_fade_out() {
+    let mut f = crate::fx::Fx::default();
+    f.puff(&mobs::Puff::new([0.0, 12.0, 0.0], 0xffb040, 20, 1.0, 1.0));
+    f.ring("whirl", [0.0, 11.0, 0.0]);
+    assert_eq!(f.count(), (20, 1));
+    for _ in 0..100 {
+        f.tick(0.05);
+    }
+    assert_eq!(f.count(), (0, 0), "粒子和光圈都消失");
 }

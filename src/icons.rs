@@ -19,6 +19,8 @@ type C = [f32; 3];
 const PX_OUTLINE: C = [38.0, 37.0, 48.0];
 const STICK_D: C = [98.0, 70.0, 38.0];
 const STICK_L: C = [150.0, 112.0, 64.0];
+/// 召喚師的杖(不是物品,只有小圖:放技能時拿在手上)
+pub const ROD_ICON: Id = 899;
 
 fn shade_c(c: C, k: f32) -> C {
     [(c[0] * k).min(255.0), (c[1] * k).min(255.0), (c[2] * k).min(255.0)]
@@ -641,6 +643,75 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
         if !m.contains_key(&id) && id < 100 {
             m.insert(id, cube_icon(tex, id as u8));
         }
+    }
+    // 法杖(魔法師)和召喚師的杖(不是物品,放技能時拿在手上):木棒斜著,頂上一顆發光的寶石
+    let staff = |gem: C, glow: C| {
+        sprite(|s| {
+            for i in 0..10 {
+                let i = i as f32;
+                s.set(2.0 + i, 13.0 - i, STICK_D);
+                s.set(3.0 + i, 13.0 - i, STICK_L);
+            }
+            for y in 0..16 {
+                for x in 0..16 {
+                    let (dx, dy) = (x as f32 - 12.0, y as f32 - 3.0);
+                    if dx * dx + dy * dy < 4.5 {
+                        s.set(x as f32, y as f32, if dx + dy < -0.5 { glow } else { gem });
+                    }
+                }
+            }
+        })
+    };
+    m.insert(items::STAFF, staff([255.0, 140.0, 40.0], [255.0, 236.0, 170.0]));
+    m.insert(ROD_ICON, staff([170.0, 100.0, 240.0], [236.0, 210.0, 255.0]));
+    // 技能書:書皮是職業的顏色,右邊白白的書頁
+    for (i, c) in [[196.0, 60.0, 52.0], [64.0, 150.0, 80.0], [60.0, 110.0, 200.0], [132.0, 80.0, 190.0]].into_iter().enumerate() {
+        m.insert(
+            items::BOOK0 + i as Id,
+            sprite(|s| {
+                for y in 2..15 {
+                    for x in 3..14 {
+                        let (xf, yf) = (x as f32, y as f32);
+                        let col = if x == 13 {
+                            [236.0, 230.0, 214.0]
+                        } else if x == 3 {
+                            shade_c(c, 0.7)
+                        } else if (x + y) % 2 == 0 && y < 5 && x > 4 {
+                            shade_c(c, 1.25)
+                        } else {
+                            c
+                        };
+                        s.set(xf, yf, col);
+                    }
+                }
+                for x in 6..11 {
+                    s.set(x as f32, 7.0, [242.0, 201.0, 76.0]);
+                }
+            }),
+        );
+    }
+    // 修練卷軸:捲起來的紙(高級的有金邊)
+    for (id, edge) in [(items::SCROLL, [232.0, 217.0, 176.0]), (items::SCROLL2, [242.0, 201.0, 76.0])] {
+        m.insert(
+            id,
+            sprite(|s| {
+                for y in 3..13 {
+                    for x in 3..13 {
+                        let c = if y == 3 || y == 12 { edge } else { [232.0, 217.0, 176.0] };
+                        s.set(x as f32, y as f32, c);
+                    }
+                }
+                for y in 2..14 {
+                    s.set(2.0, y as f32, [150.0, 110.0, 60.0]);
+                    s.set(13.0, y as f32, [150.0, 110.0, 60.0]);
+                }
+                for y in [5, 7, 9] {
+                    for x in 5..11 {
+                        s.set(x as f32, y as f32, [150.0, 120.0, 80.0]);
+                    }
+                }
+            }),
+        );
     }
     m
 }

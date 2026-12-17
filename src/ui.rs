@@ -13,6 +13,8 @@ use bevy::ui::{CalculatedClip, ComputedNode, UiGlobalTransform};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 use crate::items::{self, Area, Bag, CHEST_SLOTS, HOT, Id, RECIPES, Slot};
+use crate::jobs::{self, JobHit, Page};
+use crate::rpg::Rpg;
 use crate::{Game, Me};
 
 /// 每個物品的小圖(貼圖),和它是不是 32×32 的立體方塊
@@ -26,7 +28,7 @@ pub struct Icons {
 pub struct UiFont(pub Handle<Font>);
 
 impl UiFont {
-    fn tf(&self, px: f32) -> TextFont {
+    pub fn tf(&self, px: f32) -> TextFont {
         TextFont { font: self.0.clone().into(), font_size: FontSize::Px(px), ..default() }
     }
 }
@@ -56,6 +58,10 @@ pub struct Inv {
     pub swing: f32,
     clock: f32,
     craft_scroll: f32,
+    /// 面板顯示背包還是職業頁
+    pub page: Page,
+    /// 重選派系:第一次按的時間(4 秒內再按一次才算)
+    pub confirm_at: f32,
 }
 
 pub struct Press {
@@ -86,7 +92,12 @@ impl Inv {
             swing: 0.0,
             clock: 0.0,
             craft_scroll: 0.0,
+            page: Page::Bag,
+            confirm_at: -9.0,
         }
+    }
+    pub fn clock_now(&self) -> f32 {
+        self.clock
     }
     pub fn held(&self) -> Id {
         self.bag.s[self.sel].id
@@ -149,6 +160,8 @@ pub enum Hit {
     /// 面板本身(放在這上面不算丟出去)
     Panel,
     CraftList,
+    /// 職業頁、選職業、選派系上的東西
+    Job(JobHit),
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Btn {
@@ -191,10 +204,12 @@ const MISS: Color = Color::srgb(1.0, 0.45, 0.4);
 /// 準心周圍、快捷欄、面板、拖曳中的小圖。setup 時呼叫一次。
 /// 一顆心(外框)和裡面的紅色(半顆就一半寬)
 #[derive(Component)]
-pub struct Heart;
+pub struct Heart(pub usize);
 #[derive(Component)]
 pub struct HeartFill(pub usize);
 pub const HEART_BG: Color = Color::srgb(0.227, 0.082, 0.125);
+/// 最多幾顆心(滿級、派系都點滿也不到 25 顆)
+pub const HEARTS: usize = 25;
 pub const HEART_RED: Color = Color::srgb(0.886, 0.271, 0.361);
 
 pub fn spawn(commands: &mut Commands, font: &UiFont) {
@@ -235,14 +250,16 @@ pub fn spawn(commands: &mut Commands, font: &UiFont) {
         })
         .with_children(|p| {
             p.spawn((Text::new(""), font.tf(15.0), TextShadow::default(), TextLayout::justify(Justify::Center), HeldText));
-            // 血量:10 顆心(一顆 2 點),在快捷欄左上
-            p.spawn(Node { width: px(332), column_gap: px(3), ..default() }).with_children(|row| {
-                for i in 0..10 {
+            // 等級、魔力、經驗(選了職業才有)
+            jobs::spawn_bar(p, font);
+            // 血量:一顆 2 點,升級會多,超過一排就換行;在快捷欄左上
+            p.spawn(Node { width: px(442), column_gap: px(3), row_gap: px(3), flex_wrap: FlexWrap::Wrap, ..default() }).with_children(|row| {
+                for i in 0..HEARTS {
                     row.spawn((
                         Node { width: px(13), height: px(13), border_radius: BorderRadius::all(px(3)), overflow: Overflow::clip(), ..default() },
                         BackgroundColor(HEART_BG),
                         Outline::new(px(1), px(0), Color::srgba(0.0, 0.0, 0.0, 0.5)),
-                        Heart,
+                        Heart(i),
                     ))
                     .with_children(|h| {
                         h.spawn((Node { width: percent(100), height: percent(100), ..default() }, BackgroundColor(HEART_RED), HeartFill(i)));
@@ -282,6 +299,7 @@ pub fn spawn(commands: &mut Commands, font: &UiFont) {
                         ));
                     });
                 }
+                jobs::spawn_skills(row, font);
             });
         });
     // 右下角:手上拿的東西
@@ -496,7 +514,7 @@ fn craft_list(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiF
     });
 }
 
-fn draw_panel(commands: &mut Commands, root: Entity, inv: &Inv, chest: Option<&[Slot; CHEST_SLOTS]>, icons: &Icons, font: &UiFont) {
+fn draw_panel(commands: &mut Commands, root: Entity, inv: &Inv, chest: Option<&[Slot; CHEST_SLOTS]>, icons: &Icons, font: &UiFont, rpg: &Rpg) {
     commands.entity(root).despawn_children();
     let src = inv.press.as_ref().filter(|p| p.moved).map(|p| (p.area, p.k));
     commands.entity(root).with_children(|r| {
@@ -513,10 +531,31 @@ fn draw_panel(commands: &mut Commands, root: Entity, inv: &Inv, chest: Option<&[
         ))
         .with_children(|p| {
             p.spawn(Node { justify_content: JustifyContent::SpaceBetween, column_gap: px(20), ..default() }).with_children(|t| {
-                let title = if inv.chest.is_some() { "箱子" } else { "背包 · 金框的第一排是快捷欄" };
+                let title = match (inv.chest.is_some(), inv.page) {
+                    (true, _) => "箱子",
+                    (false, Page::Bag) => "背包 · 金框的第一排是快捷欄",
+                    (false, Page::Job) => "職業頁(J)",
+                    (false, _) => "",
+                };
                 heading(t, font, title);
-                button(t, font, "關閉(Esc)", Btn::Close, false);
+                t.spawn(Node { column_gap: px(8), ..default() }).with_children(|b| {
+                    if inv.chest.is_none() && inv.page == Page::Bag && rpg.job.is_some() {
+                        b.spawn((
+                            Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
+                            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.12)),
+                            Hit::Job(JobHit::OpenJob),
+                        ))
+                        .with_children(|c| {
+                            c.spawn((Text::new("職業頁(J)"), font.tf(13.0), TextColor(DIM)));
+                        });
+                    }
+                    button(b, font, "關閉(Esc)", Btn::Close, false);
+                });
             });
+            if inv.chest.is_none() && inv.page != Page::Bag {
+                jobs::panel(p, inv, rpg, font);
+                return;
+            }
             match chest {
                 Some(ch) => {
                     p.spawn(Node { column_gap: px(24), ..default() }).with_children(|cols| {
@@ -628,9 +667,23 @@ pub fn keys(
         inv.select(s);
     }
     let toggle = keys.just_pressed(KeyCode::KeyI) || keys.just_pressed(KeyCode::Tab);
-    if toggle || (inv.open && keys.just_pressed(KeyCode::Escape)) {
+    if toggle && inv.open && inv.chest.is_none() && inv.page != Page::Bag {
+        // 職業頁開著,按 I:換成背包
+        inv.page = Page::Bag;
+        inv.dirty = true;
+    } else if toggle || (inv.open && keys.just_pressed(KeyCode::Escape)) {
         let open = toggle && !inv.open;
         set_open(&mut inv, &mut cursor, open);
+    }
+    // J:職業頁(還沒選職業就是選職業)
+    if keys.just_pressed(KeyCode::KeyJ) && !g.health.dead {
+        let want = if g.rpg.job.is_none() { Page::PickJob } else { Page::Job };
+        if inv.open && inv.chest.is_none() && inv.page != Page::Bag {
+            set_open(&mut inv, &mut cursor, false);
+        } else {
+            jobs::open_page(&mut inv, &mut cursor, want);
+            inv.chest = None;
+        }
     }
     if keys.just_pressed(KeyCode::KeyQ) {
         let all = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
@@ -662,6 +715,7 @@ pub fn set_open(inv: &mut Inv, cursor: &mut CursorOptions, open: bool) {
     inv.press = None;
     if !open {
         inv.chest = None;
+        inv.page = Page::Bag;
         cursor.grab_mode = CursorGrabMode::Locked;
         cursor.visible = false;
     } else {
@@ -836,6 +890,7 @@ pub fn panel_mouse(
                 }
             }
         }
+        Some(Hit::Job(h)) => jobs::press(h, &mut inv, &mut g, &me, &mut cursor),
         Some(Hit::Craft(ri)) => {
             let r = &RECIPES[ri];
             if let Some(left) = items::craft(&mut inv.bag, r) {
@@ -897,7 +952,7 @@ pub fn draw(
         inv.dirty = false;
         if inv.open {
             let chest = inv.chest.and_then(|c| g.world.chest_mut(c[0], c[1], c[2]).map(|s| *s));
-            draw_panel(&mut commands, root_e, &inv, chest.as_ref(), &icons, &font);
+            draw_panel(&mut commands, root_e, &inv, chest.as_ref(), &icons, &font, &g.rpg);
         } else {
             commands.entity(root_e).despawn_children();
         }
@@ -971,7 +1026,13 @@ pub fn draw(
     // 右下角:手上的東西,揮手時往下擺
     inv.swing = (inv.swing - dt).max(0.0);
     let (him, htf, hvis) = &mut *hand;
-    if h == 0 || inv.open {
+    if let Some((wid, rot, off)) = jobs::cast_hand(&g.rpg).filter(|_| !inv.open) {
+        // 放技能:手上換成職業的武器揮一下
+        **him = icon(&icons, wid);
+        htf.rotation = Rot2::degrees(rot);
+        htf.translation = Val2::px(off.x, off.y);
+        **hvis = Visibility::Visible;
+    } else if h == 0 || inv.open {
         **hvis = Visibility::Hidden;
     } else {
         **him = icon(&icons, h);
