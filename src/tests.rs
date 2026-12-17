@@ -2289,3 +2289,42 @@ fn mobs_go_around_a_wall_to_a_flying_player() {
     println!("12 秒後在 ({:.1}, {:.1}),離你正下方 {d:.1} 格", mb.x, mb.z);
     assert!(d < 3.0, "繞到你下面了:{d}");
 }
+
+// ---- 聲音(全部是鋼琴)----
+
+#[test]
+fn every_sound_renders() {
+    use crate::sound::{self, Piano, Snd};
+    let p = Piano::best();
+    let t0 = std::time::Instant::now();
+    let mut n = 0;
+    for &s in Snd::ALL {
+        for v in 0..sound::variants(s) {
+            let a = p.sound(s, v);
+            let peak = a.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!(a.len() > 1000 && peak > 0.05 && peak <= 1.0, "{}:{} 個樣本、最大 {peak}", s.name(), a.len());
+            assert!(a.iter().all(|x| x.is_finite()));
+            n += 1;
+        }
+    }
+    println!("{n} 個聲音,做鋼琴加排譜共 {:.0} 毫秒", t0.elapsed().as_secs_f32() * 1000.0);
+}
+
+/// 匯出試聽:VOXEL_SFX_OUT=資料夾 cargo test -- --ignored sound_dump
+#[test]
+#[ignore]
+fn sound_dump() {
+    use crate::sound::{self, Piano, Snd};
+    let dir = std::env::var("VOXEL_SFX_OUT").expect("VOXEL_SFX_OUT");
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = Piano::best();
+    for (i, &s) in Snd::ALL.iter().enumerate() {
+        // 有好幾個版本的,接在一起聽(中間空 0.25 秒)
+        let mut all = vec![];
+        for v in 0..sound::variants(s) {
+            all.extend(p.sound(s, v));
+            all.extend(std::iter::repeat_n(0.0, (sound::SR * 0.25) as usize));
+        }
+        std::fs::write(format!("{dir}/{:02}-{}.wav", i + 1, s.name()), sound::wav(&all)).unwrap();
+    }
+}

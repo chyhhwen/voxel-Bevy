@@ -26,6 +26,7 @@
 | 🏆 **成就** | 30 個成就,開新世界也留著。 |
 | ⛩️ **建築** | 市集賣五種藍圖:鳥居、枯山水庭園、民家、神社、五重塔。 |
 | 🌋 **生存** | 晚上和地道裡會生怪,火把旁邊不會;摔 5 格以上扣血;水和岩漿會流。設定裡可以開「和平模式」。 |
+| 🎹 **聲音** | 全部是史坦威鋼琴彈的:挖方塊、走路、打怪、寵物叫,每種有自己的音型;聽得出遠近和左右,下雨有雨聲。設定裡調音量。 |
 | 👥 **連線** | 最多 8 人,不需要伺服器,互傳連線碼就連上,電腦版和網頁版可以混著玩。 |
 
 <table>
@@ -79,7 +80,7 @@ cargo run
 <details>
 <summary><b>💾 存檔存在哪裡、怎麼讀網頁版的舊存檔</b></summary>
 
-每 5 秒和關視窗時自動存在 `saves/main/`:改過的區塊一個一個 `c_x_z.bin`,其他是文字檔(`player.txt`、`bag.txt`、`farm.txt`、`pets.txt`、`quests.txt`…)。成就和新手引導存在上一層 `saves/`,所以開新世界也留著。
+每 5 秒和關視窗時自動存在 `saves/main/`:改過的區塊一個一個 `c_x_z.bin`,其他是文字檔(`player.txt`、`bag.txt`、`farm.txt`、`pets.txt`、`quests.txt`…)。成就、新手引導和音量存在上一層 `saves/`,所以開新世界也留著。
 
 讀網頁版的舊存檔:
 
@@ -120,7 +121,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 <details>
 <summary><b>🛠️ 開發:改之前要知道的</b></summary>
 
-- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 41 個檔、28,927 行,`cargo test` 69 個測試。
+- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 43 個檔、29,759 行,`cargo test` 70 個測試。
 
 - **新系統只拿自己要的資源**。`Game` 是全部資源的組合,只給 `movement`、`interact`、`mp::system` 這些串起整個遊戲的系統用;拿太多 Bevy 就沒辦法讓系統一起跑。
 - **會一次改一整批的實體,用「借成一排」**:`g.herd()`(怪物、箭、召喚的動物)、`g.pets.pen()`(動物)、`drops::pile()`(地上的東西)。新的先放 `born`、拿掉的記在 `gone`,第一串最後的 `sync` 才真的生成、拿掉實體。只看的系統用 `Query<&Mob>` 這類。
@@ -128,6 +129,8 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **村民用 `people::spots(&story, &folk)` 看**(照編號排)。進朋友的世界用 `story.clear_npcs()`。
 - **村民和玩家的身體零件,第 8 個數字是部位**:0 身體、1/2 腳、3/4 手、5 頭。動作用 `people::Pose` 繞關節轉,一起玩的人的動作只從現有的連線資料算,沒有多傳東西。
 - **怪物找路用 `path::find`**(格子 A*,1 格寬 2 格高、能跳上 1 格、往下掉 3 格內)。一次約 1.6 毫秒,所以每幀最多找 3 次,能直直走過去就不找。新的轉身、怒吼、寵物坐下沒有放進連線資料,朋友看到的還是舊的樣子。
+- **聲音分兩半**:`sound.rs` 是譜(每種聲音哪個時間彈哪個音、多大力),`sfx.rs` 負責播。加一種聲音:在 `snds!` 加名字和音量、在 `score` 寫譜,再從遊戲裡 `g.sfx.at(聲音, 位置)`(自己的聲音用 `play`);只看得到狀態的(受傷、怪物被打、動物叫)寫在 `sfx::watch`,跟上一幀比。`VOXEL_SFX_LOG=1` 印出播了什麼;`VOXEL_SFX_OUT=資料夾 cargo test -- --ignored sound_dump` 匯出每種聲音的 wav 試聽。
+- **鋼琴錄音在 `assets/piano/`**:22 個中等力道的音(C1–C8 每隔大三度一個),檔名是 MIDI 音高,剪成 3 秒,編進執行檔。中間的音從最近的錄音升降調。錄音來自愛荷華大學的 [Musical Instrument Samples](https://theremin.music.uiowa.edu/MISpiano.html)(Steinway Model B),[網站寫明](https://theremin.music.uiowa.edu/MIS.html)可以用在任何專案,沒有限制。
 - **一起玩的人在 `mp::system` 外面要看 `Game.player_q`**。`Net.players` 只在 `mp::system` 裡面有東西:開頭從實體抄進來,最後寫回去。
 - **規則檔不碰畫面**(`world.rs`、`mobs.rs`、`farm.rs`、`pets.rs`、`rpg.rs` 這些),`cargo test` 不用開視窗;系統可以用 `run_system_once` 測(`tests.rs` 最後的 `ecs_` 測試)。
 - **方塊和物品編號跟網頁版一樣,只能往後加**:存檔和讀網頁版存檔都靠它。
@@ -142,6 +145,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 每個版本一行,新的在上面。還沒 commit 的寫「v(待定)」。
 
+- **v(待定)**:加上聲音,全部用史坦威鋼琴錄音彈;聽得出遠近左右,設定裡調音量。
 - **v(待定)**:怪物會繞路、包抄,Boss 半血怒吼換招;寵物會坐下、睡覺、討食、蹭你、追著玩。
 - **v(待定)**:怪物、Boss、召喚獸、寵物、村民、玩家照參考圖重畫,材質更細;村民和玩家加上動作。
 - **v(待定)**:README 改成網頁版的寫法:最上面放截圖,玩法改成表格,細節收進可展開的區塊。

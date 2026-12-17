@@ -17,6 +17,8 @@ pub enum TalkHit {
     Card(usize),
     Bye,
     Peace,
+    /// 音量調小 / 調大一格
+    Vol(i8),
     Tut,
     Quit,
     /// 換成拖進來的網頁版世界 / 不換
@@ -173,6 +175,14 @@ pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
             text(r, font, "開著時不會生怪物,也叫不出 Boss", 13.0, DIM);
         });
         c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+            let v = (g.sfx.vol * 10.0).round() as i32;
+            text(r, font, "音量", 14.0, Color::WHITE);
+            btn(r, font, "−", TalkHit::Vol(-1), false);
+            text(r, font, if v == 0 { "靜音".to_string() } else { format!("{}%", v * 10) }, 14.0, Color::WHITE);
+            btn(r, font, "+", TalkHit::Vol(1), false);
+            text(r, font, "全部聲音都是史坦威鋼琴", 13.0, DIM);
+        });
+        c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
             btn(r, font, "重新看新手引導", TalkHit::Tut, false);
             text(r, font, if g.tut.on.is_some() { "引導正在進行(畫面上方)" } else { "" }, 13.0, DIM);
         });
@@ -225,6 +235,11 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
             } else {
                 inv.toast("和平模式關掉了");
             }
+        }
+        TalkHit::Vol(d) => {
+            let v = ((g.sfx.vol * 10.0).round() as i32 + d as i32).clamp(0, 10);
+            g.sfx.vol = v as f32 / 10.0;
+            let _ = crate::save::save_text(std::path::Path::new("saves"), "volume.txt", &v.to_string());
         }
         TalkHit::Tut => {
             g.tut.on = Some(0);

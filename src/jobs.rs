@@ -327,12 +327,16 @@ pub fn cast_now(g: &mut Game, inv: &mut Inv, me: &mut Me, look: [f32; 3], i: usi
     let mut herd = mobs::herd(mobs, mob_q, arrow_q, ally_q);
     let mut rnd = || clock.rnd();
     let mut c = rpg::Cast { world, me: &mut me.body, look, mobs: &mut herd, hp: health, creative, out: &mut out, rnd: &mut rnd };
-    if let Err(msg) = rpg.cast(i, &mut c)
+    let done = rpg.cast(i, &mut c);
+    if let Err(msg) = &done
         && !msg.is_empty()
     {
-        inv.show_hint(msg, 1.6);
+        inv.show_hint(msg.clone(), 1.6);
     }
     drop(herd);
+    if done.is_ok() {
+        g.sfx.play(crate::sound::Snd::Cast);
+    }
     let p = me.body.pos;
     crate::give_loot(g, inv, p, out);
 }

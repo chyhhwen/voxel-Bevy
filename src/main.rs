@@ -24,6 +24,8 @@ mod mobs;
 mod mobview;
 mod mp;
 mod path;
+mod sound;
+mod sfx;
 mod netui;
 mod rtc;
 mod people;
@@ -264,6 +266,7 @@ pub struct Game<'w, 's> {
     pub tut: ResMut<'w, Tut>,
     pub say: ResMut<'w, Says>,
     pub net: ResMut<'w, mp::Net>,
+    pub sfx: ResMut<'w, sfx::Sfx>,
     /// 怪物和箭是實體;要一次改全部時用 herd() 借成一排
     pub mob_q: Query<'w, 's, &'static mut mobs::Mob>,
     pub arrow_q: Query<'w, 's, &'static mut mobs::Arrow>,
@@ -375,6 +378,7 @@ fn main() {
         ))
         .insert_resource(ClearColor(Color::srgb(0.55, 0.7, 0.9)))
         .insert_resource(AutoSave(Timer::from_seconds(5.0, TimerMode::Repeating)))
+        .add_plugins(sfx::plugin)
         .init_resource::<people::People>()
         .init_resource::<netui::Buddies>()
         .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup))
@@ -629,6 +633,7 @@ fn setup(
     commands.insert_resource(inv0);
     commands.spawn((
         Camera3d::default(),
+        SpatialListener::new(0.4),
         Tonemapping::None,
         DebandDither::Disabled,
         Transform::from_xyz(pos[0], pos[1] + physics::EYE, pos[2]),
@@ -1190,6 +1195,7 @@ fn interact(
         let dmg = g.rpg.melee(it.dmg.max(1), sword, r);
         let mut out = mobs::Out::default();
         g.herd().melee(p, look, dmg, &mut out);
+        g.sfx.play(sound::Snd::Swing);
         inv.swing = 0.18;
         give_loot(&mut g, &mut inv, p, out);
     }
@@ -1360,6 +1366,7 @@ fn interact(
             g.health.hp = (g.health.hp + farm::DISHES[j].heal as i32).min(max);
             inv.take_held();
             inv.toast(msg);
+            g.sfx.play(sound::Snd::Eat);
             inv.swing = 0.18;
         }
         return;
@@ -1401,6 +1408,7 @@ fn interact(
             let [x, y, z] = o.block;
             g.world.set(x, y, z, block::AIR);
             inv.swap_held(if b == block::WATER { items::WATER_BUCKET } else { items::LAVA_BUCKET });
+            g.sfx.at(sound::Snd::Splash, mid(o.block));
             inv.swing = 0.18;
         }
         return;
@@ -1411,6 +1419,7 @@ fn interact(
         if g.world.loaded(x, z) && (cur == block::AIR || cur == block::TALL) {
             g.world.set(x, y, z, if held == items::WATER_BUCKET { block::WATER } else { block::LAVA });
             inv.swap_held(items::BUCKET);
+            g.sfx.at(sound::Snd::Splash, mid([x, y, z]));
             inv.swing = 0.18;
         }
         return;
@@ -1456,10 +1465,16 @@ fn interact(
         return;
     }
     if items::placeable(held) && edit::place(&mut g.world, &me.body, &o, held as u8, look) {
+        g.sfx.at(sound::Snd::Place, mid(o.prev));
         inv.take_held();
         inv.swing = 0.18;
         tut_mark(&mut g, &mut inv, 3);
     }
+}
+
+/// 方塊的中心
+fn mid(c: [i32; 3]) -> [f32; 3] {
+    [c[0] as f32 + 0.5, c[1] as f32 + 0.5, c[2] as f32 + 0.5]
 }
 
 /// 用遊戲的亂數跑一段要亂數的程式(農場的規則拿 &mut dyn FnMut() -> f32)
@@ -1514,6 +1529,7 @@ fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::Out) {
         inv.notes.push(prog::Ev::Kill(k));
     }
     for &(p, r) in &out.booms {
+        g.sfx.at(sound::Snd::Boom, p);
         let mut seed = g.clock.rng;
         let mut rnd = || {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -1591,6 +1607,7 @@ fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f32; 3], dt:
                 g.drops.spill(c, &s);
             }
             edit::break_block(&mut g.world, c);
+            g.sfx.at(sfx::break_snd(b), mid(c));
             inv.ccd = 0.2;
             inv.swing = 0.18;
         }
@@ -1633,6 +1650,7 @@ fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f32; 3], dt:
     if got == block::AIR {
         return;
     }
+    g.sfx.at(sfx::break_snd(b), mid(c));
     tut_mark(g, inv, 2);
     if let Some(s) = spilled {
         g.drops.spill(c, &s);
@@ -1659,6 +1677,7 @@ fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f32; 3], dt:
 fn break_plant(g: &mut Game, inv: &mut Inv, me: &Me, c: [i32; 3]) {
     let season = g.season();
     let (loot, msg) = with_rnd(g, |g, rnd| farm::break_plant(&mut g.world, &mut g.farm, c, season, rnd));
+    g.sfx.at(sound::Snd::BreakSoft, mid(c));
     give_all(g, inv, me.body.pos, &loot);
     if !msg.is_empty() {
         inv.show_hint(msg, 1.4);
@@ -1666,7 +1685,7 @@ fn break_plant(g: &mut Game, inv: &mut Inv, me: &Me, c: [i32; 3]) {
 }
 
 /// 地上的東西:跟著物理走(同樣的小步數),走過去就撿起來
-fn tick_drops(time: Res<Time>, world: Res<World>, mut drops: ResMut<drops::Drops>, mut drop_q: Query<&'static mut drops::Drop>, mut inv: ResMut<Inv>, me: Single<&Me>) {
+fn tick_drops(time: Res<Time>, world: Res<World>, mut drops: ResMut<drops::Drops>, mut drop_q: Query<&'static mut drops::Drop>, mut inv: ResMut<Inv>, me: Single<&Me>, mut sfx: ResMut<sfx::Sfx>) {
     let mut pile = drops::pile(&mut drops, &mut drop_q);
     if !me.ready || pile.list.is_empty() {
         return;
@@ -1677,6 +1696,9 @@ fn tick_drops(time: Res<Time>, world: Res<World>, mut drops: ResMut<drops::Drops
     let mut got = Vec::new();
     for _ in 0..steps {
         got.extend(pile.tick(&world, h, Some(me.body.pos), &mut inv.bag, |x, z| world.loaded(x.floor() as i32, z.floor() as i32)));
+    }
+    if !got.is_empty() {
+        sfx.play(sound::Snd::Pickup);
     }
     for p in got {
         inv.picked(p.id, p.n);
