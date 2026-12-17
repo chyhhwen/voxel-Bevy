@@ -69,6 +69,28 @@ pub fn slope_kind(b: u8) -> u8 {
 pub fn slope_dir(b: u8) -> u8 {
     (b - SLOPE0) & 3
 }
+/// 耕地(乾、濕、施肥)
+pub fn is_farm(b: u8) -> bool {
+    (FARM..=FARM_FW).contains(&b)
+}
+/// 種田要一直算的格子:耕地和作物
+pub fn is_farm_cell(b: u8) -> bool {
+    is_farm(b) || b >= CROP0
+}
+/// 作物格是哪種作物、第幾階段(0 發芽 · 1 小苗 · 2 長大 · 3 成熟)
+pub fn crop_of(b: u8) -> usize {
+    ((b - CROP0) >> 2) as usize
+}
+pub fn stage_of(b: u8) -> u8 {
+    (b - CROP0) & 3
+}
+pub fn crop_id(c: usize, st: u8) -> u8 {
+    CROP0 + c as u8 * 4 + st
+}
+/// 成熟的金南瓜、星光果、月光花會發光(作物 29、30、31)
+pub fn glows(b: u8) -> bool {
+    b >= CROP0 && stage_of(b) == 3 && crop_of(b) >= 29
+}
 pub fn is_chest(b: u8) -> bool {
     (CHEST0..CHEST0 + 4).contains(&b)
 }
@@ -111,6 +133,7 @@ pub fn emit(b: u8) -> u8 {
         LANTERN => 13,
         TOURO | LAVA => 12,
         MAGMA => 10,
+        _ if glows(b) => 10,
         _ => 0,
     }
 }

@@ -4,6 +4,9 @@
 mod block;
 mod drops;
 mod edit;
+mod cropart;
+mod farm;
+mod farmui;
 mod fx;
 mod icons;
 mod items;
@@ -52,9 +55,8 @@ const LOAD_PER_FRAME: usize = 4;
 const MESH_TASKS: usize = 12;
 const SEED: u32 = 20_261_216;
 const MOUSE_SENS: f32 = 0.0025;
-const SEASONS: [&str; 4] = ["春", "夏", "秋", "冬"];
+use farm::{DAYS_PER_SEASON, SEASONS};
 const WEATHER: [&str; 3] = ["晴", "雨", "雪"];
-const DAYS_PER_SEASON: u32 = 2;
 
 // ---- 方塊的材質:自己寫的著色器 ----
 
@@ -131,6 +133,14 @@ struct Game {
     rpg: rpg::Rpg,
     /// 技能的粒子和光圈
     fx: fx::Fx,
+    /// 種田:農場時鐘、發現的作物、料理效果
+    farm: farm::Farm,
+    /// 要跳出來的通知(沒有背包可用的地方先放這裡,例如換季)
+    say: Vec<String>,
+    /// 睡覺後畫面從黑慢慢亮回來(1 → 0)
+    sleep_fade: f32,
+    /// 下一格就存檔(睡醒)
+    save_now: bool,
 }
 
 impl Game {
@@ -146,7 +156,21 @@ impl Game {
 
 impl Game {
     fn season(&self) -> usize {
-        (((self.day - 1) / DAYS_PER_SEASON) % 4) as usize
+        farm::season_of(self.day)
+    }
+    /// 生命上限:職業給的,加上味噌湯的「生命+2心」
+    fn max_hp(&self) -> i32 {
+        self.rpg.max_hp() + if self.farm.buff(farm::Fx::Hp) { 4 } else { 0 }
+    }
+    /// 半夜:下一天,也許換季,擲天氣
+    fn new_day(&mut self) {
+        let was = self.season();
+        self.day += 1;
+        if self.season() != was {
+            self.say.push(format!("{}天到了", SEASONS[self.season()]));
+        }
+        let (p, kind) = [(0.3, 1), (0.2, 1), (0.25, 1), (0.45, 2)][self.season()];
+        self.weather = if self.rnd() < p { kind } else { 0 };
     }
     fn rnd(&mut self) -> f32 {
         self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -363,6 +387,7 @@ fn setup(
     let dir_for_drops = dir.clone();
     let bag = save::load_bag(&dir).unwrap_or_else(items::Bag::new_kit);
     let rpg = save::load_rpg(&dir).map(|t| rpg::Rpg::from_text(&t)).unwrap_or_default();
+    let farm = save::load_farm(&dir).map(|t| farm::Farm::from_text(&t)).unwrap_or_default();
     let (day, tod, weather) = match saved {
         Some(v) => ((v[6] as u32).max(1), v[7].rem_euclid(1.0), (v[8] as u8).min(2)),
         None => (1, 0.35, 0),
@@ -395,6 +420,10 @@ fn setup(
         health: mobs::Health::with_hp(saved.map_or(rpg.max_hp(), |v| v[9] as i32), rpg.max_hp()),
         rpg,
         fx: fx::Fx::default(),
+        farm,
+        say: Vec::new(),
+        sleep_fade: 0.0,
+        save_now: false,
     });
 
     let (pos, yaw, pitch, slot) = match saved {
@@ -649,12 +678,10 @@ fn clock(
     let dt = time.delta_secs().min(0.1);
     let d_tod = dt / 1440.0 * if keys.pressed(KeyCode::KeyT) { 100.0 } else { 1.0 };
     if g.tod + d_tod >= 1.0 {
-        // 半夜:下一天,也許換季,擲天氣
-        g.day += 1;
-        let (p, kind) = [(0.3, 1), (0.2, 1), (0.25, 1), (0.45, 2)][g.season()];
-        g.weather = if g.rnd() < p { kind } else { 0 };
+        g.new_day();
     }
     g.tod = (g.tod + d_tod) % 1.0;
+    g.farm.hours += d_tod as f64 * 24.0;
     g.cloud_t += dt * 0.35;
 
     let sun_a = (g.tod - 0.25) * std::f32::consts::TAU;
@@ -670,6 +697,9 @@ fn clock(
     let flk = 0.86 + 0.09 * (t * 1000.0 * 0.011).sin() + 0.05 * (t * 1000.0 * 0.027).sin();
     let oc = if g.weather != 0 { 0.72 } else { 1.0 }; // 陰天整個暗一點
     light *= oc;
+    if g.farm.buff(farm::Fx::Night) {
+        light = light.max(0.62); // 夜視
+    }
     zen *= oc;
     hor *= oc;
     let ct = if g.weather != 0 { -0.1 } else { 0.42 };
@@ -757,7 +787,8 @@ fn movement(
             (true, false) => 8.0,
             (false, true) => 7.0,
             (false, false) => 5.0,
-        } * if me.body.flying { 1.0 } else { 1.0 + g.rpg.eff(rpg::Ef::Ms) };
+        } * if me.body.flying { 1.0 } else { 1.0 + g.rpg.eff(rpg::Ef::Ms) }
+            * if g.farm.buff(farm::Fx::Run) { 1.35 } else { 1.0 };
         let lift = if !me.body.flying || dead {
             0.0
         } else if keys.pressed(KeyCode::Space) {
@@ -773,6 +804,9 @@ fn movement(
             if wet || me.jump_cd <= 0.0 {
                 let Me { body, .. } = &mut *me;
                 if physics::jump(&g.world, body) && !wet {
+                    if g.farm.buff(farm::Fx::Jump) && body.g == physics::JUMP_V {
+                        body.g = 10.0; // 跳高
+                    }
                     me.jump_cd = 0.35;
                 }
             }
@@ -783,8 +817,9 @@ fn movement(
         let h = dt / steps as f32;
         let (sun_el, dayf, sun) = sun_now(g.tod);
         let mut out = mobs::Out::default();
+        let max_hp = g.max_hp();
         let Game { world, mobs, health, torch, terrain_gen, rpg, .. } = &mut *g;
-        health.set_max(rpg.max_hp());
+        health.set_max(max_hp);
         health.dr = rpg.eff(rpg::Ef::Dr);
         health.ud = rpg.eff(rpg::Ef::Ud) > 0.0;
         let torch_at = |x: i32, y: i32, z: i32| -> u8 {
@@ -887,12 +922,44 @@ fn interact(
     g.use_cd = 0.15;
     let o = physics::target(&g.world, eye, look, held == items::BUCKET);
     let b = o.as_ref().map_or(block::AIR, |o| g.world.get(o.block[0], o.block[1], o.block[2]));
+    let once = mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyE);
+    if o.is_some() && b == block::BED {
+        if once {
+            sleep(&mut g, &mut inv);
+        }
+        return;
+    }
     if let Some(o) = &o
         && block::is_chest(b)
     {
         inv.chest = Some(o.block);
         inv.swing = 0.18;
         ui::set_open(&mut inv, &mut cursor, true);
+        return;
+    }
+    // 熟的作物:右鍵收成,就地重種
+    if let Some(o) = &o
+        && b >= block::CROP0
+        && block::stage_of(b) == 3
+    {
+        let h = with_rnd(&mut g, |g, rnd| farm::harvest(&mut g.world, &mut g.farm, o.block, true, rnd));
+        let (loot, msg) = farm::harvest_loot(&h);
+        give_all(&mut g, &mut inv, me.body.pos, &loot);
+        inv.show_hint(msg, 1.4);
+        inv.swing = 0.18;
+        return;
+    }
+    // 料理:右鍵吃掉
+    if let Some(j) = farm::dish_of(held) {
+        if once {
+            let msg = farm::eat(&mut g.farm, j);
+            let max = g.max_hp();
+            g.health.set_max(max);
+            g.health.hp = (g.health.hp + farm::DISHES[j].heal as i32).min(max);
+            inv.take_held();
+            inv.toast(msg);
+            inv.swing = 0.18;
+        }
         return;
     }
     let it = items::info(held);
@@ -946,21 +1013,93 @@ fn interact(
         }
         return;
     }
-    match it.tool {
-        Some((items::Tool::Hoe, _)) => {
-            inv.show_hint("翻土要等第 5 段(種田)", 1.5);
-            return;
+    if let Some((items::Tool::Hoe, tier)) = it.tool {
+        if farm::till(&mut g.world, o.block, tier).is_empty() {
+            inv.show_hint("草地或泥土才能翻土", 1.5);
+        } else {
+            inv.swing = 0.18;
         }
-        _ if held == items::CAN || held == items::FERT => {
-            inv.show_hint("澆水、施肥要等第 5 段(種田)", 1.5);
-            return;
+        return;
+    }
+    if let Some(c) = farm::seed_crop(held) {
+        let season = g.season();
+        match farm::plant(&mut g.world, o.block, c, season) {
+            Some(warn) => {
+                inv.take_held();
+                inv.swing = 0.18;
+                if !warn.is_empty() {
+                    inv.show_hint(warn, 2.6);
+                }
+            }
+            None => inv.show_hint("種在耕地上(先用鋤頭翻土)", 1.5),
         }
-        _ => {}
+        return;
+    }
+    if held == items::CAN {
+        if farm::water_at(&mut g.world, o.block).is_some() {
+            inv.swing = 0.18;
+        } else {
+            inv.show_hint("對著耕地或作物澆水", 1.5);
+        }
+        return;
+    }
+    if held == items::FERT {
+        if farm::fertilize(&mut g.world, o.block).is_some() {
+            inv.take_held();
+            inv.swing = 0.18;
+        } else {
+            inv.show_hint("對著還沒施肥的耕地", 1.5);
+        }
+        return;
     }
     if items::placeable(held) && edit::place(&mut g.world, &me.body, &o, held as u8, look) {
         inv.take_held();
         inv.swing = 0.18;
     }
+}
+
+/// 用遊戲的亂數跑一段要亂數的程式(農場的規則拿 &mut dyn FnMut() -> f32)
+fn with_rnd<T>(g: &mut Game, f: impl FnOnce(&mut Game, &mut dyn FnMut() -> f32) -> T) -> T {
+    let mut seed = g.rng;
+    let mut rnd = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / 16_777_216.0
+    };
+    let out = f(g, &mut rnd);
+    g.rng = seed;
+    out
+}
+
+/// 東西放進背包,放不下的掉在腳邊
+fn give_all(g: &mut Game, inv: &mut Inv, feet: [f32; 3], list: &[(Id, u16)]) {
+    for &(id, n) in list {
+        let left = inv.give(id, n, 0);
+        if left > 0 {
+            g.drops.at_feet(feet, Slot::new(id, left));
+        }
+    }
+}
+
+/// 床:晚上睡到天亮。作物照睡掉的時間長,怪物散掉,血補滿
+fn sleep(g: &mut Game, inv: &mut Inv) {
+    if g.tod > 0.25 && g.tod < 0.75 {
+        inv.show_hint("只有晚上才能睡覺", 1.5);
+        return;
+    }
+    let hours = if g.tod >= 0.75 { 1.25 - g.tod } else { 0.25 - g.tod } * 24.0;
+    if g.tod >= 0.75 {
+        g.new_day();
+    }
+    g.tod = 0.25;
+    g.farm.hours += hours as f64;
+    g.mobs.list.clear();
+    g.mobs.arrows.clear();
+    g.health.hp = g.max_hp();
+    g.sleep_fade = 1.0;
+    let day = g.day;
+    let season = SEASONS[g.season()];
+    inv.toast(format!("早安!第 {day} 天 · {season}天"));
+    g.save_now = true;
 }
 
 /// 打倒怪物拿到的:暗核進背包(滿了掉腳邊),區域素材掉在地上;經驗;火球炸開的方塊;特效
@@ -1016,7 +1155,8 @@ fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f32; 3], dt:
         _ => 0.0,
     };
     if b == block::TALL || b >= block::CROP0 {
-        edit::break_block(&mut g.world, c); // 植物一下就掉(種子等第 5 段)
+        // 植物一下就掉:作物給作物或種子,雜草有時候給種子
+        break_plant(g, inv, me, c);
         g.mine = None;
         inv.swing = 0.18;
         return;
@@ -1026,13 +1166,20 @@ fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f32; 3], dt:
         inv.show_hint(h, 1.2);
         return;
     }
-    let prog = prog + dt * items::mine_rate(b, held);
+    let fast = if g.farm.buff(farm::Fx::Dig) { 1.6 } else { 1.0 };
+    let prog = prog + dt * items::mine_rate(b, held) * fast;
     if prog < 1.0 {
         g.mine = Some((c, prog));
         return;
     }
     g.mine = None;
     inv.swing = 0.18;
+    // 挖耕地(或任何東西)時,上面的作物一起掉
+    let up = [c[0], c[1] + 1, c[2]];
+    let ub = g.world.get(up[0], up[1], up[2]);
+    if ub == block::TALL || ub >= block::CROP0 {
+        break_plant(g, inv, me, up);
+    }
     let spilled = if block::is_chest(b) { g.world.take_chest(c[0], c[1], c[2]) } else { None };
     let got = edit::break_block(&mut g.world, c);
     if got == block::AIR {
@@ -1045,6 +1192,15 @@ fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f32; 3], dt:
     let left = inv.give(id, 1, 0);
     if left > 0 {
         g.drops.at_feet(me.body.pos, Slot::new(id, left));
+    }
+}
+
+fn break_plant(g: &mut Game, inv: &mut Inv, me: &Me, c: [i32; 3]) {
+    let season = g.season();
+    let (loot, msg) = with_rnd(g, |g, rnd| farm::break_plant(&mut g.world, &mut g.farm, c, season, rnd));
+    give_all(g, inv, me.body.pos, &loot);
+    if !msg.is_empty() {
+        inv.show_hint(msg, 1.4);
     }
 }
 
@@ -1156,16 +1312,52 @@ fn draw_drops(
 }
 
 /// 水和岩漿流動、沙子掉落、草地蔓延
-fn simulate(time: Res<Time>, mut g: ResMut<Game>) {
+fn simulate(time: Res<Time>, mut g: ResMut<Game>, mut inv: ResMut<Inv>) {
     let dt = time.delta_secs().min(0.1);
     g.world.tick_liquids(dt);
     let winter = g.season() == 3;
     g.world.tick_grass(dt, winter);
+    farming(&mut g, &mut inv, dt);
     let changed: Vec<ChunkPos> = g.world.remesh.drain().collect();
     for cp in changed {
         if g.world.chunks.contains_key(&cp) {
             g.pending.insert(cp);
         }
+    }
+}
+
+/// 種田:每 0.25 秒算一次田(濕度、生長、雜交),料理效果倒數,換季的通知
+fn farming(g: &mut Game, inv: &mut Inv, dt: f32) {
+    g.sleep_fade = (g.sleep_fade - dt * 0.8).max(0.0);
+    for s in std::mem::take(&mut g.say) {
+        inv.toast(s);
+    }
+    let was_hp = g.farm.buff(farm::Fx::Hp);
+    if !g.farm.advance(dt, 0.0) {
+        return;
+    }
+    if was_hp && !g.farm.buff(farm::Fx::Hp) {
+        let max = g.max_hp();
+        g.health.set_max(max);
+    }
+    let (sun_el, _, _) = sun_now(g.tod);
+    let season = g.season();
+    let rain = g.weather == 1;
+    let news = with_rnd(g, |g, rnd| {
+        let Game { world, farm, torch, .. } = g;
+        let torch_at = |x: i32, y: i32, z: i32| -> u8 {
+            if !(0..world::CH).contains(&y) {
+                return 0;
+            }
+            let (cp, lx, lz) = world::split(x, z);
+            torch.get(&cp).map_or(0, |t| t[world::Chunk::idx(lx, y, lz)])
+        };
+        let env = farm::Env { season, rain, sun_up: sun_el > 0.0, torch: &torch_at };
+        farm::tick(world, farm, &env, rnd)
+    });
+    for n in news {
+        let farm::News::Found(c) = n;
+        inv.toast(format!("發現新品種:{}!", farm::CROPS[c].n));
     }
 }
 
@@ -1272,6 +1464,10 @@ fn hud(
         if me.body.flying { "  飛行中" } else { "" },
         help
     );
+    let buffs = farm::buff_text(&g.farm);
+    if !buffs.is_empty() {
+        text.0 += &format!("\n料理效果:{buffs}");
+    }
     // 挖的裂痕:傳給著色器
     let mine = match g.mine {
         Some((c, p)) if p > 0.0 => {
@@ -1293,7 +1489,12 @@ fn hud(
         format!("{}  {} / {}", m.kind().n, m.hp.max(0), m.kind().hp)
     } else {
         match physics::target(&g.world, tf.translation.to_array(), look, false) {
-            Some(h) => block::name(g.world.get(h.block[0], h.block[1], h.block[2])).to_string(),
+            Some(h) => {
+                let torch_at = |x: i32, y: i32, z: i32| g.torch_at(x, y, z);
+                let env = farm::Env { season: g.season(), rain: g.weather == 1, sun_up: sun_now(g.tod).0 > 0.0, torch: &torch_at };
+                farm::tip(&g.world, h.block, &env)
+                    .unwrap_or_else(|| block::name(g.world.get(h.block[0], h.block[1], h.block[2])).to_string())
+            }
             None => String::new(),
         }
     };
@@ -1381,7 +1582,13 @@ fn combat_ui(
         0.0
     };
     let (grad, vis) = &mut *dmg;
-    if o > 0.0 {
+    if g.sleep_fade > 0.0 {
+        // 睡醒:黑畫面慢慢亮回來
+        **vis = Visibility::Visible;
+        let a = g.sleep_fade.min(1.0);
+        let c = Color::srgba(0.0, 0.0, 0.02, a);
+        grad.0 = vec![Gradient::Linear(LinearGradient::new(0.0, vec![ColorStop::auto(c), ColorStop::auto(c)]))];
+    } else if o > 0.0 {
         **vis = Visibility::Visible;
         grad.0 = vec![Gradient::Radial(RadialGradient::new(
             UiPosition::CENTER,
@@ -1488,6 +1695,9 @@ fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
         {
             error!("職業存檔失敗: {e}");
         }
+        if let Err(e) = save::save_farm(&dir, &g.farm.to_text()) {
+            error!("農場存檔失敗: {e}");
+        }
         if let Err(e) = save::save_bag(&dir, &inv.bag) {
             error!("背包存檔失敗: {e}");
         }
@@ -1502,7 +1712,8 @@ fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
 }
 
 fn autosave(time: Res<Time>, mut timer: ResMut<AutoSave>, mut g: ResMut<Game>, me: Single<&Me>, inv: Res<Inv>) {
-    if timer.0.tick(time.delta()).just_finished() {
+    if timer.0.tick(time.delta()).just_finished() || g.save_now {
+        g.save_now = false;
         save_all(&mut g, &me, &inv);
     }
 }
@@ -1626,6 +1837,49 @@ fn screenshot_and_quit(
                     }
                 }
             }
+            // farm:前面一塊田,32 種熟作物排 4 排,最前排是四個階段,旁邊有水、灑水器、床、雜草
+            if want.split(',').any(|x| x == "farm") {
+                let p = me.body.pos.map(|v| v.floor() as i32);
+                let f = tf.forward();
+                let (fx, fz) = if f.x.abs() > f.z.abs() { (f.x.signum() as i32, 0) } else { (0, f.z.signum() as i32) };
+                let (sx, sz) = (-fz, fx); // 往右
+                let gy = p[1] - 1;
+                for d in 1..=18 {
+                    for w in -7..=7 {
+                        let (x, z) = (p[0] + fx * d + sx * w, p[2] + fz * d + sz * w);
+                        for y in gy..world::CH {
+                            g.world.set(x, y, z, if y == gy { block::GRASS } else { block::AIR });
+                        }
+                    }
+                }
+                let at = |d: i32, w: i32| (p[0] + fx * d + sx * w, p[2] + fz * d + sz * w);
+                // 第一排:小麥、番茄、南瓜、向日葵的四個階段
+                for (k, c) in [0usize, 3, 28, 21].into_iter().enumerate() {
+                    for st in 0..4u8 {
+                        let (x, z) = at(6, k as i32 * 4 - 7 + st as i32);
+                        g.world.set(x, gy, z, block::FARM_W);
+                        g.world.set(x, gy + 1, z, block::crop_id(c, st));
+                    }
+                }
+                // 後面四排:32 種都熟了
+                for c in 0..32 {
+                    let (x, z) = at(8 + (c / 8) as i32 * 2, (c % 8) as i32 * 2 - 7);
+                    g.world.set(x, gy, z, if c % 3 == 0 { block::FARM_FW } else { block::FARM_W });
+                    g.world.set(x, gy + 1, z, block::crop_id(c, 3));
+                }
+                let (x, z) = at(5, 6);
+                g.world.set(x, gy, z, block::WATER);
+                let (x, z) = at(5, 4);
+                g.world.set(x, gy + 1, z, block::SPRINK);
+                let (x, z) = at(5, -6);
+                g.world.set(x, gy + 1, z, block::BED);
+                for w in [-3, -1, 1] {
+                    let (x, z) = at(5, w);
+                    g.world.set(x, gy + 1, z, block::TALL);
+                }
+                let (x, z) = at(5, 2);
+                g.world.set(x, gy, z, block::FARM);
+            }
             // fight:前面放三隻會追人的(不固定位置,真的會走過來打你)
             if want.contains("fight") {
                 let k = mobs::KINDS.iter().position(|k| k.shoot == 0).unwrap_or(0);
@@ -1642,7 +1896,26 @@ fn screenshot_and_quit(
                 set_open_demo(&mut inv, &mut cursor);
             }
             // job:職業頁;fac:選派系;pickjob:換職業
-            for (w, page) in [("job", jobs::Page::Job), ("fac", jobs::Page::PickFac), ("pickjob", jobs::Page::PickJob)] {
+            // cook:料理頁(背包裡放一些作物);tree:品種圖(多發現幾種、選一個)
+            if want.split(',').any(|x| x == "cook") {
+                for (c, n) in [(0, 9), (1, 4), (2, 5), (3, 3), (4, 2), (6, 4)] {
+                    inv.bag.give(farm::CROP_ITEM0 + c, n, 0);
+                }
+            }
+            if want.split(',').any(|x| x == "bed") {
+                inv.bag.s[0] = Slot::new(block::BED as Id, 1);
+            }
+            if want.split(',').any(|x| x == "tree") {
+                g.farm.discovered |= (1 << 8) | (1 << 9) | (1 << 12) | (1 << 16) | (1 << 21);
+                inv.tree_sel = Some(9);
+            }
+            for (w, page) in [
+                ("job", jobs::Page::Job),
+                ("fac", jobs::Page::PickFac),
+                ("pickjob", jobs::Page::PickJob),
+                ("cook", jobs::Page::Cook),
+                ("tree", jobs::Page::Tree),
+            ] {
                 if want.split(',').any(|x| x == w) {
                     jobs::open_page(&mut inv, &mut cursor, page);
                 }
@@ -1695,14 +1968,18 @@ fn screenshot_and_quit(
             g.health.dead = true;
         }
     }
-    if let Ok(s) = std::env::var("VOXEL_LOOK") {
+    // 視角和時間只在擺場景前固定,之後交給玩家(實際按鍵測試要能轉頭、快轉)
+    let pin = t <= demo_at + 0.5;
+    if pin && let Ok(s) = std::env::var("VOXEL_LOOK") {
         let v: Vec<f32> = s.split(',').filter_map(|x| x.parse().ok()).collect();
         if v.len() == 2 {
             me.yaw = v[0];
             me.pitch = v[1];
         }
     }
-    if let Some(tod) = std::env::var("VOXEL_TOD").ok().and_then(|s| s.parse::<f32>().ok()) {
+    if let Some(tod) = std::env::var("VOXEL_TOD").ok().and_then(|s| s.parse::<f32>().ok())
+        && pin
+    {
         g.tod = tod;
     }
     if t > at && !*shot {

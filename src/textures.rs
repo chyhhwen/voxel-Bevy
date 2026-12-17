@@ -9,6 +9,8 @@ pub const CRACK0: usize = 96;
 pub const TALL_L: usize = 240;
 pub const EGG_L: usize = 241;
 pub const CHEST_L: usize = 106;
+/// 作物圖:PLANT0 + 作物 × 4 + 階段
+pub const PLANT0: usize = 112;
 const REG_L: [usize; 4] = [0, 51, 110, 111];
 
 type Px = [f32; 4];
@@ -54,6 +56,9 @@ pub fn layer(b: u8, f: usize) -> usize {
     }
     if b == TALL {
         return TALL_L;
+    }
+    if b >= CROP0 {
+        return PLANT0 + (b - CROP0) as usize;
     }
     base(b) + if (BASALT..=ICE).contains(&b) { 0 } else { f }
 }
@@ -267,6 +272,7 @@ pub fn make() -> Vec<u8> {
     });
     make_cracks(&mut t);
     make_farm(&mut t);
+    make_crops(&mut t);
     make_japan(&mut t);
     make_chest(&mut t);
     make_region(&mut t);
@@ -308,6 +314,16 @@ fn make_cracks(t: &mut Tex) {
             Some(c) if c.1 <= lim => [20., 16., 12., 255.],
             _ => [0.; 4],
         });
+    }
+}
+
+/// 32 種作物 × 4 個階段的圖(cropart.rs)
+fn make_crops(t: &mut Tex) {
+    for c in 0..crate::farm::CROPS.len() {
+        for st in 0..4 {
+            let px = crate::cropart::sprite(c, st);
+            t.paint(PLANT0 + c * 4 + st, |x, y| px[y * 16 + x]);
+        }
     }
 }
 

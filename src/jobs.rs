@@ -39,6 +39,9 @@ pub enum Page {
     Job,
     PickJob,
     PickFac,
+    /// 料理頁、品種圖(farmui.rs)
+    Cook,
+    Tree,
 }
 
 /// 職業頁、選職業、選派系上的按鈕

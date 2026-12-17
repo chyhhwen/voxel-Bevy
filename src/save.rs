@@ -2,7 +2,9 @@
 //! 內容先是方塊,再是液體離源頭幾格,各自用「值、連續幾格」兩個位元組一組壓(跟網頁版 voxelW4 一樣的壓法)。
 //! 沒改過的區塊不存,讀不到檔就重新生成。
 //! VXC3(第 2 段):VXC2 後面再接箱子:箱子數 u16,每個是格子編號 u16 + 24 格 × (物品 u16、數量 u16、屬性 u32),小端序。
-//! 第 1 段存的 VXC2 照樣讀得進來(沒有箱子)。骨架版的 VXC1 讀不進來,所以存在另一個資料夾。
+//! VXC4(第 5 段):VXC3 後面再接種田:筆數 u16,每筆是格子編號 u16 + 值 f32(作物長了多少、耕地還濕幾小時),
+//! 最後是這個區塊的田算到農場時鐘第幾小時 f64。
+//! 第 1 段存的 VXC2、第 2–4 段的 VXC3 照樣讀得進來。骨架版的 VXC1 讀不進來,所以存在另一個資料夾。
 
 use std::fs;
 use std::io;
@@ -10,10 +12,12 @@ use std::path::{Path, PathBuf};
 
 use std::collections::HashMap;
 
+use crate::block::is_farm_cell;
 use crate::items::{self, BAG, Bag, CHEST_SLOTS, Slot};
 use crate::world::{CHUNK_LEN, Chunk, ChunkPos};
 
-const MAGIC: &[u8; 4] = b"VXC3";
+const MAGIC: &[u8; 4] = b"VXC4";
+const MAGIC3: &[u8; 4] = b"VXC3";
 const MAGIC2: &[u8; 4] = b"VXC2";
 
 pub fn chunk_path(dir: &Path, cp: ChunkPos) -> PathBuf {
@@ -66,6 +70,14 @@ pub fn encode(c: &Chunk) -> Vec<u8> {
             out.extend_from_slice(&s.g.to_le_bytes());
         }
     }
+    let mut keys: Vec<(&u16, &f32)> = c.farm.iter().collect();
+    keys.sort_unstable_by_key(|k| *k.0);
+    out.extend_from_slice(&(keys.len() as u16).to_le_bytes());
+    for (k, v) in keys {
+        out.extend_from_slice(&k.to_le_bytes());
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&c.farm_t.to_le_bytes());
     out
 }
 
@@ -75,20 +87,23 @@ fn slot_ok(id: u16, n: u16, g: u32) -> Slot {
 }
 
 pub fn decode(bytes: &[u8]) -> Option<Chunk> {
-    let (body, v3) = match bytes.strip_prefix(MAGIC) {
-        Some(b) => (b, true),
-        None => (bytes.strip_prefix(MAGIC2)?, false),
+    let (body, ver) = if let Some(b) = bytes.strip_prefix(MAGIC) {
+        (b, 4)
+    } else if let Some(b) = bytes.strip_prefix(MAGIC3) {
+        (b, 3)
+    } else {
+        (bytes.strip_prefix(MAGIC2)?, 2)
     };
     let (blocks, n) = unrle(body)?;
     let (flow, m) = unrle(&body[n..])?;
     let mut rest = &body[n + m..];
     let mut chests = HashMap::new();
-    if v3 {
-        let u16_ = |r: &mut &[u8]| -> Option<u16> {
-            let (a, b) = r.split_first_chunk::<2>()?;
-            *r = b;
-            Some(u16::from_le_bytes(*a))
-        };
+    let u16_ = |r: &mut &[u8]| -> Option<u16> {
+        let (a, b) = r.split_first_chunk::<2>()?;
+        *r = b;
+        Some(u16::from_le_bytes(*a))
+    };
+    if ver >= 3 {
         let count = u16_(&mut rest)?;
         for _ in 0..count {
             let k = u16_(&mut rest)?;
@@ -105,7 +120,30 @@ pub fn decode(bytes: &[u8]) -> Option<Chunk> {
             }
         }
     }
-    rest.is_empty().then_some(Chunk { blocks, flow, dirty: false, chests })
+    let mut farm = HashMap::new();
+    let mut farm_t = -1.0;
+    if ver >= 4 {
+        let count = u16_(&mut rest)?;
+        for _ in 0..count {
+            let k = u16_(&mut rest)?;
+            let (v, r) = rest.split_first_chunk::<4>()?;
+            rest = r;
+            let v = f32::from_le_bytes(*v);
+            if (k as usize) < CHUNK_LEN && v.is_finite() && is_farm_cell(blocks[k as usize]) {
+                farm.insert(k, v.clamp(0.0, 24.0));
+            }
+        }
+        let (t, r) = rest.split_first_chunk::<8>()?;
+        rest = r;
+        farm_t = f64::from_le_bytes(*t);
+    }
+    // 舊存檔、或檔案裡漏掉的:耕地和作物格都要有一筆
+    for (i, &b) in blocks.iter().enumerate() {
+        if is_farm_cell(b) {
+            farm.entry(i as u16).or_insert(0.0);
+        }
+    }
+    rest.is_empty().then_some(Chunk { blocks, flow, dirty: false, chests, farm, farm_t })
 }
 
 /// 先寫暫存檔再改名,存到一半當掉也不會留下壞掉的區塊。
@@ -187,4 +225,14 @@ pub fn save_rpg(dir: &Path, text: &str) -> io::Result<()> {
 
 pub fn load_rpg(dir: &Path) -> Option<String> {
     fs::read_to_string(dir.join("rpg.txt")).ok()
+}
+
+/// 種田:farm.rs 的文字格式(農場時鐘、發現的作物、收成數、料理效果)
+pub fn save_farm(dir: &Path, text: &str) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    fs::write(dir.join("farm.txt"), text)
+}
+
+pub fn load_farm(dir: &Path) -> Option<String> {
+    fs::read_to_string(dir.join("farm.txt")).ok()
 }

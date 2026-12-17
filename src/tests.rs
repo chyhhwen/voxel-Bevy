@@ -392,11 +392,18 @@ fn chest_moves_and_saves_v3() {
 #[test]
 fn old_v2_saves_still_load_and_bag_file_roundtrips() {
     let c = terrain::Gen::new(SEED).generate((0, 0));
-    let mut v3 = save::encode(&c);
-    // 把 VXC3 改回 VXC2:拿掉最後的箱子數量(0 個 = 2 bytes)
-    v3.truncate(v3.len() - 2);
-    v3[..4].copy_from_slice(b"VXC2");
-    let back = save::decode(&v3).expect("舊存檔要讀得到");
+    let v4 = save::encode(&c);
+    // VXC3:沒有最後的田(數量 2 bytes + 農場時鐘 8 bytes)
+    let mut v3 = v4.clone();
+    v3.truncate(v4.len() - 10);
+    v3[..4].copy_from_slice(b"VXC3");
+    let back = save::decode(&v3).expect("VXC3 要讀得到");
+    assert_eq!(back.blocks, c.blocks);
+    // VXC2:再拿掉箱子數量(0 個 = 2 bytes)
+    let mut v2 = v4.clone();
+    v2.truncate(v4.len() - 12);
+    v2[..4].copy_from_slice(b"VXC2");
+    let back = save::decode(&v2).expect("舊存檔要讀得到");
     assert_eq!(back.blocks, c.blocks);
     assert!(back.chests.is_empty());
 
@@ -740,11 +747,9 @@ fn books_teach_the_second_skill() {
     assert!(r.learn.contains(&roar));
     assert!(r.read(book).is_err(), "讀第二次沒用");
     assert!(r.news.contains(&News::Learned(roar)));
-    // 每本書都有合成方法(812 要等第 5 段的小麥)
+    // 每本書都有合成方法
     for s in SKILLS.iter().filter(|s| !s.fac && s.book != 0) {
-        if s.book != 812 {
-            assert!(items::RECIPES.iter().any(|x| x.out.0 == s.book), "{} 之書做得出來", s.n);
-        }
+        assert!(items::RECIPES.iter().any(|x| x.out.0 == s.book), "{} 之書做得出來", s.n);
     }
 }
 
@@ -935,4 +940,266 @@ fn skill_effects_fade_out() {
         f.tick(0.05);
     }
     assert_eq!(f.count(), (0, 0), "粒子和光圈都消失");
+}
+
+// ---- 第 5 段:種田 ----
+
+mod farming {
+    use super::flat_world;
+    use crate::block::*;
+    use crate::farm::{self, CROP_ITEM0, CROPS, DISH0, DISHES, Env, Farm, Fx, News, SEED0};
+    use crate::items::{self, Bag, Id};
+    use crate::save;
+    use crate::world::World;
+
+    fn dark(_: i32, _: i32, _: i32) -> u8 {
+        0
+    }
+    fn env(season: usize, rain: bool) -> Env<'static> {
+        Env { season, rain, sun_up: true, torch: &dark }
+    }
+    /// 固定的亂數(每次都一樣)
+    fn rng(seed: u32) -> impl FnMut() -> f32 {
+        let mut s = seed;
+        move || {
+            s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (s >> 8) as f32 / 16_777_216.0
+        }
+    }
+    /// 讓農場時鐘往前走 h 小時(每 0.25 小時算一次)
+    fn grow(w: &mut World, f: &mut Farm, e: &Env, h: f64) -> Vec<News> {
+        let mut r = rng(7);
+        let mut news = farm::tick(w, f, e, &mut r);
+        let mut t = 0.0;
+        while t < h {
+            f.hours += 0.25;
+            t += 0.25;
+            news.extend(farm::tick(w, f, e, &mut r));
+        }
+        news
+    }
+    /// 一塊泥土在 (x, 10, z),上面空著
+    fn dirt(w: &mut World, x: i32, z: i32) {
+        w.set(x, 10, z, DIRT);
+    }
+
+    #[test]
+    fn till_plant_water_and_grow() {
+        let mut w = flat_world(1, 10);
+        let mut f = Farm::default();
+        dirt(&mut w, 3, 3);
+        assert_eq!(farm::till(&mut w, [3, 10, 3], 1), vec![[3, 10, 3]]);
+        assert_eq!(w.get(3, 10, 3), FARM);
+        assert!(farm::till(&mut w, [5, 10, 5], 1).is_empty(), "石頭不能翻");
+        // 鐵鋤以上一次 3×3
+        for (x, z) in [(10, 9), (10, 10), (10, 11), (9, 10), (11, 10)] {
+            dirt(&mut w, x, z);
+        }
+        assert_eq!(farm::till(&mut w, [10, 10, 10], 3).len(), 5);
+
+        assert_eq!(farm::plant(&mut w, [3, 10, 3], 0, 0), Some(String::new()));
+        assert_eq!(w.get(3, 11, 3), crop_id(0, 0));
+        assert_eq!(farm::plant(&mut w, [3, 10, 3], 0, 0), None, "種過了");
+        // 乾的:長得慢(1/4)
+        let e = env(0, false);
+        let (rate, notes) = farm::grow_info(&w, (3, 11, 3), &e);
+        assert_eq!((rate, notes), (0.25, vec!["缺水"]));
+        grow(&mut w, &mut f, &e, 4.0);
+        assert_eq!(stage_of(w.get(3, 11, 3)), 0, "乾的 4 小時還很小");
+        // 澆水:一天都濕的,小麥 4 小時熟
+        assert!(farm::water_at(&mut w, [3, 11, 3]).is_some());
+        assert_eq!(w.get(3, 10, 3), FARM_W);
+        let before = w.farm_v(3, 11, 3);
+        grow(&mut w, &mut f, &e, 4.0);
+        assert_eq!(stage_of(w.get(3, 11, 3)), 3, "濕的 4 小時熟了(先前長了 {before})");
+        assert!(farm::tip(&w, [3, 11, 3], &e).unwrap().contains("成熟了"));
+        // 一天後乾掉
+        grow(&mut w, &mut f, &e, 24.0);
+        assert_eq!(w.get(3, 10, 3), FARM);
+        // 施肥:長得快 1.5 倍,只能施一次
+        assert!(farm::fertilize(&mut w, [3, 10, 3]).is_some());
+        assert_eq!(w.get(3, 10, 3), FARM_F);
+        assert!(farm::fertilize(&mut w, [3, 10, 3]).is_none());
+        // 耕地被挖掉:作物也沒了
+        w.set(3, 10, 3, STONE);
+        grow(&mut w, &mut f, &e, 0.5);
+        assert_eq!(w.get(3, 11, 3), AIR);
+    }
+
+    #[test]
+    fn rain_water_sprinklers_glass_and_paddy() {
+        let mut w = flat_world(1, 10);
+        let mut f = Farm::default();
+        for x in 0..12 {
+            dirt(&mut w, x, 3);
+            farm::till(&mut w, [x, 10, 3], 1);
+        }
+        // 下雨:頭上沒東西的耕地會濕
+        grow(&mut w, &mut f, &env(0, true), 0.5);
+        assert_eq!(w.get(0, 10, 3), FARM_W);
+        // 灑水器(3×3):離開 1 格內保持濕潤,2 格外會乾
+        let mut w = flat_world(1, 10);
+        for x in 0..8 {
+            dirt(&mut w, x, 3);
+            farm::till(&mut w, [x, 10, 3], 1);
+        }
+        w.set(0, 11, 4, SPRINK);
+        grow(&mut w, &mut f, &env(0, false), 1.0);
+        assert_eq!((w.get(1, 10, 3), w.get(3, 10, 3)), (FARM_W, FARM));
+        // 溫室:玻璃底下不看季節(冬天種小麥)
+        farm::plant(&mut w, [5, 10, 3], 0, 3).expect("種得下去");
+        let (_, notes) = farm::grow_info(&w, (5, 11, 3), &env(3, false));
+        assert!(notes.contains(&"非當季"));
+        w.set(5, 14, 3, GLASS);
+        let (_, notes) = farm::grow_info(&w, (5, 11, 3), &env(3, false));
+        assert!(notes.contains(&"溫室") && !notes.contains(&"非當季"), "{notes:?}");
+        // 稻米:耕地旁邊要有水
+        let rice = CROPS.iter().position(|c| c.w).expect("稻米");
+        assert!(farm::plant(&mut w, [6, 10, 3], rice, 1).unwrap().contains("水"));
+        assert!(farm::grow_info(&w, (6, 11, 3), &env(1, false)).1.contains(&"旁邊要有水"));
+        w.set(6, 10, 4, WATER);
+        assert!(!farm::grow_info(&w, (6, 11, 3), &env(1, false)).1.contains(&"旁邊要有水"));
+    }
+
+    #[test]
+    fn two_ripe_crops_breed_a_new_kind() {
+        let child = CROPS.iter().position(|c| c.a >= 0 && farm::tier(c.a as usize) == 1 && farm::tier(c.b as usize) == 1).unwrap();
+        let (a, b) = (CROPS[child].a as usize, CROPS[child].b as usize);
+        assert_eq!(farm::hybrid(a, b), Some(child));
+        assert_eq!(farm::hybrid(b, a), Some(child));
+        assert_eq!(farm::hybrid(a, a), Some(a), "一樣的作物:多長一株");
+        let mut w = flat_world(1, 10);
+        let mut f = Farm::default();
+        for x in 2..=4 {
+            dirt(&mut w, x, 3);
+            farm::till(&mut w, [x, 10, 3], 1);
+        }
+        w.set(2, 11, 3, crop_id(a, 3));
+        w.set(4, 11, 3, crop_id(b, 3));
+        assert!(!f.known(child));
+        let news = grow(&mut w, &mut f, &env(0, true), 48.0);
+        assert_eq!(crop_of(w.get(3, 11, 3)), child, "中間長出 {}", CROPS[child].n);
+        assert_eq!(news, vec![News::Found(child)]);
+        assert!(f.known(child));
+    }
+
+    #[test]
+    fn harvest_replants_and_weeds_give_seeds() {
+        let mut w = flat_world(1, 10);
+        let mut f = Farm::default();
+        let tomato = CROPS.iter().position(|c| c.r > 0.0).unwrap();
+        dirt(&mut w, 3, 3);
+        farm::till(&mut w, [3, 10, 3], 1);
+        w.set(3, 11, 3, crop_id(tomato, 3));
+        let h = farm::harvest(&mut w, &mut f, [3, 11, 3], true, &mut rng(1));
+        assert_eq!(h.crop, tomato);
+        assert!(h.n >= 1);
+        assert_eq!(f.harvested[tomato], 1);
+        // 收成後會再長的:從一半開始
+        let b = w.get(3, 11, 3);
+        assert_eq!((crop_of(b), stage_of(b)), (tomato, 1));
+        assert_eq!(w.farm_v(3, 11, 3), CROPS[tomato].r);
+        // 小麥:重種從頭來
+        w.set(3, 11, 3, crop_id(0, 3));
+        farm::harvest(&mut w, &mut f, [3, 11, 3], true, &mut rng(1));
+        assert_eq!(w.get(3, 11, 3), crop_id(0, 0));
+        // 挖掉還沒熟的:拿回種子
+        let (got, _) = farm::break_plant(&mut w, &mut f, [3, 11, 3], 0, &mut rng(1));
+        assert_eq!(got, vec![(SEED0, 1)]);
+        assert_eq!(w.get(3, 11, 3), AIR);
+        // 雜草:三成多會掉當季的種子
+        let mut seeds = 0;
+        let mut r = rng(3);
+        for _ in 0..200 {
+            w.set(5, 11, 5, TALL);
+            let (got, _) = farm::break_plant(&mut w, &mut f, [5, 11, 5], 0, &mut r);
+            seeds += got.len();
+            if let Some(&(id, _)) = got.first() {
+                assert!(farm::seed_crop(id).is_some_and(|c| c < 8));
+            }
+        }
+        assert!((50..90).contains(&seeds), "200 次掉了 {seeds} 次");
+    }
+
+    #[test]
+    fn cook_eat_buffs_and_save_text() {
+        let mut bag = Bag::default();
+        let j = DISHES.iter().position(|d| !d.fx.is_empty()).unwrap();
+        assert!(!farm::can_cook(&bag, j));
+        for &(c, k) in DISHES[j].i {
+            bag.give(CROP_ITEM0 + c as Id, k, 0);
+        }
+        assert!(farm::cook(&mut bag, j));
+        assert_eq!(bag.count(DISH0 + j as Id), 1);
+        assert!(DISHES[j].i.iter().all(|&(c, _)| bag.count(CROP_ITEM0 + c as Id) == 0));
+        let mut f = Farm::default();
+        let msg = farm::eat(&mut f, j);
+        let (fx, secs) = DISHES[j].fx[0];
+        assert!(msg.contains(farm::fx_name(fx)));
+        assert!(f.buff(fx));
+        f.advance(secs - 1.0, 0.0);
+        assert!(f.buff(fx));
+        f.advance(2.0, 0.0);
+        assert!(!f.buff(fx), "時間到就沒了");
+        // 存檔的一行
+        f.hours = 123.5;
+        f.discovered |= 1 << 20;
+        f.harvested[3] = 9;
+        f.buffs[Fx::Run as usize] = 42.0;
+        let back = Farm::from_text(&f.to_text());
+        assert_eq!((back.hours, back.discovered, back.harvested, back.buffs), (f.hours, f.discovered, f.harvested, f.buffs));
+        let junk = Farm::from_text("壞掉的檔案");
+        assert_eq!(junk.discovered, 0xff, "讀不懂就從頭開始");
+        // 每種料理都煮得出來(材料都是作物),每種作物和種子都有名字
+        for (j, d) in DISHES.iter().enumerate() {
+            let mut b = Bag::default();
+            for &(c, k) in d.i {
+                b.give(farm::ing_id(c), k, 0);
+            }
+            assert!(farm::cook(&mut b, j), "{}", d.n);
+        }
+        for c in 0..CROPS.len() {
+            assert!(items::exists(SEED0 + c as Id) && items::exists(CROP_ITEM0 + c as Id));
+        }
+    }
+
+    #[test]
+    fn farm_values_save_in_vxc4_and_old_saves_get_defaults() {
+        let mut w = flat_world(0, 10);
+        dirt(&mut w, 3, 3);
+        farm::till(&mut w, [3, 10, 3], 1);
+        farm::water_at(&mut w, [3, 10, 3]);
+        farm::plant(&mut w, [3, 10, 3], 0, 0);
+        w.set_farm_v(3, 11, 3, 0.4);
+        w.chunks.get_mut(&(0, 0)).unwrap().farm_t = 77.0;
+        let c = &w.chunks[&(0, 0)];
+        assert_eq!(c.farm.len(), 2);
+        let bytes = save::encode(c);
+        assert_eq!(&bytes[..4], b"VXC4");
+        let back = save::decode(&bytes).unwrap();
+        assert_eq!(back.farm, c.farm);
+        assert_eq!(back.farm_t, 77.0);
+        // 舊的 VXC3:耕地和作物還在,值從 0 開始
+        let mut v3 = bytes.clone();
+        v3.truncate(bytes.len() - 10 - 2 * 6);
+        v3[..4].copy_from_slice(b"VXC3");
+        let old = save::decode(&v3).expect("VXC3");
+        assert_eq!(old.farm.len(), 2);
+        assert!(old.farm.values().all(|&v| v == 0.0));
+        // 挖掉:那格的值跟著拿掉
+        let mut w2 = World::default();
+        w2.chunks.insert((0, 0), back);
+        w2.set(3, 11, 3, AIR);
+        assert_eq!(w2.chunks[&(0, 0)].farm.len(), 1);
+    }
+
+    #[test]
+    fn starter_kit_and_farm_recipes() {
+        let b = Bag::new_kit();
+        assert!(matches!(items::info(b.s[2].id).tool, Some((items::Tool::Hoe, _))));
+        assert_eq!(b.s[4], items::Slot::new(SEED0, 8));
+        for out in [BED as Id, 812, items::FERT] {
+            assert!(items::RECIPES.iter().any(|r| r.out.0 == out), "{} 做得出來", items::name(out));
+        }
+    }
 }

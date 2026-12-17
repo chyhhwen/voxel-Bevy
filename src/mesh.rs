@@ -441,8 +441,11 @@ fn model(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
 }
 
 fn cross(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
+    if b >= CROP0 {
+        return crop_hash(cx, b, x, y, z);
+    }
     if b != TALL {
-        return; // 作物的圖在第 5 段(種田)做
+        return;
     }
     let flags = F_PLANT | F_GRASS;
     let planes = [[[0.0, 0.0], [1.0, 1.0]], [[1.0, 0.0], [0.0, 1.0]]];
@@ -464,6 +467,38 @@ fn cross(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
             cx.face(false, [x, y, z], &vs, n, TALL_L, flags, [x, y, z], Some(1.0), 0.0);
             for (i, v) in vs.iter().enumerate() {
                 cx.out.solid.col[base + i][2] = 0.45 + 0.55 * v.p[1];
+            }
+        }
+    }
+}
+
+/// 作物:四片直立的面排成「#」(x = .25、.75 和 z = .25、.75),兩面都畫。熟的發光作物夜裡會亮
+fn crop_hash(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
+    let flags = F_PLANT | if glows(b) { F_GLOW_A } else { 0 };
+    let lay = layer(b, 0);
+    for q in [0.25f32, 0.75] {
+        for along_x in [false, true] {
+            for back in [false, true] {
+                // along_x:面沿著 x 走(位在 z = q);否則沿著 z 走(位在 x = q)
+                let at = |u: f32, h: f32| if along_x { [u, h, q] } else { [q, h, u] };
+                let (u0, u1) = if back { (1.0, 0.0) } else { (0.0, 1.0) };
+                let n = match (along_x, back) {
+                    (true, false) => [0.0, 0.0, 1.0],
+                    (true, true) => [0.0, 0.0, -1.0],
+                    (false, false) => [-1.0, 0.0, 0.0],
+                    (false, true) => [1.0, 0.0, 0.0],
+                };
+                let vs = [
+                    V { p: at(u0, 0.0), uv: [u0, 1.0] },
+                    V { p: at(u0, 1.0), uv: [u0, 0.0] },
+                    V { p: at(u1, 1.0), uv: [u1, 0.0] },
+                    V { p: at(u1, 0.0), uv: [u1, 1.0] },
+                ];
+                let base = cx.out.solid.pos.len();
+                cx.face(false, [x, y, z], &vs, n, lay, flags, [x, y, z], Some(1.0), 0.0);
+                for (i, v) in vs.iter().enumerate() {
+                    cx.out.solid.col[base + i][2] = 0.45 + 0.55 * v.p[1];
+                }
             }
         }
     }

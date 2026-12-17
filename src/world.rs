@@ -23,11 +23,23 @@ pub struct Chunk {
     pub dirty: bool,
     /// 箱子裡的東西,用區塊內的格子編號(`Chunk::idx`)找。放了東西才有。
     pub chests: HashMap<u16, Box<[Slot; CHEST_SLOTS]>>,
+    /// 耕地和作物格的數字(區塊內格子編號 → 值):作物是長了多少(0..1),耕地是還會濕幾個遊戲小時。
+    /// `World::set` 會自己加上、拿掉,種田的規則在 farm.rs
+    pub farm: HashMap<u16, f32>,
+    /// 這個區塊的田上次算到農場時鐘的第幾小時(區塊沒載入時田不會動,載回來一次補上)
+    pub farm_t: f64,
 }
 
 impl Chunk {
     pub fn empty() -> Self {
-        Chunk { blocks: vec![AIR; CHUNK_LEN], flow: vec![0; CHUNK_LEN], dirty: false, chests: HashMap::new() }
+        Chunk {
+            blocks: vec![AIR; CHUNK_LEN],
+            flow: vec![0; CHUNK_LEN],
+            dirty: false,
+            chests: HashMap::new(),
+            farm: HashMap::new(),
+            farm_t: -1.0,
+        }
     }
     #[inline]
     pub fn idx(x: i32, y: i32, z: i32) -> usize {
@@ -118,6 +130,15 @@ impl World {
         c.blocks[i] = id;
         c.flow[i] = 0;
         c.dirty = true;
+        match (is_farm_cell(old), is_farm_cell(id)) {
+            (false, true) => {
+                c.farm.insert(i as u16, 0.0);
+            }
+            (true, false) => {
+                c.farm.remove(&(i as u16));
+            }
+            _ => {}
+        }
         let light = pass(old) != pass(id) || emit(old) != emit(id) || sky_pass(old) != sky_pass(id);
         for dz in -1..=1 {
             for dx in -1..=1 {
@@ -130,6 +151,49 @@ impl World {
         }
         self.poke((x, y, z));
         true
+    }
+
+    /// 耕地、作物格的數字(見 `Chunk::farm`),沒有就是 0
+    pub fn farm_v(&self, x: i32, y: i32, z: i32) -> f32 {
+        if !(0..CH).contains(&y) {
+            return 0.0;
+        }
+        let (cp, lx, lz) = split(x, z);
+        self.chunks.get(&cp).and_then(|c| c.farm.get(&(Chunk::idx(lx, y, lz) as u16)).copied()).unwrap_or(0.0)
+    }
+    pub fn set_farm_v(&mut self, x: i32, y: i32, z: i32, v: f32) {
+        if !(0..CH).contains(&y) {
+            return;
+        }
+        let (cp, lx, lz) = split(x, z);
+        if let Some(c) = self.chunks.get_mut(&cp) {
+            let i = Chunk::idx(lx, y, lz);
+            if is_farm_cell(c.blocks[i]) {
+                c.farm.insert(i as u16, v);
+                c.dirty = true;
+            }
+        }
+    }
+    /// 載入的區塊裡所有耕地和作物格,和它們離上次算過了幾個小時(順便把區塊的時鐘撥到 now)
+    pub fn farm_cells(&mut self, now: f64) -> Vec<(Cell, f32)> {
+        let mut out = Vec::new();
+        for (cp, c) in self.chunks.iter_mut() {
+            if c.farm_t < 0.0 || c.farm.is_empty() {
+                c.farm_t = now;
+                continue;
+            }
+            let dh = (now - c.farm_t) as f32;
+            if dh <= 0.0 {
+                continue;
+            }
+            c.farm_t = now;
+            for &k in c.farm.keys() {
+                let k = k as i32;
+                out.push(((cp.0 * CW + k % CW, k / (CW * CW), cp.1 * CW + (k / CW) % CW), dh));
+            }
+        }
+        out.sort_unstable_by_key(|&(p, _)| p);
+        out
     }
 
     /// 這格的箱子(沒放過東西就給一個空的)。不是箱子回傳 None。改了要記得 `chest_changed`。

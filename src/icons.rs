@@ -713,6 +713,7 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
             }),
         );
     }
+    farm_icons(&mut m);
     m
 }
 
@@ -772,4 +773,453 @@ fn mat_icon(k: usize) -> Icon {
         s.set(5.0, 6.0, [255.0, 255.0, 255.0]);
         s.set(6.0, 5.0, [255.0, 255.0, 240.0]);
     })
+}
+
+// ---- 種田的小圖:種子袋、作物、料理(網頁版 seedIcon / produceIcon / dishIcon) ----
+
+/// 整張 16×16 掃一遍,橢圓裡的格子用 f(dx, dy, x, y) 上色
+fn disk(s: &mut Sprite, cx: f32, cy: f32, rx: f32, ry: f32, mut f: impl FnMut(f32, f32, f32, f32) -> C) {
+    for y in 0..16 {
+        for x in 0..16 {
+            let (x, y) = (x as f32, y as f32);
+            let (dx, dy) = ((x - cx) / rx, (y - cy) / ry);
+            if dx * dx + dy * dy <= 1.0 {
+                s.set(x, y, f(dx, dy, x, y));
+            }
+        }
+    }
+}
+
+fn produce_icon(cr: &crate::farm::Crop) -> Icon {
+    let f = cr.f;
+    let xc = cr.x.unwrap_or(shade_c(f, 0.7));
+    let l = cr.l;
+    let (fh, fd) = (shade_c(f, 1.2), shade_c(f, 0.75));
+    let shade3 = move |dx: f32, dy: f32| if dx + dy < -0.6 { fh } else if dx + dy > 0.7 { fd } else { f };
+    let leaf_top = |s: &mut Sprite, x: f32, y: f32| {
+        s.set(x, y, l);
+        s.set(x - 1.0, y - 1.0, l);
+        s.set(x + 1.0, y - 1.0, shade_c(l, 1.2));
+        s.set(x, y - 2.0, l);
+    };
+    let ic = cr.ic;
+    sprite(|s| match ic {
+        "ear" => {
+            for k in 0..3 {
+                for q in 0..11 {
+                    let c = if q > 5 { if q % 2 == 1 { f } else { fd } } else { shade_c(f, 0.6) };
+                    s.set(5.0 + k as f32 * 2.0 + q as f32 * 0.15, 14.0 - q as f32, c);
+                }
+            }
+        }
+        "rice" => {
+            for k in 0..3 {
+                for q in 0..10 {
+                    let qq = if q > 6 { (q - 6) as f32 } else { 0.0 };
+                    s.set(4.0 + k as f32 * 3.0 + qq * 0.6, 14.0 - q as f32, if q > 5 { f } else { shade_c(l, 0.8) });
+                }
+            }
+        }
+        "carrot" => {
+            for q in 0..9 {
+                let mut w = 0.0;
+                while w <= (8 - q) as f32 * 0.35 {
+                    s.set(7.0 + w, 5.0 + q as f32, if w != 0.0 { fd } else { f });
+                    s.set(7.0 - w, 5.0 + q as f32, f);
+                    w += 1.0;
+                }
+            }
+            leaf_top(s, 7.0, 4.0);
+        }
+        "daikon" => {
+            for q in 0..10 {
+                let mut w = 0.0;
+                while w <= 2.0 - q as f32 * 0.15 {
+                    s.set(7.0 + w, 4.0 + q as f32, if w > 1.0 { fd } else { f });
+                    s.set(7.0 - w, 4.0 + q as f32, f);
+                    w += 1.0;
+                }
+            }
+            leaf_top(s, 7.0, 3.0);
+        }
+        "potato" | "taro" => disk(s, 7.5, 8.5, 5.0, 4.0, |dx, dy, x, y| if (x as i32 * 5 + y as i32 * 3) % 11 == 0 { fd } else { shade3(dx, dy) }),
+        "yam" => disk(s, 7.5, 8.5, 6.0, 3.0, |dx, dy, _, _| shade3(dx, dy)),
+        "onion" => {
+            disk(s, 7.5, 9.5, 4.5, 4.2, |dx, dy, _, _| shade3(dx, dy));
+            s.set(7.0, 4.0, l);
+            s.set(8.0, 3.0, l);
+            s.set(7.0, 5.0, shade_c(f, 0.8));
+        }
+        "round" | "bell" => {
+            disk(s, 7.5, 9.0, 5.0, if ic == "bell" { 5.2 } else { 4.5 }, |dx, dy, _, _| shade3(dx, dy));
+            leaf_top(s, 7.0, 5.0);
+        }
+        "eggplant" => {
+            for q in 0..10 {
+                let q = q as f32;
+                let mut w = 0.0;
+                while w <= 1.4 + q * 0.15 {
+                    s.set(8.0 + q * 0.3 + w, 5.0 + q, if w > 1.0 { fd } else { f });
+                    s.set(8.0 + q * 0.3 - w, 5.0 + q, fh);
+                    w += 1.0;
+                }
+            }
+            leaf_top(s, 8.0, 4.0);
+        }
+        "chili" => {
+            for q in 0..10 {
+                let qq = if q > 6 { (q - 6) as f32 } else { 0.0 };
+                let qf = q as f32;
+                s.set(9.0 - qf * 0.5 + qq, 4.0 + qf, f);
+                s.set(10.0 - qf * 0.5 + qq, 4.0 + qf, if q < 8 { fd } else { f });
+            }
+            s.set(9.0, 3.0, l);
+        }
+        "pod" => {
+            for q in 0..11 {
+                let qf = q as f32;
+                s.set(3.0 + qf, 11.0 - qf * 0.6, f);
+                s.set(3.0 + qf, 12.0 - qf * 0.6, fd);
+                if q % 3 == 1 {
+                    s.set(3.0 + qf, 10.5 - qf * 0.6, fh);
+                }
+            }
+        }
+        "cob" => {
+            for q in 0..10 {
+                for w in -1i32..=1 {
+                    s.set(7.0 + w as f32 + q as f32 * 0.2, 4.0 + q as f32, if (q + w) % 2 != 0 { f } else { fd });
+                }
+            }
+            for q in 0..6 {
+                let qf = q as f32;
+                s.set(5.0 + qf * 0.2, 8.0 + qf, l);
+                s.set(10.0 + qf * 0.2, 8.0 + qf, shade_c(l, 0.8));
+            }
+        }
+        "head" | "cauli" => disk(s, 7.5, 8.5, 5.5, 5.0, |dx, dy, _, _| {
+            let r = dx * dx + dy * dy;
+            if ic == "cauli" && r > 0.55 {
+                l
+            } else if r > 0.7 {
+                shade_c(f, 0.8)
+            } else {
+                shade3(dx, dy)
+            }
+        }),
+        "cane" => {
+            for k in 0..2 {
+                for q in 0..12 {
+                    s.set(6.0 + k as f32 * 3.0 + q as f32 * 0.1, 14.0 - q as f32, if q % 4 == 3 { fd } else { f });
+                }
+            }
+            s.set(7.0, 2.0, l);
+            s.set(10.0, 2.0, l);
+        }
+        "berry" => {
+            for q in 0..8 {
+                let mut w = 0.0f32;
+                while w <= 3.5 - q as f32 * 0.45 {
+                    let seed = (q + w as i32) % 3 == 1;
+                    s.set(7.5 + w, 5.0 + q as f32, if seed { [250.0, 230.0, 120.0] } else { f });
+                    s.set(7.5 - w, 5.0 + q as f32, if seed { [250.0, 230.0, 120.0] } else { fh });
+                    w += 1.0;
+                }
+            }
+            leaf_top(s, 8.0, 4.0);
+        }
+        "berries" => {
+            for (x, y) in [(6.0, 7.0), (9.0, 6.0), (8.0, 10.0), (5.0, 11.0), (11.0, 10.0)] {
+                disk(s, x, y, 1.8, 1.8, |dx, dy, _, _| shade3(dx, dy));
+            }
+        }
+        "grape" => {
+            for q in 0..5 {
+                for w in 0..=(4 - q) {
+                    disk(s, 4.5 + w as f32 * 2.0 + q as f32, 5.0 + q as f32 * 2.0, 1.2, 1.2, |dx, dy, _, _| shade3(dx, dy));
+                }
+            }
+            s.set(8.0, 3.0, l);
+        }
+        "pumpkin" => {
+            disk(s, 7.5, 9.0, 6.0, 4.8, |dx, dy, _, _| if dx.abs() > 0.3 && dx.abs() < 0.45 { fd } else { shade3(dx, dy) });
+            s.set(7.0, 4.0, shade_c(l, 0.7));
+            s.set(8.0, 3.0, shade_c(l, 0.7));
+        }
+        "melon" => disk(s, 7.5, 8.5, 6.0, 5.0, |_, _, x, _| if x as i32 % 3 == 0 { xc } else { f }),
+        "sunflower" => disk(s, 7.5, 7.5, 6.0, 6.0, |dx, dy, _, _| if dx * dx + dy * dy < 0.35 { xc } else { f }),
+        "tulip" => {
+            disk(s, 7.5, 6.0, 3.4, 3.4, |_, _, x, y| if y < 4.0 && x as i32 % 2 == 1 { shade_c(f, 0.8) } else { f });
+            for q in 0..6 {
+                s.set(7.5, 9.0 + q as f32, l);
+            }
+            s.set(6.0, 12.0, l);
+            s.set(9.0, 11.0, l);
+        }
+        "rose" => {
+            disk(s, 7.5, 6.5, 4.0, 3.6, |_, _, x, y| if (x + y) as i32 % 3 == 0 { fd } else { f });
+            for q in 0..5 {
+                s.set(7.5, 10.0 + q as f32, l);
+            }
+            s.set(9.0, 12.0, l);
+        }
+        "lavender" => {
+            for q in 0..7 {
+                s.set(7.5, 3.0 + q as f32, f);
+                if q % 2 == 1 {
+                    s.set(6.5, 3.0 + q as f32, fd);
+                    s.set(8.5, 3.0 + q as f32, fd);
+                }
+            }
+            for q in 0..5 {
+                s.set(7.5, 10.0 + q as f32, l);
+            }
+        }
+        "moon" => {
+            for a in 0..5 {
+                let a = a as f32 * 1.257 - 1.57;
+                for q in 1..6 {
+                    s.set(7.5 + a.cos() * q as f32, 7.5 + a.sin() * q as f32, if q > 4 { fh } else { f });
+                }
+            }
+            s.set(7.5, 7.5, [255.0, 255.0, 220.0]);
+        }
+        "leaf" => {
+            for q in 0..11 {
+                let qf = q as f32;
+                let mut w = 0.0f32;
+                while w <= (qf / 10.0 * std::f32::consts::PI).sin() * 3.4 {
+                    s.set(4.0 + qf * 0.7 + w * 0.6, 12.0 - qf * 0.7 + w * 0.6, if w != 0.0 { f } else { shade_c(f, 0.7) });
+                    s.set(4.0 + qf * 0.7 - w * 0.6, 12.0 - qf * 0.7 - w * 0.6, fh);
+                    w += 1.0;
+                }
+            }
+        }
+        "beans" => {
+            for (x, y) in [(6.0, 6.0), (10.0, 8.0), (6.0, 11.0)] {
+                disk(s, x, y, 2.4, 1.8, |dx, _, _, _| if dx.abs() < 0.18 { shade_c(xc, 0.6) } else { xc });
+            }
+        }
+        "pineapple" => {
+            disk(s, 7.5, 10.0, 4.0, 4.8, |_, _, x, y| if (x + y) as i32 % 2 != 0 { f } else { fd });
+            for q in 0..5 {
+                let qf = q as f32;
+                s.set(5.5 + qf, 4.0 - (q % 2) as f32, l);
+                s.set(6.5 + qf * 0.5, 5.0, shade_c(l, 0.8));
+            }
+        }
+        "star" => {
+            for a in 0..5 {
+                let a = a as f32 * 1.257 - 1.57;
+                for q in 0..6 {
+                    s.set(7.5 + a.cos() * q as f32, 7.8 + a.sin() * q as f32, if q < 2 { fh } else { f });
+                }
+            }
+            disk(s, 7.5, 7.8, 2.0, 2.0, |_, _, _, _| fh);
+        }
+        _ => disk(s, 7.5, 8.5, 5.0, 5.0, |dx, dy, _, _| shade3(dx, dy)),
+    })
+}
+
+/// 種子:一個小布袋,中間印著作物的顏色
+fn seed_icon(cr: &crate::farm::Crop) -> Icon {
+    sprite(|s| {
+        for y in 5..15 {
+            for x in 3..13 {
+                let (dx, dy) = ((x as f32 - 7.5) / 5.0, (y as f32 - 10.0) / 5.0);
+                if dx * dx + dy * dy * 0.7 <= 1.0 {
+                    let c = if dx < -0.4 {
+                        [222.0, 196.0, 150.0]
+                    } else if dx > 0.5 {
+                        [168.0, 136.0, 90.0]
+                    } else {
+                        [200.0, 170.0, 120.0]
+                    };
+                    s.set(x as f32, y as f32, c);
+                }
+            }
+        }
+        for x in 6..10 {
+            s.set(x as f32, 4.0, [150.0, 118.0, 76.0]);
+            s.set(x as f32, 3.0, [200.0, 170.0, 120.0]);
+        }
+        for y in 8..13 {
+            for x in 6..10 {
+                if (x as f32 - 7.5).powi(2) + (y as f32 - 10.2).powi(2) < 5.0 {
+                    s.set(x as f32, y as f32, cr.f);
+                }
+            }
+        }
+    })
+}
+
+fn dish_icon(d: &crate::farm::Dish) -> Icon {
+    let c = d.col;
+    let (ch, cd) = (shade_c(c, 1.18), shade_c(c, 0.78));
+    let (w, wd) = ([240.0, 238.0, 232.0], [196.0, 194.0, 188.0]);
+    let ic = d.ic;
+    sprite(|s| match ic {
+        "bread" => disk(s, 7.5, 9.0, 6.5, 4.0, |_, dy, x, _| {
+            if dy < -0.2 && x as i32 % 3 == 0 {
+                cd
+            } else if dy < 0.0 {
+                ch
+            } else {
+                c
+            }
+        }),
+        "bowl" | "salad" => {
+            disk(s, 7.5, 8.0, 6.0, 2.0, |dx, _, x, y| {
+                let (x, y) = (x as i32, y as i32);
+                if ic == "salad" {
+                    if (x + y) % 3 != 0 {
+                        [110.0, 180.0, 70.0]
+                    } else if x % 4 != 0 {
+                        [220.0, 60.0, 50.0]
+                    } else {
+                        [240.0, 140.0, 40.0]
+                    }
+                } else if dx < -0.3 {
+                    ch
+                } else {
+                    c
+                }
+            });
+            for y in 9..14 {
+                for x in 2..14 {
+                    let ww = 6.0 - (y - 9) as f32 * 1.1;
+                    if (x as f32 - 7.5).abs() <= ww {
+                        s.set(x as f32, y as f32, if x < 7 { [214.0, 176.0, 120.0] } else { [182.0, 142.0, 92.0] });
+                    }
+                }
+            }
+        }
+        "plate" | "pasta" => {
+            disk(s, 7.5, 10.0, 7.0, 3.2, |dx, dy, _, _| if dx * dx + dy * dy > 0.6 { wd } else { w });
+            disk(s, 7.5, 9.0, 4.2, 2.2, |dx, _, x, y| {
+                if ic == "pasta" {
+                    if (x + y) as i32 % 2 != 0 { [236.0, 206.0, 120.0] } else { c }
+                } else if dx < -0.3 {
+                    ch
+                } else {
+                    c
+                }
+            });
+        }
+        "onigiri" => {
+            for y in 3..14 {
+                for x in 2..14 {
+                    let (xf, yf) = (x as f32, y as f32);
+                    if (xf - 7.5).abs() <= (yf - 2.0) * 0.6 {
+                        s.set(xf, yf, if y > 10 && (xf - 7.5).abs() < 3.0 { [30.0, 44.0, 34.0] } else { w });
+                    }
+                }
+            }
+        }
+        "cake" | "starcake" => {
+            for y in 5..14 {
+                for x in 2..14 {
+                    s.set(x as f32, y as f32, if y < 7 { ch } else if y % 3 == 0 { c } else { [246.0, 230.0, 196.0] });
+                }
+            }
+            if ic == "starcake" {
+                let gold = [255.0, 236.0, 120.0];
+                s.set(7.0, 2.0, gold);
+                s.set(6.0, 3.0, gold);
+                s.set(8.0, 3.0, gold);
+                s.set(7.0, 3.0, [255.0, 250.0, 200.0]);
+                s.set(7.0, 4.0, gold);
+            } else {
+                s.set(7.0, 4.0, [230.0, 30.0, 50.0]);
+                s.set(8.0, 4.0, [230.0, 30.0, 50.0]);
+                s.set(7.0, 3.0, [90.0, 150.0, 60.0]);
+            }
+        }
+        "balls" => {
+            for (x, y) in [(5.0, 10.0), (10.0, 10.0), (7.5, 6.0)] {
+                disk(s, x, y, 2.8, 2.8, |dx, dy, _, _| if dx + dy < -0.5 { ch } else if dx + dy > 0.6 { cd } else { c });
+            }
+        }
+        "pie" => disk(s, 7.5, 9.0, 6.5, 4.0, |dx, dy, x, y| {
+            let (xi, yi) = (x as i32, y as i32);
+            if dx * dx + dy * dy > 0.7 {
+                [214.0, 170.0, 110.0]
+            } else if (xi + yi) % 4 == 0 || (xi - yi + 16) % 4 == 0 {
+                [230.0, 196.0, 130.0]
+            } else {
+                c
+            }
+        }),
+        "cup" => {
+            for y in 3..14 {
+                for x in 4..12 {
+                    let edge = x == 4 || x == 11 || y == 13;
+                    let col = if edge {
+                        [220.0, 236.0, 244.0]
+                    } else if y < 5 {
+                        [230.0, 244.0, 250.0]
+                    } else if x < 6 {
+                        ch
+                    } else {
+                        c
+                    };
+                    s.set(x as f32, y as f32, col);
+                }
+            }
+            for y in 6..10 {
+                s.set(12.0, y as f32, [220.0, 236.0, 244.0]);
+            }
+        }
+        "jar" => {
+            for y in 4..14 {
+                for x in 3..13 {
+                    let col = if y < 6 {
+                        [200.0, 160.0, 110.0]
+                    } else if x == 3 || x == 12 {
+                        [220.0, 236.0, 244.0]
+                    } else if x < 6 {
+                        ch
+                    } else {
+                        c
+                    };
+                    s.set(x as f32, y as f32, col);
+                }
+            }
+        }
+        "egg" => {
+            for y in 3..14 {
+                for x in 1..15 {
+                    let (dx, dy) = ((x as f32 - 7.5) / 6.5, (y as f32 - 8.5) / 4.8);
+                    if dx * dx + dy * dy <= 1.0 - 0.12 * (dy.atan2(dx) * 5.0).sin() {
+                        s.set(x as f32, y as f32, if dx > 0.5 { wd } else { w });
+                    }
+                }
+            }
+            disk(s, 8.5, 8.0, 2.6, 2.3, |dx, dy, _, _| if dx + dy < -0.5 { [255.0, 238.0, 150.0] } else { [250.0, 190.0, 36.0] });
+        }
+        "pudding" => {
+            disk(s, 7.5, 13.0, 7.0, 1.8, |dx, dy, _, _| if dx * dx + dy * dy > 0.45 { wd } else { w });
+            for y in 4..13 {
+                for x in 2..14 {
+                    let ww = 2.8 + (y - 4) as f32 * 0.42;
+                    if (x as f32 - 7.5).abs() <= ww {
+                        s.set(x as f32, y as f32, if y < 6 { [150.0, 84.0, 30.0] } else if x < 6 { ch } else { c });
+                    }
+                }
+            }
+        }
+        _ => disk(s, 7.5, 8.5, 5.0, 5.0, |_, _, _, _| c),
+    })
+}
+
+/// 把種田的小圖都放進表裡
+fn farm_icons(m: &mut HashMap<Id, Icon>) {
+    use crate::farm::{CROP_ITEM0, CROPS, DISH0, DISHES, SEED0};
+    for (i, c) in CROPS.iter().enumerate() {
+        m.insert(SEED0 + i as Id, seed_icon(c));
+        m.insert(CROP_ITEM0 + i as Id, produce_icon(c));
+    }
+    for (j, d) in DISHES.iter().enumerate() {
+        m.insert(DISH0 + j as Id, dish_icon(d));
+    }
 }

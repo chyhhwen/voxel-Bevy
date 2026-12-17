@@ -57,7 +57,9 @@ pub struct Inv {
     /// 揮手的動畫(秒)
     pub swing: f32,
     clock: f32,
-    craft_scroll: f32,
+    pub craft_scroll: f32,
+    /// 品種圖上點選的作物
+    pub tree_sel: Option<usize>,
     /// 面板顯示背包還是職業頁
     pub page: Page,
     /// 重選派系:第一次按的時間(4 秒內再按一次才算)
@@ -92,6 +94,7 @@ impl Inv {
             swing: 0.0,
             clock: 0.0,
             craft_scroll: 0.0,
+            tree_sel: None,
             page: Page::Bag,
             confirm_at: -9.0,
         }
@@ -162,6 +165,8 @@ pub enum Hit {
     CraftList,
     /// 職業頁、選職業、選派系上的東西
     Job(JobHit),
+    /// 料理頁、品種圖
+    Farm(crate::farmui::FarmHit),
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Btn {
@@ -198,8 +203,8 @@ pub struct Hand;
 const GOLD: Color = Color::srgb(0.95, 0.78, 0.3);
 const SLOT_BG: Color = Color::srgba(0.0, 0.0, 0.0, 0.45);
 const SLOT_EDGE: Color = Color::srgba(1.0, 1.0, 1.0, 0.18);
-const DIM: Color = Color::srgba(1.0, 1.0, 1.0, 0.6);
-const MISS: Color = Color::srgb(1.0, 0.45, 0.4);
+pub const DIM: Color = Color::srgba(1.0, 1.0, 1.0, 0.6);
+pub const MISS: Color = Color::srgb(1.0, 0.45, 0.4);
 
 /// 準心周圍、快捷欄、面板、拖曳中的小圖。setup 時呼叫一次。
 /// 一顆心(外框)和裡面的紅色(半顆就一半寬)
@@ -335,7 +340,7 @@ pub fn spawn(commands: &mut Commands, font: &UiFont) {
     ));
 }
 
-fn icon(icons: &Icons, id: Id) -> ImageNode {
+pub fn icon(icons: &Icons, id: Id) -> ImageNode {
     match icons.img.get(&id) {
         Some(h) => ImageNode::new(h.clone()),
         None => ImageNode { color: Color::NONE, ..default() },
@@ -514,7 +519,17 @@ fn craft_list(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiF
     });
 }
 
-fn draw_panel(commands: &mut Commands, root: Entity, inv: &Inv, chest: Option<&[Slot; CHEST_SLOTS]>, icons: &Icons, font: &UiFont, rpg: &Rpg) {
+#[allow(clippy::too_many_arguments)]
+fn draw_panel(
+    commands: &mut Commands,
+    root: Entity,
+    inv: &Inv,
+    chest: Option<&[Slot; CHEST_SLOTS]>,
+    icons: &Icons,
+    font: &UiFont,
+    rpg: &Rpg,
+    farm: &crate::farm::Farm,
+) {
     commands.entity(root).despawn_children();
     let src = inv.press.as_ref().filter(|p| p.moved).map(|p| (p.area, p.k));
     commands.entity(root).with_children(|r| {
@@ -535,10 +550,15 @@ fn draw_panel(commands: &mut Commands, root: Entity, inv: &Inv, chest: Option<&[
                     (true, _) => "箱子",
                     (false, Page::Bag) => "背包 · 金框的第一排是快捷欄",
                     (false, Page::Job) => "職業頁(J)",
+                    (false, Page::Cook) => "料理",
+                    (false, Page::Tree) => "品種圖",
                     (false, _) => "",
                 };
                 heading(t, font, title);
                 t.spawn(Node { column_gap: px(8), ..default() }).with_children(|b| {
+                    if inv.chest.is_none() && matches!(inv.page, Page::Bag | Page::Cook | Page::Tree) {
+                        crate::farmui::tabs(b, inv, font);
+                    }
                     if inv.chest.is_none() && inv.page == Page::Bag && rpg.job.is_some() {
                         b.spawn((
                             Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
@@ -552,6 +572,10 @@ fn draw_panel(commands: &mut Commands, root: Entity, inv: &Inv, chest: Option<&[
                     button(b, font, "關閉(Esc)", Btn::Close, false);
                 });
             });
+            if inv.chest.is_none() && matches!(inv.page, Page::Cook | Page::Tree) {
+                crate::farmui::panel(p, inv, farm, icons, font);
+                return;
+            }
             if inv.chest.is_none() && inv.page != Page::Bag {
                 jobs::panel(p, inv, rpg, font);
                 return;
@@ -667,7 +691,7 @@ pub fn keys(
         inv.select(s);
     }
     let toggle = keys.just_pressed(KeyCode::KeyI) || keys.just_pressed(KeyCode::Tab);
-    if toggle && inv.open && inv.chest.is_none() && inv.page != Page::Bag {
+    if toggle && inv.open && inv.chest.is_none() && matches!(inv.page, Page::Job | Page::PickJob | Page::PickFac) {
         // 職業頁開著,按 I:換成背包
         inv.page = Page::Bag;
         inv.dirty = true;
@@ -678,7 +702,7 @@ pub fn keys(
     // J:職業頁(還沒選職業就是選職業)
     if keys.just_pressed(KeyCode::KeyJ) && !g.health.dead {
         let want = if g.rpg.job.is_none() { Page::PickJob } else { Page::Job };
-        if inv.open && inv.chest.is_none() && inv.page != Page::Bag {
+        if inv.open && inv.chest.is_none() && matches!(inv.page, Page::Job | Page::PickJob | Page::PickFac) {
             set_open(&mut inv, &mut cursor, false);
         } else {
             jobs::open_page(&mut inv, &mut cursor, want);
@@ -891,6 +915,7 @@ pub fn panel_mouse(
             }
         }
         Some(Hit::Job(h)) => jobs::press(h, &mut inv, &mut g, &me, &mut cursor),
+        Some(Hit::Farm(h)) => crate::farmui::press(h, &mut inv),
         Some(Hit::Craft(ri)) => {
             let r = &RECIPES[ri];
             if let Some(left) = items::craft(&mut inv.bag, r) {
@@ -952,7 +977,7 @@ pub fn draw(
         inv.dirty = false;
         if inv.open {
             let chest = inv.chest.and_then(|c| g.world.chest_mut(c[0], c[1], c[2]).map(|s| *s));
-            draw_panel(&mut commands, root_e, &inv, chest.as_ref(), &icons, &font, &g.rpg);
+            draw_panel(&mut commands, root_e, &inv, chest.as_ref(), &icons, &font, &g.rpg, &g.farm);
         } else {
             commands.entity(root_e).despawn_children();
         }

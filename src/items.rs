@@ -2,12 +2,13 @@
 //! 照網頁版的 IT / TKIND / RCP / give / take / chestApply / chDrop。不依賴 Bevy,`cargo test` 測得到。
 //!
 //! 物品編號跟網頁版一樣:方塊 1–99 就是方塊編號,100–106 材料,110 起工具,160–164 水壺水桶肥料。
-//! 種子、作物、料理、寵物、裝備、召喚石、藍圖的編號也照網頁版,等各自的階段再加進來。
+//! 種子 200 起、作物 300 起、料理 400 起(第 5 段);寵物、裝備、召喚石、藍圖的編號也照網頁版,等各自的階段再加進來。
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use crate::block::*;
+use crate::farm;
 
 pub type Id = u16;
 
@@ -171,6 +172,14 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     }
     it.insert(SCROLL, m("修練卷軸", 16, 0));
     it.insert(SCROLL2, m("高級修練卷軸", 16, 0));
+    // 種田(第 5 段):種子、收成的作物、料理。賣價在市集(第 7 段)算
+    for (i, c) in farm::CROPS.iter().enumerate() {
+        it.insert(farm::SEED0 + i as Id, m(&format!("{}種子", c.n), 0, 0));
+        it.insert(farm::CROP_ITEM0 + i as Id, m(c.n, 0, 0));
+    }
+    for (j, d) in farm::DISHES.iter().enumerate() {
+        it.insert(farm::DISH0 + j as Id, m(d.n, 16, 0));
+    }
     it
 });
 
@@ -307,11 +316,17 @@ impl Default for Bag {
 }
 
 impl Bag {
-    /// 新世界的背包。網頁版還有鋤頭、澆水壺、種子、料理,等第 5 段種田做好再放進來。
+    /// 新世界的背包(跟網頁版 newKit 一樣):泥土、火把、木鋤、澆水壺、小麥/胡蘿蔔/馬鈴薯種子、兩個麵包
     pub fn new_kit() -> Bag {
         let mut b = Bag::default();
         b.s[0] = Slot::new(DIRT as Id, 16);
         b.s[1] = Slot::new(TORCH as Id, 8);
+        b.s[2] = Slot::new(150, 1);
+        b.s[3] = Slot::new(CAN, 1);
+        b.s[4] = Slot::new(farm::SEED0, 8);
+        b.s[5] = Slot::new(farm::SEED0 + 1, 4);
+        b.s[6] = Slot::new(farm::SEED0 + 2, 4);
+        b.s[7] = Slot::new(farm::DISH0, 2);
         b
     }
     /// 放進背包,回傳放不下的數量(呼叫的人把它丟在腳邊)
@@ -411,11 +426,12 @@ pub struct Recipe {
     pub out: (Id, u16),
 }
 
-/// 合成表,順序跟網頁版一樣。要用作物的(床、小麥肥料、紙拉門、榻榻米)等第 5 段種田再加。
+/// 合成表,順序跟網頁版一樣。
 pub static RECIPES: LazyLock<Vec<Recipe>> = LazyLock::new(|| {
     let r = |ins: &[(Id, u16)], out: (Id, u16)| Recipe { ins: ins.to_vec(), out };
     let (wood, leaf, plank, glass, torch) = (WOOD as Id, LEAF as Id, PLANK as Id, GLASS as Id, TORCH as Id);
     let (dirt, stone, sand, roof, shoji) = (DIRT as Id, STONE as Id, SAND as Id, ROOF as Id, SHOJI as Id);
+    let wheat = farm::CROP_ITEM0;
     let mut v = vec![
         r(&[(wood, 1)], (torch, 4)),
         r(&[(wood, 1)], (STICK, 4)),
@@ -435,8 +451,10 @@ pub static RECIPES: LazyLock<Vec<Recipe>> = LazyLock::new(|| {
         r(&[(IRON_INGOT, 2), (plank, 1)], (CAN, 1)),
         r(&[(IRON_INGOT, 2), (glass, 1)], (SPRINK as Id, 1)),
         r(&[(IRON_INGOT, 2), (DIAMOND_ITEM, 1)], (SPRINK2 as Id, 1)),
+        r(&[(plank, 3), (wheat, 3)], (BED as Id, 1)),
         r(&[(plank, 8)], (CHEST0 as Id, 1)),
         r(&[(DARK_CORE, 1)], (FERT, 4)),
+        r(&[(wheat, 4)], (FERT, 2)),
         r(&[(dirt, 2), (COAL_ITEM, 1)], (roof, 4)),
         r(&[(roof, 3)], (STEEP, 4)),
         r(&[(roof, 3)], (GENTLE, 4)),
@@ -445,15 +463,18 @@ pub static RECIPES: LazyLock<Vec<Recipe>> = LazyLock::new(|| {
         r(&[(stone, 1), (sand, 1)], (PLASTER as Id, 2)),
         r(&[(wood, 1)], (TIMBER as Id, 2)),
         r(&[(plank, 4), (COAL_ITEM, 1)], (CEDAR as Id, 4)),
+        r(&[(STICK, 2), (farm::CROP_ITEM0 + 7, 1)], (shoji, 2)),
+        r(&[(farm::CROP_ITEM0 + 6, 3)], (TATAMI as Id, 2)),
         r(&[(plank, 4), (IRON_INGOT, 1)], (LACQUER as Id, 4)),
         r(&[(stone, 1)], (GRAVEL as Id, 2)),
         r(&[(stone, 1)], (PAVING as Id, 1)),
         r(&[(shoji, 1), (torch, 1)], (LANTERN as Id, 1)),
         r(&[(stone, 4), (torch, 1)], (TOURO as Id, 1)),
-        // 職業(第 4 段)。治療術之書要小麥,等第 5 段種田再加
+        // 職業(第 4 段)
         r(&[(STICK, 2), (COAL_ITEM, 1)], (STAFF, 1)),
         r(&[(IRON_INGOT, 3), (plank, 4)], (BOOK0, 1)),
         r(&[(ARROW, 16), (IRON_INGOT, 2)], (BOOK0 + 1, 1)),
+        r(&[(wheat, 6), (IRON_INGOT, 2)], (BOOK0 + 2, 1)),
         r(&[(DIAMOND_ITEM, 1), (plank, 4)], (BOOK0 + 3, 1)),
         r(&[(COAL_ITEM, 2), (plank, 2)], (SCROLL, 1)),
         r(&[(DIAMOND_ITEM, 1), (IRON_INGOT, 2)], (SCROLL2, 1)),
@@ -625,15 +646,15 @@ pub fn how(id: Id) -> String {
             Tool::Sword => format!("劍:打怪物,每下 {} 點傷害", it.dmg),
             Tool::Axe => "斧頭:砍木頭、木板很快".into(),
             Tool::Shovel => "鏟子:挖泥土、沙土、草地很快".into(),
-            Tool::Hoe => "鋤頭:翻土種菜(第 5 段種田才能用)".into(),
+            Tool::Hoe => format!("鋤頭:對草地或泥土右鍵,翻成可以種菜的耕地{}", if t >= 3 { "(一次 3×3)" } else { "" }),
         };
     }
     let s = match id {
-        CAN => "對耕地澆水(第 5 段種田才能用)",
+        CAN => "對耕地右鍵澆水,周圍 3×3 濕潤一整天",
         BUCKET => "對著水或岩漿右鍵,裝一桶",
         LAVA_BUCKET => "右鍵把岩漿倒出來(碰到水變成火山岩)",
-        WATER_BUCKET => "右鍵把水倒出來",
-        FERT => "對耕地施肥(第 5 段種田才能用)",
+        WATER_BUCKET => "右鍵把水倒出來(稻米、甘蔗、芋頭要種在水旁邊)",
+        FERT => "對耕地右鍵施肥,作物長快 50%",
         BOW => "右鍵射箭(背包裡要有箭)",
         ARROW => "弓的箭,用木頭做",
         DARK_CORE => "怪物掉的,可以做火把和肥料",
@@ -653,6 +674,21 @@ pub fn how(id: Id) -> String {
     if !s.is_empty() {
         return s.into();
     }
+    if let Some(c) = farm::seed_crop(id) {
+        let cr = &farm::CROPS[c];
+        return format!(
+            "對耕地右鍵種下 · {}天的作物 · {} 小時成熟{}",
+            farm::season_text(cr.s),
+            cr.g,
+            if cr.w { " · 要種在水旁邊" } else { "" }
+        );
+    }
+    if farm::produce_crop(id).is_some() {
+        return "可以在料理頁(背包的「料理」)煮成料理".into();
+    }
+    if let Some(j) = farm::dish_of(id) {
+        return format!("右鍵吃掉:{}", farm::fx_text(&farm::DISHES[j]));
+    }
     if (MAT0..MAT0 + 5).contains(&id) {
         let k = (id - MAT0) as usize;
         let mob = ["史萊姆", "樹精", "木乃伊", "熔岩怪", "雪怪"][k];
@@ -661,11 +697,11 @@ pub fn how(id: Id) -> String {
     let b = id as u8;
     let s = match b {
         TORCH => "右鍵放下,照亮四周",
-        BED => "放下後可以睡覺(睡覺等第 5 段)",
+        BED => "放下後,晚上對床右鍵睡到天亮",
         _ if is_chest(b) => "右鍵放下,再對它右鍵打開:可以放 24 格東西;打破箱子時,裡面的東西會掉出來",
-        SPRINK => "放在田裡,周圍 3×3 的耕地一直保持濕潤(第 5 段)",
-        SPRINK2 => "放在田裡,周圍 5×5 的耕地一直保持濕潤(第 5 段)",
-        GLASS => "透明的方塊",
+        SPRINK => "放在田裡,周圍 3×3 的耕地一直保持濕潤",
+        SPRINK2 => "放在田裡,周圍 5×5 的耕地一直保持濕潤",
+        GLASS => "透明的方塊;玻璃屋頂下的作物不分季節",
         MAGMA => "方塊:右鍵放下,會發光",
         _ if id == STEEP => "45° 屋頂斜坡,朝你面對的方向往上斜;對著斜面右鍵往上接,轉角會自動接成屋簷的角",
         _ if id == GENTLE => "日式屋頂常見的緩坡(兩格升一格),上下兩段自動接好;對著斜面右鍵往上接,轉角自動接好",
