@@ -220,7 +220,7 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
         TalkHit::Peace => {
             g.story.peace = !g.story.peace;
             if g.story.peace {
-                g.mobs.list.clear();
+                g.mobs.clear_mobs();
                 inv.toast("和平模式:不會再有怪物");
             } else {
                 inv.toast("和平模式關掉了");

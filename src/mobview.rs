@@ -1,4 +1,5 @@
 //! 怪物、召喚的動物、箭和火球、怪物血條畫在畫面上。
+//! 怪物和箭是實體:sync 把規則那邊新生的生成實體、打倒的拿掉,place 每幀擺;召喚的動物和寵物還用一池物件輪流畫。
 //! 怪物的樣子照網頁版:一個個方塊,顏色加上花紋、雜訊、臉上的眼睛,先烤進頂點顏色(網頁版在著色器裡每個像素算)。
 //! 會動的部分(走路擺腿、飄、晃)分成小物件,每幀照網頁版 petOff 移。
 
@@ -224,10 +225,6 @@ pub struct MobPart(u8);
 #[derive(Component)]
 pub struct MobMesh;
 #[derive(Component)]
-pub struct BarBack;
-#[derive(Component)]
-pub struct BarFront;
-#[derive(Component)]
 pub struct ArrowView;
 
 /// 畫面上的一隻(怪物或召喚的動物)
@@ -240,8 +237,6 @@ pub struct Body {
     pub moving: bool,
     pub ws: f32,
     pub hurt: bool,
-    /// 血條:現在、滿(召喚的動物不畫)
-    pub hp: Option<(i32, i32)>,
     /// 寶寶小一點
     pub scale: f32,
 }
@@ -256,12 +251,11 @@ impl Body {
             moving: m.moving,
             ws: m.ws,
             hurt: m.ht > 0.0,
-            hp: Some((m.hp, m.mx)),
             scale: 1.0,
         }
     }
     pub fn of_ally(a: &mobs::Ally) -> Body {
-        Body { look: KINDS.len() + a.k, id: a.id, p: Vec3::new(a.x, a.y, a.z), yaw: a.yaw, moving: a.moving, ws: a.ws, hurt: false, hp: None, scale: 1.0 }
+        Body { look: KINDS.len() + a.k, id: a.id, p: Vec3::new(a.x, a.y, a.z), yaw: a.yaw, moving: a.moving, ws: a.ws, hurt: false, scale: 1.0 }
     }
     /// 寵物和野生動物(接在召喚的動物後面)
     pub fn of_pet(p: &crate::pets::Pet) -> Body {
@@ -273,7 +267,6 @@ impl Body {
             moving: p.amp > 0.5,
             ws: p.t,
             hurt: false,
-            hp: None,
             scale: p.grown,
         }
     }
@@ -290,15 +283,27 @@ fn kind_of(look: usize) -> &'static Kind {
     }
 }
 
-struct Slot {
-    root: Entity,
-    /// 每個網格:物件、平常的、剛被打的
+/// 一隻的樣子:每個網格(物件、平常的、剛被打的)、受傷了沒、跟著亮度變暗的材質、走路的擺動
+struct Look1 {
     shown: Vec<(Entity, Handle<Mesh>, Handle<Mesh>)>,
     hurt: bool,
     /// 跟著亮度變暗的材質(發光的部分另一個,永遠是亮的)
     lit: Handle<StandardMaterial>,
     /// 走路的擺動(慢慢變大變小)
     wa: f32,
+}
+
+/// 怪物實體身上的:牠的樣子和血條(血條另外兩個實體,跟著怪物一起拿掉)
+#[derive(Component)]
+pub struct MobView {
+    look: Look1,
+    bar: Option<(Entity, Entity)>,
+}
+
+/// 召喚的動物和寵物還沒變成實體:用一池物件輪流畫
+struct Slot {
+    root: Entity,
+    look: Look1,
     id: u32,
 }
 
@@ -307,14 +312,11 @@ pub struct MobLook {
     /// 每種怪物:每組動畫的 [一般, 發光, 一般(被打), 發光(被打)]
     kinds: Vec<Vec<(u8, [Option<Handle<Mesh>>; 4])>>,
     pool: Vec<Vec<Slot>>,
-    bars: Vec<(Entity, Entity)>,
-    arrows: Vec<Entity>,
     bar_quad: Handle<Mesh>,
     bar_mats: (Handle<StandardMaterial>, Handle<StandardMaterial>),
     arrow_mesh: Handle<Mesh>,
     arrow_mat: Handle<StandardMaterial>,
     glow: Handle<StandardMaterial>,
-    fires: Vec<Entity>,
     fire_mesh: Handle<Mesh>,
     fire_mat: Handle<StandardMaterial>,
 }
@@ -337,114 +339,225 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
     commands.insert_resource(look);
 }
 
-/// 每幀:怪物擺到位置、面向你、動畫、亮度和受傷變紅;血條;箭
+/// 在 e 底下掛上第 kind 種的方塊(每組動畫一個小物件)
+fn add_model(e: &mut EntityCommands, ml: &MobLook, kind: usize, mats: &mut Assets<StandardMaterial>) -> Look1 {
+    let lit = mats.add(StandardMaterial { unlit: true, ..default() });
+    let glow = ml.glow.clone();
+    let mut shown = Vec::new();
+    e.with_children(|c| {
+        for (f, ms) in ml.kinds.get(kind).into_iter().flatten() {
+            let mut e = c.spawn((Transform::default(), Visibility::Inherited, MobPart(*f)));
+            e.with_children(|cc| {
+                for (j, mat) in [(0, &lit), (1, &glow)] {
+                    if let (Some(a), Some(b)) = (&ms[j], &ms[j + 2]) {
+                        let id = cc.spawn((Mesh3d(a.clone()), MeshMaterial3d(mat.clone()), Transform::default(), MobMesh)).id();
+                        shown.push((id, a.clone(), b.clone()));
+                    }
+                }
+            });
+        }
+    });
+    Look1 { shown, hurt: false, lit, wa: 0.0 }
+}
+
+/// 擺一隻:位置、面向、動畫、亮度和受傷變紅。回傳根的 Transform
+#[allow(clippy::too_many_arguments)]
+fn pose<F: bevy::ecs::query::QueryFilter>(
+    l: &mut Look1,
+    root: Entity,
+    m: &Body,
+    t: f32,
+    br: f32,
+    mats: &mut Assets<StandardMaterial>,
+    children: &Query<&Children>,
+    parts: &mut Query<(&MobPart, &mut Transform), F>,
+    mesh_q: &mut Query<&mut Mesh3d, With<MobMesh>>,
+) -> Transform {
+    let kd = kind_of(m.look);
+    l.wa += ((if m.moving { 1.0 } else { 0.0 }) - l.wa) * 0.25;
+    let ph = m.ws % 6283.2 + t * 2.5;
+    if let Ok(ch) = children.get(root) {
+        for c in ch.iter() {
+            if let Ok((p, mut ptf)) = parts.get_mut(c) {
+                ptf.translation = pet_off(p.0, ph, l.wa);
+            }
+        }
+    }
+    if let Some(mut mm) = mats.get_mut(&l.lit) {
+        mm.base_color = Color::srgb(br, br, br);
+    }
+    if m.hurt != l.hurt {
+        l.hurt = m.hurt;
+        for (e, a, h) in &l.shown {
+            if let Ok(mut mh) = mesh_q.get_mut(*e) {
+                mh.0 = if m.hurt { h.clone() } else { a.clone() };
+            }
+        }
+    }
+    Transform { translation: m.p, rotation: Quat::from_rotation_y(m.yaw), scale: Vec3::new(kd.sx, kd.sy, kd.sx) * m.scale }
+}
+
+/// 血條的兩片:黑底、綠色(f:剩多少)
+fn bar_tf(m: &Body, f: f32, eye: &Transform) -> (Transform, Transform) {
+    let kd = kind_of(m.look);
+    let top = m.p + Vec3::Y * (kd.h() + 0.18) * kd.sy;
+    let (bw, bh) = (0.8, 0.07);
+    let right = eye.rotation * Vec3::X;
+    let toward = (eye.translation - top).normalize_or_zero() * 0.01;
+    let c = top - right * (bw * (1.0 - f) / 2.0) + toward;
+    (
+        Transform { translation: top, rotation: eye.rotation, scale: Vec3::new(bw, bh, 1.0) },
+        Transform { translation: c, rotation: eye.rotation, scale: Vec3::new(bw * f.max(0.001), bh, 1.0) },
+    )
+}
+
+/// 規則那邊這一幀打倒的、新生的怪物和箭:拿掉、生成實體(怪物掛上方塊,箭掛上網格)
+pub fn sync(
+    mut commands: Commands,
+    mut st: ResMut<mobs::Mobs>,
+    ml: Res<MobLook>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    mob_q: Query<(Entity, &mobs::Mob, &MobView)>,
+    arrow_q: Query<(Entity, &mobs::Arrow)>,
+) {
+    let st = &mut *st;
+    let wipe = std::mem::take(&mut st.wipe);
+    for (e, m, v) in &mob_q {
+        if wipe || st.gone.contains(&m.id) {
+            commands.entity(e).despawn();
+            if let Some((a, b)) = v.bar {
+                commands.entity(a).despawn();
+                commands.entity(b).despawn();
+            }
+        }
+    }
+    for (e, a) in &arrow_q {
+        if wipe || st.gone_arrows.contains(&a.id) {
+            commands.entity(e).despawn();
+        }
+    }
+    st.gone.clear();
+    st.gone_arrows.clear();
+    for m in st.born.drain(..) {
+        let k = m.k;
+        let mut e = commands.spawn((Transform::from_xyz(m.x, m.y, m.z), Visibility::Visible, m));
+        let look = add_model(&mut e, &ml, k, &mut mats);
+        e.insert(MobView { look, bar: None });
+    }
+    for mut a in st.born_arrows.drain(..) {
+        st.aseq += 1;
+        a.id = st.aseq;
+        let (mesh, mat) = if a.k > 0 { (&ml.fire_mesh, &ml.fire_mat) } else { (&ml.arrow_mesh, &ml.arrow_mat) };
+        commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), Transform::from_xyz(a.x, a.y, a.z), Visibility::Hidden, ArrowView, a));
+    }
+}
+
+/// 血條的實體
+#[derive(Component)]
+pub struct Bar;
+
+/// 每幀:每隻怪物擺到位置、面向你、動畫、亮度和受傷變紅、血條(沒滿才有);箭和火球跟著飛
+#[allow(clippy::too_many_arguments)]
+pub fn place(
+    mut commands: Commands,
+    time: Res<Time>,
+    chunks: Res<crate::Chunks>,
+    clock: Res<crate::Clock>,
+    ml: Res<MobLook>,
+    cam: Single<&Transform, With<crate::Me>>,
+    me: Single<&crate::Me>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut mob_q: Query<(Entity, &mobs::Mob, &mut MobView, &mut Transform), Without<crate::Me>>,
+    mut parts: Query<(&MobPart, &mut Transform), (Without<crate::Me>, Without<mobs::Mob>)>,
+    mut bars: Query<(&mut Transform, &mut Visibility), (With<Bar>, Without<crate::Me>, Without<mobs::Mob>, Without<MobPart>)>,
+    mut arrow_q: Query<(&mobs::Arrow, &mut Transform, &mut Visibility), (Without<crate::Me>, Without<mobs::Mob>, Without<MobPart>, Without<Bar>)>,
+    children: Query<&Children>,
+    mut mesh_q: Query<&mut Mesh3d, With<MobMesh>>,
+) {
+    let t = time.elapsed_secs() % 3600.0;
+    let bright = crate::bright_fn(&chunks, &clock);
+    let p = me.body.pos;
+    let mev = Vec3::new(p[0], p[1], p[2]);
+    let eye: &Transform = &cam;
+    for (e, m, mut v, mut tf) in &mut mob_q {
+        let b = Body::of_mob(m, mev);
+        *tf = pose(&mut v.look, e, &b, t, bright(b.p + Vec3::Y), &mut mats, &children, &mut parts, &mut mesh_q);
+        let full = (m.hp < m.mx).then(|| (m.hp.max(0) as f32 / m.mx as f32).clamp(0.0, 1.0));
+        match (full, v.bar) {
+            (Some(f), Some((bk, fr))) => {
+                let (tb, tfr) = bar_tf(&b, f, eye);
+                for (e, tt) in [(bk, tb), (fr, tfr)] {
+                    if let Ok((mut t0, mut vis)) = bars.get_mut(e) {
+                        *t0 = tt;
+                        *vis = Visibility::Visible;
+                    }
+                }
+            }
+            (Some(f), None) => {
+                let (tb, tfr) = bar_tf(&b, f, eye);
+                let bk = commands.spawn((Mesh3d(ml.bar_quad.clone()), MeshMaterial3d(ml.bar_mats.0.clone()), tb, Visibility::Visible, Bar)).id();
+                let fr = commands.spawn((Mesh3d(ml.bar_quad.clone()), MeshMaterial3d(ml.bar_mats.1.clone()), tfr, Visibility::Visible, Bar)).id();
+                v.bar = Some((bk, fr));
+            }
+            (None, Some((bk, fr))) => {
+                for e in [bk, fr] {
+                    if let Ok((_, mut vis)) = bars.get_mut(e) {
+                        *vis = Visibility::Hidden;
+                    }
+                }
+            }
+            (None, None) => {}
+        }
+    }
+    for (a, mut t0, mut vis) in &mut arrow_q {
+        let pos = Vec3::new(a.x, a.y, a.z);
+        if a.k > 0 {
+            // 火球、流星:發光的橘色方塊(會轉)
+            let sc = if a.k == 2 { 2.2 } else { 1.0 };
+            *t0 = Transform { translation: pos, rotation: Quat::from_euler(EulerRot::XYZ, t * 7.0, t * 5.0, 0.0), scale: Vec3::splat(sc) };
+            *vis = Visibility::Visible;
+        } else {
+            let vel = Vec3::new(a.vx, a.vy, a.vz);
+            *t0 = Transform::from_translation(pos).looking_to(vel.normalize_or(Vec3::Z), Vec3::Y);
+            // 剛射出去、還貼在眼前的箭先不畫(不然會變成一大塊白色擋住畫面)
+            *vis = if pos.distance(eye.translation) < 1.2 { Visibility::Hidden } else { Visibility::Visible };
+        }
+    }
+}
+
+/// 召喚的動物和寵物(還沒變成實體):一池物件輪流擺
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     commands: &mut Commands,
     t: f32,
-    list: (&[Body], &[mobs::Arrow]),
-    eye: Transform,
-    me: Vec3,
+    list: &[Body],
     bright: impl Fn(Vec3) -> f32,
     look: &mut MobLook,
     mats: &mut Assets<StandardMaterial>,
-    q: &mut Query<(&mut Transform, &mut Visibility), (Without<crate::Me>, Without<MobPart>)>,
-    parts: &mut Query<(&MobPart, &mut Transform), Without<crate::Me>>,
+    q: &mut Query<(&mut Transform, &mut Visibility), (Without<crate::Me>, Without<MobPart>, Without<mobs::Mob>)>,
+    parts: &mut Query<(&MobPart, &mut Transform), (Without<crate::Me>, Without<mobs::Mob>)>,
     children: &Query<&Children>,
     mesh_q: &mut Query<&mut Mesh3d, With<MobMesh>>,
 ) {
-    let (mobs, arrows) = list;
     let mut used = vec![0usize; look.pool.len()];
-    let mut bars = 0;
-    for m in mobs {
-        let kd = kind_of(m.look);
-        let pool = &mut look.pool[m.look];
+    for m in list {
         let n = used[m.look];
         used[m.look] += 1;
-        if n == pool.len() {
-            let lit = mats.add(StandardMaterial { unlit: true, ..default() });
-            let glow = look.glow.clone();
-            let mut shown = Vec::new();
-            let root = commands
-                .spawn((Transform::default(), Visibility::Visible, MobBody))
-                .with_children(|c| {
-                    for (f, ms) in &look.kinds[m.look] {
-                        let mut e = c.spawn((Transform::default(), Visibility::Inherited, MobPart(*f)));
-                        e.with_children(|cc| {
-                            for (j, mat) in [(0, &lit), (1, &glow)] {
-                                if let (Some(a), Some(b)) = (&ms[j], &ms[j + 2]) {
-                                    let id = cc.spawn((Mesh3d(a.clone()), MeshMaterial3d(mat.clone()), Transform::default(), MobMesh)).id();
-                                    shown.push((id, a.clone(), b.clone()));
-                                }
-                            }
-                        });
-                    }
-                })
-                .id();
-            pool.push(Slot { root, shown, hurt: false, lit, wa: 0.0, id: 0 });
+        if n == look.pool[m.look].len() {
+            let mut e = commands.spawn((Transform::default(), Visibility::Visible, MobBody));
+            let l = add_model(&mut e, look, m.look, mats);
+            let root = e.id();
+            look.pool[m.look].push(Slot { root, look: l, id: 0 });
         }
-        let slot = &mut pool[n];
+        let slot = &mut look.pool[m.look][n];
         if slot.id != m.id {
             slot.id = m.id;
-            slot.wa = 0.0;
+            slot.look.wa = 0.0;
         }
-        slot.wa += ((if m.moving { 1.0 } else { 0.0 }) - slot.wa) * 0.25;
-        let _ = me;
-        let tf = Transform {
-            translation: m.p,
-            rotation: Quat::from_rotation_y(m.yaw),
-            scale: Vec3::new(kd.sx, kd.sy, kd.sx) * m.scale,
-        };
+        let tf = pose(&mut slot.look, slot.root, m, t, bright(m.p + Vec3::Y), mats, children, parts, mesh_q);
         if let Ok((mut t0, mut vis)) = q.get_mut(slot.root) {
             *t0 = tf;
             *vis = Visibility::Visible;
-        }
-        let ph = m.ws % 6283.2 + t * 2.5;
-        if let Ok(ch) = children.get(slot.root) {
-            for c in ch.iter() {
-                if let Ok((p, mut ptf)) = parts.get_mut(c) {
-                    ptf.translation = pet_off(p.0, ph, slot.wa);
-                }
-            }
-        }
-        let b = bright(m.p + Vec3::Y);
-        if let Some(mut mm) = mats.get_mut(&slot.lit) {
-            mm.base_color = Color::srgb(b, b, b);
-        }
-        let hurt = m.hurt;
-        if hurt != slot.hurt {
-            slot.hurt = hurt;
-            for (e, a, h) in &slot.shown {
-                if let Ok(mut mh) = mesh_q.get_mut(*e) {
-                    mh.0 = if hurt { h.clone() } else { a.clone() };
-                }
-            }
-        }
-        // 血條(沒滿才有)
-        if let Some((hp, full)) = m.hp
-            && hp < full
-        {
-            if bars == look.bars.len() {
-                let bk = commands.spawn((Mesh3d(look.bar_quad.clone()), MeshMaterial3d(look.bar_mats.0.clone()), Transform::default(), Visibility::Visible, BarBack)).id();
-                let fr = commands.spawn((Mesh3d(look.bar_quad.clone()), MeshMaterial3d(look.bar_mats.1.clone()), Transform::default(), Visibility::Visible, BarFront)).id();
-                look.bars.push((bk, fr));
-            }
-            let (bk, fr) = look.bars[bars];
-            bars += 1;
-            let top = m.p + Vec3::Y * (kd.h() + 0.18) * kd.sy;
-            let (bw, bh) = (0.8, 0.07);
-            let f = (hp.max(0) as f32 / full as f32).clamp(0.0, 1.0);
-            let right = eye.rotation * Vec3::X;
-            let toward = (eye.translation - top).normalize_or_zero() * 0.01;
-            if let Ok((mut t0, mut vis)) = q.get_mut(bk) {
-                *t0 = Transform { translation: top, rotation: eye.rotation, scale: Vec3::new(bw, bh, 1.0) };
-                *vis = Visibility::Visible;
-            }
-            if let Ok((mut t0, mut vis)) = q.get_mut(fr) {
-                let c = top - right * (bw * (1.0 - f) / 2.0) + toward;
-                *t0 = Transform { translation: c, rotation: eye.rotation, scale: Vec3::new(bw * f.max(0.001), bh, 1.0) };
-                *vis = Visibility::Visible;
-            }
         }
     }
     for (k, pool) in look.pool.iter_mut().enumerate() {
@@ -453,51 +566,6 @@ pub fn draw(
             if let Ok((_, mut vis)) = q.get_mut(s.root) {
                 *vis = Visibility::Hidden;
             }
-        }
-    }
-    for &(bk, fr) in look.bars.iter().skip(bars) {
-        for e in [bk, fr] {
-            if let Ok((_, mut vis)) = q.get_mut(e) {
-                *vis = Visibility::Hidden;
-            }
-        }
-    }
-    // 火球、流星:發光的橘色方塊(會轉)
-    let mut nf = 0;
-    for a in arrows.iter().filter(|a| a.k > 0) {
-        if nf == look.fires.len() {
-            let e = commands.spawn((Mesh3d(look.fire_mesh.clone()), MeshMaterial3d(look.fire_mat.clone()), Transform::default(), Visibility::Visible, ArrowView)).id();
-            look.fires.push(e);
-        }
-        if let Ok((mut t0, mut vis)) = q.get_mut(look.fires[nf]) {
-            let sc = if a.k == 2 { 2.2 } else { 1.0 };
-            *t0 = Transform { translation: Vec3::new(a.x, a.y, a.z), rotation: Quat::from_euler(EulerRot::XYZ, t * 7.0, t * 5.0, 0.0), scale: Vec3::splat(sc) };
-            *vis = Visibility::Visible;
-        }
-        nf += 1;
-    }
-    for &e in look.fires.iter().skip(nf) {
-        if let Ok((_, mut vis)) = q.get_mut(e) {
-            *vis = Visibility::Hidden;
-        }
-    }
-    let arrows: Vec<&mobs::Arrow> = arrows.iter().filter(|a| a.k == 0).collect();
-    for (i, a) in arrows.iter().enumerate() {
-        if i == look.arrows.len() {
-            let e = commands.spawn((Mesh3d(look.arrow_mesh.clone()), MeshMaterial3d(look.arrow_mat.clone()), Transform::default(), Visibility::Visible, ArrowView)).id();
-            look.arrows.push(e);
-        }
-        let v = Vec3::new(a.vx, a.vy, a.vz);
-        let p = Vec3::new(a.x, a.y, a.z);
-        if let Ok((mut t0, mut vis)) = q.get_mut(look.arrows[i]) {
-            *t0 = Transform::from_translation(p).looking_to(v.normalize_or(Vec3::Z), Vec3::Y);
-            // 剛射出去、還貼在眼前的箭先不畫(不然會變成一大塊白色擋住畫面)
-            *vis = if p.distance(eye.translation) < 1.2 { Visibility::Hidden } else { Visibility::Visible };
-        }
-    }
-    for &e in look.arrows.iter().skip(arrows.len()) {
-        if let Ok((_, mut vis)) = q.get_mut(e) {
-            *vis = Visibility::Hidden;
         }
     }
 }

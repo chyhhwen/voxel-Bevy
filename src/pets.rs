@@ -5,7 +5,7 @@
 use crate::block::*;
 use crate::farm::{self, CROP_ITEM0, CROPS, Farm, SEED0};
 use crate::items::Id;
-use crate::mobs::{self, Kind, Mobs, Puff, body_hits, line_blocked, solid_at};
+use crate::mobs::{self, Kind, Puff, body_hits, line_blocked, solid_at};
 use crate::physics;
 use crate::world::{CH, World};
 
@@ -860,7 +860,7 @@ impl Pets {
 
     /// 跟物理同樣的小步:出現、走路、跟著你、看家、咬怪物、幫忙做事
     #[allow(clippy::too_many_arguments)]
-    pub fn tick(&mut self, w: &mut World, l: &Lead, mobs: &mut Mobs, sky: &Sky, h: f32, out: &mut Out, mob_out: &mut mobs::Out) {
+    pub fn tick(&mut self, w: &mut World, l: &Lead, mobs: &mut mobs::Herd, sky: &Sky, h: f32, out: &mut Out, mob_out: &mut mobs::Out) {
         self.spawn_t -= h;
         if self.spawn_t <= 0.0 {
             self.spawn_t = 4.0 + self.rng.f() * 3.0;

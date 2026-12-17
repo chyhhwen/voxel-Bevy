@@ -148,7 +148,7 @@ pub fn toggle(keys: Res<ButtonInput<KeyCode>>, inv: Res<Inv>, mut mini: ResMut<M
     }
 }
 
-pub fn draw(time: Res<Time>, world: Res<crate::world::World>, clock: Res<crate::Clock>, mobs: Res<crate::mobs::Mobs>, farm: Res<crate::farm::Farm>, pets: Res<crate::pets::Pets>, story: Res<crate::Story>, prog: Res<crate::prog::Prog>, quests: Res<crate::village::Quests>, inv: Res<Inv>, me: Single<&Me>, mut mini: ResMut<Mini>, mut images: ResMut<Assets<Image>>) {
+pub fn draw(time: Res<Time>, world: Res<crate::world::World>, clock: Res<crate::Clock>, mobs: Query<&crate::mobs::Mob>, farm: Res<crate::farm::Farm>, pets: Res<crate::pets::Pets>, story: Res<crate::Story>, prog: Res<crate::prog::Prog>, quests: Res<crate::village::Quests>, inv: Res<Inv>, me: Single<&Me>, mut mini: ResMut<Mini>, mut images: ResMut<Assets<Image>>) {
     let dt = time.delta_secs();
     let n = if mini.big { 128 } else { 64 };
     let p = me.body.pos;
@@ -219,7 +219,7 @@ pub fn draw(time: Res<Time>, world: Res<crate::world::World>, clock: Res<crate::
     for pt in pets.list.iter().filter(|q| !q.wild) {
         disc(data, pt.x, pt.z, 2.0, [255, 255, 255], None);
     }
-    for m in &mobs.list {
+    for m in &mobs {
         let boss = m.kind().boss.is_some();
         disc(data, m.x, m.z, if boss { 5.0 } else { 3.0 }, if boss { [255, 194, 58] } else { [255, 90, 60] }, boss.then_some([0, 0, 0]));
     }

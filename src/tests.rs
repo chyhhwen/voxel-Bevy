@@ -478,7 +478,7 @@ fn melee_kind() -> usize {
     KINDS.iter().position(|k| k.shoot == 0).unwrap()
 }
 
-fn run(m: &mut Mobs, e: &Env, me: &mut Player, hp: &mut Health, secs: f32) -> Out {
+fn run(m: &mut mobs::Herd, e: &Env, me: &mut Player, hp: &mut Health, secs: f32) -> Out {
     let mut out = Out::default();
     let mut t = 0.0;
     while t < secs {
@@ -493,7 +493,8 @@ fn run(m: &mut Mobs, e: &Env, me: &mut Player, hp: &mut Health, secs: f32) -> Ou
 fn mobs_chase_and_hit_you() {
     let w = flat_world(2, 10);
     let e = env(&w, false, false, &dark);
-    let mut m = Mobs::new(1);
+    let mut mm = Mobs::new(1);
+    let mut m = mobs::Herd::alone(&mut mm);
     let k = melee_kind();
     m.add(k, [14.5, 11.0, 8.5]);
     let mut me = Player::new([8.5, 11.0, 8.5]);
@@ -514,7 +515,8 @@ fn mobs_chase_and_hit_you() {
 fn melee_kills_and_drops_cores_and_materials() {
     let k = KINDS.iter().position(|k| k.mat != 0).unwrap();
     let kd = &KINDS[k];
-    let mut m = Mobs::new(7);
+    let mut mm = Mobs::new(7);
+    let mut m = mobs::Herd::alone(&mut mm);
     let mut out = Out::default();
     for _ in 0..40 {
         m.add(k, [10.5, 11.0, 8.5]);
@@ -544,7 +546,8 @@ fn arrows_hit_mobs_and_stop_at_walls() {
     let k = KINDS.iter().position(|k| k.hp > 7).unwrap();
     // 創造模式:怪物站著不動,只看箭
     let e = env(&w, false, true, &dark);
-    let mut m = Mobs::new(3);
+    let mut mm = Mobs::new(3);
+    let mut m = mobs::Herd::alone(&mut mm);
     m.add(k, [16.5, 11.0, 8.5]);
     let mut me = Player::new([8.5, 11.0, 8.5]);
     let mut hp = Health::default();
@@ -631,7 +634,8 @@ fn sunlight_burns_mobs_but_shade_does_not() {
         }
     }
     let e = env(&w, true, true, &dark);
-    let mut m = Mobs::new(5);
+    let mut mm = Mobs::new(5);
+    let mut m = mobs::Herd::alone(&mut mm);
     let k = KINDS.iter().position(|k| k.hp > 12).unwrap();
     m.add(k, [10.5, 11.0, 8.5]);
     m.add(k, [20.5, 11.0, 8.5]);
@@ -651,7 +655,8 @@ fn mobs_spawn_only_in_the_dark_at_night() {
     let me = [8.5, 11.0, 8.5];
     // 火把照到的地方不會生
     let e = env(&w, false, false, &lit);
-    let mut m = Mobs::new(9);
+    let mut mm = Mobs::new(9);
+    let mut m = mobs::Herd::alone(&mut mm);
     for _ in 0..200 {
         m.spawn(&e, me, false);
     }
@@ -668,7 +673,8 @@ fn mobs_spawn_only_in_the_dark_at_night() {
         assert_eq!(mb.y, 11.0);
     }
     // 平地沒有地道:白天晚上都不會在地底生
-    let mut m = Mobs::new(9);
+    let mut mm = Mobs::new(9);
+    let mut m = mobs::Herd::alone(&mut mm);
     for _ in 0..200 {
         m.spawn(&e, me, true);
     }
@@ -688,7 +694,7 @@ fn job(j: usize, lv: i32) -> Rpg {
 }
 
 /// 放一招:回傳結果和這一下的 Out
-fn cast_at(r: &mut Rpg, i: usize, w: &World, me: &mut Player, m: &mut Mobs, hp: &mut Health, look: [f32; 3]) -> (Result<usize, String>, Out) {
+fn cast_at(r: &mut Rpg, i: usize, w: &World, me: &mut Player, m: &mut mobs::Herd, hp: &mut Health, look: [f32; 3]) -> (Result<usize, String>, Out) {
     let mut out = Out::default();
     let mut seed = 7u32;
     let mut rnd = move || {
@@ -794,7 +800,8 @@ fn faction_tree_points_and_reset() {
 fn whirl_hits_around_you_and_costs_mana_and_cooldown() {
     let w = flat_world(2, 10);
     let mut me = Player::new([8.5, 11.0, 8.5]);
-    let mut m = Mobs::new(3);
+    let mut mm = Mobs::new(3);
+    let mut m = mobs::Herd::alone(&mut mm);
     let mut hp = Health::default();
     let k = melee_kind();
     m.add(k, [10.0, 11.0, 8.5]);
@@ -825,7 +832,8 @@ fn fireball_explodes_on_mobs_and_breaks_blocks() {
     let mut w = flat_world(2, 10);
     let e = env(&w, true, true, &dark);
     let mut me = Player::new([8.5, 11.0, 8.5]);
-    let mut m = Mobs::new(4);
+    let mut mm = Mobs::new(4);
+    let mut m = mobs::Herd::alone(&mut mm);
     let mut hp = Health::default();
     let k = melee_kind();
     m.add(k, [14.5, 11.0, 8.5]);
@@ -856,7 +864,8 @@ fn pierce_arrow_goes_through_mobs() {
     let w = flat_world(2, 10);
     let e = env(&w, false, true, &dark);
     let mut me = Player::new([4.5, 11.0, 8.5]);
-    let mut m = Mobs::new(5);
+    let mut mm = Mobs::new(5);
+    let mut m = mobs::Herd::alone(&mut mm);
     let mut hp = Health::default();
     let k = KINDS.iter().position(|x| x.hp > 30).unwrap_or(0);
     m.add(k, [9.5, 11.0, 8.5]);
@@ -883,7 +892,8 @@ fn summoned_dog_fights_and_its_kills_count() {
     let w = flat_world(2, 10);
     let e = env(&w, false, false, &dark);
     let mut me = Player::new([8.5, 11.0, 8.5]);
-    let mut m = Mobs::new(6);
+    let mut mm = Mobs::new(6);
+    let mut m = mobs::Herd::alone(&mut mm);
     let mut hp = Health::default();
     hp.wall = 99.0; // 只看狗
     let mut r = job(3, 10);
@@ -1461,7 +1471,8 @@ fn market_sells_and_buys_and_gear_saves() {
 #[test]
 fn boss_needs_its_region_and_drops_when_beaten() {
     let w = flat_world(2, 20);
-    let mut m = crate::mobs::Mobs::new(7);
+    let mut mm = crate::mobs::Mobs::new(7);
+    let mut m = mobs::Herd::alone(&mut mm);
     let p = [0.5, 21.0, 0.5];
     assert!(m.spawn_boss(&w, 0, 1, false, p, 0.0).is_err(), "在別的地區叫不出來");
     assert!(m.spawn_boss(&w, 0, 0, true, p, 0.0).is_err(), "和平模式叫不出來");
@@ -1703,4 +1714,53 @@ fn ecs_farming_shows_notices() {
     w.run_system_once(crate::farming).unwrap();
     assert!(w.resource::<crate::Says>().is_empty());
     assert!(w.resource::<crate::ui::Inv>().toasts.iter().any(|(s, _)| s == "夏天到了"));
+}
+
+/// 第 2 段:怪物和箭是實體。規則那邊新生的、打倒的,sync 之後才變成實體 / 拿掉
+#[test]
+fn ecs_mobs_are_entities() {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::{Assets, Query, ResMut, StandardMaterial};
+    use crate::mobs::{Arrow, Held, Mob};
+    let mut w = bevy::ecs::world::World::new();
+    w.insert_resource(Mobs::new(3));
+    w.insert_resource(crate::mobview::MobLook::default());
+    w.insert_resource(Assets::<StandardMaterial>::default());
+    let k = melee_kind();
+    {
+        let mut st = w.resource_mut::<Mobs>();
+        let mut h = mobs::Herd::alone(&mut st);
+        h.add(k, [4.5, 11.0, 4.5]);
+        h.add(k, [6.5, 11.0, 4.5]);
+        h.shoot([0.5, 11.0, 0.5], [1.0, 0.0, 0.0], 5);
+    }
+    let count = |w: &mut bevy::ecs::world::World| {
+        let m = w.query::<&Mob>().iter(w).count();
+        let a = w.query::<&Arrow>().iter(w).count();
+        (m, a)
+    };
+    assert_eq!(count(&mut w), (0, 0), "sync 之前還不是實體");
+    w.run_system_once(crate::mobview::sync).unwrap();
+    assert_eq!(count(&mut w), (2, 1));
+    assert!(w.query::<&Arrow>().iter(&w).all(|a| a.id > 0), "箭變成實體時拿到編號");
+    // 借成一排來改:打倒第一隻、第二隻掉血;同一幀裡再借一次,已經看不到打倒的那隻
+    w.run_system_once(|mut st: ResMut<Mobs>, mut mq: Query<&'static mut Mob>, mut aq: Query<&'static mut Arrow>| {
+        let mut h = mobs::herd(&mut st, &mut mq, &mut aq);
+        assert_eq!(h.list.len(), 2);
+        assert!(h.list.iter().all(|m| matches!(m, Held::Live(_))));
+        h.kill(0);
+        h.list[0].hp = 1;
+        drop(h);
+        let h = mobs::herd(&mut st, &mut mq, &mut aq);
+        assert_eq!(h.list.len(), 1);
+        assert_eq!(h.list[0].hp, 1);
+    })
+    .unwrap();
+    w.run_system_once(crate::mobview::sync).unwrap();
+    assert_eq!(count(&mut w), (1, 1));
+    assert_eq!(w.query::<&Mob>().iter(&w).next().unwrap().hp, 1, "改的是實體身上的");
+    // 全部清掉
+    w.resource_mut::<Mobs>().clear();
+    w.run_system_once(crate::mobview::sync).unwrap();
+    assert_eq!(count(&mut w), (0, 0));
 }

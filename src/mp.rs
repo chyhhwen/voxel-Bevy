@@ -5,7 +5,7 @@
 //! 客人只送自己做的事(位置、改的方塊、打到哪隻怪),其他的都照房主傳來的畫。
 //! 訊息的樣子照網頁版 index.html 的 HOST / GUEST(NET_VER 7),座標換成網頁版的(x、z 加 128)。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
@@ -777,11 +777,11 @@ fn host_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32) {
 /// 一個客人看到的(64 格內):怪物、動物、其他玩家
 fn entities(net: &Net, g: &Game, who: u32, at: [f32; 3], me_row: &Value) -> Value {
     let near = |x: f32, z: f32| (x - at[0]).powi(2) + (z - at[2]).powi(2) < 4096.0;
-    let m: Vec<Value> = g.mobs.list.iter().filter(|o| near(o.x, o.z))
+    let m: Vec<Value> = g.mobs.all(&g.mob_q).filter(|o| near(o.x, o.z))
         .map(|o| json!([o.id, r2(o.x + OFF), r2(o.y), r2(o.z + OFF), (o.ht > 0.0) as u8, o.hp, o.k, o.mx])).collect();
     let p: Vec<Value> = g.pets.list.iter().filter(|o| near(o.x, o.z))
         .map(|o| json!([o.id, o.s, r2(o.x + OFF), r2(o.y), r2(o.z + OFF), r2(o.a), r2(o.amp), r2(o.grown), o.wild as u8, 0])).collect();
-    let ar: Vec<Value> = g.mobs.arrows.iter().filter(|a| near(a.x, a.z))
+    let ar: Vec<Value> = g.mobs.all_arrows(&g.arrow_q).filter(|a| near(a.x, a.z))
         .map(|a| json!([r2(a.x + OFF), r2(a.y), r2(a.z + OFF), r2(a.vx), r2(a.vy), r2(a.vz), (a.k > 0) as u8])).collect();
     let mut pl = vec![me_row.clone()];
     for q in net.players.iter().filter(|q| q.id != who) {
@@ -884,10 +884,13 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             let (qx, qz) = (net.players[qi].p[0], net.players[qi].p[2]);
             let mid = int(&m["m"]) as u32;
             let d = (int(&m["d"]) as i32).clamp(1, 160);
-            let Some(i) = g.mobs.list.iter().position(|o| o.id == mid) else { return };
-            let kind = g.mobs.list[i].k;
             let mut out = crate::mobs::Out::default();
-            if g.mobs.hurt(i, d, qx, qz, &mut out) {
+            let mut herd = g.herd();
+            let Some(i) = herd.list.iter().position(|o| o.id == mid) else { return };
+            let kind = herd.list[i].k;
+            let killed = herd.hurt(i, d, qx, qz, &mut out);
+            drop(herd);
+            if killed {
                 let l = &net.links[k];
                 send(l, &json!({"t": "xp", "n": crate::rpg::xp_for(kind), "k": kind}), false);
                 let mut got: Vec<Value> = Vec::new();
@@ -960,8 +963,8 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
                 let a = if m["pa"].is_number() { num(&m["pa"]) } else { q.a };
                 let here = g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
                 let peace = g.story.peace;
-                let crate::Game { mobs, world, .. } = &mut *g;
-                match mobs.spawn_boss(world, r as usize, here, peace, p, a) {
+                let crate::Game { mobs, world, mob_q, arrow_q, .. } = &mut *g;
+                match crate::mobs::herd(mobs, mob_q, arrow_q).spawn_boss(world, r as usize, here, peace, p, a) {
                     Ok(s) => {
                         send(&net.links[k], &json!({"t": "boss", "ok": items::BOSS0 + r as Id}), false);
                         let say = format!("{name}:{s}");
@@ -990,7 +993,7 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
         // 網頁版客人射的箭、火球:放進房主的世界(打倒的怪經驗算房主的)
         "arrow" => {
             let v: Vec<f32> = ["x", "y", "z", "vx", "vy", "vz"].iter().map(|f| num(&m[*f])).collect();
-            if ["x", "y", "z", "vx", "vy", "vz"].iter().all(|f| m[*f].is_number()) && g.mobs.arrows.len() < 60 {
+            if ["x", "y", "z", "vx", "vy", "vz"].iter().all(|f| m[*f].is_number()) && g.mobs.all_arrows(&g.arrow_q).count() < 60 {
                 let p = from_web(v[0], v[1], v[2]);
                 let kind = match txt(&m["k"]).as_str() {
                     "f" => 1,
@@ -999,7 +1002,7 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
                 };
                 let d = if m["d"].is_number() { (int(&m["d"]) as i32).clamp(1, 280) } else { 7 };
                 let br = if kind > 0 { (num(&m["br"]).max(1.0)).min(if kind == 2 { 4.6 } else { 3.4 }) } else { 0.0 };
-                g.mobs.fly(p, [v[3], v[4], v[5]], d, kind, br, m["pc"] == true && kind == 0);
+                g.herd().fly(p, [v[3], v[4], v[5]], d, kind, br, m["pc"] == true && kind == 0);
             }
         }
         // 網頁版客人丟出去的東西:掉在房主的世界
@@ -1186,7 +1189,9 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
             }
         }
         "ent" => {
-            let old: HashMap<u32, crate::mobs::Mob> = g.mobs.list.drain(..).map(|o| (o.id, o)).collect();
+            // 房主傳來的怪物:有的照 id 更新,沒傳來的拿掉,新的生出來
+            let mut herd = g.herd();
+            let mut seen: HashSet<u32> = HashSet::new();
             net.mob_to.clear();
             for r in m["m"].as_array().into_iter().flatten() {
                 let r = r.as_array().map(|v| &v[..]).unwrap_or(&[]);
@@ -1196,7 +1201,18 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
                 let id = int(&r[0]) as u32;
                 let k = (int(&r[6]) as usize).min(crate::mobs::KINDS.len() - 1);
                 let p = from_web(num(&r[1]), num(&r[2]), num(&r[3]));
-                let mut o = old.get(&id).cloned().filter(|o| o.k == k).unwrap_or_else(|| crate::mobs::Mob::new(id, k, p[0], p[1], p[2]));
+                seen.insert(id);
+                let i = match herd.list.iter().position(|o| o.id == id && o.k == k) {
+                    Some(i) => i,
+                    None => {
+                        if let Some(j) = herd.list.iter().position(|o| o.id == id) {
+                            herd.kill(j);
+                        }
+                        herd.list.push(crate::mobs::Held::New(crate::mobs::Mob::new(id, k, p[0], p[1], p[2])));
+                        herd.list.len() - 1
+                    }
+                };
+                let o = &mut herd.list[i];
                 o.hp = int(&r[5]) as i32;
                 if int(&r[4]) != 0 {
                     o.ht = o.ht.max(0.2);
@@ -1205,8 +1221,13 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
                     o.mx = int(&r[7]) as i32;
                 }
                 net.mob_to.insert(id, p);
-                g.mobs.list.push(o);
             }
+            for i in (0..herd.list.len()).rev() {
+                if !seen.contains(&herd.list[i].id) {
+                    herd.kill(i);
+                }
+            }
+            drop(herd);
             for r in m["pl"].as_array().into_iter().flatten() {
                 let r = r.as_array().map(|v| &v[..]).unwrap_or(&[]);
                 if r.len() < 13 {
@@ -1409,7 +1430,7 @@ fn smooth(net: &mut Net, g: &mut Game, dt: f32) {
     if !net.guest() {
         return;
     }
-    for o in &mut g.mobs.list {
+    for o in g.herd().list.iter_mut() {
         let Some(t) = net.mob_to.get(&o.id) else { continue };
         let (ox, oz) = (o.x, o.z);
         o.x += (t[0] - o.x) * k;

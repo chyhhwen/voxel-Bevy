@@ -223,7 +223,7 @@ pub static KINDS: [Kind; 14] = [
           [-0.12, 1.78, -0.06, 0.12, 1.92, 0.08, 2.0, 0.0]]),
 ];
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, bevy::prelude::Component)]
 pub struct Mob {
     pub id: u32,
     pub k: usize,
@@ -269,8 +269,10 @@ impl Mob {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, bevy::prelude::Component)]
 pub struct Arrow {
+    /// 0 = 還沒變成實體
+    pub id: u32,
     pub x: f32,
     pub y: f32,
     pub z: f32,
@@ -291,7 +293,7 @@ pub struct Arrow {
 
 impl Arrow {
     pub fn new(p: [f32; 3], v: [f32; 3], life: f32, d: i32) -> Arrow {
-        Arrow { x: p[0], y: p[1], z: p[2], vx: v[0], vy: v[1], vz: v[2], life, d, mob: false, k: 0, br: 0.0, pc: None }
+        Arrow { id: 0, x: p[0], y: p[1], z: p[2], vx: v[0], vy: v[1], vz: v[2], life, d, mob: false, k: 0, br: 0.0, pc: None }
     }
 }
 
@@ -579,8 +581,14 @@ pub struct Ally {
 #[derive(Default)]
 #[derive(bevy::prelude::Resource)]
 pub struct Mobs {
-    pub list: Vec<Mob>,
-    pub arrows: Vec<Arrow>,
+    /// 這一幀新生的、打倒的(還沒變成實體 / 還沒拿掉);sync 系統處理
+    pub born: Vec<Mob>,
+    pub gone: Vec<u32>,
+    pub born_arrows: Vec<Arrow>,
+    pub gone_arrows: Vec<u32>,
+    /// 全部清掉(sync 時拿掉所有的怪物和箭)
+    pub wipe: bool,
+    pub aseq: u32,
     pub allies: Vec<Ally>,
     /// 連線時當客人:怪物是房主的(位置房主傳來),這裡不動牠們、不生新的,打到了記在 hits 給房主算
     pub remote: bool,
@@ -790,15 +798,146 @@ impl Mobs {
         self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (self.rng >> 8) as f32 / 16_777_216.0
     }
+    /// 全部清掉(怪物、箭在 sync 時拿掉,召喚的動物馬上)
+    pub fn clear(&mut self) {
+        self.clear_mobs();
+        self.allies.clear();
+    }
+    /// 怪物和箭全部清掉(召喚的動物留著)
+    pub fn clear_mobs(&mut self) {
+        self.wipe = true;
+        self.born.clear();
+        self.gone.clear();
+        self.born_arrows.clear();
+        self.gone_arrows.clear();
+    }
+    /// 現在全部的怪物(只看不改):實體的(去掉這一幀打倒的)加上剛生的
+    pub fn all<'a>(&'a self, q: impl IntoIterator<Item = &'a Mob>) -> impl Iterator<Item = &'a Mob> {
+        q.into_iter().filter(|m| !self.wipe && !self.gone.contains(&m.id)).chain(self.born.iter())
+    }
+    pub fn all_arrows<'a>(&'a self, q: impl IntoIterator<Item = &'a Arrow>) -> impl Iterator<Item = &'a Arrow> {
+        q.into_iter().filter(|a| !self.wipe && !self.gone_arrows.contains(&a.id)).chain(self.born_arrows.iter())
+    }
+    /// 區域 r 的 Boss 是第幾種
+    pub fn boss_kind(r: usize) -> usize {
+        KINDS.iter().position(|k| k.boss.is_some() && k.reg == r as i8).unwrap()
+    }
+}
+
+/// 一隻怪物或一支箭:已經是實體的(借來改)或這一幀剛生的(還不是實體)
+pub enum Held<'a, T> {
+    Live(&'a mut T),
+    New(T),
+}
+impl<T> std::ops::Deref for Held<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        match self {
+            Held::Live(t) => t,
+            Held::New(t) => t,
+        }
+    }
+}
+impl<T> std::ops::DerefMut for Held<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        match self {
+            Held::Live(t) => t,
+            Held::New(t) => t,
+        }
+    }
+}
+
+/// 怪物的規則一次要看全部:把實體上的 Mob、Arrow 借成一排(照 id 排),加上還沒變成實體的。
+/// 打倒的記進 gone、新生的放回 born,由 sync 系統去生、去拿掉實體
+pub struct Herd<'a> {
+    st: &'a mut Mobs,
+    pub list: Vec<Held<'a, Mob>>,
+    pub arrows: Vec<Held<'a, Arrow>>,
+}
+
+impl Drop for Herd<'_> {
+    fn drop(&mut self) {
+        for m in self.list.drain(..) {
+            if let Held::New(m) = m {
+                self.st.born.push(m);
+            }
+        }
+        for a in self.arrows.drain(..) {
+            if let Held::New(a) = a {
+                self.st.born_arrows.push(a);
+            }
+        }
+    }
+}
+
+impl std::ops::Deref for Herd<'_> {
+    type Target = Mobs;
+    fn deref(&self) -> &Mobs {
+        self.st
+    }
+}
+impl std::ops::DerefMut for Herd<'_> {
+    fn deref_mut(&mut self) -> &mut Mobs {
+        self.st
+    }
+}
+
+/// 從 Game 借:herd(&mut g.mobs, &mut g.mob_q, &mut g.arrow_q)
+pub fn herd<'a>(
+    st: &'a mut Mobs,
+    mq: &'a mut bevy::prelude::Query<'_, '_, &'static mut Mob>,
+    aq: &'a mut bevy::prelude::Query<'_, '_, &'static mut Arrow>,
+) -> Herd<'a> {
+    Herd::new(st, mq.iter_mut().map(|m| m.into_inner()), aq.iter_mut().map(|a| a.into_inner()))
+}
+
+impl<'a> Herd<'a> {
+    pub fn new(st: &'a mut Mobs, mobs: impl IntoIterator<Item = &'a mut Mob>, arrows: impl IntoIterator<Item = &'a mut Arrow>) -> Herd<'a> {
+        let wipe = st.wipe;
+        let mut list: Vec<Held<'a, Mob>> = mobs.into_iter().filter(|m| !wipe && !st.gone.contains(&m.id)).map(Held::Live).collect();
+        list.extend(st.born.drain(..).map(Held::New));
+        list.sort_by_key(|m| m.id);
+        let mut arrows: Vec<Held<'a, Arrow>> = arrows.into_iter().filter(|a| !wipe && !st.gone_arrows.contains(&a.id)).map(Held::Live).collect();
+        arrows.sort_by_key(|a| a.id);
+        arrows.extend(st.born_arrows.drain(..).map(Held::New));
+        Herd { st, list, arrows }
+    }
+    /// 沒有實體的(測試用):全部都在 born 裡
+    pub fn alone(st: &'a mut Mobs) -> Herd<'a> {
+        Herd::new(st, std::iter::empty(), std::iter::empty())
+    }
+    fn rnd(&mut self) -> f32 {
+        self.st.rnd()
+    }
+    /// 拿掉第 i 隻(是實體的話記下來,sync 時拿掉)
+    pub fn kill(&mut self, i: usize) -> Mob {
+        match self.list.remove(i) {
+            Held::Live(m) => {
+                self.st.gone.push(m.id);
+                m.clone()
+            }
+            Held::New(m) => m,
+        }
+    }
+    pub fn kill_arrow(&mut self, i: usize) -> Arrow {
+        match self.arrows.remove(i) {
+            Held::Live(a) => {
+                self.st.gone_arrows.push(a.id);
+                a.clone()
+            }
+            Held::New(a) => a,
+        }
+    }
+    /// 全部清掉
     pub fn clear(&mut self) {
         self.list.clear();
         self.arrows.clear();
-        self.allies.clear();
+        self.st.clear();
     }
     /// 放一隻(測試和示範用)
     pub fn add(&mut self, k: usize, p: [f32; 3]) -> usize {
-        self.seq += 1;
-        self.list.push(Mob::new(self.seq, k, p[0], p[1], p[2]));
+        self.st.seq += 1;
+        self.list.push(Held::New(Mob::new(self.st.seq, k, p[0], p[1], p[2])));
         self.list.len() - 1
     }
 
@@ -867,16 +1006,16 @@ impl Mobs {
 
     /// 打怪物 i(被往 fx, fz 的反方向打飛)。打倒了就拿掉,回傳 true
     pub fn hurt(&mut self, i: usize, dmg: i32, fx: f32, fz: f32, out: &mut Out) -> bool {
-        if self.remote {
-            let m = &mut self.list[i];
+        if self.st.remote {
+            let m: &mut Mob = &mut self.list[i];
             m.ht = 0.25;
-            self.hits.push((m.id, dmg));
+            self.st.hits.push((m.id, dmg));
             return false;
         }
         let extra = self.rnd() < 0.35;
         let drop = self.rnd() < 0.6;
         let gear_roll = self.rnd();
-        let m = &mut self.list[i];
+        let m: &mut Mob = &mut self.list[i];
         let kd = m.kind();
         m.hp -= dmg;
         m.ht = 0.25;
@@ -889,7 +1028,7 @@ impl Mobs {
         if kd.boss.is_some() {
             out.boss_down.push((m.k, [m.x, m.y, m.z]));
             out.killed.push(m.k);
-            self.list.remove(i);
+            self.kill(i);
             return true;
         }
         out.core += kd.core + extra as i32;
@@ -901,28 +1040,13 @@ impl Mobs {
             out.gear.push([m.x, m.y + 0.5, m.z]);
         }
         out.killed.push(m.k);
-        self.list.remove(i);
+        self.kill(i);
         true
     }
 
     /// 準心附近、打得到的最近一隻
     pub fn under_aim(&self, me: [f32; 3], look: [f32; 3]) -> Option<usize> {
-        let ey = me[1] + physics::EYE;
-        let mut best = None;
-        let mut bd = 1e9;
-        for (i, m) in self.list.iter().enumerate() {
-            let kd = m.kind();
-            let (dx, dy, dz) = (m.x - me[0], m.y + 0.45 * kd.h() * kd.sy - ey, m.z - me[2]);
-            let d = (dx * dx + dy * dy + dz * dz).sqrt();
-            if d > REACH || (dx * look[0] + dy * look[1] + dz * look[2]) / d.max(1e-6) < 0.55 {
-                continue;
-            }
-            if d < bd {
-                bd = d;
-                best = Some(i);
-            }
-        }
-        best
+        under_aim(self.list.iter().map(|m| &**m), me, look)
     }
 
     /// 揮一下:打到準心附近的怪物就回傳 true(沒打到就去挖方塊)
@@ -943,7 +1067,7 @@ impl Mobs {
         a.k = k;
         a.br = br;
         a.pc = pierce.then(Vec::new);
-        self.arrows.push(a);
+        self.arrows.push(Held::New(a));
     }
 
     /// 旋風斬:身邊 r 格內(上下 2.2 格)的都打
@@ -997,12 +1121,12 @@ impl Mobs {
     /// 叫出 n 隻第 kind 種動物(同一招叫的舊的先走)
     #[allow(clippy::too_many_arguments)]
     pub fn summon(&mut self, sk: usize, kind: usize, n: usize, life: f32, p: [f32; 3], dm: f32, fm: f32, el: bool) {
-        self.allies.retain(|a| a.sk != sk);
+        self.st.allies.retain(|a| a.sk != sk);
         for j in 0..n {
-            self.seq += 1;
+            self.st.seq += 1;
             let (ang, r) = (j as f32 * 2.1, if j > 0 { 0.7 } else { 0.0 });
-            self.allies.push(Ally {
-                id: self.seq,
+            self.st.allies.push(Ally {
+                id: self.st.seq,
                 sk,
                 k: kind,
                 x: p[0] + ang.cos() * r,
@@ -1017,7 +1141,7 @@ impl Mobs {
                 dm,
                 fm,
                 el,
-                row: self.allies.len(),
+                row: self.st.allies.len(),
                 go: false,
                 gr: false,
                 ws: 0.0,
@@ -1028,14 +1152,14 @@ impl Mobs {
 
     /// 召喚的動物:時間到就走;找附近的怪咬(小龍吐火球),沒有就跟著你
     fn tick_allies(&mut self, w: &World, me: &Player, h: f32, out: &mut Out) {
-        let mut i = self.allies.len();
+        let mut i = self.st.allies.len();
         while i > 0 {
             i -= 1;
-            let a = &mut self.allies[i];
+            let a = &mut self.st.allies[i];
             a.life -= h;
             if a.life <= 0.0 {
                 out.puffs.push(Puff::new([a.x, a.y + 0.4, a.z], 0xc58cff, 12, 0.6, 1.6));
-                self.allies.remove(i);
+                self.st.allies.remove(i);
                 continue;
             }
             a.cd -= h;
@@ -1059,7 +1183,7 @@ impl Mobs {
                     }
                 }
             }
-            let a = &self.allies[i];
+            let a = &self.st.allies[i];
             let foe = a.foe.and_then(|id| self.list.iter().position(|m| m.id == id));
             let (mut mx, mut mz) = (0.0, 0.0);
             let mut bite = None;
@@ -1086,7 +1210,7 @@ impl Mobs {
                 }
             } else {
                 let rad = 2.6 + a.row as f32 * 1.3 + r;
-                let a = &mut self.allies[i];
+                let a = &mut self.st.allies[i];
                 if gd > rad + 1.5 {
                     a.go = true;
                 } else if gd < rad {
@@ -1102,13 +1226,13 @@ impl Mobs {
                     (mx, mz) = (-dx / l * sp, -dz / l * sp);
                 }
             }
-            let a = &mut self.allies[i];
+            let a = &mut self.st.allies[i];
             if let Some((from, v, d)) = fire {
                 a.cd = if a.el { 1.1 } else { 1.8 };
                 let mut f = Arrow::new(from, v, 1.5, d);
                 f.k = 1;
                 f.br = 2.4;
-                self.arrows.push(f);
+                self.arrows.push(Held::New(f));
             }
             if let Some((j, d, at)) = bite {
                 a.cd = 0.8;
@@ -1116,7 +1240,7 @@ impl Mobs {
                 out.puffs.push(Puff::new(at, 0xffffff, 5, 0.4, 1.0));
                 self.hurt(j, d, ax, az, out);
             }
-            let a = &mut self.allies[i];
+            let a = &mut self.st.allies[i];
             ally_move(w, a, mx, mz, h);
         }
     }
@@ -1124,10 +1248,10 @@ impl Mobs {
     /// 一個小步(h 秒):怪物追你、打你、射箭,曬太陽、泡岩漿會受傷;箭飛;時間到就生新的
     pub fn tick(&mut self, env: &Env, me: &mut Player, hp: &mut Health, h: f32, out: &mut Out) {
         let w = env.world;
-        let mut i = if self.remote { 0 } else { self.list.len() };
+        let mut i = if self.st.remote { 0 } else { self.list.len() };
         while i > 0 {
             i -= 1;
-            let m = &mut self.list[i];
+            let m: &mut Mob = &mut self.list[i];
             let kd = m.kind();
             m.ht = (m.ht - h).max(0.0);
             m.ck = (m.ck - h).max(0.0);
@@ -1139,7 +1263,7 @@ impl Mobs {
                     m.bn = 0.0;
                     m.ht = 0.25;
                     if m.hp <= 0 {
-                        self.list.remove(i);
+                        self.kill(i);
                         continue;
                     }
                 }
@@ -1153,7 +1277,7 @@ impl Mobs {
                     m.hp -= 4;
                     m.ht = 0.25;
                     if m.hp <= 0 {
-                        self.list.remove(i);
+                        self.kill(i);
                         continue;
                     }
                 }
@@ -1281,17 +1405,17 @@ impl Mobs {
                         let (c, s) = (o.cos(), o.sin());
                         let mut a = Arrow::new([mx_, y0, mz_], [(ux * c - uz * s) * v, dy / t + 8.0 * t, (ux * s + uz * c) * v], 3.0, b.ad);
                         a.mob = true;
-                        self.arrows.push(a);
+                        self.arrows.push(Held::New(a));
                     }
                     out.puffs.push(Puff::new([mx_, y0, mz_], b.fx, 10, 0.9, 2.0));
                 }
                 None => {}
             }
-            let m = &mut self.list[i];
+            let m: &mut Mob = &mut self.list[i];
             let off = |p: &[f32; 3]| (m.x - p[0]).abs() > 64.0 || (m.z - p[2]).abs() > 64.0;
             let far = off(&me.pos) && env.others.iter().all(off);
             if m.y < -8.0 || far || !w.loaded(m.x.floor() as i32, m.z.floor() as i32) {
-                self.list.remove(i);
+                self.kill(i);
                 continue;
             }
             if let Some((from, to, dmg)) = shot {
@@ -1301,10 +1425,10 @@ impl Mobs {
                 let (v, t) = (18.0, dd / 18.0);
                 let mut a = Arrow::new(from, [dx / dd * v, dy / t + 8.0 * t, dz / dd * v], 3.0, dmg);
                 a.mob = true;
-                self.arrows.push(a);
+                self.arrows.push(Held::New(a));
             }
         }
-        if !self.remote {
+        if !self.st.remote {
             self.push_apart(w, me, hp.dead || env.creative, h);
         }
         self.tick_allies(w, me, h, out);
@@ -1312,10 +1436,10 @@ impl Mobs {
         let mut i = self.arrows.len();
         while i > 0 {
             i -= 1;
-            let a = &mut self.arrows[i];
+            let a: &mut Arrow = &mut self.arrows[i];
             a.life -= h;
             if a.life <= 0.0 {
-                self.arrows.remove(i);
+                self.kill_arrow(i);
                 continue;
             }
             if a.k == 0 {
@@ -1323,7 +1447,7 @@ impl Mobs {
             }
             let (nx, ny, nz) = (a.x + a.vx * h, a.y + a.vy * h, a.z + a.vz * h);
             if ny < 0.0 || solid_at(w, nx, ny, nz) {
-                let a = self.arrows.remove(i);
+                let a = self.kill_arrow(i);
                 if a.k > 0 {
                     self.boom([a.x, a.y, a.z], a.d, a.br, out);
                 }
@@ -1347,7 +1471,7 @@ impl Mobs {
                         }
                     }
                     self.arrows[i].pc = Some(pc);
-                } else if let Some(j) = self.list.iter().rposition(over) {
+                } else if let Some(j) = self.list.iter().rposition(|m| over(m)) {
                     if a.k > 0 {
                         self.boom([nx, ny, nz], a.d, a.br, out);
                     } else {
@@ -1367,7 +1491,7 @@ impl Mobs {
                 }
             }
             if hit {
-                self.arrows.remove(i);
+                self.kill_arrow(i);
                 continue;
             }
             let b = &mut self.arrows[i];
@@ -1377,12 +1501,12 @@ impl Mobs {
         }
 
         hp.tick(h, env.creative);
-        if self.remote {
+        if self.st.remote {
             return;
         }
-        self.spawn_t -= h;
-        if self.spawn_t <= 0.0 {
-            self.spawn_t = 2.5;
+        self.st.spawn_t -= h;
+        if self.st.spawn_t <= 0.0 {
+            self.st.spawn_t = 2.5;
             // 連線時輪流在每個人身邊生(跟網頁版 someone() 一樣)
             let n = env.others.len();
             let pick = if n == 0 { n } else { (self.rnd() * (n + 1) as f32) as usize };
@@ -1403,7 +1527,8 @@ impl Mobs {
             && !underground(w, last.x.floor() as i32, last.y.floor() as i32, last.z.floor() as i32)
             && self.rnd() < h * 0.15
         {
-            self.list.pop();
+            let n = self.list.len() - 1;
+            self.kill(n);
         }
     }
 
@@ -1449,7 +1574,7 @@ impl Mobs {
                             me.pos = p.pos;
                         }
                     } else {
-                        let m = &mut self.list[q];
+                        let m: &mut Mob = &mut self.list[q];
                         let (gr, kx, kz, vy) = (m.gr, m.kx, m.kz, m.vy);
                         body_move(w, m, sx, 0.0, sz);
                         (m.gr, m.kx, m.kz, m.vy) = (gr, kx, kz, vy);
@@ -1507,14 +1632,10 @@ fn boss_tick(m: &mut Mob, kd: &Kind, b: Boss, tg: bool, h: f32, out: &mut Out) -
     }
 }
 
-impl Mobs {
+impl Herd<'_> {
     /// 現在世界上的 Boss(一次只有一隻)
     pub fn boss_now(&self) -> Option<&Mob> {
-        self.list.iter().find(|m| m.kind().boss.is_some())
-    }
-    /// 區域 r 的 Boss 是第幾種
-    pub fn boss_kind(r: usize) -> usize {
-        KINDS.iter().position(|k| k.boss.is_some() && k.reg == r as i8).unwrap()
+        self.list.iter().map(|m| &**m).find(|m| m.kind().boss.is_some())
     }
     /// 叫不出來的原因(空字串 = 可以):和平模式、不在那個區域、已經有一隻
     pub fn boss_why_not(&self, r: usize, here: usize, peace: bool) -> String {
@@ -1534,13 +1655,7 @@ impl Mobs {
     /// 在 p 前面幾格叫出區域 r 的 Boss(a:面向)。Err:為什麼不行
     /// 離 p 在 r 格內最近的一隻 Boss
     pub fn boss_near(&self, p: [f32; 3], r: f32) -> Option<&Mob> {
-        self.list
-            .iter()
-            .filter(|m| m.kind().boss.is_some() && m.hp > 0)
-            .map(|m| ((m.x - p[0]).powi(2) + (m.z - p[2]).powi(2), m))
-            .filter(|(d, _)| *d < r * r)
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, m)| m)
+        boss_near(self.list.iter().map(|m| &**m), p, r)
     }
     pub fn spawn_boss(&mut self, w: &World, r: usize, here: usize, peace: bool, p: [f32; 3], a: f32) -> Result<String, String> {
         let why = self.boss_why_not(r, here, peace);
@@ -1562,12 +1677,13 @@ impl Mobs {
                             break;
                         }
                         while self.list.len() >= MOB_MAX {
-                            self.list.pop();
+                            let n = self.list.iter().rposition(|m| m.kind().boss.is_none()).unwrap_or(self.list.len() - 1);
+                            self.kill(n);
                         }
-                        self.seq += 1;
-                        let mut m = Mob::new(self.seq, k, px, gy as f32, pz);
+                        self.st.seq += 1;
+                        let mut m = Mob::new(self.st.seq, k, px, gy as f32, pz);
                         m.ck = 1.5;
-                        self.list.insert(0, m);
+                        self.list.push(Held::New(m));
                         return Ok(format!("{} 出現了!", kd.n));
                     }
                     gy -= 1;
@@ -1576,4 +1692,34 @@ impl Mobs {
         }
         Err("這裡太擠了,找個空曠一點的地方".into())
     }
+}
+
+/// 離 p 在 r 格內最近的一隻 Boss
+pub fn boss_near<'a>(list: impl Iterator<Item = &'a Mob>, p: [f32; 3], r: f32) -> Option<&'a Mob> {
+    list
+        .filter(|m| m.kind().boss.is_some() && m.hp > 0)
+        .map(|m| ((m.x - p[0]).powi(2) + (m.z - p[2]).powi(2), m))
+        .filter(|(d, _)| *d < r * r)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, m)| m)
+    }
+
+/// 準心附近、打得到的最近一隻
+pub fn under_aim<'a>(list: impl Iterator<Item = &'a Mob>, me: [f32; 3], look: [f32; 3]) -> Option<usize> {
+    let ey = me[1] + physics::EYE;
+    let mut best = None;
+    let mut bd = 1e9;
+    for (i, m) in list.enumerate() {
+        let kd = m.kind();
+        let (dx, dy, dz) = (m.x - me[0], m.y + 0.45 * kd.h() * kd.sy - ey, m.z - me[2]);
+        let d = (dx * dx + dy * dy + dz * dz).sqrt();
+        if d > REACH || (dx * look[0] + dy * look[1] + dz * look[2]) / d.max(1e-6) < 0.55 {
+            continue;
+        }
+        if d < bd {
+            bd = d;
+            best = Some(i);
+        }
+}
+    best
 }

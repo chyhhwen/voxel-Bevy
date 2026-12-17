@@ -6,7 +6,7 @@
 use crate::block::*;
 use crate::gear;
 use crate::items::{self, Id};
-use crate::mobs::{self, Health, Mobs, Out, Puff};
+use crate::mobs::{self, Health, Out, Puff};
 use crate::physics::{self, Player};
 use crate::world::{CH, World};
 
@@ -920,12 +920,12 @@ impl Rpg {
 }
 
 /// 放技能要用到的東西
-pub struct Cast<'a> {
+pub struct Cast<'a, 'h> {
     pub world: &'a World,
     pub me: &'a mut Player,
     /// 看的方向(單位向量)
     pub look: [f32; 3],
-    pub mobs: &'a mut Mobs,
+    pub mobs: &'a mut mobs::Herd<'h>,
     pub hp: &'a mut Health,
     pub creative: bool,
     pub out: &'a mut Out,

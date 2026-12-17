@@ -323,14 +323,16 @@ pub fn cast(
 pub fn cast_now(g: &mut Game, inv: &mut Inv, me: &mut Me, look: [f32; 3], i: usize) {
     let creative = inv.creative;
     let mut out = mobs::Out::default();
-    let Game { world, mobs, health, rpg, clock, .. } = g;
+    let Game { world, mobs, health, rpg, clock, mob_q, arrow_q, .. } = g;
+    let mut herd = mobs::herd(mobs, mob_q, arrow_q);
     let mut rnd = || clock.rnd();
-    let mut c = rpg::Cast { world, me: &mut me.body, look, mobs, hp: health, creative, out: &mut out, rnd: &mut rnd };
+    let mut c = rpg::Cast { world, me: &mut me.body, look, mobs: &mut herd, hp: health, creative, out: &mut out, rnd: &mut rnd };
     if let Err(msg) = rpg.cast(i, &mut c)
         && !msg.is_empty()
     {
         inv.show_hint(msg, 1.6);
     }
+    drop(herd);
     let p = me.body.pos;
     crate::give_loot(g, inv, p, out);
 }
