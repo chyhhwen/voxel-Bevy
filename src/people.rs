@@ -634,7 +634,7 @@ pub fn draw(
     let t = time.elapsed_secs() % 3600.0;
     let (sun_el, dayf, _) = crate::sun_now(clock.tod);
     let sun = crate::mobview::sun_vec(&clock);
-    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * if clock.weather != 0 { 0.72 } else { 1.0 };
+    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * clock.dim();
     let sky = (light * 0.7 + dayf * 0.4).min(1.0);
     let mut at: Vec<Option<Spot>> = vec![None; NPCS.len()];
     let dt = time.delta_secs().min(0.1);

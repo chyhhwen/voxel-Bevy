@@ -40,6 +40,7 @@ mod textures;
 mod talkui;
 mod ui;
 mod village;
+mod weather;
 mod websave;
 mod world;
 #[cfg(test)]
@@ -76,7 +77,8 @@ const MESH_TASKS: usize = 12;
 const SEED: u32 = 20_261_216;
 const MOUSE_SENS: f32 = 0.0025;
 use farm::{DAYS_PER_SEASON, SEASONS};
-const WEATHER: [&str; 3] = ["晴", "雨", "雪"];
+/// 雲層的高度(著色器 voxel.wesl 的 CLOUD_Y 要一樣)
+pub const CLOUD_Y: f32 = 104.0;
 
 // ---- 方塊的材質:自己寫的著色器 ----
 
@@ -91,6 +93,8 @@ struct VoxelUniform {
     leaf2: Vec4,
     eye: Vec4,
     cloud: Vec4,
+    /// 天氣:x 陰天的程度 0..1(其他之後用)
+    wx: Vec4,
     /// 正在挖的那格(xyz),w 裂痕的層(沒在挖是 -1)
     mine: Vec4,
 }
@@ -172,7 +176,13 @@ pub struct Clock {
     pub tod: f32,
     pub weather: u8,
     pub rng: u32,
+    /// 雲被風吹走了幾格(往 +x)
     pub cloud_t: f32,
+    /// 天氣的樣子(陰天、霧、雷雨的黑、天空的顏色),換天氣時慢慢跟過去,不會一下子跳
+    pub look: weather::Look,
+    /// 五個地區各自的天氣(weather::CLEAR…)和這一陣還剩幾個遊戲小時。weather 是你現在所在地區的
+    pub wx: [u8; 5],
+    pub wx_left: [f32; 5],
     /// 睡覺後畫面從黑慢慢亮回來(1 → 0)
     pub sleep_fade: f32,
     /// 早上 6 點到了(或睡醒):寵物帶東西回來
@@ -186,6 +196,31 @@ impl Clock {
     pub fn rnd(&mut self) -> f32 {
         self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (self.rng >> 8) as f32 / 16_777_216.0
+    }
+    /// 陰天整個暗一點:晴天 1、全陰 0.72,雷雨再暗一些(方塊、角色、掉落物、村民都乘這個)
+    pub fn dim(&self) -> f32 {
+        (1.0 - 0.28 * self.look.ov) * (1.0 - 0.22 * self.look.dark)
+    }
+    /// 樣子往現在的天氣靠過去(大約 20 秒換完)
+    pub fn ease_weather(&mut self, dt: f32) {
+        let to = weather::Look::of(self.weather);
+        self.look.ease(to, dt);
+    }
+    /// 新的時鐘:五個地區都是同一種天氣、這一陣還有 3 小時(舊存檔、網頁版只有一種天氣)
+    pub fn new(day: u32, tod: f32, weather: u8) -> Clock {
+        let weather = weather.min(weather::KINDS as u8 - 1);
+        Clock {
+            day,
+            tod,
+            weather,
+            rng: 12345,
+            cloud_t: 0.0,
+            look: weather::Look::of(weather),
+            wx: [weather; 5],
+            wx_left: [3.0; 5],
+            sleep_fade: 0.0,
+            morning: false,
+        }
     }
 }
 
@@ -302,15 +337,33 @@ fn max_hp(rpg: &rpg::Rpg, farm: &farm::Farm) -> i32 {
     rpg.max_hp() + if farm.buff(farm::Fx::Hp) { 4 } else { 0 }
 }
 
-/// 半夜:下一天,也許換季,擲天氣
+/// 半夜:下一天,也許換季(天氣是 weather::advance 一陣一陣換的)
 fn new_day(c: &mut Clock, say: &mut Says) {
     let was = c.season();
     c.day += 1;
     if c.season() != was {
         say.push(format!("{}天到了", SEASONS[c.season()]));
     }
-    let (p, kind) = [(0.3, 1), (0.2, 1), (0.25, 1), (0.45, 2)][c.season()];
-    c.weather = if c.rnd() < p { kind } else { 0 };
+}
+
+/// 存檔的 weather.txt:五個地區的天氣、五個「還剩幾小時」
+fn weather_to_text(c: &Clock) -> String {
+    let k: Vec<String> = c.wx.iter().map(|k| k.to_string()).collect();
+    let l: Vec<String> = c.wx_left.iter().map(|l| format!("{l:.2}")).collect();
+    format!("{} {}", k.join(" "), l.join(" "))
+}
+fn weather_from_text(t: &str) -> Option<([u8; 5], [f32; 5])> {
+    let v: Vec<f32> = t.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+    if v.len() != 10 {
+        return None;
+    }
+    let mut wx = [0u8; 5];
+    let mut left = [0f32; 5];
+    for i in 0..5 {
+        wx[i] = (v[i].max(0.0) as u8).min(weather::KINDS as u8 - 1);
+        left[i] = v[i + 5].clamp(0.0, 24.0);
+    }
+    Some((wx, left))
 }
 
 #[derive(Component)]
@@ -332,14 +385,6 @@ struct Hud;
 struct HudAim;
 #[derive(Component)]
 struct SkyBox;
-/// 雨滴、雪花(畫面上的小點)
-#[derive(Component)]
-struct RainDrop {
-    x: f32,
-    y: f32,
-    ph: f32,
-}
-
 #[derive(Resource)]
 struct AutoSave(Timer);
 
@@ -381,7 +426,7 @@ fn main() {
         .add_plugins(sfx::plugin)
         .init_resource::<people::People>()
         .init_resource::<netui::Buddies>()
-        .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup))
+        .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup, weather::setup))
         .add_systems(
             Update,
             (
@@ -419,7 +464,7 @@ fn main() {
                 minimap::draw,
                 jobs::draw_fx,
                 jobs::hud,
-                weather_fx,
+                weather::update,
                 autosave)
                     .chain(),
                 (netui::draw_players, netui::chat_hud)
@@ -578,9 +623,10 @@ fn setup(
     // 第 6 段的金幣記在寵物檔,搬過來
     let coins = save::load_text(&dir, "coins.txt").and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0) + std::mem::take(&mut pets.coins);
     let (day, tod, weather) = match saved {
-        Some(v) => ((v[6] as u32).max(1), v[7].rem_euclid(1.0), (v[8] as u8).min(2)),
+        Some(v) => ((v[6] as u32).max(1), v[7].rem_euclid(1.0), (v[8] as u8).min(weather::KINDS as u8 - 1)),
         None => (1, 0.35, 0),
     };
+    let wx_saved = save::load_text(&dir, "weather.txt").and_then(|t| weather_from_text(&t));
     commands.insert_resource(World::default());
     commands.insert_resource(Terrain(terrain_gen0));
     commands.insert_resource(Chunks {
@@ -592,7 +638,14 @@ fn setup(
         blend,
     });
     commands.insert_resource(Saves { dir, save_now: false, import: None, import_go: false, frozen: false });
-    commands.insert_resource(Clock { day, tod, weather, rng: 12345, cloud_t: 0.0, sleep_fade: 0.0, morning: false });
+    commands.insert_resource({
+        let mut c = Clock::new(day, tod, weather);
+        if let Some((wx, left)) = wx_saved {
+            c.wx = wx;
+            c.wx_left = left;
+        }
+        c
+    });
     commands.insert_resource({
         let mut d = drops::Drops::default();
         for (s, p) in save::load_drops(&dir_for_drops) {
@@ -719,15 +772,6 @@ fn setup(
                 });
             });
         });
-    // 雨和雪(畫面上的小點,跟網頁版一樣畫在最上層)
-    for i in 0..160 {
-        let x = (i as f32 * 97.31) % 1.0;
-        commands.spawn((
-            Node { position_type: PositionType::Absolute, width: px(1.6), height: px(1.6), display: Display::None, ..default() },
-            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.9)),
-            RainDrop { x: x * 1920.0, y: (i as f32 * 37.7) % 1080.0, ph: i as f32 * 1.7 },
-        ));
-    }
 }
 
 fn grabbed(c: &CursorOptions) -> bool {
@@ -890,6 +934,7 @@ fn clock(
     me: Single<&Me>,
     mut sky: Single<&mut Transform, (With<SkyBox>, Without<Me>)>,
     mut clear: ResMut<ClearColor>,
+    (terrain, precip): (Res<Terrain>, Res<weather::Precip>),
 ) {
     let dt = time.delta_secs().min(0.1);
     // 在朋友的世界:時間跟著房主(這裡只是在房主每秒的時間之間走著)
@@ -908,8 +953,21 @@ fn clock(
         }
         farm.hours += d_tod as f64 * 24.0;
         pets.pen().grow(d_tod * 24.0);
+        // 各地區的天氣一陣一陣換
+        let c = &mut *clock;
+        let (season, mut rng) = (c.season(), c.rng);
+        let mut rnd = || {
+            rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (rng >> 8) as f32 / 16_777_216.0
+        };
+        weather::advance(&mut c.wx, &mut c.wx_left, season, was * 24.0, d_tod * 24.0, &mut rnd);
+        c.rng = rng;
     }
-    clock.cloud_t += dt * 0.35;
+    // 你現在所在地區的天氣(畫面、聲音、田用這個)
+    let reg = terrain.0.region_at_world(me.body.pos[0].floor() as i32, me.body.pos[2].floor() as i32) as usize;
+    clock.weather = clock.wx[reg.min(4)];
+    clock.cloud_t += dt * 1.6; // 風:每秒吹走 1.6 格
+    clock.ease_weather(dt);
 
     let sun_a = (clock.tod - 0.25) * std::f32::consts::TAU;
     let sun_el: f32 = sun_a.sin();
@@ -922,8 +980,10 @@ fn clock(
     hor += (Vec3::new(250.0, 145.0, 88.0) - hor) * tw * 0.8;
     let t = time.elapsed_secs();
     let flk = 0.86 + 0.09 * (t * 1000.0 * 0.011).sin() + 0.05 * (t * 1000.0 * 0.027).sin();
-    let oc = if clock.weather != 0 { 0.72 } else { 1.0 }; // 陰天整個暗一點
-    light *= oc;
+    let look = clock.look;
+    let ov = look.ov;
+    light *= clock.dim();
+    light += precip.flash * 0.55; // 閃電:一瞬間整個亮起來
     if farm.buff(farm::Fx::Night) {
         light = light.max(0.62); // 夜視
     }
@@ -931,12 +991,27 @@ fn clock(
     if dayf < 0.6 && pets.view().near(pets::Abil::Night, me_at, 12.0, 99.0) {
         light = light.max(0.55); // 貓頭鷹在身邊:看得到一點夜路
     }
-    zen *= oc;
-    hor *= oc;
-    let ct = if clock.weather != 0 { -0.1 } else { 0.42 };
-    let cbr = (if clock.weather != 0 { 140.0 } else { 70.0 }) + (if clock.weather != 0 { 70.0 } else { 180.0 }) * dayf;
-    let far = if clock.weather != 0 { 32.0 } else { ((VIEW - 1) * CW) as f32 };
-    let fs = if clock.weather != 0 { 5.0 } else { far * 0.45 };
+    // 陰天:天空褪成灰色(不是只把藍色調暗)
+    let grey = |c: Vec3| {
+        let l = c.dot(Vec3::new(0.3, 0.55, 0.15));
+        c.lerp(Vec3::splat(l) * Vec3::new(0.97, 1.0, 1.05), ov * 0.85) * clock.dim()
+    };
+    zen = grey(zen);
+    hor = grey(hor);
+    // 霧是白的、火山灰是紅褐的;晚上一樣暗下去
+    let tint = Vec3::new(look.tint[0], look.tint[1], look.tint[2]) * 255.0 * (0.2 + 0.8 * dayf) * clock.dim();
+    zen = zen.lerp(tint, look.tint[3] * 0.6);
+    hor = hor.lerp(tint, look.tint[3]);
+    zen += Vec3::splat(precip.flash * 120.0);
+    hor += Vec3::splat(precip.flash * 140.0);
+    // 雲:晴天三成左右的天空有雲,陰天整片;亮度跟著白天,陰天的雲是灰的
+    let cover = 0.41 + 0.45 * ov; // 0.41 → 三成的格子有雲,0.86 → 整片(雜訊分布量過)
+    let cbr = (0.16 + 0.8 * dayf) * (1.0 - 0.4 * ov);
+    let far_clear = ((VIEW - 1) * CW) as f32;
+    // 霧:下雨看到 60 格左右、起霧只剩 24 格;在洞裡、屋裡淡一些
+    let fog = look.fog * (0.4 + 0.6 * precip.out);
+    let far = far_clear + (24.0 - far_clear) * fog;
+    let fs = far_clear * 0.45 + (2.0 - far_clear * 0.45) * fog;
     let (gr, lf, lf2, mixk, snow) = season_look(&clock);
     let eye = Vec3::new(me.body.pos[0], me.body.pos[1] + physics::EYE, me.body.pos[2]);
     let under = {
@@ -952,7 +1027,8 @@ fn clock(
         leaf: Vec3::from_array(lf).extend(mixk),
         leaf2: Vec3::from_array(lf2).extend(t % 3600.0),
         eye: eye.extend(if under { 1.0 } else { 0.0 }),
-        cloud: Vec4::new(clock.cloud_t, ct, cbr / 255.0, clock.tod),
+        cloud: Vec4::new(clock.cloud_t, cover, cbr, clock.tod),
+        wx: Vec4::new(ov, look.dark, 0.0, 0.0),
         mine: Vec4::ZERO,
     };
     for h in [chunks.solid.clone(), chunks.blend.clone()] {
@@ -973,6 +1049,11 @@ pub fn sun_now(tod: f32) -> (f32, f32, [f32; 3]) {
     (sun_el, dayf, Vec3::new(sun_a.cos(), sun_el, 0.15).normalize().to_array())
 }
 
+/// 下雪、在屋外、走在地上(不是飛):走慢一點
+fn snow_slows(w: &World, c: &Clock, b: &physics::Player) -> bool {
+    c.weather == weather::SNOW && !b.flying && weather::open_above(w, b.pos[0].floor() as i32, b.pos[1].floor() as i32 + 1, b.pos[2].floor() as i32)
+}
+
 /// 走路、跳、飛,加上同一個小步裡的戰鬥:摔傷、岩漿、怪物、箭
 fn movement(
     time: Res<Time>,
@@ -980,6 +1061,7 @@ fn movement(
     mut g: Game,
     mut inv: ResMut<Inv>,
     me: Single<(&mut Me, &mut Transform)>,
+    precip: Res<weather::Precip>,
 ) {
     let (mut me, mut tf) = me.into_inner();
     let dt = time.delta_secs().min(0.1);
@@ -1036,7 +1118,8 @@ fn movement(
             (false, true) => 7.0,
             (false, false) => 5.0,
         } * if me.body.flying { 1.0 } else { 1.0 + g.rpg.eff(rpg::Ef::Ms) + g.rpg.g(gear::Stat::Spd) / 100.0 }
-            * if g.farm.buff(farm::Fx::Run) { 1.35 } else { 1.0 };
+            * if g.farm.buff(farm::Fx::Run) { 1.35 } else { 1.0 }
+            * if snow_slows(&g.world, &g.clock, &me.body) { weather::SNOW_WALK } else { 1.0 };
         let lift = if !me.body.flying || dead {
             0.0
         } else if keys.pressed(KeyCode::Space) {
@@ -1071,6 +1154,11 @@ fn movement(
         // 連線時一起玩的人(房主這邊的怪物也會追他們)
         let (others, other_ids) = g.net.targets(&g.player_q);
         let guest = g.net.guest();
+        // 天氣:起霧怪物要 8 格內才發現你、下雨的晚上怪物多一半;閃電只在第一小步算一次
+        let here = g.clock.weather;
+        let sight = if here == weather::FOG { weather::FOG_SIGHT } else { mobs::SIGHT };
+        let more = if weather::wet(here) { weather::RAIN_MOBS } else { 1.0 };
+        let strikes: Vec<[f32; 3]> = precip.strikes.iter().map(|s| s.to_array()).collect();
         let Game { world, mobs, health, chunks, terrain, rpg, pets, story, net, mob_q, arrow_q, ally_q, player_q, .. } = &mut g;
         let mut herd = mobs::herd(mobs, mob_q, arrow_q, ally_q);
         let mut pen = pets.pen();
@@ -1086,13 +1174,14 @@ fn movement(
         health.ud = rpg.eff(rpg::Ef::Ud) > 0.0;
         let torch_at = |x: i32, y: i32, z: i32| chunks.torch_at(x, y, z);
         let region = |x: i32, z: i32| terrain_gen.region_at_world(x, z);
-        for _ in 0..steps {
+        for step in 0..steps {
             let Me { body, .. } = &mut *me;
             let creative = inv.creative;
             let fell = physics::step(world, body, h, a, -mu, mv, speed, lift);
             health.hurt(fell, None, body, creative);
             health.lava(world, body, h, creative);
-            let env = mobs::Env { world, dayf, sun_el, sun, torch: &torch_at, region: &region, creative, no_spawn: &no_spawn, others: &others };
+            let strikes = if step == 0 { &strikes[..] } else { &[] };
+            let env = mobs::Env { world, dayf, sun_el, sun, torch: &torch_at, region: &region, creative, no_spawn: &no_spawn, others: &others, sight, more, strikes };
             herd.tick(&env, body, health, h, &mut out);
             rpg.tick(h, creative, health.dead);
             let lead = pets::Lead { x: body.pos[0], y: body.pos[1], z: body.pos[2], a, fly: creative, held: inv.held(), dead: health.dead };
@@ -1729,7 +1818,7 @@ fn farming(
     (mut world, ch, net): (ResMut<World>, Res<Chunks>, Res<mp::Net>),
     (mut clock, mut say): (ResMut<Clock>, ResMut<Says>),
     (mut farm, mut pets, mut fx): (ResMut<farm::Farm>, pets::PetsMut, ResMut<fx::Fx>),
-    (mut health, rpg): (ResMut<mobs::Health>, Res<rpg::Rpg>),
+    (mut health, rpg, terrain): (ResMut<mobs::Health>, Res<rpg::Rpg>, Res<Terrain>),
     mut inv: ResMut<Inv>,
 ) {
     let dt = time.delta_secs().min(0.1);
@@ -1746,13 +1835,14 @@ fn farming(
     }
     let (sun_el, _, _) = sun_now(clock.tod);
     let season = clock.season();
-    let rain = clock.weather == 1;
+    let wx = clock.wx;
+    let rain_at = |x: i32, z: i32| weather::wet(wx[(terrain.0.region_at_world(x, z) as usize).min(4)]);
     let news = {
         let pv = pets.view();
         let near = |ab: pets::Abil, p: [f32; 3], r: f32| pv.near(ab, p, r, 4.0);
         let hatch_room = pets::PET_MAX.saturating_sub(pv.tamed_count());
         let torch_at = |x: i32, y: i32, z: i32| ch.torch_at(x, y, z);
-        let env = farm::Env { season, rain, sun_up: sun_el > 0.0, torch: &torch_at, pet: &near, hatch_room };
+        let env = farm::Env { season, rain: &rain_at, sun_up: sun_el > 0.0, torch: &torch_at, pet: &near, hatch_room };
         let mut rnd = || clock.rnd();
         farm::tick(&mut world, &mut farm, &env, &mut rnd)
     };
@@ -1869,7 +1959,7 @@ fn hud(
         SEASONS[clock.season()],
         mins / 60,
         mins % 60,
-        WEATHER[clock.weather as usize],
+        weather::NAMES[clock.weather as usize],
         wallet.coins,
         region,
         p[0],
@@ -1951,9 +2041,10 @@ fn hud(
                 let pv = pets.view();
                 let near = |ab: pets::Abil, p: [f32; 3], r: f32| pv.near(ab, p, r, 4.0);
                 let hatch_room = pets::PET_MAX.saturating_sub(pv.tamed_count());
+                let rain_at = |x: i32, z: i32| weather::wet(clock.wx[(terrain.0.region_at_world(x, z) as usize).min(4)]);
                 let env = farm::Env {
                     season: clock.season(),
-                    rain: clock.weather == 1,
+                    rain: &rain_at,
                     sun_up: sun_now(clock.tod).0 > 0.0,
                     torch: &torch_at,
                     pet: &near,
@@ -1965,46 +2056,6 @@ fn hud(
             None => String::new(),
         }
     };
-}
-
-/// 雨是往下斜的細線、雪是飄的小點(網頁版畫在 2D 畫布上)
-fn weather_fx(
-    time: Res<Time>,
-    clock: Res<crate::Clock>,
-    window: Single<&Window, With<PrimaryWindow>>,
-    mut drops: Query<(&mut RainDrop, &mut Node, &mut BackgroundColor)>,
-) {
-    let dt = time.delta_secs().min(0.1);
-    let (vw, vh) = (window.width(), window.height());
-    for (mut d, mut node, mut bg) in &mut drops {
-        if clock.weather == 0 {
-            node.display = Display::None;
-            continue;
-        }
-        node.display = Display::Flex;
-        if clock.weather == 1 {
-            d.y += 420.0 * dt * 1.5;
-            d.x += 45.0 * dt;
-            node.width = px(1.0);
-            node.height = px(11.0);
-            bg.0 = Color::srgba(0.75, 0.84, 1.0, 0.5);
-        } else {
-            d.y += 72.0 * dt;
-            d.x += ((d.y * 0.05 + d.ph).sin() * 22.0 + 9.0) * dt;
-            node.width = px(1.6);
-            node.height = px(1.6);
-            bg.0 = Color::srgba(1.0, 1.0, 1.0, 0.9);
-        }
-        if d.y > vh + 2.0 {
-            d.y = -12.0;
-            d.x = (d.x * 7.31 + d.ph * 131.0) % vw.max(1.0);
-        }
-        if d.x > vw + 2.0 {
-            d.x -= vw + 6.0;
-        }
-        node.left = px(d.x);
-        node.top = px(d.y);
-    }
 }
 
 /// 血量的心、受傷變紅、被擊倒的畫面;按重生(或 R)回出生點
@@ -2096,7 +2147,7 @@ fn combat_ui(
 /// 跟方塊的打光一樣:天光 × 0.7 + 白天的太陽,火把旁邊再亮起來
 pub fn bright_fn<'a>(chunks: &'a Chunks, clock: &Clock) -> impl Fn(Vec3) -> f32 + 'a {
     let (sun_el, dayf, _) = sun_now(clock.tod);
-    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * if clock.weather != 0 { 0.72 } else { 1.0 };
+    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * clock.dim();
     let sky = (light * 0.7 + dayf * 0.4).min(1.0);
     move |p: Vec3| -> f32 {
         let t = chunks.torch_at(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32) as f32 / 14.0;
@@ -2315,6 +2366,9 @@ fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
         {
             error!("職業存檔失敗: {e}");
         }
+        if let Err(e) = save::save_text(&dir, "weather.txt", &weather_to_text(&g.clock)) {
+            error!("天氣存檔失敗: {e}");
+        }
         if let Err(e) = save::save_farm(&dir, &g.farm.to_text()) {
             error!("農場存檔失敗: {e}");
         }
@@ -2472,7 +2526,7 @@ fn save_on_exit(mut exit: MessageReader<AppExit>, mut g: Game, me: Query<&Me>, i
 }
 
 /// 測試用:設了環境變數 VOXEL_SHOT=<檔名> 就在第 N 秒截圖(VOXEL_SHOT_AT,預設 8)、再過 3 秒結束。
-/// VOXEL_LOOK=水平角,仰角 可以指定看哪裡,VOXEL_TOD 指定時間。平常玩不會跑。
+/// VOXEL_LOOK=水平角,仰角 可以指定看哪裡,VOXEL_TOD 指定時間,VOXEL_WX 指定天氣。平常玩不會跑。
 fn set_open_demo(inv: &mut Inv, cursor: &mut CursorOptions) {
     let chest = inv.chest;
     ui::set_open(inv, cursor, true);
@@ -3085,6 +3139,16 @@ fn screenshot_and_quit(
         && pin
     {
         g.clock.tod = tod;
+    }
+    // VOXEL_WX=0..5:指定天氣(晴、雨、雪、雷雨、霧、火山灰),五個地區都一樣,直接換好不用等過渡
+    if let Some(wx) = std::env::var("VOXEL_WX").ok().and_then(|s| s.parse::<u8>().ok())
+        && pin
+    {
+        let wx = wx.min(weather::KINDS as u8 - 1);
+        g.clock.weather = wx;
+        g.clock.wx = [wx; 5];
+        g.clock.wx_left = [6.0; 5];
+        g.clock.look = weather::Look::of(wx);
     }
     // VOXEL_SHOT_N=n:從第 at 秒起連拍 n 張(檔名後面加 _00、_01…,做動圖用)
     let n_shots: u32 = std::env::var("VOXEL_SHOT_N").ok().and_then(|s| s.parse().ok()).unwrap_or(0);

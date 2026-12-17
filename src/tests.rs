@@ -471,6 +471,9 @@ fn env<'a>(w: &'a World, day: bool, creative: bool, torch: &'a dyn Fn(i32, i32, 
         creative,
         no_spawn: &NO,
         others: &[],
+        sight: mobs::SIGHT,
+        more: 1.0,
+        strikes: &[],
     }
 }
 
@@ -976,8 +979,14 @@ mod farming {
     fn no_pet(_: crate::pets::Abil, _: [f32; 3], _: f32) -> bool {
         false
     }
+    fn wet(_: i32, _: i32) -> bool {
+        true
+    }
+    fn dry(_: i32, _: i32) -> bool {
+        false
+    }
     fn env(season: usize, rain: bool) -> Env<'static> {
-        Env { season, rain, sun_up: true, torch: &dark, pet: &no_pet, hatch_room: 20 }
+        Env { season, rain: if rain { &wet } else { &dry }, sun_up: true, torch: &dark, pet: &no_pet, hatch_room: 20 }
     }
     /// 固定的亂數(每次都一樣)
     fn rng(seed: u32) -> impl FnMut() -> f32 {
@@ -1328,10 +1337,13 @@ mod pets_t {
         fn no_pet(_: Abil, _: [f32; 3], _: f32) -> bool {
             false
         }
+        fn dry(_: i32, _: i32) -> bool {
+            false
+        }
         w.set(3, 11, 3, EGG);
         assert_eq!(w.eggs().len(), 1);
         let run = |w: &mut crate::world::World, f: &mut Farm, room: usize, h: f64| {
-            let e = Env { season: 0, rain: false, sun_up: true, torch: &dark, pet: &no_pet, hatch_room: room };
+            let e = Env { season: 0, rain: &dry, sun_up: true, torch: &dark, pet: &no_pet, hatch_room: room };
             let mut s = 1u32;
             let mut r = move || {
                 s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -1684,7 +1696,8 @@ fn ecs_world() -> bevy::ecs::world::World {
         solid: Default::default(),
         blend: Default::default(),
     });
-    w.insert_resource(Clock { day: 1, tod: 0.35, weather: 0, rng: 1, cloud_t: 0.0, sleep_fade: 0.0, morning: false });
+    w.insert_resource(Clock { rng: 1, ..Clock::new(1, 0.35, 0) });
+    w.insert_resource(crate::Terrain(std::sync::Arc::new(terrain::Gen::new(SEED))));
     w.insert_resource(Says::default());
     w.insert_resource(crate::mp::Net::default());
     w.insert_resource(crate::farm::Farm::default());
@@ -2327,4 +2340,188 @@ fn sound_dump() {
         }
         std::fs::write(format!("{dir}/{:02}-{}.wav", i + 1, s.name()), sound::wav(&all)).unwrap();
     }
+}
+
+#[test]
+fn weather_change_eases_in_over_about_20_seconds() {
+    let mut c = crate::Clock { rng: 1, ..crate::Clock::new(1, 0.4, 0) };
+    assert_eq!(c.dim(), 1.0);
+    c.weather = 1; // 開始下雨
+    let mut t = 0.0;
+    while c.look.ov < 0.95 {
+        c.ease_weather(1.0 / 60.0);
+        t += 1.0 / 60.0;
+    }
+    assert!((15.0..25.0).contains(&t), "陰下來花了 {t:.1} 秒");
+    for _ in 0..60 * 60 {
+        c.ease_weather(1.0 / 60.0);
+    }
+    assert!((c.dim() - 0.72).abs() < 0.001, "全陰的亮度 {}", c.dim());
+    c.weather = 0; // 雨停,一樣慢慢亮回來
+    c.ease_weather(1.0);
+    assert!(c.look.ov > 0.8);
+}
+
+/// 各地區的天氣:用一整年的時間走一遍,數每種天氣佔多少時間(印出來,也檢查大方向)
+#[test]
+fn region_weather_over_a_year() {
+    use crate::weather::*;
+    let mut s = 7u32;
+    let mut rnd = move || {
+        s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (s >> 8) as f32 / 16_777_216.0
+    };
+    let (mut wx, mut left) = ([CLEAR; 5], [0.0f32; 5]);
+    let mut hours = [[0.0f32; KINDS]; 5];
+    let step = 0.25; // 每 15 分鐘看一次
+    let days = 28 * 4 * 10; // 十年(每季 28 天)
+    for d in 0..days {
+        let season = (d / 28) % 4;
+        let mut hr = 0.0;
+        while hr < 24.0 {
+            advance(&mut wx, &mut left, season, hr, step, &mut rnd);
+            for r in 0..5 {
+                hours[r][wx[r] as usize] += step;
+            }
+            hr += step;
+        }
+    }
+    let total = days as f32 * 24.0;
+    let pct = |r: usize, k: u8| hours[r][k as usize] / total * 100.0;
+    for (r, name) in ["草原", "森林", "沙漠", "火山", "雪山"].iter().enumerate() {
+        let row: Vec<String> = (0..KINDS).map(|k| format!("{} {:.1}%", NAMES[k], pct(r, k as u8))).collect();
+        println!("{name}: {}", row.join("  "));
+    }
+    assert!(pct(2, RAIN) < 7.0 && pct(2, SNOW) == 0.0, "沙漠幾乎不下雨");
+    assert!(pct(4, SNOW) > 40.0, "雪山常下雪");
+    assert!(pct(3, ASH) > 25.0, "火山常落灰");
+    assert!(pct(0, FOG) > 2.0 && pct(2, FOG) == 0.0, "霧只在草原、森林");
+    assert!(pct(0, STORM) > 1.0, "草原有雷雨");
+    // 給網頁版的天氣只有 0..2
+    for k in 0..KINDS as u8 {
+        assert!(to_web(k) <= 2);
+    }
+}
+
+/// 雨雪只落在頭上看得到天的地方:屋頂、玻璃、水擋得住,樹葉擋不住;地底當然也落不到
+#[test]
+fn rain_falls_only_where_the_sky_is_open() {
+    use crate::weather::open_above;
+    let mut w = flat_world(1, 10);
+    assert!(open_above(&w, 3, 11, 3), "空地");
+    assert!(!open_above(&w, 3, 5, 3), "地底");
+    w.set(3, 15, 3, STONE);
+    assert!(!open_above(&w, 3, 11, 3), "石頭屋頂下");
+    assert!(open_above(&w, 3, 16, 3), "屋頂上面");
+    w.set(4, 15, 4, GLASS);
+    assert!(!open_above(&w, 4, 11, 4), "玻璃屋頂下");
+    w.set(5, 15, 5, LEAF);
+    assert!(open_above(&w, 5, 11, 5), "樹葉下面還是會淋到");
+}
+
+/// weather.txt 存五個地區的天氣、讀回來一樣;壞掉的檔不讀
+#[test]
+fn region_weather_saves_and_loads() {
+    let mut c = crate::Clock::new(3, 0.5, 1);
+    c.wx = [3, 0, 1, 5, 2];
+    c.wx_left = [1.5, 2.0, 0.25, 4.0, 6.0];
+    assert_eq!(crate::weather_from_text(&crate::weather_to_text(&c)), Some((c.wx, c.wx_left)));
+    assert_eq!(crate::weather_from_text("1 2 3"), None);
+    assert_eq!(crate::weather_from_text("9 9 9 9 9 1 1 1 1 1").unwrap().0, [5; 5], "不認得的天氣當成最後一種");
+}
+
+// ---- 第三輪:天氣影響玩法 ----
+
+/// 下雨的晚上地面上的怪物多一半:上限 14 → 21,生的速度也快一半(印出 60 秒後平均幾隻)
+#[test]
+fn rainy_nights_bring_more_mobs() {
+    let w = flat_world(2, 10);
+    let me0 = [8.5, 11.0, 8.5];
+    // 上限
+    for (more, cap) in [(1.0, mobs::MOB_MAX), (crate::weather::RAIN_MOBS, 21)] {
+        let e = Env { more, ..env(&w, false, false, &dark) };
+        let mut mm = Mobs::new(9);
+        let mut m = mobs::Herd::alone(&mut mm);
+        for _ in 0..400 {
+            m.spawn(&e, me0, false);
+        }
+        assert_eq!(m.list.len(), cap);
+    }
+    // 一分鐘內生了幾隻(10 個種子平均)
+    let mut avg = [0.0f32; 2];
+    for (i, more) in [1.0, crate::weather::RAIN_MOBS].into_iter().enumerate() {
+        let e = Env { more, ..env(&w, false, false, &dark) };
+        for seed in 1..=10 {
+            let mut mm = Mobs::new(seed);
+            let mut m = mobs::Herd::alone(&mut mm);
+            let mut me = Player::new(me0);
+            let mut hp = Health::with_hp(9999, 9999);
+            run(&mut m, &e, &mut me, &mut hp, 30.0);
+            avg[i] += m.list.len() as f32 / 10.0;
+        }
+    }
+    println!("晚上 30 秒後的怪物:晴 {:.1} 隻、雨 {:.1} 隻", avg[0], avg[1]);
+    assert!(avg[1] > avg[0] * 1.3, "雨夜比較多:{avg:?}");
+}
+
+/// 起霧:12 格外的怪物看不到你,不會追過來;平常會
+#[test]
+fn fog_hides_you_from_mobs_further_than_8_blocks() {
+    let w = flat_world(2, 10);
+    let k = melee_kind();
+    for (sight, comes) in [(mobs::SIGHT, true), (crate::weather::FOG_SIGHT, false)] {
+        let e = Env { sight, ..env(&w, false, false, &dark) };
+        let mut mm = Mobs::new(3);
+        let mut m = mobs::Herd::alone(&mut mm);
+        m.add(k, [20.5, 11.0, 8.5]);
+        let mut me = Player::new([8.5, 11.0, 8.5]);
+        let mut hp = Health::default();
+        run(&mut m, &e, &mut me, &mut hp, 5.0);
+        let mb = &m.list[0];
+        let d = (mb.x - me.pos[0]).hypot(mb.z - me.pos[2]);
+        assert_eq!(d < 3.0, comes, "看得到 {sight} 格:最後距離 {d:.1}");
+        assert_eq!(hp.hp < mobs::HP_MAX, comes);
+    }
+}
+
+/// 閃電:3 格內、頭上沒東西的人和怪物扣 4 點(兩顆心);屋簷下沒事
+#[test]
+fn lightning_hurts_only_in_the_open_within_3_blocks() {
+    let mut w = flat_world(2, 10);
+    let k = melee_kind();
+    let hit = |w: &World, me0: [f32; 3], s: [f32; 3]| {
+        let strikes = [s];
+        let e = Env { strikes: &strikes, ..env(w, true, false, &dark) };
+        let mut mm = Mobs::new(3);
+        let mut m = mobs::Herd::alone(&mut mm);
+        m.add(k, [s[0] + 1.0, 11.0, s[2]]);
+        let mob0 = m.list[0].hp;
+        let mut me = Player::new(me0);
+        let mut hp = Health::default();
+        m.tick(&e, &mut me, &mut hp, 0.02, &mut Out::default());
+        (mobs::HP_MAX - hp.hp, mob0 - m.list.first().map_or(0, |x| x.hp))
+    };
+    assert_eq!(hit(&w, [8.5, 11.0, 8.5], [10.5, 11.0, 8.5]), (4, 4), "2 格外打下來");
+    assert_eq!(hit(&w, [8.5, 11.0, 8.5], [14.5, 11.0, 8.5]).0, 0, "6 格外沒事");
+    // 頭上蓋了屋頂:同樣 2 格外打下來,你沒事
+    w.set(8, 14, 8, STONE);
+    assert_eq!(hit(&w, [8.5, 11.0, 8.5], [10.5, 11.0, 8.5]).0, 0, "屋簷下");
+}
+
+/// 下雪:在屋外走路才變慢,屋簷下、飛行、不下雪都不會
+#[test]
+fn snow_slows_walking_outside() {
+    use crate::weather::{RAIN, SNOW};
+    let mut w = flat_world(1, 10);
+    let mut c = crate::Clock::new(1, 0.4, SNOW);
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    assert!(crate::snow_slows(&w, &c, &me));
+    me.flying = true;
+    assert!(!crate::snow_slows(&w, &c, &me), "飛行");
+    me.flying = false;
+    c.weather = RAIN;
+    assert!(!crate::snow_slows(&w, &c, &me), "下雨");
+    c.weather = SNOW;
+    w.set(8, 14, 8, STONE);
+    assert!(!crate::snow_slows(&w, &c, &me), "屋簷下");
 }

@@ -276,8 +276,8 @@ impl Farm {
 /// 算田的時候要知道的外面的事
 pub struct Env<'a> {
     pub season: usize,
-    /// 正在下雨(下雪不算)
-    pub rain: bool,
+    /// (x, z) 那裡正在下雨嗎(下雪不算;各地區天氣不一樣)
+    pub rain: &'a dyn Fn(i32, i32) -> bool,
     /// 太陽在地平線上
     pub sun_up: bool,
     /// 這格的火把光 0–14
@@ -447,7 +447,7 @@ pub fn tick(w: &mut World, f: &mut Farm, env: &Env, rnd: &mut dyn FnMut() -> f32
         if is_farm(b) {
             let mut v = w.farm_v(x, y, z);
             if near_water(w, x, y, z)
-                || (env.rain && sky_open(w, x, y, z))
+                || ((env.rain)(x, z) && sky_open(w, x, y, z))
                 || (env.pet)(pets::Abil::Wet, [x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5], 3.0)
             {
                 v = 24.0;

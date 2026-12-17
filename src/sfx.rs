@@ -67,6 +67,8 @@ pub struct Sfx {
     pub vol: f32,
     /// 正在下雨(播雨聲)
     pub rain: bool,
+    /// 雨聲多大(0..1):在屋簷下、洞裡變小,雷雨大一點
+    pub rain_k: f32,
     rng: u32,
     /// 每種聲音上次什麼時候播的
     last: Vec<f32>,
@@ -74,7 +76,7 @@ pub struct Sfx {
 
 impl Default for Sfx {
     fn default() -> Self {
-        Sfx { q: Vec::new(), vol: 0.8, rain: false, rng: 0x51f1_5eed, last: vec![-9.0; Snd::ALL.len()] }
+        Sfx { q: Vec::new(), vol: 0.8, rain: false, rain_k: 0.0, rng: 0x51f1_5eed, last: vec![-9.0; Snd::ALL.len()] }
     }
 }
 
@@ -186,13 +188,13 @@ fn play(
     match (on, rain_e.iter().next()) {
         (true, None) => {
             let h = bank.0[Snd::Rain as usize][0].clone();
-            let settings = PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::Linear(sfx.vol), ..default() };
+            let settings = PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::Linear(sfx.vol * sfx.rain_k), ..default() };
             commands.spawn((AudioPlayer::<Pcm>(h), settings, RainLoop));
         }
         (false, Some(e)) => commands.entity(e).despawn(),
         _ => {
             for mut s in &mut rain {
-                s.set_volume(Volume::Linear(sfx.vol));
+                s.set_volume(Volume::Linear(sfx.vol * sfx.rain_k));
             }
         }
     }
@@ -240,7 +242,6 @@ pub struct Seen {
     g: f32,
     wet: bool,
     walk: f32,
-    thunder: f32,
     mobs: std::collections::HashMap<u32, (f32, f32, f32)>,
     arrows: std::collections::HashMap<u32, [f32; 3]>,
     /// 動物:野不野、哪天餵過、哪天摸過、幾秒後叫一聲
@@ -254,12 +255,11 @@ pub fn watch(
     time: Res<Time>,
     mut sfx: ResMut<Sfx>,
     mut seen: Local<Seen>,
-    (health, wallet, rpg, quests, clock, inv, world, mouse): (
+    (health, wallet, rpg, quests, inv, world, mouse): (
         Res<crate::mobs::Health>,
         Res<crate::Wallet>,
         Res<crate::rpg::Rpg>,
         Res<crate::village::Quests>,
-        Res<crate::Clock>,
         Res<crate::Inv>,
         Res<crate::World>,
         Res<ButtonInput<MouseButton>>,
@@ -280,7 +280,7 @@ pub fn watch(
     let wet = crate::physics::in_water(&world, b);
     if !s.on || !me.ready {
         // 第一幀(或還在載入):只記下來,不發聲
-        *s = Seen { on: me.ready, hp: health.hp, dead: health.dead, coins: wallet.coins, lv: rpg.lv, quest, open: inv.open, talk, pos: b.pos, ground: b.on_ground, wet, thunder: 30.0, ..default() };
+        *s = Seen { on: me.ready, hp: health.hp, dead: health.dead, coins: wallet.coins, lv: rpg.lv, quest, open: inv.open, talk, pos: b.pos, ground: b.on_ground, wet, ..default() };
         return;
     }
     // ---- 自己 ----
@@ -321,15 +321,6 @@ pub fn watch(
         sfx.play(Snd::Talk);
     } else if inv.open != s.open || (inv.open && mouse.just_released(MouseButton::Left)) {
         sfx.play(Snd::Click);
-    }
-    // ---- 天氣:下雨一直有雨聲,偶爾遠遠打雷 ----
-    sfx.rain = clock.weather == 1;
-    if sfx.rain {
-        s.thunder -= dt;
-        if s.thunder <= 0.0 {
-            s.thunder = 25.0 + sfx.f() * 45.0;
-            sfx.play(Snd::Thunder);
-        }
     }
     // ---- 怪物:被打、Boss 吼、出手 ----
     let mut mobs = std::collections::HashMap::with_capacity(s.mobs.len());

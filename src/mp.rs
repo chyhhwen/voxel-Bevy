@@ -787,7 +787,7 @@ fn host_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32) {
     net.env_t += dt;
     if net.env_t >= 1.0 {
         net.env_t = 0.0;
-        net.all(&json!({"t": "env", "tod": g.clock.tod, "day": g.clock.day, "wx": g.clock.weather}), None, false);
+        net.all(&json!({"t": "env", "tod": g.clock.tod, "day": g.clock.day, "wx": crate::weather::to_web(g.clock.weather), "wxr": g.clock.wx}), None, false);
     }
     net.farm_t += dt;
     if net.farm_t >= 2.0 {
@@ -867,7 +867,7 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             net.players.push(Other::new(id, &name, col, s));
             // 世界:先把影子對齊(之前改的會在世界後面以 ed 送到,一樣的就沒事)
             let bytes = pack_region(&g.world);
-            let f = json!({"g": farm_g(&g.world), "disc": disc_list(g), "h": g.farm.harvested.to_vec(), "day": g.clock.day, "tod": g.clock.tod, "wx": g.clock.weather, "npc": [], "dun": []});
+            let f = json!({"g": farm_g(&g.world), "disc": disc_list(g), "h": g.farm.harvested.to_vec(), "day": g.clock.day, "tod": g.clock.tod, "wx": crate::weather::to_web(g.clock.weather), "wxr": g.clock.wx, "npc": [], "dun": []});
             send(&net.links[k], &json!({"t": "wbeg", "n": bytes.len(), "f": f}), false);
             net.links[k].world = Some((bytes, 0));
             net.links[k].ready = true;
@@ -1182,7 +1182,7 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
         "env" => {
             g.clock.tod = num(&m["tod"]).rem_euclid(1.0);
             g.clock.day = int(&m["day"]).max(1) as u32;
-            g.clock.weather = int(&m["wx"]).clamp(0, 2) as u8;
+            set_weather(&mut g.clock, m);
         }
         "farm" => {
             let mut map: HashMap<(i32, i32, i32), f32> = HashMap::new();
@@ -1405,7 +1405,7 @@ fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, chunks: Vec<(
     }
     g.clock.day = int(&f["day"]).max(1) as u32;
     g.clock.tod = num(&f["tod"]).rem_euclid(1.0);
-    g.clock.weather = int(&f["wx"]).clamp(0, 2) as u8;
+    set_weather(&mut g.clock, f);
     g.mobs.clear();
     g.mobs.remote = true;
     g.pets.clear();
@@ -1566,5 +1566,18 @@ pub fn system(
     *g.net = net;
     if let Some(why) = leave {
         crate::net_leave(&mut g, &inv, &why, &mut exit);
+    }
+}
+
+/// 房主傳來的天氣:桌面版房主會給五個地區各自的(wxr);網頁版房主只有一種(wx 0..2),五個地區都用它
+fn set_weather(c: &mut crate::Clock, m: &Value) {
+    let top = crate::weather::KINDS as i64 - 1;
+    match m["wxr"].as_array().filter(|a| a.len() == 5) {
+        Some(a) => {
+            for (i, v) in a.iter().enumerate() {
+                c.wx[i] = int(v).clamp(0, top) as u8;
+            }
+        }
+        None => c.wx = [int(&m["wx"]).clamp(0, 2) as u8; 5],
     }
 }

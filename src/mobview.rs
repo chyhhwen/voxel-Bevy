@@ -67,7 +67,7 @@ pub struct SunLight;
 /// 這時候的太陽:方向、強度(角色的材質用)。陰天、晚上沒有影子
 pub fn sun_vec(clock: &crate::Clock) -> Vec4 {
     let (sun_el, dayf, sun) = crate::sun_now(clock.tod);
-    let k = if clock.weather != 0 { 0.0 } else { dayf * (sun_el * 4.0).clamp(0.0, 1.0) };
+    let k = (1.0 - clock.look.ov) * dayf * (sun_el * 4.0).clamp(0.0, 1.0);
     Vec3::from_array(sun).extend(k)
 }
 

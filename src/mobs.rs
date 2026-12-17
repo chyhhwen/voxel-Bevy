@@ -557,6 +557,26 @@ pub struct Env<'a> {
     pub no_spawn: &'a dyn Fn(f32, f32, f32) -> bool,
     /// 連線時一起玩的人(腳的位置;倒下的、創造模式的不算):怪物也會追他們、打他們
     pub others: &'a [[f32; 3]],
+    /// 怪物幾格內會發現你(平常 16,起霧 8)
+    pub sight: f32,
+    /// 晚上地面上的怪物多幾倍(平常 1,下雨 1.5)
+    pub more: f32,
+    /// 這一步打下來的閃電(打到的地方)
+    pub strikes: &'a [[f32; 3]],
+}
+
+/// 怪物平常幾格內會發現你
+pub const SIGHT: f32 = 16.0;
+/// 閃電打到幾格內的人和怪物、扣幾點血(一顆心 2 點)
+pub const BOLT_R: f32 = 3.0;
+pub const BOLT_DMG: i32 = 4;
+
+/// 站在 p 的會被 s 的閃電打到嗎:3 格內、頭上沒有東西擋(屋簷下安全)
+pub fn struck(w: &World, p: [f32; 3], s: [f32; 3]) -> bool {
+    let (dx, dy, dz) = (p[0] - s[0], p[1] - s[1], p[2] - s[2]);
+    dx * dx + dz * dz < BOLT_R * BOLT_R
+        && dy.abs() < BOLT_R
+        && crate::weather::open_above(w, p[0].floor() as i32, p[1].floor() as i32 + 1, p[2].floor() as i32)
 }
 
 /// 這一步發生的事:要給背包的暗核、掉在地上的東西、打倒幾隻
@@ -1082,7 +1102,9 @@ impl<'a> Herd<'a> {
 
     /// 在暗處、離你 10–30 格的地方生一隻。晚上:地面上;under(白天晚上都會):地道裡,你上下 8 格內
     pub fn spawn(&mut self, env: &Env, me: [f32; 3], under: bool) -> bool {
-        if self.list.len() >= MOB_MAX {
+        // 下雨的晚上,地面上可以多到 1.5 倍
+        let cap = if under { MOB_MAX } else { (MOB_MAX as f32 * env.more) as usize };
+        if self.list.len() >= cap {
             return false;
         }
         let w = env.world;
@@ -1398,7 +1420,23 @@ impl<'a> Herd<'a> {
     pub fn tick(&mut self, env: &Env, me: &mut Player, hp: &mut Health, h: f32, out: &mut Out) {
         let w = env.world;
         let me_ok = !hp.dead && !env.creative;
-        let flank = flank_slots(self.list.iter().map(|m| &**m), me_ok, me.pos, env.others);
+        let flank = flank_slots(self.list.iter().map(|m| &**m), me_ok, me.pos, env.others, env.sight);
+        // 閃電:3 格內、頭上沒東西擋的你和怪物都扣血
+        for &s in env.strikes {
+            if me_ok && struck(w, me.pos, s) {
+                hp.hurt(BOLT_DMG, Some((s[0], s[2])), me, env.creative);
+            }
+            if !self.st.remote {
+                let mut j = self.list.len();
+                while j > 0 {
+                    j -= 1;
+                    let m = &self.list[j];
+                    if struck(w, [m.x, m.y, m.z], s) {
+                        self.hurt(j, BOLT_DMG, s[0], s[2], out);
+                    }
+                }
+            }
+        }
         // 一步最多找 3 次路(迷宮裡一次約 1.6 ms),其他的下一步再找
         let mut finds = 0;
         let mut i = if self.st.remote { 0 } else { self.list.len() };
@@ -1443,9 +1481,9 @@ impl<'a> Herd<'a> {
             knock_slow(m, h);
             let (px, pz) = (m.x, m.z);
             // 追最近的人(16 格內):你,或連線時一起玩的人(ti = Some(第幾個))
-            let (ti, tp, d) = match pick_target(m, me_ok, me.pos, env.others) {
+            let (ti, tp, d) = match pick_target(m, me_ok, me.pos, env.others, env.sight) {
                 Some((t, p, d)) => (Some(t), p, d),
-                None => (None, me.pos, 16.0),
+                None => (None, me.pos, env.sight),
             };
             let mut shot = None;
             let tg = ti.is_some();
@@ -1769,6 +1807,10 @@ impl<'a> Herd<'a> {
             if ok {
                 if env.dayf < 0.25 {
                     self.spawn(env, at, false);
+                    // 下雨:多一半的機會再生一隻
+                    if self.rnd() < env.more - 1.0 {
+                        self.spawn(env, at, false);
+                    }
                 }
                 self.spawn(env, at, true);
             }
@@ -1837,10 +1879,10 @@ impl<'a> Herd<'a> {
     }
 }
 
-/// 這隻要追誰:(None 你 · Some(k) 第 k 個一起玩的人, 他的腳, 水平距離)。16 格內最近的
-fn pick_target(m: &Mob, me_ok: bool, me: [f32; 3], others: &[[f32; 3]]) -> Option<(Option<usize>, [f32; 3], f32)> {
+/// 這隻要追誰:(None 你 · Some(k) 第 k 個一起玩的人, 他的腳, 水平距離)。sight 格內(平常 16)最近的
+fn pick_target(m: &Mob, me_ok: bool, me: [f32; 3], others: &[[f32; 3]], sight: f32) -> Option<(Option<usize>, [f32; 3], f32)> {
     let mut best = None;
-    let mut d = 16.0;
+    let mut d = sight;
     if me_ok {
         let dm = (me[0] - m.x).hypot(me[2] - m.z);
         if dm < d {
@@ -1860,7 +1902,7 @@ fn pick_target(m: &Mob, me_ok: bool, me: [f32; 3], others: &[[f32; 3]]) -> Optio
 
 /// 包抄:追同一個人、還在 3 格外的近戰怪物,照繞著那個人的角度排,
 /// 每隻往自己那一邊偏一點(回傳每隻要偏的角度,0 = 直直走)
-fn flank_slots<'a>(list: impl Iterator<Item = &'a Mob>, me_ok: bool, me: [f32; 3], others: &[[f32; 3]]) -> Vec<f32> {
+fn flank_slots<'a>(list: impl Iterator<Item = &'a Mob>, me_ok: bool, me: [f32; 3], others: &[[f32; 3]], sight: f32) -> Vec<f32> {
     let mut off = vec![];
     // (追誰, 從那個人看過來的方向, 第幾隻)
     let mut v: Vec<(i32, f32, f32, usize)> = vec![];
@@ -1870,7 +1912,7 @@ fn flank_slots<'a>(list: impl Iterator<Item = &'a Mob>, me_ok: bool, me: [f32; 3
         if kd.shoot > 0 || kd.boss.is_some() {
             continue;
         }
-        if let Some((t, tp, d)) = pick_target(m, me_ok, me, others)
+        if let Some((t, tp, d)) = pick_target(m, me_ok, me, others, sight)
             && d > 3.0
         {
             v.push((t.map_or(-1, |k| k as i32), (m.x - tp[0]) / d, (m.z - tp[2]) / d, i));

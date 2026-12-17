@@ -27,7 +27,8 @@ struct Voxel {
     leaf: vec4<f32>,  // 樹葉的季節色,w 有幾成的樹換第二種顏色
     leaf2: vec4<f32>, // 第二種樹葉顏色(春天開花、秋天紅葉),w 時間(秒)
     eye: vec4<f32>,   // 眼睛位置,w 1 = 眼睛在水裡
-    cloud: vec4<f32>, // 雲的飄移、門檻、亮度、一天的時間 0..1
+    cloud: vec4<f32>, // 雲被風吹走幾格、雲量 0..1、雲的亮度、一天的時間 0..1
+    wx: vec4<f32>,    // 天氣:x 陰天的程度 0..1
     mine: vec4<f32>,  // 正在挖的格子 xyz,w 裂痕那一層(沒在挖是 -1)
 };
 
@@ -66,6 +67,82 @@ fn hash3(p: vec3<f32>) -> f32 {
     return fract(sin(dot(p, vec3<f32>(12.9898, 78.233, 37.719))) * 43758.5453);
 }
 
+// ---- 雲:天上 y = CLOUD_Y 一層一格一格的雲(跟網頁版的方塊風格一樣),跟著風往 +x 飄 ----
+const CLOUD_Y: f32 = 104.0;
+const CLOUD_CELL: f32 = 12.0;
+
+/// 整數格子的雜湊 0..1(座標很大也不會失準,不像 sin 那種)
+fn ihash(p: vec2<i32>) -> f32 {
+    var h = bitcast<u32>(p.x) * 374761393u + bitcast<u32>(p.y) * 668265263u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h = h ^ (h >> 16u);
+    return f32(h & 65535u) / 65535.0;
+}
+
+/// 平滑的雜訊(格子 4 角內插)
+fn vnoise(p: vec2<f32>) -> f32 {
+    let i = vec2<i32>(floor(p));
+    let f = fract(p);
+    let s = f * f * (3.0 - 2.0 * f);
+    let a = ihash(i);
+    let b = ihash(i + vec2<i32>(1, 0));
+    let c = ihash(i + vec2<i32>(0, 1));
+    let d = ihash(i + vec2<i32>(1, 1));
+    return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
+}
+
+/// 這一格有沒有雲:大塊的雜訊決定一團一團在哪,小的讓邊緣參差。u.cloud.y 是雲量 0..1
+fn cloud_cell(c: vec2<i32>) -> bool {
+    let p = vec2<f32>(c);
+    let v = vnoise(p * 0.21) * 0.7 + vnoise(p * 0.63 + 17.0) * 0.3;
+    return v > 1.0 - u.cloud.y;
+}
+
+/// 雲層上 (世界 xz) 那一點:x 格子座標(含風的飄移)
+fn cloud_q(xz: vec2<f32>) -> vec2<f32> {
+    return (xz - vec2<f32>(u.cloud.x, 0.0)) / CLOUD_CELL;
+}
+
+/// 地面上的雲影:往太陽的方向看上去有沒有雲(1 沒有、0.35 有)
+fn cloud_shade(wp: vec3<f32>) -> f32 {
+    if (u.sun.w <= 0.02 || u.cloud.y <= 0.0) {
+        return 1.0;
+    }
+    let t = (CLOUD_Y - wp.y) / max(u.sun.y, 0.05);
+    let q = cloud_q(wp.xz + u.sun.xz * t);
+    return select(1.0, 0.35, cloud_cell(vec2<i32>(floor(q))));
+}
+
+/// 從下面看上去的雲顏色和不透明度(a = 0 就是沒有雲)
+fn cloud_look(rd: vec3<f32>) -> vec4<f32> {
+    if (rd.y <= 0.0 || u.eye.y >= CLOUD_Y) {
+        return vec4<f32>(0.0);
+    }
+    let t = (CLOUD_Y - u.eye.y) / rd.y;
+    let xz = u.eye.xz + rd.xz * t;
+    let q = cloud_q(xz);
+    let c = vec2<i32>(floor(q));
+    if (!cloud_cell(c)) {
+        return vec4<f32>(0.0);
+    }
+    // 方塊的側邊:旁邊那格沒有雲的那一側,靠邊的地方暗一點,看起來有厚度
+    let f = fract(q);
+    var edge = 0.0;
+    if (!cloud_cell(c + vec2<i32>(-1, 0))) { edge = max(edge, 1.0 - smoothstep(0.0, 0.12, f.x)); }
+    if (!cloud_cell(c + vec2<i32>(1, 0))) { edge = max(edge, 1.0 - smoothstep(0.0, 0.12, 1.0 - f.x)); }
+    if (!cloud_cell(c + vec2<i32>(0, -1))) { edge = max(edge, 1.0 - smoothstep(0.0, 0.12, f.y)); }
+    if (!cloud_cell(c + vec2<i32>(0, 1))) { edge = max(edge, 1.0 - smoothstep(0.0, 0.12, 1.0 - f.y)); }
+    let cb = u.cloud.z;
+    // 底面:亮度跟著白天;日出日落染一點地平線的顏色
+    let tw = clamp(1.0 - abs(u.sun.w) * 3.0, 0.0, 1.0);
+    var col = mix(vec3<f32>(cb, cb, cb * 1.03), u.hor.rgb * 1.15, tw * 0.45);
+    col = col * (1.0 - 0.28 * edge);
+    // 遠的地方淡進天空(不會在地平線那邊擠成一片閃爍的條紋)
+    let d = t * length(rd.xz);
+    let fade = exp(-pow(d / 420.0, 2.0)) * clamp(rd.y * 8.0, 0.0, 1.0);
+    return vec4<f32>(col, 0.92 * fade);
+}
+
 fn sky_color(rd: vec3<f32>) -> vec3<f32> {
     var c = horizon(rd);
     let sun = u.sun.xyz;
@@ -97,16 +174,11 @@ fn sky_color(rd: vec3<f32>) -> vec3<f32> {
         let q = vec3<i32>(rd * 300.0);
         let h = ((q.x * 1836311903) ^ (q.y * 2109839) ^ (q.z * 971)) & 65535;
         if (h < 9) {
-            c = c + 0.82 * clamp(-sun_el * 4.0, 0.0, 1.0) * (0.6 + 0.4 * sin(f32(h) * 3.0 + u.cloud.w * 60.0));
+            c = c + 0.82 * (1.0 - u.wx.x) * clamp(-sun_el * 4.0, 0.0, 1.0) * (0.6 + 0.4 * sin(f32(h) * 3.0 + u.cloud.w * 60.0));
         }
     }
-    if (rd.y > 0.05) {
-        // 雲:天上一個平面
-        let cf = u.eye.xz + rd.xz / rd.y * 20.0;
-        let nv = sin(cf.x * 0.15 + u.cloud.x) * cos(cf.y * 0.13 - u.cloud.x * 0.5);
-        let cb = u.cloud.z;
-        c = mix(c, vec3<f32>(cb, cb, cb + 0.024), clamp((nv - u.cloud.y) * 2.0, 0.0, 1.0) * clamp((rd.y - 0.05) * 5.0, 0.0, 1.0));
-    }
+    let cl = cloud_look(rd);
+    c = mix(c, cl.rgb, cl.a);
     return c;
 }
 
@@ -181,6 +253,9 @@ fn fragment(in: In) -> @location(0) vec4<f32> {
         diff = select(0.0, 0.35 + 0.65 * max(u.sun.y, 0.0), u.sun.w > 0.0);
     }
     diff = diff * smoothstep(0.15, 0.85, skyv);
+    // 陰天沒有直射的太陽;晴天時雲飄過去,地上有一塊一塊的雲影
+    let cs = cloud_shade(wp);
+    diff = diff * (1.0 - u.wx.x) * cs;
     if (diff > 0.0) {
         diff = diff * sun_shadow(in.world_position, n, in.frag.xy);
     }
@@ -190,6 +265,7 @@ fn fragment(in: In) -> @location(0) vec4<f32> {
     } else {
         c = base * (amb * (0.64 + 0.1 * max(n.y, 0.0)) * sh * ao + diff * dayf * 0.46 * (0.55 + 0.45 * ao));
     }
+    c = c * (0.88 + 0.12 * mix(1.0, cs, dayf)); // 雲影底下天光也弱一點
     let tl = torch * torch * flk;
     c = c + base * tl * vec3<f32>(1.3, 0.82, 0.42) * select(0.5 + 0.5 * ao, 0.85, plant);
     if (glow) {

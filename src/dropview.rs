@@ -87,7 +87,7 @@ pub fn place(
     mut sprites: Query<(&DropSprite, &mut Transform, &mut Visibility), (Without<Drop>, Without<Me>)>,
 ) {
     let sun_el = ((clock.tod - 0.25) * std::f32::consts::TAU).sin();
-    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * if clock.weather != 0 { 0.72 } else { 1.0 };
+    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * clock.dim();
     let dayf = (sun_el * 1.6 + 0.5).clamp(0.0, 1.0);
     let lv = (((light * 0.85 + dayf * 0.3).min(1.0) - 0.3) / 0.1).round().clamp(0.0, 7.0);
     let bright = 0.3 + 0.1 * lv;
