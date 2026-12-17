@@ -1,0 +1,491 @@
+//! 村民和任務(跟著世界存,像職業一樣)。出生點附近站著四個村民,每個世界放一次(舊存檔第一次開時放)。
+//! 村長照順序派你去打五個地區的 Boss(一次一章);另外三個人每天各有一件小事。任務靠 prog::Ev 往前走,
+//! 所以任務算的跟成就算的一樣。任務記成 (id, 第幾步, 數到多少),文字從 def(id) 來。
+//! 照網頁版 NPCS / questDef / dailyId / npcOffer / questNote / npcAct 移過來。
+
+use crate::block::*;
+use crate::farm::{CROP_ITEM0, CROPS};
+use crate::items::{self, BOSS0, BOSS_N, Id, SCROLL, SCROLL2};
+use crate::mobs::KINDS;
+use crate::prog::{Ev, REG_MOBS};
+use crate::terrain::REGION_NAMES;
+use crate::world::{CH, World};
+
+pub struct Npc {
+    pub n: &'static str,
+    /// 樣子:0 村長(長袍、白鬍子、寬帽子)、1 其他人(草帽、圍裙)
+    pub look: u8,
+    /// 上衣顏色(網頁版 NET_COLS)
+    pub col: usize,
+    pub hi: &'static str,
+}
+
+pub const NPCS: [Npc; 4] = [
+    Npc { n: "村長", look: 0, col: 4, hi: "村子平靜的日子,都靠你們這些冒險者了。" },
+    Npc { n: "農夫阿禾", look: 1, col: 2, hi: "種田最要緊的是耐心,還有水。" },
+    Npc { n: "獵人阿武", look: 1, col: 1, hi: "晚上怪物比較多,出門記得帶火把。" },
+    Npc { n: "牧場小雪", look: 1, col: 7, hi: "動物吃到最愛的食物,會跟你更親喔。" },
+];
+
+const MAIN_TXT: [&str; 5] = [
+    "最近草原的史萊姆多到擠進菜園了,帶頭的是史萊姆王。",
+    "森林裡的樹精開始拔我們種的樹苗,聽說是古樹王醒了。",
+    "商隊說沙漠的木乃伊晚上到處遊蕩,是沙漠法老在召集手下。",
+    "火山這陣子一直冒煙,熔岩巨獸在底下翻身。",
+    "最後是雪山:冰霜巨人把山路都凍住了。打倒牠,五個地區就都平靜了。",
+];
+/// 主線每章:要打幾隻、金幣、經驗、給的卷軸
+const MAIN_N: [u32; 5] = [5, 6, 6, 8, 8];
+const MAIN_C: [u32; 5] = [150, 250, 400, 550, 700];
+const MAIN_X: [u32; 5] = [80, 150, 250, 350, 450];
+const MAIN_IT: [(Id, u16); 5] = [(SCROLL, 1), (SCROLL, 2), (SCROLL2, 1), (SCROLL2, 1), (SCROLL2, 2)];
+
+/// 一個任務步驟要的事
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Need {
+    Kill(Option<usize>),
+    Boss(usize),
+    Harv,
+    Cook,
+    Feed,
+    Tame,
+    /// 把東西交給村民
+    Give(Id),
+}
+
+pub struct Step {
+    pub need: Need,
+    pub n: u32,
+    pub words: String,
+}
+
+pub struct Def {
+    pub npc: usize,
+    pub t: String,
+    pub st: Vec<Step>,
+    /// 金幣、經驗、物品、數量
+    pub r: (u32, u32, Id, u16),
+}
+
+/// 任務的內容;id 不對回 None。m0–m4 村長的五章 · d<村民>_<事>_<什麼>_<幾個> 一天的小事
+pub fn def(id: &str) -> Option<Def> {
+    if let Some(r) = id.strip_prefix('m').and_then(|s| s.parse::<usize>().ok()).filter(|&r| r < 5 && id.len() == 2) {
+        let k = REG_MOBS[r];
+        return Some(Def {
+            npc: 0,
+            t: BOSS_N[r].to_string(),
+            st: vec![
+                Step { need: Need::Kill(Some(k)), n: MAIN_N[r], words: format!("打倒{} ×{}", KINDS[k].n, MAIN_N[r]) },
+                Step { need: Need::Boss(r), n: 1, words: format!("打倒{}", BOSS_N[r]) },
+            ],
+            r: (MAIN_C[r], MAIN_X[r], MAIN_IT[r].0, MAIN_IT[r].1),
+        });
+    }
+    let rest = id.strip_prefix('d')?;
+    let v: Vec<&str> = rest.split('_').collect();
+    if v.len() != 4 {
+        return None;
+    }
+    let i: usize = v[0].parse().ok()?;
+    let a: i64 = v[2].parse().ok()?;
+    let n: u32 = v[3].parse().ok()?;
+    if !(1..=30).contains(&n) {
+        return None;
+    }
+    let (need, w, c) = match (i, v[1], a) {
+        (1, "harv", -1) => (Need::Harv, format!("收成 {n} 次作物"), 80),
+        (1, "cook", -1) => (Need::Cook, format!("做 {n} 道料理"), 90),
+        (1, "give", a) if a >= CROP_ITEM0 as i64 && a < CROP_ITEM0 as i64 + CROPS.len() as i64 => {
+            let c = &CROPS[(a - CROP_ITEM0 as i64) as usize];
+            let coins = ((c.p as f32 * n as f32 * 1.5).round() as u32).clamp(60, 400);
+            (Need::Give(a as Id), format!("帶 {n} 個{}給阿禾", items::name(a as Id)), coins)
+        }
+        (2, "kill", -1) => (Need::Kill(None), format!("打倒 {n} 隻怪物"), 100),
+        (2, "kill", a) if REG_MOBS.contains(&(a as usize)) && a >= 0 => {
+            let k = a as usize;
+            (Need::Kill(Some(k)), format!("打倒 {n} 隻{}", KINDS[k].n), 60 + 20 * KINDS[k].reg.max(0) as u32)
+        }
+        (3, "feed", -1) => (Need::Feed, format!("餵寵物 {n} 次"), 70),
+        (3, "tame", -1) => (Need::Tame, format!("馴服 {n} 隻動物"), 120),
+        _ => return None,
+    };
+    Some(Def { npc: i, t: w.clone(), st: vec![Step { need, n, words: w }], r: (c, c >> 1, 0, 0) })
+}
+
+fn hash32(v: u32) -> u32 {
+    let mut v = (v ^ (v >> 16)).wrapping_mul(0x45d9f3b);
+    v = (v ^ (v >> 16)).wrapping_mul(0x45d9f3b);
+    v ^ (v >> 16)
+}
+
+/// 現在世界的樣子,決定村民今天拜託什麼
+pub struct Now<'a> {
+    pub day: u32,
+    /// 發現的作物(編號)
+    pub found: &'a [usize],
+    pub peace: bool,
+    /// 去過的地區(位元)
+    pub reg: u8,
+    /// 馴服過幾種
+    pub tamed_kinds: u32,
+}
+
+/// 村民 i 今天的事(一整天都一樣),沒有就空字串
+pub fn daily_id(i: usize, w: &Now) -> String {
+    let h = hash32(w.day.wrapping_mul(4).wrapping_add(i as u32));
+    let pick = h % 3;
+    match i {
+        1 => {
+            if pick == 2 && !w.found.is_empty() {
+                return format!("d1_give_{}_5", CROP_ITEM0 as usize + w.found[(h >> 4) as usize % w.found.len()]);
+            }
+            if pick == 1 { "d1_cook_-1_2".into() } else { format!("d1_harv_-1_{}", 10 + (h >> 8) % 3 * 2) }
+        }
+        2 => {
+            if w.peace {
+                return String::new();
+            }
+            let rs: Vec<usize> = (0..5).filter(|r| w.reg >> r & 1 != 0).collect();
+            if pick == 2 && !rs.is_empty() {
+                return format!("d2_kill_{}_4", REG_MOBS[rs[(h >> 4) as usize % rs.len()]]);
+            }
+            format!("d2_kill_-1_{}", 8 + (h >> 8) % 3 * 2)
+        }
+        _ => {
+            if w.tamed_kinds > 0 {
+                "d3_feed_-1_3".into()
+            } else {
+                "d3_tame_-1_1".into()
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Quest {
+    pub id: String,
+    pub step: usize,
+    pub n: u32,
+}
+
+/// 這個世界的任務
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Quests {
+    pub list: Vec<Quest>,
+    /// 主線做完幾章
+    pub ch: u32,
+    /// 村民 1–3 的事做完的那天
+    pub day: [Option<u32>; 4],
+}
+
+impl Quests {
+    /// 村民 i 現在有什麼任務給你(空字串:沒有)
+    pub fn offer(&self, i: usize, w: &Now) -> String {
+        if i == 0 {
+            return if self.ch < 5 && !self.list.iter().any(|q| q.id.starts_with('m')) { format!("m{}", self.ch) } else { String::new() };
+        }
+        if self.day[i] == Some(w.day) || self.list.iter().any(|q| q.id.starts_with(&format!("d{i}_"))) {
+            return String::new();
+        }
+        daily_id(i, w)
+    }
+    /// 做完了,或剩下的是交出你有的東西
+    pub fn ready(q: &Quest, count: &dyn Fn(Id) -> u32) -> bool {
+        let Some(d) = def(&q.id) else { return false };
+        match d.st.get(q.step) {
+            None => true,
+            Some(s) => matches!(s.need, Need::Give(id) if count(id) >= s.n),
+        }
+    }
+    /// 頭上:'✓' 有東西可以交、'!' 有事拜託你、' ' 沒有
+    pub fn mark(&self, i: usize, w: &Now, count: &dyn Fn(Id) -> u32) -> char {
+        if self.list.iter().any(|q| def(&q.id).is_some_and(|d| d.npc == i) && Self::ready(q, count)) {
+            '✓'
+        } else if !self.offer(i, w).is_empty() {
+            '!'
+        } else {
+            ' '
+        }
+    }
+    /// 有算數的事:對得上的步驟往前走。回傳要跳的訊息
+    pub fn note(&mut self, e: Ev, n: u32) -> Vec<String> {
+        let mut out = Vec::new();
+        for q in &mut self.list {
+            let Some(d) = def(&q.id) else { continue };
+            let Some(s) = d.st.get(q.step) else { continue };
+            let hit = match (s.need, e) {
+                (Need::Kill(None), Ev::Kill(_)) => true,
+                (Need::Kill(Some(k)), Ev::Kill(j)) => k == j,
+                (Need::Boss(r), Ev::Boss(j)) => r == j,
+                (Need::Harv, Ev::Harv) | (Need::Cook, Ev::Cook) | (Need::Feed, Ev::Feed) | (Need::Tame, Ev::Tame) => true,
+                _ => false,
+            };
+            if !hit {
+                continue;
+            }
+            q.n += n;
+            if q.n < s.n {
+                continue;
+            }
+            q.step += 1;
+            q.n = 0;
+            out.push(match d.st.get(q.step) {
+                Some(nx) => format!("{}:下一步 {}", d.t, nx.words),
+                None => format!("任務完成:{},回去找{}", d.t, NPCS[d.npc].n),
+            });
+        }
+        out
+    }
+    /// 接下任務
+    pub fn accept(&mut self, id: &str) -> Option<String> {
+        let d = def(id)?;
+        if self.list.iter().any(|q| q.id == id) {
+            return None;
+        }
+        self.list.push(Quest { id: id.to_string(), step: 0, n: 0 });
+        Some(format!("接受任務:{}{}", d.t, if d.st.len() > 1 { format!("\n{}", d.st[0].words) } else { String::new() }))
+    }
+    /// 放棄村民的日常任務
+    pub fn drop(&mut self, id: &str) {
+        if !id.starts_with('m') {
+            self.list.retain(|q| q.id != id);
+        }
+    }
+    /// 交任務:拿掉任務、記下;回傳要交出的東西和獎勵(main 扣東西、給獎勵)
+    pub fn hand_in(&mut self, id: &str, day: u32, count: &dyn Fn(Id) -> u32) -> Option<(Option<(Id, u32)>, Def)> {
+        let k = self.list.iter().position(|q| q.id == id)?;
+        if !Self::ready(&self.list[k], count) {
+            return None;
+        }
+        let q = self.list.remove(k);
+        let d = def(id)?;
+        let give = d.st.get(q.step).and_then(|s| if let Need::Give(i) = s.need { Some((i, s.n)) } else { None });
+        if d.npc > 0 {
+            self.day[d.npc] = Some(day);
+        } else {
+            self.ch = self.ch.max(id[1..].parse::<u32>().unwrap_or(0) + 1).min(5);
+        }
+        Some((give, d))
+    }
+    /// 任務的步驟:做完的 ✓、現在的 ▶(後面接進度)、還沒的 ·
+    pub fn steps(q: &Quest, count: &dyn Fn(Id) -> u32) -> Vec<String> {
+        let Some(d) = def(&q.id) else { return vec![] };
+        d.st.iter()
+            .enumerate()
+            .map(|(k, s)| {
+                let mark = if k < q.step { "✓ " } else if k == q.step { "▶ " } else { "· " };
+                let more = if k != q.step {
+                    String::new()
+                } else if let Need::Give(id) = s.need {
+                    format!("(背包裡有 {} 個)", count(id))
+                } else if s.n > 1 {
+                    format!("({} / {})", q.n, s.n)
+                } else {
+                    String::new()
+                };
+                format!("{mark}{}{more}", s.words)
+            })
+            .collect()
+    }
+    /// 地圖下面那行:你正在做的任務(村長的先)
+    pub fn hud(&self, count: &dyn Fn(Id) -> u32) -> String {
+        let Some(q) = self.list.iter().find(|q| q.id.starts_with('m')).or(self.list.first()) else { return String::new() };
+        let Some(d) = def(&q.id) else { return String::new() };
+        let what = if Self::ready(q, count) {
+            format!("回去找{}", NPCS[d.npc].n)
+        } else {
+            let s = &d.st[q.step];
+            if s.n > 1 && !matches!(s.need, Need::Give(_)) { format!("{} {}/{}", s.words, q.n, s.n) } else { s.words.clone() }
+        };
+        let more = if self.list.len() > 1 { format!("  +{}", self.list.len() - 1) } else { String::new() };
+        format!("任務:{what}{more}")
+    }
+
+    pub fn to_text(&self) -> String {
+        let mut s = format!("quest1\n{}\n", self.ch);
+        s += &format!("{}\n", (1..4).map(|i| self.day[i].map_or("-".to_string(), |d| d.to_string())).collect::<Vec<_>>().join(" "));
+        for q in &self.list {
+            s += &format!("{} {} {}\n", q.id, q.step, q.n);
+        }
+        s
+    }
+    pub fn from_text(t: &str) -> Quests {
+        let mut out = Quests::default();
+        let mut l = t.lines();
+        if l.next() != Some("quest1") {
+            return out;
+        }
+        out.ch = l.next().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0).min(5);
+        if let Some(days) = l.next() {
+            for (k, d) in days.split_whitespace().take(3).enumerate() {
+                out.day[k + 1] = d.parse().ok();
+            }
+        }
+        for line in l {
+            let v: Vec<&str> = line.split_whitespace().collect();
+            if v.len() == 3
+                && let Some(d) = def(v[0])
+                && !out.list.iter().any(|q| q.id == v[0])
+            {
+                let step = v[1].parse::<usize>().unwrap_or(0).min(d.st.len());
+                out.list.push(Quest { id: v[0].to_string(), step, n: v[2].parse().unwrap_or(0) });
+            }
+        }
+        out
+    }
+}
+
+/// 召喚石的材料,寫成一句
+pub fn stone_recipe(r: usize) -> String {
+    items::RECIPES
+        .iter()
+        .find(|c| c.out.0 == BOSS0 + r as Id)
+        .map(|c| c.ins.iter().map(|&(id, n)| format!("{}×{n}", items::name(id))).collect::<Vec<_>>().join(" + "))
+        .unwrap_or_default()
+}
+
+/// 對話框:村民說的話,和任務卡片
+pub struct Card {
+    pub id: String,
+    /// 按鈕:'o' 接受、'i' 交任務、'n' 放棄;' ' 不能按
+    pub act: char,
+    pub title: String,
+    pub steps: Vec<String>,
+    pub reward: String,
+    pub verb: String,
+}
+
+pub fn reward_text(r: (u32, u32, Id, u16), job: bool) -> String {
+    let mut s = format!("金幣 {}", r.0);
+    if job {
+        s += &format!(" · 經驗 {}", r.1);
+    }
+    if r.2 != 0 {
+        s += &format!(" · {}×{}", items::name(r.2), r.3);
+    }
+    s
+}
+
+/// 跟村民 i 說話:(他說的話, 卡片)
+pub fn talk(q: &Quests, i: usize, w: &Now, creative: bool, job: bool, count: &dyn Fn(Id) -> u32, dun_hint: &dyn Fn(usize) -> String) -> (String, Vec<Card>) {
+    let nn = &NPCS[i];
+    let mut say = nn.hi.to_string();
+    let mut cards = Vec::new();
+    let mine: Vec<&Quest> = q.list.iter().filter(|o| def(&o.id).is_some_and(|d| d.npc == i)).collect();
+    let off = if creative { String::new() } else { q.offer(i, w) };
+    for o in &mine {
+        let d = def(&o.id).unwrap();
+        let r = if i == 0 { o.id[1..].parse::<usize>().unwrap_or(0) } else { 0 };
+        if Quests::ready(o, count) {
+            let st = d.st.get(o.step);
+            say = if st.is_some() {
+                "你帶來了?太好了!".into()
+            } else if i > 0 {
+                "幫了大忙,謝謝你!".into()
+            } else {
+                format!("你打倒了{}?太好了!", BOSS_N[r])
+            };
+            let verb = match st {
+                Some(s) => format!("交出{}×{}", if let Need::Give(id) = s.need { items::name(id) } else { "" }, s.n),
+                None => "交任務".into(),
+            };
+            cards.push(Card { id: o.id.clone(), act: 'i', title: d.t.clone(), steps: Quests::steps(o, count), reward: reward_text(d.r, job), verb });
+        } else {
+            say = if i > 0 {
+                "慢慢來,不急。".into()
+            } else {
+                let mut s = format!("「{}」還在{}作亂,拜託你了。", BOSS_N[r], REGION_NAMES[r]);
+                if o.step > 0 {
+                    s += &format!("召喚石:{},在{}右鍵叫出來。{}", stone_recipe(r), REGION_NAMES[r], dun_hint(r));
+                }
+                s
+            };
+            let (act, verb) = if i > 0 { ('n', "放棄這個任務") } else { (' ', "進行中") };
+            cards.push(Card { id: o.id.clone(), act, title: d.t.clone(), steps: Quests::steps(o, count), reward: reward_text(d.r, job), verb: verb.into() });
+        }
+    }
+    if !off.is_empty()
+        && let Some(d) = def(&off)
+    {
+        if mine.is_empty() {
+            say = if i > 0 {
+                format!("{}今天能幫我個忙嗎?", nn.hi)
+            } else {
+                let r = off[1..].parse::<usize>().unwrap_or(0);
+                format!(
+                    "{}打倒{}收集素材,做成召喚石把牠叫出來。召喚石:{}。{}{}",
+                    MAIN_TXT[r],
+                    KINDS[REG_MOBS[r]].n,
+                    stone_recipe(r),
+                    dun_hint(r),
+                    if w.peace { "(現在是和平模式,沒有怪物:在設定關掉才打得到)" } else { "" }
+                )
+            };
+        }
+        let fake = Quest { id: off.clone(), step: 0, n: 0 };
+        cards.push(Card { id: off.clone(), act: 'o', title: d.t.clone(), steps: Quests::steps(&fake, count), reward: reward_text(d.r, job), verb: "接受".into() });
+    }
+    if creative {
+        say = "創造模式不能接任務,切回生存模式再來吧。".into();
+    } else if i == 0 && q.ch >= 5 && mine.is_empty() {
+        say = "五個地區都平靜了,你是村子的英雄!".into();
+    } else if i > 0 && mine.is_empty() && off.is_empty() {
+        say = if q.day[i] == Some(w.day) { "今天辛苦了,明天再來找我吧。".into() } else { "和平模式沒有怪物,今天沒有委託。".into() };
+    }
+    (say, cards)
+}
+
+/// 村民站的地方
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub a: f32,
+}
+
+/// 每個人在出生點附近空曠、天然的地上,各在自己那一邊
+pub fn place(w: &World) -> Vec<Spot> {
+    let mut out: Vec<Spot> = Vec::new();
+    for i in 0..NPCS.len() {
+        'find: for r in if i > 0 { 6 } else { 3 }..=18 {
+            for s in 0..12 {
+                let an = i as f32 * 1.5708 + 0.8 + (s >> 1) as f32 * if s & 1 == 1 { 0.22 } else { -0.22 };
+                let (x, z) = ((an.cos() * r as f32).floor() as i32, (an.sin() * r as f32).floor() as i32);
+                let mut y = CH - 1;
+                while y > 0 && !solid(w.get(x, y, z)) {
+                    y -= 1;
+                }
+                y += 1;
+                let at = w.get(x, y, z);
+                if y >= CH - 3
+                    || !matches!(w.get(x, y - 1, z), GRASS | DIRT | SAND | SNOWB | GRAVEL | PAVING | STONE)
+                    || (at != AIR && at != TALL)
+                    || w.get(x, y + 1, z) != AIR
+                {
+                    continue;
+                }
+                let (fx, fz) = (x as f32 + 0.5, z as f32 + 0.5);
+                if out.iter().any(|o| (o.x - fx).hypot(o.z - fz) < 4.0) {
+                    continue;
+                }
+                out.push(Spot { x: fx, y: y as f32, z: fz, a: (-fx).atan2(-fz) });
+                break 'find;
+            }
+        }
+    }
+    out
+}
+
+pub fn spots_text(l: &[Spot]) -> String {
+    l.iter().map(|s| format!("{:.2} {:.2} {:.2}\n", s.x, s.y, s.z)).collect()
+}
+pub fn spots_from(t: &str) -> Vec<Spot> {
+    t.lines()
+        .filter_map(|l| {
+            let v: Vec<f32> = l.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+            (v.len() == 3 && v.iter().all(|x| x.is_finite())).then(|| Spot { x: v[0], y: v[1], z: v[2], a: (-v[0]).atan2(-v[2]) })
+        })
+        .take(NPCS.len())
+        .collect()
+}

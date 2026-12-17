@@ -1,10 +1,10 @@
 //! 職業:劍士、弓手、魔法師、召喚師。等級、魔力、每職業兩招技能(一招一開始就會,一招讀技能書),
 //! 熟練度(越用越強、冷卻越短),Lv 5 起選派系、點技能樹。照網頁版 JOBS / SKILLS / FACTIONS / doSkill / rpgTick。
 //! 不依賴 Bevy,`cargo test` 測得到。
-//!
-//! 網頁版的裝備(攻擊、防禦、爆擊、冷卻縮短)和金幣還沒搬:裝備加成都當 0,重選派系先不用錢。
+//! 裝備加成在 `gear`(第 7 段,gear.rs 算好放進來)。
 
 use crate::block::*;
+use crate::gear;
 use crate::items::{self, Id};
 use crate::mobs::{self, Health, Mobs, Out, Puff};
 use crate::physics::{self, Player};
@@ -21,7 +21,8 @@ pub fn xp_need(lv: i32) -> i32 {
 pub const RANK_AT: [i32; 5] = [0, 10, 30, 60, 100];
 /// 到幾級可以選派系;從這級起每升一級給 1 點
 pub const FAC_LV: i32 = 5;
-/// 重選派系要的金幣(金幣第 7 段才有,現在先不用錢)
+/// 重選派系要的金幣(創造模式免費)
+pub const FAC_RESET: u32 = 100;
 /// 放技能時手上武器動的時間
 pub const CAST_DUR: f32 = 0.45;
 /// 打倒每種怪物的經驗(順序跟 mobs::KINDS 一樣)
@@ -314,6 +315,8 @@ pub struct Rpg {
     pub cast_k: usize,
     pub cast_t: f32,
     pub news: Vec<News>,
+    /// 穿的裝備加起來(有上限的已經取上限),順序照 gear::STATS;main.rs 換裝備時設
+    pub gear: [f32; 7],
 }
 
 impl Default for Rpg {
@@ -334,6 +337,7 @@ impl Default for Rpg {
             cast_k: 0,
             cast_t: 0.0,
             news: Vec::new(),
+            gear: [0.0; 7],
         }
     }
 }
@@ -456,10 +460,18 @@ impl Rpg {
         }
     }
     pub fn max_hp(&self) -> i32 {
-        mobs::HP_MAX + self.hp_bonus()
+        mobs::HP_MAX + self.hp_bonus() + self.g(gear::Stat::Hp) as i32 * 2
     }
     pub fn max_mp(&self) -> i32 {
-        30 + (self.lv - 1) * 2 + self.job.map_or(0, |j| JOBS[j].mp + self.eff(Mp) as i32)
+        30 + (self.lv - 1) * 2 + self.job.map_or(0, |j| JOBS[j].mp + self.eff(Mp) as i32) + self.g(gear::Stat::Mp) as i32
+    }
+    /// 裝備的一個屬性(有上限的已經取上限)
+    pub fn g(&self, k: gear::Stat) -> f32 {
+        self.gear[k as usize]
+    }
+    /// 裝備的攻擊倍數
+    pub fn g_atk(&self) -> f32 {
+        1.0 + self.g(gear::Stat::Atk) / 100.0
     }
 
     pub fn rank(&self, k: usize) -> i32 {
@@ -489,7 +501,7 @@ impl Rpg {
             FIRE => 1.0 - self.eff(CdFire),
             _ => 1.0,
         };
-        SKILLS[k].cd * rank * summ * own
+        SKILLS[k].cd * rank * summ * own * (1.0 - self.g(gear::Stat::Cdr) / 100.0)
     }
     /// 可以放到按鈕上的技能
     pub fn all_skills(&self) -> Vec<usize> {
@@ -578,7 +590,8 @@ impl Rpg {
 
     /// 打倒一隻怪物(你或你召喚的動物打的)
     pub fn kill(&mut self, kind: usize) {
-        self.gain_xp(KILL_XP.get(kind).copied().unwrap_or(15));
+        let xp = mobs::KINDS.get(kind).and_then(|k| k.boss).map(|b| b.xp);
+        self.gain_xp(xp.or(KILL_XP.get(kind).copied()).unwrap_or(15));
     }
 
     /// 讀技能書或修練卷軸(右鍵):讀了回傳 Ok(提示),手上的那本要拿掉;不能讀回傳 Err(提示)
@@ -626,23 +639,25 @@ impl Rpg {
     /// 戰吼(狂暴)和怒氣的倍數
     pub fn roar_mul(&self) -> f32 {
         let r = if self.roar > 0.0 { if self.eff(Rx) > 0.0 { 2.0 } else { 1.5 } } else { 1.0 };
-        r * (1.0 + self.eff(Atk))
+        r * (1.0 + self.eff(Atk)) * self.g_atk()
     }
-    /// 近戰一下的傷害:劍士拿劍 +2,每 5 級 +1,戰吼和怒氣
-    pub fn melee(&self, d: i32, sword: bool) -> i32 {
-        match self.job {
+    /// 近戰一下的傷害:劍士拿劍 +2,每 5 級 +1,戰吼和怒氣、裝備的攻擊;裝備的爆擊兩倍(r 是 0..1 的亂數)
+    pub fn melee(&self, d: i32, sword: bool, r: f32) -> i32 {
+        let d = match self.job {
             Some(j) => {
                 let b = d + if j == 0 && sword { 2 } else { 0 } + self.lv / 5;
-                (b as f32 * self.roar_mul()).round() as i32
+                b as f32 * self.roar_mul()
             }
-            None => d,
-        }
+            None => d as f32 * self.g_atk(),
+        };
+        let crit = if r < self.g(gear::Stat::Crit) / 100.0 { 2.0 } else { 1.0 };
+        (d * crit).round() as i32
     }
     /// 一支箭的傷害:弓手 +2,鷹眼 +5,準心,爆頭(r 是 0..1 的亂數)
     pub fn arrow_dmg(&self, r: f32) -> i32 {
         let base = 7 + if self.job == Some(1) { 2 } else { 0 } + if self.eagle > 0.0 { 5 } else { 0 };
-        let crit = if r < self.eff(Crit) { 2.0 } else { 1.0 };
-        (base as f32 * (1.0 + self.eff(Ad)) * crit).round() as i32
+        let crit = if r < self.eff(Crit) + self.g(gear::Stat::Crit) / 100.0 { 2.0 } else { 1.0 };
+        (base as f32 * (1.0 + self.eff(Ad)) * self.g_atk() * crit).round() as i32
     }
 
     /// 按 Z(0)或 V(1):放技能。可以放回傳 Ok(技能),不行回傳 Err(提示)

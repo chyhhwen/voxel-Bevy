@@ -246,3 +246,13 @@ pub fn save_pets(dir: &Path, text: &str) -> io::Result<()> {
 pub fn load_pets(dir: &Path) -> Option<String> {
     fs::read_to_string(dir.join("pets.txt")).ok()
 }
+
+/// 第 7 段以後的小檔(裝備、金幣、成就……),一個系統一個文字檔
+pub fn save_text(dir: &Path, name: &str, text: &str) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    fs::write(dir.join(name), text)
+}
+
+pub fn load_text(dir: &Path, name: &str) -> Option<String> {
+    fs::read_to_string(dir.join(name)).ok()
+}

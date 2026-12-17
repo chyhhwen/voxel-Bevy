@@ -8,21 +8,31 @@ mod cropart;
 mod farm;
 mod farmui;
 mod fx;
+mod gear;
+mod market;
+mod build;
+mod creative;
+mod dungeon;
 mod icons;
 mod items;
 mod jobs;
 mod light;
 mod mesh;
+mod minimap;
 mod mobs;
 mod mobview;
+mod people;
 mod pets;
 mod petui;
 mod physics;
+mod prog;
 mod rpg;
 mod save;
 mod terrain;
 mod textures;
+mod talkui;
 mod ui;
+mod village;
 mod world;
 #[cfg(test)]
 mod tests;
@@ -139,6 +149,33 @@ struct Game {
     farm: farm::Farm,
     /// 寵物:野生動物、你的寵物、圖鑑
     pets: pets::Pets,
+    /// 穿在身上的裝備
+    worn: gear::Worn,
+    /// 金幣(市集買賣、鸚鵡撿回來的)
+    coins: u32,
+    /// 打倒過哪些地區的 Boss(一個位元一個地區)
+    boss_beaten: u8,
+    /// 每種藍圖蓋過幾棟(成就用)
+    built: [u16; 5],
+    /// 這個世界的地城
+    dungeons: Vec<dungeon::Dun>,
+    /// 和平模式:不生怪物、叫不出 Boss(設定)
+    peace: bool,
+    /// 進度和成就(跟著你,不跟著世界)
+    prog: prog::Prog,
+    /// 村民的任務
+    quests: village::Quests,
+    /// 村民站的地方
+    npcs: Vec<village::Spot>,
+    /// 下次看地區、地城、成就的倒數(秒)
+    prog_t: f32,
+    /// 新手引導:做完了哪幾步(位元);None 關掉了
+    tut: Option<u8>,
+    /// 新手引導:走了多遠、轉了多少、「做得好」還要顯示多久、上一格的位置和面向
+    tut_last: Option<([f32; 3], f32)>,
+    tut_walk: f32,
+    tut_turn: f32,
+    tut_ok: f32,
     /// 要跳出來的通知(沒有背包可用的地方先放這裡,例如換季)
     say: Vec<String>,
     /// 睡覺後畫面從黑慢慢亮回來(1 → 0)
@@ -193,6 +230,8 @@ pub struct Me {
     /// 腳下的區塊載入了才開始算物理
     ready: bool,
     from_save: bool,
+    /// 上次按空白鍵的時間(創造模式連按兩下飛)
+    space_t: f32,
 }
 
 #[derive(Component)]
@@ -232,6 +271,7 @@ fn main() {
         ))
         .insert_resource(ClearColor(Color::srgb(0.55, 0.7, 0.9)))
         .insert_resource(AutoSave(Timer::from_seconds(5.0, TimerMode::Repeating)))
+        .init_resource::<people::People>()
         .add_systems(Startup, (setup, mobview::setup, fx::setup))
         .add_systems(
             Update,
@@ -257,6 +297,9 @@ fn main() {
                 draw_drops,
                 draw_mobs,
                 petui::name_tags,
+                people::draw,
+                minimap::toggle,
+                minimap::draw,
                 jobs::draw_fx,
                 jobs::hud,
                 weather_fx,
@@ -388,22 +431,39 @@ fn setup(
         icon_set.img.insert(id, images.add(img));
     }
     commands.insert_resource(icon_set);
+    minimap::setup(&mut commands, &mut images, &pixels);
     let tex = images.add(texture_array(&pixels));
     let solid = materials.add(VoxelMaterial { u: VoxelUniform::default(), tex: tex.clone(), blend: false });
     let blend = materials.add(VoxelMaterial { u: VoxelUniform::default(), tex, blend: true });
     let saved = save::load_player(&dir);
+    let terrain_gen0 = Arc::new(terrain::Gen::new(SEED));
+    let (dungeons, npcs) = make_world(&dir, &terrain_gen0, saved.is_none());
+    let prog = save::load_text(dir.parent().unwrap_or(&dir), "achievements.txt").map_or_else(prog::Prog::new, |t| prog::Prog::from_text(&t));
+    let quests = save::load_text(&dir, "quests.txt").map(|t| village::Quests::from_text(&t)).unwrap_or_default();
+    let tut = match save::load_text(dir.parent().unwrap_or(&dir), "tut.txt") {
+        Some(t) if t.trim() == "done" => None,
+        Some(t) => Some(t.trim().parse::<u8>().unwrap_or(0) & 63),
+        None => Some(0),
+    };
+    let (boss_beaten, built, peace) = save::load_text(&dir, "world.txt").map_or((0, [0; 5], false), |t| world_from_text(&t));
     let dir_for_drops = dir.clone();
     let bag = save::load_bag(&dir).unwrap_or_else(items::Bag::new_kit);
     let rpg = save::load_rpg(&dir).map(|t| rpg::Rpg::from_text(&t)).unwrap_or_default();
     let farm = save::load_farm(&dir).map(|t| farm::Farm::from_text(&t)).unwrap_or_default();
-    let pets = save::load_pets(&dir).map_or_else(|| pets::Pets::new(SEED ^ 0x9e75), |t| pets::Pets::from_text(&t, SEED ^ 0x9e75));
+    let mut pets = save::load_pets(&dir).map_or_else(|| pets::Pets::new(SEED ^ 0x9e75), |t| pets::Pets::from_text(&t, SEED ^ 0x9e75));
+    let (cre_on, cinv) = save::load_text(&dir, "creative.txt").map_or((false, creative::CINV0), |t| creative::from_text(&t));
+    let worn = save::load_text(&dir, "eq.txt").map(|t| gear::Worn::from_text(&t)).unwrap_or_default();
+    let mut rpg = rpg;
+    rpg.gear = worn.effs();
+    // 第 6 段的金幣記在寵物檔,搬過來
+    let coins = save::load_text(&dir, "coins.txt").and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0) + std::mem::take(&mut pets.coins);
     let (day, tod, weather) = match saved {
         Some(v) => ((v[6] as u32).max(1), v[7].rem_euclid(1.0), (v[8] as u8).min(2)),
         None => (1, 0.35, 0),
     };
     commands.insert_resource(Game {
         world: World::default(),
-        terrain_gen: Arc::new(terrain::Gen::new(SEED)),
+        terrain_gen: terrain_gen0,
         entities: HashMap::new(),
         tasks: HashMap::new(),
         pending: HashSet::new(),
@@ -431,6 +491,21 @@ fn setup(
         fx: fx::Fx::default(),
         farm,
         pets,
+        worn,
+        coins,
+        boss_beaten,
+        built,
+        dungeons,
+        peace,
+        prog,
+        quests,
+        npcs,
+        prog_t: 1.0,
+        tut,
+        tut_last: None,
+        tut_walk: 0.0,
+        tut_turn: 0.0,
+        tut_ok: 0.0,
         say: Vec::new(),
         sleep_fade: 0.0,
         save_now: false,
@@ -441,13 +516,16 @@ fn setup(
         Some(v) => ([v[0], v[1], v[2]], v[3], v[4], (v[5].max(0.0) as usize).min(items::HOT - 1)),
         None => ([0.5, 0.0, 0.5], 0.0, -0.2, 0),
     };
-    commands.insert_resource(Inv::new(bag, slot));
+    let mut inv0 = Inv::new(bag, slot);
+    inv0.creative = cre_on;
+    inv0.cinv = cinv;
+    commands.insert_resource(inv0);
     commands.spawn((
         Camera3d::default(),
         Tonemapping::None,
         DebandDither::Disabled,
         Transform::from_xyz(pos[0], pos[1] + physics::EYE, pos[2]),
-        Me { body: physics::Player::new(pos), yaw, pitch, jump_cd: 0.0, ready: false, from_save: saved.is_some() },
+        Me { body: physics::Player::new(pos), yaw, pitch, jump_cd: 0.0, ready: false, from_save: saved.is_some(), space_t: -9.0 },
     ));
     commands.spawn((Mesh3d(meshes.add(sky_mesh())), MeshMaterial3d(solid), Transform::default(), SkyBox));
 
@@ -795,10 +873,27 @@ fn movement(
             mu /= l.sqrt();
             mv /= l.sqrt();
         }
-        // C:飛(第 7 段的創造模式做好之前,先用來到處看;飛的時候不會受傷、怪物不理你)
+        // C:創造模式 ↔ 生存;創造模式連按兩下空白鍵:飛 / 落下
         if keys.just_pressed(KeyCode::KeyC) && !dead {
-            me.body.flying = !me.body.flying;
-            me.body.g = 0.0;
+            inv.creative = !inv.creative;
+            inv.dirty = true;
+            if !inv.creative {
+                me.body.flying = false;
+                inv.show_hint("生存模式", 1.2);
+            } else {
+                inv.toast("創造模式:背包裡有全部物品(無限),連按兩下空白鍵飛行");
+            }
+        }
+        if keys.just_pressed(KeyCode::Space) && inv.creative && !dead {
+            let now = inv.clock_now();
+            if now - me.space_t < 0.3 {
+                me.body.flying = !me.body.flying;
+                me.body.g = if me.body.flying { 3.0 } else { 0.0 };
+                inv.show_hint(if me.body.flying { "飛行中 · 空白鍵上升 · Shift 下降 · 連按兩下空白鍵落下" } else { "停止飛行" }, 2.0);
+                me.space_t = -9.0;
+            } else {
+                me.space_t = now;
+            }
         }
         let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
         let run = (shift && !me.body.flying) || keys.pressed(KeyCode::ControlLeft);
@@ -807,7 +902,7 @@ fn movement(
             (true, false) => 8.0,
             (false, true) => 7.0,
             (false, false) => 5.0,
-        } * if me.body.flying { 1.0 } else { 1.0 + g.rpg.eff(rpg::Ef::Ms) }
+        } * if me.body.flying { 1.0 } else { 1.0 + g.rpg.eff(rpg::Ef::Ms) + g.rpg.g(gear::Stat::Spd) / 100.0 }
             * if g.farm.buff(farm::Fx::Run) { 1.35 } else { 1.0 };
         let lift = if !me.body.flying || dead {
             0.0
@@ -840,13 +935,15 @@ fn movement(
         let max_hp = g.max_hp();
         let season = g.season();
         let mut pet_out = pets::Out::default();
-        let Game { world, mobs, health, torch, terrain_gen, rpg, pets, .. } = &mut *g;
+        let Game { world, mobs, health, torch, terrain_gen, rpg, pets, peace, .. } = &mut *g;
         // 小龍身邊 16 格(上下 16 格)不會生怪物
         let dragons: Vec<[f32; 3]> = pets.list.iter().filter(|p| !p.wild && p.s == pets::DRAGON).map(|p| [p.x, p.y, p.z]).collect();
-        let no_spawn = |x: f32, y: f32, z: f32| dragons.iter().any(|d| (d[1] - y).abs() < 16.0 && (d[0] - x).powi(2) + (d[2] - z).powi(2) < 256.0);
+        let peace = *peace;
+        let no_spawn = |x: f32, y: f32, z: f32| peace || dragons.iter().any(|d| (d[1] - y).abs() < 16.0 && (d[0] - x).powi(2) + (d[2] - z).powi(2) < 256.0);
         let sky = pets::Sky { dayf, sun_el, season };
         health.set_max(max_hp);
         health.dr = rpg.eff(rpg::Ef::Dr);
+        health.def = rpg.g(gear::Stat::Def);
         health.ud = rpg.eff(rpg::Ef::Ud) > 0.0;
         let torch_at = |x: i32, y: i32, z: i32| -> u8 {
             if !(0..world::CH).contains(&y) {
@@ -858,7 +955,7 @@ fn movement(
         let region = |x: i32, z: i32| terrain_gen.region_at_world(x, z);
         for _ in 0..steps {
             let Me { body, .. } = &mut *me;
-            let creative = body.flying;
+            let creative = inv.creative;
             let fell = physics::step(world, body, h, a, -mu, mv, speed, lift);
             health.hurt(fell, None, body, creative);
             health.lava(world, body, h, creative);
@@ -876,6 +973,8 @@ fn movement(
         }
         let feet = me.body.pos;
         give_loot(&mut g, &mut inv, feet, out);
+        prog_tick(&mut g, &mut inv, feet, dt);
+        tut_tick(&mut g, &mut inv, feet, me.yaw, dt);
         for t in pet_out.toasts {
             inv.toast(t);
         }
@@ -884,6 +983,7 @@ fn movement(
             let Game { world, pets, farm, .. } = &mut *g;
             let m = pets.morning(world, farm);
             give_all(&mut g, &mut inv, feet, &m.gives);
+            g.coins += std::mem::take(&mut g.pets.coins);
             for t in m.toasts {
                 inv.toast(t);
             }
@@ -932,6 +1032,16 @@ fn interact(
             Color::srgba(0.0, 0.0, 0.0, 0.7),
         );
     }
+    // 拿著藍圖:畫出整棟的範圍,蓋得下是綠的
+    if let Some(k) = items::bp_index(held) {
+        let o = physics::target(&g.world, eye, look, false);
+        if let (Some(p), why) = build::blueprint_plan(&g.world, o.as_ref(), k, edit::facing_dir(look), me.body.pos) {
+            let lo = Vec3::new(p.x0 as f32, p.ay as f32, p.z0 as f32);
+            let hi = Vec3::new((p.x1 + 1) as f32, (p.y1 + 1) as f32, (p.z1 + 1) as f32);
+            let c = if why.is_empty() { Color::srgb(0.47, 0.94, 0.59) } else { Color::srgb(1.0, 0.38, 0.31) };
+            gizmos.cube(Transform::from_translation((lo + hi) / 2.0).with_scale(hi - lo), c);
+        }
+    }
 
     // ---- 打怪:準心附近有怪物就打牠(按一下打一下),沒有才挖 ----
     let p = me.body.pos;
@@ -939,7 +1049,8 @@ fn interact(
     if aimed && (mouse.just_pressed(MouseButton::Left) || keys.just_pressed(KeyCode::KeyF)) {
         let it = items::info(held);
         let sword = matches!(it.tool, Some((items::Tool::Sword, _)));
-        let dmg = g.rpg.melee(it.dmg.max(1), sword);
+        let r = g.rnd();
+        let dmg = g.rpg.melee(it.dmg.max(1), sword, r);
         let mut out = mobs::Out::default();
         g.mobs.melee(p, look, dmg, &mut out);
         inv.swing = 0.18;
@@ -965,13 +1076,28 @@ fn interact(
     let once = mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyE);
     // 動物:餵、馴服、摸摸(比準心的方塊近才算)
     let block_d = o.as_ref().map_or(f32::INFINITY, |o| dist3(eye, o.block));
+    if let Some(i) = people::pick(&g.npcs, eye, look, block_d) {
+        if once {
+            inv.page = jobs::Page::Talk(i);
+            inv.chest = None;
+            ui::set_open(&mut inv, &mut cursor, true);
+            inv.page = jobs::Page::Talk(i);
+        }
+        return;
+    }
     if let Some(i) = g.pets.pick(eye, look, block_d) {
         let day = g.day;
-        let u = g.pets.use_on(i, held, day, me.body.flying);
+        let u = g.pets.use_on(i, held, day, inv.creative);
         if u.used {
             if once {
                 if u.take {
                     inv.take_held();
+                }
+                if u.tame {
+                    inv.notes.push(prog::Ev::Tame);
+                }
+                if u.fed {
+                    inv.notes.push(prog::Ev::Feed);
                 }
                 if let Some((h, t)) = u.hint {
                     inv.show_hint(h, t);
@@ -1008,9 +1134,74 @@ fn interact(
     {
         let h = with_rnd(&mut g, |g, rnd| farm::harvest(&mut g.world, &mut g.farm, o.block, true, rnd));
         let (loot, msg) = farm::harvest_loot(&h);
-        give_all(&mut g, &mut inv, me.body.pos, &loot);
-        inv.show_hint(msg, 1.4);
+        // 創造模式收成:生存背包不動
+        if !inv.creative {
+            give_all(&mut g, &mut inv, me.body.pos, &loot);
+            inv.show_hint(msg, 1.4);
+            inv.notes.push(prog::Ev::Harv);
+        }
         inv.swing = 0.18;
+        return;
+    }
+    // 裝備:右鍵穿上(原本穿的換到手上這格)
+    if gear::of(held).is_some() && !inv.creative {
+        if once {
+            let sel = inv.sel;
+            let Game { worn, rpg, .. } = &mut *g;
+            if let Some(k) = worn.equip(&mut inv.bag, sel, None) {
+                rpg.gear = worn.effs();
+                let q = worn.s[k];
+                inv.toast(format!("穿上了 {}", gear::slot_name(q.id, q.g)));
+                inv.dirty = true;
+                inv.swing = 0.18;
+            }
+        }
+        return;
+    }
+    // 藍圖:對著地面蓋一整棟
+    if let Some(k) = items::bp_index(held) {
+        if once {
+            let (plan, why) = build::blueprint_plan(&g.world, o.as_ref(), k, edit::facing_dir(look), me.body.pos);
+            match plan {
+                Some(plan) if why.is_empty() => {
+                    build::apply_plan(&mut g.world, &plan);
+                    if !inv.creative {
+                        inv.take_held();
+                    }
+                    let b = &build::builds()[k];
+                    let c = [(plan.x0 + plan.x1 + 1) as f32 / 2.0, plan.ay as f32 + 1.0, (plan.z0 + plan.z1 + 1) as f32 / 2.0];
+                    g.fx.puff(&mobs::Puff::new(c, 0xebe1cd, 40, b.w.max(b.d) as f32 * 0.6, 3.0));
+                    g.built[k] = g.built[k].saturating_add(1);
+                    inv.notes.push(prog::Ev::Build);
+                    inv.toast(format!("蓋好了:{}", items::BP_LIST[k].0));
+                    inv.swing = 0.18;
+                }
+                _ => inv.show_hint(why, 1.8),
+            }
+        }
+        return;
+    }
+    // 召喚石:在對的地區叫出 Boss
+    if (items::BOSS0..items::BOSS0 + items::BOSS_N.len() as Id).contains(&held) {
+        if once {
+            let r = (held - items::BOSS0) as usize;
+            if inv.creative {
+                inv.show_hint("創造模式叫不出 Boss(怪物不會打創造模式的人)", 2.0);
+                return;
+            }
+            let p = me.body.pos;
+            let here = g.terrain_gen.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
+            let peace = g.peace;
+            let Game { mobs, world, .. } = &mut *g;
+            match mobs.spawn_boss(world, r, here, peace, p, me.yaw + std::f32::consts::PI) {
+                Ok(s) => {
+                    inv.take_held();
+                    inv.toast(s);
+                    inv.swing = 0.18;
+                }
+                Err(why) => inv.show_hint(why, 2.0),
+            }
+        }
         return;
     }
     // 料理:右鍵吃掉
@@ -1030,7 +1221,7 @@ fn interact(
     if it.bow {
         // 弓:一次射一支,背包裡要有箭(飛的時候不用)
         if mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyE) {
-            if me.body.flying || inv.bag.take(items::ARROW, 1) {
+            if inv.creative || inv.bag.take(items::ARROW, 1) {
                 inv.dirty = true;
                 let r = g.rnd();
                 let d = g.rpg.arrow_dmg(r);
@@ -1091,6 +1282,7 @@ fn interact(
             Some(warn) => {
                 inv.take_held();
                 inv.swing = 0.18;
+                tut_mark(&mut g, &mut inv, 5);
                 if !warn.is_empty() {
                     inv.show_hint(warn, 2.6);
                 }
@@ -1119,6 +1311,7 @@ fn interact(
     if items::placeable(held) && edit::place(&mut g.world, &me.body, &o, held as u8, look) {
         inv.take_held();
         inv.swing = 0.18;
+        tut_mark(&mut g, &mut inv, 3);
     }
 }
 
@@ -1172,6 +1365,7 @@ fn sleep(g: &mut Game, inv: &mut Inv) {
 fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::Out) {
     for &k in &out.killed {
         g.rpg.kill(k);
+        inv.notes.push(prog::Ev::Kill(k));
     }
     for &(p, r) in &out.booms {
         let mut seed = g.rng;
@@ -1201,6 +1395,35 @@ fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::Out) {
     for (id, p) in out.drops {
         g.drops.spawn(Slot::new(id, 1), p, [0.0, 3.0, 0.0], 0.4);
     }
+    for s in &out.say {
+        inv.toast(s.clone());
+    }
+    // 打倒 Boss:一件地區套裝(史詩或傳說)、區域素材、暗核
+    for &(k, p) in &out.boss_down {
+        let kd = &mobs::KINDS[k];
+        let reg = kd.reg.max(0) as usize;
+        let at = |g: &mut Game, s: Slot| {
+            let v = [(g.rnd() - 0.5) * 4.0, 4.5, (g.rnd() - 0.5) * 4.0];
+            g.drops.spawn(s, [p[0], p[1] + 1.0, p[2]], v, 0.8);
+        };
+        let id = gear::id(2 + reg, (g.rnd() * 5.0) as usize % 5);
+        let gg = gear::roll(gear::Src::Boss, &mut || g.rnd());
+        at(g, Slot { id, n: 1, g: gg });
+        at(g, Slot::new(items::MAT0 + reg as Id, 4));
+        at(g, Slot::new(items::DARK_CORE, kd.core as u16));
+        if let Some(b) = kd.boss {
+            g.fx.puff(&mobs::Puff::new([p[0], p[1] + 1.5, p[2]], b.fx, 24, 1.6, 3.0));
+        }
+        g.boss_beaten |= 1 << reg;
+        inv.notes.push(prog::Ev::Boss(reg));
+        inv.toast(format!("打倒了 {}!牠掉了一件裝備", kd.n));
+    }
+    for p in out.gear {
+        let reg = g.terrain_gen.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
+        let id = gear::id(2 + reg.min(4), (g.rnd() * 5.0) as usize % 5);
+        let gg = gear::roll(gear::Src::Drop, &mut || g.rnd());
+        g.drops.spawn(Slot { id, n: 1, g: gg }, p, [0.0, 3.4, 0.0], 0.4);
+    }
 }
 
 /// 挖一下(按住每幀呼叫):對的工具挖得快,等級不夠挖不動,雜草一下就掉;挖下來的東西放進背包
@@ -1212,6 +1435,19 @@ fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f32; 3], dt:
     let c = hit.block;
     let b = g.world.get(c[0], c[1], c[2]);
     if b == block::AIR || c[1] < 1 {
+        g.mine = None;
+        return;
+    }
+    if inv.creative {
+        // 一下就掉,但不是一幀一塊;不給東西
+        if inv.ccd <= 0.0 {
+            if let Some(s) = block::is_chest(b).then(|| g.world.take_chest(c[0], c[1], c[2])).flatten() {
+                g.drops.spill(c, &s);
+            }
+            edit::break_block(&mut g.world, c);
+            inv.ccd = 0.2;
+            inv.swing = 0.18;
+        }
         g.mine = None;
         return;
     }
@@ -1251,6 +1487,7 @@ fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f32; 3], dt:
     if got == block::AIR {
         return;
     }
+    tut_mark(g, inv, 2);
     if let Some(s) = spilled {
         g.drops.spill(c, &s);
     }
@@ -1539,22 +1776,47 @@ fn hud(
         "點一下畫面開始玩"
     };
     text.0 = format!(
-        "第 {} 天  {}  {:02}:{:02}  {}\n{}  x {:.0}  y {:.0}  z {:.0}{}\n{}",
+        "第 {} 天  {}  {:02}:{:02}  {}  金幣 {}\n{}  x {:.0}  y {:.0}  z {:.0}{}\n{}",
         g.day,
         SEASONS[g.season()],
         mins / 60,
         mins % 60,
         WEATHER[g.weather as usize],
+        g.coins,
         region,
         p[0],
         p[1],
         p[2],
-        if me.body.flying { "  飛行中" } else { "" },
+        match (inv.creative, me.body.flying) {
+            (true, true) => "  創造模式 · 飛行中",
+            (true, false) => "  創造模式",
+            _ => "",
+        },
         help
     );
     let buffs = farm::buff_text(&g.farm);
     if !buffs.is_empty() {
         text.0 += &format!("\n料理效果:{buffs}");
+    }
+    // Boss 血條:48 格內最近的一隻
+    if let Some(m) = g.mobs.boss_near(p, 48.0) {
+        let n = 20usize;
+        let fill = ((m.hp.max(0) as f32 / m.mx.max(1) as f32) * n as f32).ceil() as usize;
+        text.0 += &format!(
+            "\n{}  {}{}  {}/{}",
+            m.kind().n,
+            "█".repeat(fill.min(n)),
+            "░".repeat(n - fill.min(n)),
+            m.hp.max(0),
+            m.mx
+        );
+    }
+    let qline = g.quests.hud(&|id| inv.bag.count(id));
+    if !qline.is_empty() && !inv.creative {
+        text.0 += &format!("\n{qline}");
+    }
+    if let Some(t) = tut_line(&g) {
+        text.0 += &format!("\n{t}");
     }
     // 挖的裂痕:傳給著色器
     let mine = match g.mine {
@@ -1574,11 +1836,24 @@ fn hud(
     let look = tf.forward().to_array();
     let eye = tf.translation.to_array();
     let block_d = physics::target(&g.world, eye, look, false).map_or(f32::INFINITY, |h| dist3(eye, h.block));
-    aim.0 = if let Some(i) = g.pets.pick(eye, look, block_d) {
+    aim.0 = if let Some(i) = people::pick(&g.npcs, eye, look, block_d) {
+        format!("{} · 右鍵說話", village::NPCS[i].n)
+    } else if let Some(i) = g.pets.pick(eye, look, block_d) {
         g.pets.tip(i, inv.held(), g.day)
     } else if let Some(i) = g.mobs.under_aim(me.body.pos, look) {
         let m = &g.mobs.list[i];
-        format!("{}  {} / {}", m.kind().n, m.hp.max(0), m.kind().hp)
+        format!("{}  {} / {}", m.kind().n, m.hp.max(0), m.mx)
+    } else if let Some(k) = items::bp_index(inv.held()) {
+        // 拿著藍圖:蓋得下嗎
+        let o = physics::target(&g.world, eye, look, false);
+        let (_, why) = build::blueprint_plan(&g.world, o.as_ref(), k, edit::facing_dir(look), me.body.pos);
+        let b = &build::builds()[k];
+        let what = if why.is_empty() {
+            format!("右鍵在這裡蓋(寬 {} × 深 {} × 高 {},正面朝你)", b.w, b.d, b.h)
+        } else {
+            why
+        };
+        format!("{}藍圖 · {what}", items::BP_LIST[k].0)
     } else {
         match physics::target(&g.world, tf.translation.to_array(), look, false) {
             Some(h) => {
@@ -1658,7 +1933,7 @@ fn combat_ui(
     mut dmg: Single<(&mut BackgroundGradient, &mut Visibility), (With<DmgOverlay>, Without<DeadOverlay>)>,
     mut dead_ui: Single<&mut Visibility, (With<DeadOverlay>, Without<DmgOverlay>, Without<ui::Heart>)>,
 ) {
-    let creative = me.body.flying;
+    let creative = inv.creative;
     let hp = g.health.hp;
     let max = g.health.max;
     for (h, mut n) in hearts.iter_mut() {
@@ -1777,6 +2052,184 @@ fn draw_mobs(
 }
 
 /// 天色的亮度(地上的東西、怪物用)
+/// 第一次開這個世界:新世界在出生點周圍蓋村子;每個世界(舊的也是)蓋一次地城。
+/// 在一個暫用的世界裡蓋好,改到的區塊直接存檔,之後照平常載入
+/// world.txt:打倒過的 Boss、蓋過的藍圖、和平模式
+fn world_text(g: &Game) -> String {
+    format!("w7\n{}\n{}\n{}\n", g.boss_beaten, g.built.map(|b| b.to_string()).join(" "), g.peace as u8)
+}
+fn world_from_text(t: &str) -> (u8, [u16; 5], bool) {
+    let mut l = t.lines();
+    if l.next() != Some("w7") {
+        return (0, [0; 5], false);
+    }
+    let bb = l.next().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(0) & 31;
+    let mut built = [0u16; 5];
+    for (k, v) in l.next().unwrap_or("").split_whitespace().take(5).enumerate() {
+        built[k] = v.parse().unwrap_or(0);
+    }
+    (bb, built, l.next().is_some_and(|v| v.trim() == "1"))
+}
+
+/// 世界第一次開:蓋村子(只有新世界)、挖地城、放村民。舊存檔第一次開也補上地城和村民
+fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) -> (Vec<dungeon::Dun>, Vec<village::Spot>) {
+    let dun = save::load_text(dir, "dungeons.txt").map(|t| dungeon::from_text(&t));
+    let npcs = save::load_text(dir, "npcs.txt").map(|t| village::spots_from(&t)).filter(|l| !l.is_empty());
+    if let (Some(d), Some(n)) = (&dun, &npcs) {
+        return (d.clone(), n.clone());
+    }
+    let t0 = std::time::Instant::now();
+    let mut w = World::default();
+    let r = dungeon::HALF / CW;
+    for cz in -r - 1..=r {
+        for cx in -r - 1..=r {
+            let c = save::load_chunk(dir, (cx, cz)).unwrap_or_else(|| tg.generate((cx, cz)));
+            w.chunks.insert((cx, cz), c);
+        }
+    }
+    let n = if fresh && dun.is_none() { build::village(&mut w) } else { 0 };
+    let list = match dun {
+        Some(d) => d,
+        None => dungeon::build(&mut w, tg, SEED),
+    };
+    let spots = npcs.unwrap_or_else(|| village::place(&w));
+    if let Err(e) = save::save_text(dir, "npcs.txt", &village::spots_text(&spots)) {
+        error!("村民存檔失敗: {e}");
+    }
+    let mut saved = 0;
+    for (cp, c) in &w.chunks {
+        if c.dirty {
+            match save::save_chunk(dir, *cp, c) {
+                Ok(()) => saved += 1,
+                Err(e) => error!("存檔失敗 {cp:?}: {e}"),
+            }
+        }
+    }
+    if let Err(e) = save::save_text(dir, "dungeons.txt", &dungeon::to_text(&list)) {
+        error!("地城存檔失敗: {e}");
+    }
+    info!("新世界:村子 {n} 棟、地城 {} 座,存了 {saved} 個區塊,{:.0} ms", list.len(), t0.elapsed().as_secs_f32() * 1000.0);
+    for d in &list {
+        info!("地城 {} 入口 {:?} 寶箱 {:?}", terrain::REGION_NAMES[d.r], d.e, d.t);
+    }
+    info!("村民 {} 個:{:?}", spots.len(), spots.iter().map(|s| (s.x, s.y, s.z)).collect::<Vec<_>>());
+    (list, spots)
+}
+
+/// 成就要看的:世界、職業、寵物現在的樣子
+fn prog_ctx(g: &Game) -> prog::Ctx {
+    prog::Ctx {
+        quest_ch: g.quests.ch,
+        crops: g.farm.discovered.count_ones(),
+        crops_all: farm::CROPS.len() as u32,
+        tamed_kinds: g.pets.tamed_n(),
+        pets_all: pets::PETS.len() as u32,
+        lv: if g.rpg.job.is_some() { g.rpg.lv.max(0) as u32 } else { 0 },
+        lv_max: rpg::LV_MAX as u32,
+        facs: g.rpg.fac.iter().filter(|f| f.is_some()).count() as u32,
+    }
+}
+
+/// 新手引導的六步
+const TUT: [&str; 6] = [
+    "用 W A S D 走幾步",
+    "點一下畫面,再移動滑鼠看看四周",
+    "對準一個方塊,按住左鍵把它挖掉",
+    "按 1 拿泥土,對著地面按右鍵放下",
+    "按 I 打開背包看看",
+    "拿鋤頭對草地按右鍵翻土,再拿種子對耕地按右鍵種下",
+];
+/// 新手引導:第 k 步做到了
+fn tut_mark(g: &mut Game, inv: &mut Inv, k: usize) {
+    let Some(v) = g.tut else { return };
+    if v >> k & 1 != 0 {
+        return;
+    }
+    let v = v | 1 << k;
+    if v == 63 {
+        g.tut = None;
+        inv.toast("新手引導完成!更多玩法在背包的「設定」頁");
+    } else {
+        g.tut = Some(v);
+        g.tut_ok = 1.4;
+    }
+}
+/// 新手引導:走了幾步、轉了多少頭、打開背包了沒
+fn tut_tick(g: &mut Game, inv: &mut Inv, feet: [f32; 3], yaw: f32, dt: f32) {
+    if g.tut.is_none() {
+        return;
+    }
+    g.tut_ok = (g.tut_ok - dt).max(0.0);
+    if let Some((p, a)) = g.tut_last {
+        let d = ((feet[0] - p[0]).powi(2) + (feet[2] - p[2]).powi(2)).sqrt();
+        if d < 2.0 {
+            g.tut_walk += d;
+        }
+        g.tut_turn += (yaw - a).abs().min(0.5);
+    }
+    g.tut_last = Some((feet, yaw));
+    if g.tut_walk > 4.0 {
+        tut_mark(g, inv, 0);
+    }
+    if g.tut_turn > 1.4 {
+        tut_mark(g, inv, 1);
+    }
+    if inv.open && inv.chest.is_none() && inv.page == jobs::Page::Bag {
+        tut_mark(g, inv, 4);
+    }
+}
+fn tut_line(g: &Game) -> Option<String> {
+    let v = g.tut?;
+    let n = v.count_ones() as usize;
+    if g.tut_ok > 0.0 {
+        return Some(format!("新手引導 {n} / 6  ✓ 做得好!"));
+    }
+    let k = (0..6).find(|k| v >> k & 1 == 0)?;
+    Some(format!("新手引導 {} / 6  → {}", n + 1, TUT[k]))
+}
+
+/// 成就和任務:把這一格發生的事算進去;每 2 秒看地區、地城寶箱房、穿的裝備,看有沒有新成就
+fn prog_tick(g: &mut Game, inv: &mut Inv, feet: [f32; 3], dt: f32) {
+    let notes = std::mem::take(&mut inv.notes);
+    if inv.creative {
+        return;
+    }
+    for e in notes {
+        g.prog.note(e);
+        for t in g.quests.note(e, 1) {
+            inv.toast(t);
+        }
+    }
+    g.prog_t -= dt;
+    if g.prog_t > 0.0 {
+        return;
+    }
+    g.prog_t = 2.0;
+    let (x, z) = (feet[0].floor() as i32, feet[2].floor() as i32);
+    let reg = g.terrain_gen.region_at_world(x, z) as usize;
+    if g.prog.reg >> reg & 1 == 0 {
+        g.prog.note(prog::Ev::Reg(reg));
+    }
+    if let Some(k) = dungeon::in_treasure(&g.dungeons, feet) {
+        let r = g.dungeons[k].r;
+        if g.prog.dun >> r & 1 == 0 {
+            g.prog.note(prog::Ev::Dun(r));
+            inv.toast(format!("走到{}地城的寶箱房了!", terrain::REGION_NAMES[r]));
+        }
+    }
+    for s in &g.worn.s {
+        if gear::of(s.id).is_some() {
+            g.prog.gr = g.prog.gr.max(gear::rarity(s.g) as i32);
+        }
+    }
+    let ctx = prog_ctx(g);
+    let day = g.day;
+    for k in g.prog.check(&ctx, day) {
+        inv.toast(format!("成就達成:{}", prog::ACH[k].n));
+        g.fx.puff(&mobs::Puff::new([feet[0], feet[1] + 1.6, feet[2]], 0xffd24a, 18, 0.9, 2.4));
+    }
+}
+
 fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
     let dir = g.dir.clone();
     let mut n = 0;
@@ -1807,6 +2260,29 @@ fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
         }
         if let Err(e) = save::save_pets(&dir, &g.pets.to_text()) {
             error!("寵物存檔失敗: {e}");
+        }
+        if let Err(e) = save::save_text(&dir, "eq.txt", &g.worn.to_text()) {
+            error!("裝備存檔失敗: {e}");
+        }
+        if let Err(e) = save::save_text(&dir, "coins.txt", &g.coins.to_string()) {
+            error!("金幣存檔失敗: {e}");
+        }
+        if let Err(e) = save::save_text(&dir, "creative.txt", &creative::to_text(inv.creative, &inv.cinv)) {
+            error!("創造模式存檔失敗: {e}");
+        }
+        if let Err(e) = save::save_text(&dir, "world.txt", &world_text(g)) {
+            error!("世界進度存檔失敗: {e}");
+        }
+        if let Err(e) = save::save_text(&dir, "quests.txt", &g.quests.to_text()) {
+            error!("任務存檔失敗: {e}");
+        }
+        let top = dir.parent().unwrap_or(&dir);
+        if let Err(e) = save::save_text(top, "achievements.txt", &g.prog.to_text()) {
+            error!("成就存檔失敗: {e}");
+        }
+        let tut = g.tut.map_or("done".to_string(), |v| v.to_string());
+        if let Err(e) = save::save_text(top, "tut.txt", &tut) {
+            error!("新手引導存檔失敗: {e}");
         }
         if let Err(e) = save::save_bag(&dir, &inv.bag) {
             error!("背包存檔失敗: {e}");
@@ -2029,7 +2505,7 @@ fn screenshot_and_quit(
             }
             if want.split(',').any(|x| x == "petpage") {
                 g.pets.seen |= 0x0fff;
-                g.pets.coins = 23;
+                g.coins = 23;
             }
             if want.split(',').any(|x| x == "petfeed") {
                 let f = tf.forward();
@@ -2052,6 +2528,55 @@ fn screenshot_and_quit(
                     g.world.set_farm_v(x, p[1], z, 0.3 + 0.3 * (k + 1) as f32);
                 }
                 inv.bag.s[0] = Slot::new(block::TORCH as Id, 4);
+            }
+            // gear:穿兩件、背包放三件不同稀有度;shop:市集(有錢、背包有作物和裝備)
+            if want.split(',').any(|x| x == "gear" || x == "shop") {
+                let r = gear::G24;
+                let mk = |set, part, rar: u32, seed: u32| Slot { id: gear::id(set, part), n: 1, g: rar * r + seed };
+                g.worn.s[0] = mk(1, 0, 2, 77);
+                g.worn.s[3] = mk(5, 3, 3, 1234);
+                g.worn.s[4] = mk(2, 4, 1, 9);
+                g.worn.changed();
+                g.rpg.gear = g.worn.effs();
+                inv.bag.s[7] = mk(0, 1, 0, 5);
+                inv.bag.s[8] = mk(6, 2, 4, 4242);
+                inv.bag.s[9] = mk(3, 4, 2, 31);
+                for (c, n) in [(0, 9), (1, 4), (5, 3)] {
+                    inv.bag.give(farm::CROP_ITEM0 + c, n, 0);
+                }
+                inv.info = Some(8);
+                g.coins = 640;
+                set_open_demo(&mut inv, &mut cursor);
+                if want.split(',').any(|x| x == "shop") {
+                    inv.page = jobs::Page::Shop;
+                }
+            }
+            // talk:接了村長第一章、打了 2 隻;ach:一些進度和成就;menu:設定頁
+            if want.split(',').any(|x| x == "talk") {
+                g.quests.list.push(village::Quest { id: "m0".into(), step: 0, n: 2 });
+                set_open_demo(&mut inv, &mut cursor);
+                inv.page = jobs::Page::Talk(0);
+            }
+            if want.split(',').any(|x| x == "talk1") {
+                set_open_demo(&mut inv, &mut cursor);
+                inv.page = jobs::Page::Talk(1);
+            }
+            if want.split(',').any(|x| x == "ach") {
+                for e in [prog::Ev::Kill(4), prog::Ev::Kill(5), prog::Ev::Harv, prog::Ev::Reg(0), prog::Ev::Reg(1), prog::Ev::Sold(320), prog::Ev::Boss(0)] {
+                    g.prog.note(e);
+                }
+                let c = prog_ctx(&g);
+                let day = g.day;
+                g.prog.check(&c, day);
+                set_open_demo(&mut inv, &mut cursor);
+                inv.page = jobs::Page::Prog;
+            }
+            if want.split(',').any(|x| x == "menu") {
+                set_open_demo(&mut inv, &mut cursor);
+                inv.page = jobs::Page::Menu;
+            }
+            if want.split(',').any(|x| x == "big") {
+                inv.notes.clear();
             }
             if want.split(',').any(|x| x == "tree") {
                 g.farm.discovered |= (1 << 8) | (1 << 9) | (1 << 12) | (1 << 16) | (1 << 21);
@@ -2086,7 +2611,7 @@ fn screenshot_and_quit(
             let shift: f32 = std::env::var("VOXEL_MOBS_SHIFT").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
             let base = me.yaw + std::f32::consts::PI + shift * 0.26;
             let p = me.body.pos;
-            while g.mobs.list.len() < mobs::KINDS.len() {
+            while g.mobs.list.len() < mobs::NORMAL {
                 let k = g.mobs.list.len();
                 g.mobs.add(k, p);
             }
@@ -2105,6 +2630,25 @@ fn screenshot_and_quit(
                 m.ht = if k == 4 { 0.2 } else { 0.0 };
                 m.moving = k % 2 == 0;
                 m.ws += 0.05;
+            }
+        }
+        // boss:第一個地區的 Boss 站在前面,掉了一半血
+        if want.split(',').any(|x| x == "boss") && g.mobs.boss_near(me.body.pos, 48.0).is_none() {
+            let p = me.body.pos;
+            let a = me.yaw + std::f32::consts::PI;
+            let k = mobs::Mobs::boss_kind(0);
+            let Game { mobs, world, .. } = &mut *g;
+            let d = 8.0;
+            let (x, z) = (p[0] + a.sin() * d, p[2] + a.cos() * d);
+            let (cx, cz) = (x.floor() as i32, z.floor() as i32);
+            let mut y = world::CH - 1;
+            while y > 0 && (!block::solid(world.get(cx, y, cz)) || world.get(cx, y, cz) == block::LEAF || world.get(cx, y, cz) == block::WOOD) {
+                y -= 1;
+            }
+            mobs.add(k, [x, y as f32 + 1.0, z]);
+            if let Some(m) = mobs.list.last_mut() {
+                m.hp = m.mx / 2;
+                m.ck = 99.0;
             }
         }
         if want.split(',').any(|x| x == "pets") && t <= at {
@@ -2153,6 +2697,25 @@ fn screenshot_and_quit(
             me.yaw = v[0];
             me.pitch = v[1];
         }
+    }
+    // VOXEL_POS=x,y,z:飛在那裡(看村子之類)
+    if pin && t > 1.0 && let Ok(s) = std::env::var("VOXEL_POS") {
+        let v: Vec<f32> = s.split(',').filter_map(|x| x.parse().ok()).collect();
+        if v.len() == 3 {
+            me.body.pos = [v[0], v[1], v[2]];
+            me.body.flying = true;
+            me.body.g = 0.0;
+        }
+    }
+    // VOXEL_NPC=i:站在第 i 個村民前面看著他
+    if pin && t > 1.0 && let Some(i) = std::env::var("VOXEL_NPC").ok().and_then(|s| s.parse::<usize>().ok())
+        && let Some(sp) = g.npcs.get(i).copied()
+    {
+        me.body.pos = [sp.x + sp.a.sin() * 3.5, sp.y, sp.z + sp.a.cos() * 3.5];
+        me.yaw = sp.a;
+        me.pitch = -0.1;
+        me.body.flying = true;
+        me.body.g = 0.0;
     }
     if let Some(tod) = std::env::var("VOXEL_TOD").ok().and_then(|s| s.parse::<f32>().ok())
         && pin

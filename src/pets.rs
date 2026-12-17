@@ -442,6 +442,9 @@ pub struct Used {
     pub hint: Option<(String, f32)>,
     pub toast: Option<String>,
     pub puffs: Vec<Puff>,
+    /// 馴服了一隻、餵了自己的寵物(成就、任務算)
+    pub tame: bool,
+    pub fed: bool,
 }
 
 /// 早上 6 點寵物帶回來的東西
@@ -783,7 +786,7 @@ fn step(w: &World, p: &mut Pet, h: f32, gx: f32, gz: f32, speed: f32, look: Opti
 }
 
 /// 射線碰到方塊的距離(沒碰到 = INFINITY)
-fn ray_box(o: [f32; 3], d: [f32; 3], lo: [f32; 3], hi: [f32; 3]) -> f32 {
+pub fn ray_box(o: [f32; 3], d: [f32; 3], lo: [f32; 3], hi: [f32; 3]) -> f32 {
     let (mut tn, mut tf) = (f32::NEG_INFINITY, f32::INFINITY);
     for k in 0..3 {
         if d[k].abs() < 1e-9 {
@@ -1219,6 +1222,7 @@ impl Pets {
                 p.goal = None;
                 self.tamed |= 1 << p.s;
                 self.seen |= 1 << p.s;
+                u.tame = true;
                 u.puffs.push(Puff::glyph([p.x, p.y + p.h() + 0.1, p.z], 0xff5d86, 10, 0.8, 1.6));
                 u.toast = Some(format!("{}願意跟著你了!取名叫「{}」(按 P 看寵物)", d.n, p.name));
             } else {
@@ -1236,6 +1240,7 @@ impl Pets {
                 return u;
             }
             u.take = true;
+            u.fed = true;
             p.fed = day;
             Self::love(p, if food { 15 } else { 5 }, &mut u.puffs);
             u.hint = Some((format!("{}{}", p.name, if food { "最愛這個了!好感 +15" } else { "吃得很開心,好感 +5" }), 1.6));

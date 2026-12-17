@@ -715,6 +715,7 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
     }
     farm_icons(&mut m);
     pet_icons(&mut m);
+    stage7_icons(&mut m);
     m
 }
 
@@ -1378,5 +1379,170 @@ fn pet_icons(m: &mut HashMap<Id, Icon>) {
     );
     for (i, d) in LOOKS.iter().enumerate() {
         m.insert(PET_ICON0 + i as Id, pet_icon(d));
+    }
+}
+
+// ---- 第 7 段:召喚石、裝備、藍圖(網頁版 summonIcon / gearIcon / blueprintIcon) ----
+
+/// 召喚石:灰色的石頭,中間透出那一區的顏色,上面一頂皇冠
+fn summon_icon(k: usize) -> Icon {
+    let col = MAT_COL[k];
+    sprite(|s| {
+        for y in 4..16 {
+            for x in 0..16 {
+                let (xf, yf) = (x as f32, y as f32);
+                if ((xf - 7.5) / 6.6).hypot((yf - 10.0) / 5.6) >= 1.0 {
+                    continue;
+                }
+                let l = 1.2 - (xf + yf) * 0.025;
+                let g = (1.0 - (xf - 7.5).hypot(yf - 10.0) / 3.4).max(0.0);
+                let c = [0, 1, 2].map(|i| (118.0 * l * (1.0 - g) + col[i] * (0.85 + g * 0.4) * g).min(255.0));
+                s.set(xf, yf, c);
+            }
+        }
+        for x in 4..=11 {
+            s.set(x as f32, 3.0, [255.0, 206.0, 64.0]);
+            s.set(x as f32, 2.0, [232.0, 170.0, 40.0]);
+        }
+        for x in [4.0, 7.0, 8.0, 11.0] {
+            s.set(x, 1.0, [255.0, 220.0, 90.0]);
+        }
+        for x in [4.0, 11.0, 7.0] {
+            s.set(x, 0.0, [255.0, 240.0, 160.0]);
+        }
+    })
+}
+
+/// 頭盔 · 胸甲 · 靴子 · 戰刃 · 戒指,套裝的顏色
+fn gear_icon(p: usize, col: C) -> Icon {
+    let inside = |x: f32, y: f32| -> bool {
+        match p {
+            0 => (3.0..=11.0).contains(&y) && ((x - 7.5) / 6.5).hypot((y - 11.0) / 8.0) < 1.0 && !(y >= 8.0 && (x - 7.5).abs() < 2.6),
+            1 => {
+                (2.0..=13.0).contains(&x)
+                    && (3.0..=13.0).contains(&y)
+                    && !(y < 5.0 && (x - 7.5).abs() < 2.6)
+                    && !(y >= 7.0 && (x < 4.0 || x > 11.0))
+            }
+            2 => {
+                ((4.0..=13.0).contains(&y) && ((2.0..=5.0).contains(&x) || (9.0..=12.0).contains(&x)))
+                    || ((11.0..=13.0).contains(&y) && ((2.0..=7.0).contains(&x) || (9.0..=14.0).contains(&x)))
+            }
+            3 => {
+                ((x + y - 16.0).abs() <= 1.0 && (6.0..=14.0).contains(&x))
+                    || ((x - y + 8.0).abs() <= 1.0 && (2.0..=7.0).contains(&x) && (9.0..=15.0).contains(&y) && (x + y - 13.0).abs() <= 1.0)
+                    || ((2.0..=5.0).contains(&x) && (12.0..=14.0).contains(&y) && (x - (16.0 - y)).abs() <= 1.5)
+            }
+            _ => {
+                let d = (x - 7.5).hypot(y - 9.5);
+                (3.0..5.0).contains(&d) || ((2.0..=5.0).contains(&y) && (x - 7.5).abs() <= 5.0 - y + 1.0 && (x - 7.5).abs() < 2.5)
+            }
+        }
+    };
+    sprite(|s| {
+        for y in 0..16 {
+            for x in 0..16 {
+                let (xf, yf) = (x as f32, y as f32);
+                if !inside(xf, yf) {
+                    continue;
+                }
+                let l = 1.25 - (xf + yf) * 0.03;
+                let gem = p == 4 && y <= 5;
+                s.set(xf, yf, if gem { [255.0, 90.0 + xf * 4.0, 140.0] } else { col.map(|v| (v * l).min(255.0)) });
+            }
+        }
+        if p == 1 {
+            for y in 7..=12 {
+                s.set(8.0, y as f32, col.map(|v| v * 0.8));
+            }
+            for x in 4..=11 {
+                s.set(x as f32, 10.0, col.map(|v| v * if x < 8 { 0.8 } else { 0.62 }));
+            }
+        }
+        if p != 4 {
+            s.set(4.0, 5.0, [255.0, 255.0, 255.0]);
+            s.set(5.0, 4.0, [255.0, 255.0, 240.0]);
+        }
+    })
+}
+
+/// 藍圖:一捲藍色的紙,上面一棟白色的小建築
+fn blueprint_icon(k: usize) -> Icon {
+    sprite(|s| {
+        let b = [56.0, 104.0, 162.0];
+        let w = [236.0, 244.0, 252.0];
+        for y in 3..14 {
+            for x in 2..14 {
+                s.set(x as f32, y as f32, if y == 3 || y == 13 { [104.0, 150.0, 204.0] } else { b });
+            }
+        }
+        for y in 3..14 {
+            s.set(1.0, y as f32, [40.0, 80.0, 132.0]);
+            s.set(14.0, y as f32, [40.0, 80.0, 132.0]);
+        }
+        match k {
+            0 => {
+                for x in 3..13 {
+                    s.set(x as f32, 5.0, w);
+                }
+                for x in 5..11 {
+                    s.set(x as f32, 7.0, w);
+                }
+                for y in 5..12 {
+                    s.set(5.0, y as f32, w);
+                    s.set(10.0, y as f32, w);
+                }
+            }
+            1 => {
+                for y in [6, 8, 10] {
+                    for x in 3..13 {
+                        if (x + y) % 3 != 0 {
+                            s.set(x as f32, y as f32, w);
+                        }
+                    }
+                }
+                s.set(9.0, 7.0, [160.0; 3]);
+                s.set(10.0, 7.0, [160.0; 3]);
+                s.set(9.0, 8.0, [130.0; 3]);
+            }
+            4 => {
+                for t in 0..4 {
+                    for x in 4 + t..12 - t {
+                        s.set(x as f32, (11 - t * 2) as f32, w);
+                    }
+                }
+                s.set(7.5, 4.0, w);
+                s.set(8.0, 3.0, w);
+            }
+            _ => {
+                for q in 0..5 {
+                    let qf = q as f32;
+                    s.set(3.0 + qf, 8.0 - qf * 0.8, w);
+                    s.set(12.0 - qf, 8.0 - qf * 0.8, w);
+                }
+                for x in 4..12 {
+                    s.set(x as f32, 11.0, w);
+                }
+                for y in 8..12 {
+                    s.set(4.0, y as f32, w);
+                    s.set(11.0, y as f32, w);
+                }
+                if k == 3 {
+                    s.set(7.0, 9.0, [230.0, 80.0, 60.0]);
+                    s.set(8.0, 9.0, [230.0, 80.0, 60.0]);
+                }
+            }
+        }
+    })
+}
+
+fn stage7_icons(m: &mut HashMap<Id, Icon>) {
+    for id in crate::gear::all() {
+        let (s, p) = crate::gear::of(id).unwrap();
+        m.insert(id, gear_icon(p, crate::gear::SETS[s].col));
+    }
+    for k in 0..5 {
+        m.insert(items::BOSS0 + k as Id, summon_icon(k));
+        m.insert(items::BP0 + k as Id, blueprint_icon(k));
     }
 }

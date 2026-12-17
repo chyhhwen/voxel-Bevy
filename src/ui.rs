@@ -14,8 +14,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 use crate::items::{self, Area, Bag, CHEST_SLOTS, HOT, Id, RECIPES, Slot};
 use crate::jobs::{self, JobHit, Page};
-use crate::rpg::Rpg;
-use crate::{Game, Me};
+use crate::{Game, Me, gear};
 
 /// 每個物品的小圖(貼圖),和它是不是 32×32 的立體方塊
 #[derive(Resource, Default)]
@@ -58,6 +57,14 @@ pub struct Inv {
     pub swing: f32,
     clock: f32,
     pub craft_scroll: f32,
+    pub scroll2: f32,
+    /// 點了穿在身上的哪一格(說明欄改講它)
+    pub eq_sel: Option<usize>,
+    /// 創造模式:開著沒、自己的快捷欄、目錄上指著的物品、挖方塊的間隔
+    pub creative: bool,
+    pub cinv: [Id; 6],
+    pub info_id: Id,
+    pub ccd: f32,
     /// 品種圖上點選的作物
     pub tree_sel: Option<usize>,
     /// 面板顯示背包還是職業頁
@@ -68,6 +75,8 @@ pub struct Inv {
     pub rename: Option<(u32, String)>,
     /// 寵物頁:放生按了第一下(哪隻、什麼時候;3 秒內再按一次才算)
     pub free_arm: (u32, f32),
+    /// 這一格發生、成就和任務要算的事(遊戲每格拿走)
+    pub notes: Vec<crate::prog::Ev>,
 }
 
 pub struct Press {
@@ -98,18 +107,34 @@ impl Inv {
             swing: 0.0,
             clock: 0.0,
             craft_scroll: 0.0,
+            scroll2: 0.0,
+            eq_sel: None,
+            creative: false,
+            cinv: crate::creative::CINV0,
+            info_id: 0,
+            ccd: 0.0,
             tree_sel: None,
             page: Page::Bag,
             confirm_at: -9.0,
             rename: None,
             free_arm: (0, -9.0),
+            notes: Vec::new(),
         }
     }
     pub fn clock_now(&self) -> f32 {
         self.clock
     }
     pub fn held(&self) -> Id {
-        self.bag.s[self.sel].id
+        if self.creative { self.cinv[self.sel] } else { self.bag.s[self.sel].id }
+    }
+    /// 手上的格子(創造模式:無限的一組)
+    pub fn held_slot(&self) -> Slot {
+        if self.creative {
+            let id = self.cinv[self.sel];
+            if id == 0 { Slot::default() } else { Slot::new(id, items::max_stack(id)) }
+        } else {
+            self.bag.s[self.sel]
+        }
     }
     /// 準心下面的一行字,t 秒後消失
     pub fn show_hint(&mut self, s: impl Into<String>, t: f32) {
@@ -135,11 +160,17 @@ impl Inv {
     }
     /// 手上的東西用掉一個
     pub fn take_held(&mut self) {
+        if self.creative {
+            return; // 創造模式:用不完
+        }
         self.bag.take_from(self.sel, 1);
         self.dirty = true;
     }
     /// 手上的東西換成另一個(水桶裝水、倒水)
     pub fn swap_held(&mut self, id: Id) {
+        if self.creative {
+            return;
+        }
         self.bag.s[self.sel] = Slot::new(id, 1);
         self.dirty = true;
     }
@@ -175,6 +206,14 @@ pub enum Hit {
     Farm(crate::farmui::FarmHit),
     /// 寵物頁
     Pet(crate::petui::PetHit),
+    /// 市集
+    Shop(crate::market::ShopHit),
+    /// 穿在身上的第幾格
+    Eq(usize),
+    /// 創造模式:快捷欄第幾格(true)或目錄裡的物品(false)
+    Cat(bool, Id),
+    /// 村民對話、成就、設定
+    Talk(crate::talkui::TalkHit),
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Btn {
@@ -185,6 +224,8 @@ pub enum Btn {
     TakeAll,
     PutAll,
     Close,
+    Equip,
+    Unequip,
 }
 
 #[derive(Component)]
@@ -197,6 +238,9 @@ pub struct HotCount(usize);
 pub struct PanelRoot;
 #[derive(Component)]
 pub struct CraftScroll;
+/// 第二個可以捲的列表(市集的賣出)
+#[derive(Component)]
+pub struct Scroll2;
 #[derive(Component)]
 pub struct Ghost;
 #[derive(Component)]
@@ -208,8 +252,8 @@ pub struct ToastText;
 #[derive(Component)]
 pub struct Hand;
 
-const GOLD: Color = Color::srgb(0.95, 0.78, 0.3);
-const SLOT_BG: Color = Color::srgba(0.0, 0.0, 0.0, 0.45);
+pub const GOLD: Color = Color::srgb(0.95, 0.78, 0.3);
+pub const SLOT_BG: Color = Color::srgba(0.0, 0.0, 0.0, 0.45);
 const SLOT_EDGE: Color = Color::srgba(1.0, 1.0, 1.0, 0.18);
 pub const DIM: Color = Color::srgba(1.0, 1.0, 1.0, 0.6);
 pub const MISS: Color = Color::srgb(1.0, 0.45, 0.4);
@@ -430,7 +474,78 @@ fn grid(p: &mut ChildSpawnerCommands, f: impl FnOnce(&mut ChildSpawnerCommands))
 }
 
 /// 背包第 i 格的說明(網頁版 drawItemInfo)
-fn info_pane(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFont) {
+/// 穿在身上的 6 格,和加起來的屬性(網頁版 drawEq)
+fn eq_row(p: &mut ChildSpawnerCommands, inv: &Inv, worn: &gear::Worn, icons: &Icons, font: &UiFont) {
+    p.spawn(Node { column_gap: px(4), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+        for (k, &q) in worn.s.iter().enumerate() {
+            let on = inv.eq_sel == Some(k);
+            r.spawn((
+                Node {
+                    width: px(46),
+                    height: px(46),
+                    border: UiRect::all(px(2)),
+                    border_radius: BorderRadius::all(px(5)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.15, 0.13, 0.1, 0.9)),
+                BorderColor::all(if on { Color::WHITE } else if q.id != 0 { rarity_color(q.g) } else { SLOT_EDGE }),
+                Hit::Eq(k),
+            ))
+            .with_children(|c| {
+                if q.id != 0 {
+                    c.spawn((icon(icons, q.id), Node { width: px(32), height: px(32), ..default() }));
+                } else {
+                    c.spawn((Text::new(gear::PARTS[gear::EQ_PART[k]].s), font.tf(12.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.3))));
+                }
+            });
+        }
+    });
+    let l: Vec<String> = gear::STATS
+        .iter()
+        .filter(|&&k| worn.sum[k as usize] != 0)
+        .map(|&k| {
+            let e = worn.eff(k) as i32;
+            format!("{} +{e}{}{}", gear::stat(k).n, gear::stat(k).u, if worn.sum[k as usize] > e { "(上限)" } else { "" })
+        })
+        .collect();
+    let s = if l.is_empty() { "還沒穿裝備:合成或打怪拿到後,點它按「穿上」".to_string() } else { format!("裝備:{}", l.join(" · ")) };
+    p.spawn((Text::new(s), font.tf(12.0), TextColor(DIM), Node { max_width: px(300), ..default() }));
+}
+
+fn rarity_color(g: u32) -> Color {
+    let c = gear::RARITY[gear::rarity(g)].c;
+    Color::srgb_u8(c[0], c[1], c[2])
+}
+
+/// 裝備的稀有度、部位和屬性(網頁版 gearHTML)
+fn gear_lines(c: &mut ChildSpawnerCommands, font: &UiFont, id: Id, g: u32) {
+    let Some((_, part)) = gear::of(id) else { return };
+    c.spawn((Text::new(format!("{} · {}", gear::RARITY[gear::rarity(g)].n, gear::PARTS[part].s)), font.tf(13.0), TextColor(rarity_color(g))));
+    let st: Vec<String> = gear::stats(id, g).into_iter().map(gear::stat_text).collect();
+    c.spawn((Text::new(st.join("\n")), font.tf(12.0)));
+}
+
+/// 背包第 i 格的說明(網頁版 drawItemInfo)
+fn info_pane(p: &mut ChildSpawnerCommands, inv: &Inv, worn: &gear::Worn, season: usize, icons: &Icons, font: &UiFont) {
+    if let Some(k) = inv.eq_sel
+        && worn.s[k].id != 0
+    {
+        let q = worn.s[k];
+        p.spawn(Node { column_gap: px(10), min_height: px(96), width: px(300), ..default() }).with_children(|r| {
+            r.spawn((icon(icons, q.id), Node { width: px(48), height: px(48), flex_shrink: 0.0, ..default() }));
+            r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(4), ..default() }).with_children(|c| {
+                c.spawn((Text::new(items::name(q.id)), font.tf(15.0)));
+                gear_lines(c, font, q.id, q.g);
+                c.spawn(Node { column_gap: px(6), align_items: AlignItems::Center, ..default() }).with_children(|b| {
+                    b.spawn((Text::new("穿在身上"), font.tf(13.0), TextColor(DIM)));
+                    button(b, font, "脫下", Btn::Unequip, true);
+                });
+            });
+        });
+        return;
+    }
     let s = inv.info.map(|i| inv.bag.s[i]).unwrap_or_default();
     p.spawn(Node { column_gap: px(10), min_height: px(96), width: px(300), ..default() }).with_children(|r| {
         if s.is_empty() {
@@ -441,15 +556,19 @@ fn info_pane(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFo
         r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(4), ..default() }).with_children(|c| {
             let nm = if s.n > 1 { format!("{} ×{}", items::name(s.id), s.n) } else { items::name(s.id).to_string() };
             c.spawn((Text::new(nm), font.tf(15.0)));
+            gear_lines(c, font, s.id, s.g);
             let how = items::how(s.id);
             if !how.is_empty() {
                 c.spawn((Text::new(how), font.tf(12.0), TextColor(DIM)));
             }
-            let sell = items::info(s.id).sell;
+            let sell = crate::market::sell_price(s.id, s.g, season);
             if sell > 0 {
-                c.spawn((Text::new(format!("市集收購 {sell} 元(市集在第 7 段)")), font.tf(12.0), TextColor(DIM)));
+                c.spawn((Text::new(format!("市集收購 {sell} 元")), font.tf(12.0), TextColor(DIM)));
             }
             c.spawn(Node { column_gap: px(6), flex_wrap: FlexWrap::Wrap, row_gap: px(4), ..default() }).with_children(|b| {
+                if gear::of(s.id).is_some() {
+                    button(b, font, "穿上", Btn::Equip, true);
+                }
                 if inv.info == Some(inv.sel) {
                     b.spawn((Text::new("正拿在手上"), font.tf(13.0), TextColor(DIM)));
                 } else {
@@ -535,10 +654,10 @@ fn draw_panel(
     chest: Option<&[Slot; CHEST_SLOTS]>,
     icons: &Icons,
     font: &UiFont,
-    rpg: &Rpg,
-    farm: &crate::farm::Farm,
-    pets: (&crate::pets::Pets, u32, &[crate::petui::EggRow]),
+    g: &Game,
+    eggs: &[crate::petui::EggRow],
 ) {
+    let rpg = &g.rpg;
     commands.entity(root).despawn_children();
     let src = inv.press.as_ref().filter(|p| p.moved).map(|p| (p.area, p.k));
     commands.entity(root).with_children(|r| {
@@ -557,16 +676,21 @@ fn draw_panel(
             p.spawn(Node { justify_content: JustifyContent::SpaceBetween, column_gap: px(20), ..default() }).with_children(|t| {
                 let title = match (inv.chest.is_some(), inv.page) {
                     (true, _) => "箱子",
+                    (false, Page::Bag) if inv.creative => "創造模式 · 全部物品",
                     (false, Page::Bag) => "背包 · 金框的第一排是快捷欄",
                     (false, Page::Job) => "職業頁(J)",
                     (false, Page::Cook) => "料理",
                     (false, Page::Tree) => "品種圖",
                     (false, Page::Pets) => "寵物(P)· 點名字可以改名",
+                    (false, Page::Shop) => "市集",
+                    (false, Page::Talk(_)) => "村民",
+                    (false, Page::Prog) => "成就和進度",
+                    (false, Page::Menu) => "設定",
                     (false, _) => "",
                 };
                 heading(t, font, title);
                 t.spawn(Node { column_gap: px(8), ..default() }).with_children(|b| {
-                    if inv.chest.is_none() && matches!(inv.page, Page::Bag | Page::Cook | Page::Tree | Page::Pets) {
+                    if inv.chest.is_none() && matches!(inv.page, Page::Bag | Page::Cook | Page::Tree | Page::Pets | Page::Shop | Page::Prog | Page::Menu) {
                         crate::farmui::tabs(b, inv, font);
                     }
                     if inv.chest.is_none() && inv.page == Page::Bag && rpg.job.is_some() {
@@ -583,15 +707,31 @@ fn draw_panel(
                 });
             });
             if inv.chest.is_none() && inv.page == Page::Pets {
-                crate::petui::panel(p, inv, pets.0, pets.1, pets.2, icons, font);
+                crate::petui::panel(p, inv, &g.pets, g.day, eggs, icons, font);
+                return;
+            }
+            if inv.chest.is_none() {
+                match inv.page {
+                    Page::Talk(i) => return crate::talkui::talk_panel(p, inv, g, i, font),
+                    Page::Prog => return crate::talkui::prog_panel(p, inv, g, font),
+                    Page::Menu => return crate::talkui::menu_panel(p, g, font),
+                    _ => {}
+                }
+            }
+            if inv.chest.is_none() && inv.page == Page::Shop {
+                crate::market::panel(p, inv, &g.farm, g.coins, g.season(), icons, font);
                 return;
             }
             if inv.chest.is_none() && matches!(inv.page, Page::Cook | Page::Tree) {
-                crate::farmui::panel(p, inv, farm, icons, font);
+                crate::farmui::panel(p, inv, &g.farm, icons, font);
                 return;
             }
             if inv.chest.is_none() && inv.page != Page::Bag {
                 jobs::panel(p, inv, rpg, font);
+                return;
+            }
+            if chest.is_none() && inv.creative {
+                crate::creative::panel(p, inv, icons, font);
                 return;
             }
             match chest {
@@ -631,7 +771,8 @@ fn draw_panel(
                                     slot_node(g, icons, font, q, Hit::Slot(Area::Bag, i), i < HOT, i == inv.sel, inv.info == Some(i), s);
                                 }
                             });
-                            info_pane(c, inv, icons, font);
+                            eq_row(c, inv, &g.worn, icons, font);
+                            info_pane(c, inv, &g.worn, g.season(), icons, font);
                         });
                         cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(8), ..default() }).with_children(|c| {
                             heading(c, font, "合成");
@@ -742,9 +883,10 @@ pub fn keys(
                 inv.show_hint("手上沒有東西可以丟", 1.2);
             } else {
                 let sel = inv.sel;
-                let s = inv.bag.s[sel];
+                let s = inv.held_slot();
                 let n = if all { s.n } else { 1 };
-                let out = inv.bag.take_from(sel, n);
+                // 創造模式:憑空丟出來
+                let out = if inv.creative { Slot::new(s.id, n) } else { inv.bag.take_from(sel, n) };
                 let (f, a, b) = feet_and_aim(&me);
                 let Game { world, drops, .. } = &mut *g;
                 drops.toss(world, f, a, b, out);
@@ -752,6 +894,7 @@ pub fn keys(
                 inv.dirty = true;
             }
         } else if inv.chest.is_none()
+            && !inv.creative
             && let Some(i) = inv.info
         {
             throw_slot(&mut inv, &mut g, &me, i, all);
@@ -782,11 +925,12 @@ pub fn panel_mouse(
     scroll: Res<AccumulatedMouseScroll>,
     mut window: Single<&mut Window, With<PrimaryWindow>>,
     hits: Query<(&Hit, &ComputedNode, &UiGlobalTransform, Option<&CalculatedClip>)>,
-    mut list: Query<&mut ScrollPosition, With<CraftScroll>>,
+    mut list: Query<(&mut ScrollPosition, &ComputedNode, &UiGlobalTransform, Has<Scroll2>), Or<(With<CraftScroll>, With<Scroll2>)>>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
     mut inv: ResMut<Inv>,
     mut g: ResMut<Game>,
     me: Single<&Me>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     if !inv.open {
         return;
@@ -796,24 +940,40 @@ pub fn panel_mouse(
     let chest_at = inv.chest;
 
     // 捲動合成列表
-    if scroll.delta.y.abs() > 0.0
-        && let Ok(mut sp) = list.single_mut()
-    {
-        let dy = -scroll.delta.y * 40.0;
-        sp.0.y = (sp.0.y + dy).max(0.0);
-        inv.craft_scroll = sp.0.y;
+    if scroll.delta.y.abs() > 0.0 {
+        let n = list.iter().count();
+        for (mut sp, node, tf, two) in &mut list {
+            // 兩個列表(市集):捲滑鼠底下那個
+            if n > 1 && !node.contains_point(*tf, p) {
+                continue;
+            }
+            let dy = -scroll.delta.y * 40.0;
+            sp.0.y = (sp.0.y + dy).max(0.0);
+            if two {
+                inv.scroll2 = sp.0.y;
+            } else {
+                inv.craft_scroll = sp.0.y;
+            }
+        }
     }
     // 指著背包的格子:說明它
     if inv.press.is_none()
         && chest_at.is_none()
         && let Some(Hit::Slot(Area::Bag, i)) = hit
         && !inv.bag.s[i].is_empty()
-        && inv.info != Some(i)
+        && (inv.info != Some(i) || inv.eq_sel.is_some())
     {
         inv.info = Some(i);
+        inv.eq_sel = None;
         inv.dirty = true;
     }
 
+    if let Some(Hit::Cat(false, id)) = hit
+        && inv.info_id != id
+    {
+        inv.info_id = id;
+        inv.dirty = true;
+    }
     let down_l = mouse.just_pressed(MouseButton::Left);
     let down_r = mouse.just_pressed(MouseButton::Right);
     if (down_l || down_r)
@@ -896,6 +1056,31 @@ pub fn panel_mouse(
             inv.dirty = true;
             match b {
                 Btn::Close => set_open(&mut inv, &mut cursor, false),
+                Btn::Equip => {
+                    if let Some(i) = inv.info {
+                        let Game { worn, rpg, .. } = &mut *g;
+                        if let Some(k) = worn.equip(&mut inv.bag, i, None) {
+                            rpg.gear = worn.effs();
+                            let q = worn.s[k];
+                            inv.toast(format!("穿上了 {}", gear::slot_name(q.id, q.g)));
+                        }
+                    }
+                }
+                Btn::Unequip => {
+                    if let Some(k) = inv.eq_sel {
+                        let Game { worn, rpg, .. } = &mut *g;
+                        let q = worn.s[k];
+                        match worn.unequip(&mut inv.bag, k) {
+                            Some(j) => {
+                                rpg.gear = worn.effs();
+                                inv.eq_sel = None;
+                                inv.info = Some(j);
+                                inv.toast(format!("脫下了 {}", gear::slot_name(q.id, q.g)));
+                            }
+                            None => inv.show_hint("背包滿了,脫不下來", 1.5),
+                        }
+                    }
+                }
                 Btn::Hold => {
                     if let Some(i) = inv.info {
                         if i < HOT {
@@ -943,14 +1128,30 @@ pub fn panel_mouse(
         Some(Hit::Job(h)) => jobs::press(h, &mut inv, &mut g, &me, &mut cursor),
         Some(Hit::Farm(h)) => crate::farmui::press(h, &mut inv),
         Some(Hit::Pet(h)) => crate::petui::press(h, &mut inv, &mut g.pets, &mut window),
+        Some(Hit::Shop(h)) => {
+            let season = g.season();
+            crate::market::press(h, &mut inv, &mut g.coins, season);
+        }
+        Some(Hit::Cat(hot, id)) => crate::creative::press(hot, id, &mut inv),
+        Some(Hit::Talk(h)) => crate::talkui::press(h, &mut inv, &mut g, me.body.pos, &mut cursor, &mut exit),
+        Some(Hit::Eq(k)) => {
+            inv.eq_sel = (g.worn.s[k].id != 0).then_some(k);
+            inv.dirty = true;
+        }
         Some(Hit::Craft(ri)) => {
             let r = &RECIPES[ri];
-            if let Some(left) = items::craft(&mut inv.bag, r) {
-                inv.toast(format!("做好了:{}", items::recipe_title(r)));
+            // 裝備做出來時才擲稀有度和屬性
+            let gg = if crate::gear::of(r.out.0).is_some() { crate::gear::roll(crate::gear::Src::Craft, &mut || g.rnd()) } else { 0 };
+            if let Some(left) = items::craft(&mut inv.bag, r, gg) {
+                if gg != 0 {
+                    inv.toast(format!("做好了:{}", crate::gear::slot_name(r.out.0, gg)));
+                } else {
+                    inv.toast(format!("做好了:{}", items::recipe_title(r)));
+                }
                 if left > 0 {
                     let s = format!("背包滿了:{} ×{} 掉在腳邊", items::name(r.out.0), left);
                     inv.show_hint(s, 1.8);
-                    g.drops.at_feet(me.body.pos, Slot::new(r.out.0, left));
+                    g.drops.at_feet(me.body.pos, Slot { id: r.out.0, n: left, g: gg });
                 }
                 inv.dirty = true;
             }
@@ -986,6 +1187,7 @@ pub fn draw(
     let (mut hint, mut held, mut toast) = texts;
     let dt = time.delta_secs().min(0.1);
     inv.clock += dt;
+    inv.ccd -= dt;
 
     // 打開的箱子被打破了、或走太遠了:關上
     if let Some(c) = inv.chest {
@@ -1017,7 +1219,7 @@ pub fn draw(
             } else {
                 Vec::new()
             };
-            draw_panel(&mut commands, root_e, &inv, chest.as_ref(), &icons, &font, &g.rpg, &g.farm, (&g.pets, g.day, &eggs));
+            draw_panel(&mut commands, root_e, &inv, chest.as_ref(), &icons, &font, &g, &eggs);
         } else {
             commands.entity(root_e).despawn_children();
         }
@@ -1027,12 +1229,19 @@ pub fn draw(
     for (s, mut b) in &mut slots {
         *b = BorderColor::all(if s.0 == inv.sel { Color::WHITE } else { SLOT_EDGE });
     }
+    let hot: [Slot; HOT] = std::array::from_fn(|i| {
+        if inv.creative {
+            Slot::new(inv.cinv[i], if inv.cinv[i] == 0 { 0 } else { 1 })
+        } else {
+            inv.bag.s[i]
+        }
+    });
     for (s, mut im) in &mut icons_q {
-        let q = inv.bag.s[s.0];
+        let q = hot[s.0];
         *im = if q.is_empty() { ImageNode { color: Color::NONE, ..default() } } else { icon(&icons, q.id) };
     }
     for (s, mut t) in &mut counts {
-        let q = inv.bag.s[s.0];
+        let q = hot[s.0];
         let txt = if q.n > 1 { format!("{}", q.n) } else { String::new() };
         if t.0 != txt {
             t.0 = txt;

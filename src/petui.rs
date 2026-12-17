@@ -58,9 +58,6 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, pets: &Pets, day: u32, egg
         if !mine.is_empty() {
             btn(r, font, "全部叫過來", PetHit::CallAll, false);
         }
-        if pets.coins > 0 {
-            text(r, font, format!("鸚鵡撿回來的金幣 {}", pets.coins), 13.0, Color::srgb(1.0, 0.85, 0.4));
-        }
     });
     p.spawn(Node { column_gap: px(14), ..default() }).with_children(|row| {
         // 左邊:我的寵物、孵蛋中

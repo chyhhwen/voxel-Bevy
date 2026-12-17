@@ -256,7 +256,7 @@ impl Body {
             moving: m.moving,
             ws: m.ws,
             hurt: m.ht > 0.0,
-            hp: Some((m.hp, m.kind().hp)),
+            hp: Some((m.hp, m.mx)),
             scale: 1.0,
         }
     }

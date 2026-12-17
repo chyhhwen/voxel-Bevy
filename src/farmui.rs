@@ -23,7 +23,7 @@ fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size:
 
 /// 標題列的分頁按鈕:背包 · 料理 · 品種圖
 pub fn tabs(p: &mut ChildSpawnerCommands, inv: &Inv, font: &UiFont) {
-    for (page, label) in [(Page::Bag, "背包"), (Page::Cook, "料理"), (Page::Tree, "品種圖"), (Page::Pets, "寵物")] {
+    for (page, label) in [(Page::Bag, "背包"), (Page::Shop, "市集"), (Page::Cook, "料理"), (Page::Tree, "品種圖"), (Page::Pets, "寵物"), (Page::Prog, "成就"), (Page::Menu, "設定")] {
         let on = inv.page == page;
         p.spawn((
             Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
@@ -275,10 +275,12 @@ pub fn press(h: FarmHit, inv: &mut Inv) {
         FarmHit::Tab(p) => {
             inv.page = p;
             inv.craft_scroll = 0.0;
+            inv.scroll2 = 0.0;
         }
         FarmHit::Cook(j) => {
             if farm::cook(&mut inv.bag, j) {
                 inv.toast(format!("煮好了:{}", DISHES[j].n));
+                inv.notes.push(crate::prog::Ev::Cook);
             } else if farm::DISHES[j].i.iter().all(|&(c, k)| inv.bag.has(farm::ing_id(c), k)) {
                 inv.show_hint("背包滿了", 1.4);
             } else {

@@ -330,14 +330,14 @@ fn every_recipe_crafts_and_every_item_has_an_icon() {
             b.give(id, n, 0);
         }
         assert!(items::can_craft(&b, r), "{}", items::recipe_title(r));
-        assert_eq!(items::craft(&mut b, r), Some(0));
+        assert_eq!(items::craft(&mut b, r, 0), Some(0));
         assert_eq!(b.count(r.out.0), r.out.1 as u32, "{}", items::recipe_title(r));
         for &(id, _) in &r.ins {
             if id != r.out.0 {
                 assert_eq!(b.count(id), 0, "材料要扣掉");
             }
         }
-        assert_eq!(items::craft(&mut b, r).filter(|_| r.ins.iter().all(|&(i, _)| i != r.out.0)), None);
+        assert_eq!(items::craft(&mut b, r, 0).filter(|_| r.ins.iter().all(|&(i, _)| i != r.out.0)), None);
     }
     let icons = crate::icons::make(&crate::textures::make());
     for id in items::all() {
@@ -1354,4 +1354,221 @@ mod pets_t {
         let with_egg = farm::DISHES.iter().filter(|d| d.i.iter().any(|q| q.0 as Id == pets::ITEM_EGG)).count();
         assert!(with_egg >= 3);
     }
+}
+
+#[test]
+fn village_goes_up_around_spawn() {
+    let g = terrain::Gen::new(SEED);
+    let mut w = World::default();
+    let r = crate::build::VILLAGE_R / crate::world::CW + 1;
+    for cz in -r..=r {
+        for cx in -r..=r {
+            w.chunks.insert((cx, cz), g.generate((cx, cz)));
+        }
+    }
+    let n = crate::build::village(&mut w);
+    assert_eq!(n, 5);
+    let mut count = std::collections::HashMap::new();
+    for cz in -r..=r {
+        for cx in -r..=r {
+            for b in &w.chunks[&(cx, cz)].blocks {
+                *count.entry(*b).or_insert(0) += 1;
+            }
+        }
+    }
+    println!("lacquer {:?} shoji {:?} tatami {:?}", count.get(&crate::block::LACQUER), count.get(&crate::block::SHOJI), count.get(&crate::block::TATAMI));
+    assert!(count.get(&crate::block::LACQUER).copied().unwrap_or(0) > 50);
+}
+
+#[test]
+fn dungeons_one_per_region_with_a_treasure_chest() {
+    for seed in [SEED, 20_261_216] {
+        let g = terrain::Gen::new(seed);
+        let mut w = World::default();
+        let r = crate::dungeon::HALF / crate::world::CW;
+        for cz in -r - 1..=r {
+            for cx in -r - 1..=r {
+                w.chunks.insert((cx, cz), g.generate((cx, cz)));
+            }
+        }
+        let t0 = std::time::Instant::now();
+        let list = crate::dungeon::build(&mut w, &g, seed);
+        println!("seed {seed}: {} 座 {:?} ms", list.len(), t0.elapsed().as_millis());
+        assert!(list.len() >= 4, "{list:?}");
+        for d in &list {
+            assert_eq!(g.region_at_world(d.t[0], d.t[2]) as usize, d.r);
+            let c = w.chest_mut(d.t[0], d.t[1], d.t[2]).expect("寶箱");
+            assert_eq!(c[0].id, crate::items::BOSS0 + d.r as crate::items::Id);
+            assert!(crate::gear::rarity(c[3].g) >= 1);
+            // 樓梯頂和寶箱房之間是通的:頂階上方是空的
+            assert_eq!(w.get(d.e[0], d.e[1], d.e[2]), crate::block::AIR);
+            assert_eq!(w.get(d.t[0] + 1, d.t[1], d.t[2]), crate::block::AIR);
+        }
+        let back = crate::dungeon::from_text(&crate::dungeon::to_text(&list));
+        assert_eq!(back, list);
+    }
+}
+
+#[test]
+fn creative_catalog_has_only_real_items() {
+    let mut n = 0;
+    for (name, ids) in crate::creative::catalog() {
+        assert!(!ids.is_empty(), "{name} 是空的");
+        for id in ids {
+            assert!(crate::items::exists(id), "{name}:{id} 不存在");
+            assert!(!crate::items::name(id).is_empty(), "{name}:{id} 沒有名字");
+            n += 1;
+        }
+    }
+    println!("創造模式目錄 {n} 樣");
+    let t = crate::creative::to_text(true, &[1, 2, 3, 4, 5, 9999]);
+    // 不存在的編號:整排回到預設
+    assert_eq!(crate::creative::from_text(&t), (true, crate::creative::CINV0));
+}
+
+#[test]
+fn market_sells_and_buys_and_gear_saves() {
+    use crate::items::{Bag, Slot};
+    let mut bag = Bag::default();
+    let mut coins = 0;
+    let crop = crate::farm::CROP_ITEM0;
+    bag.s[0] = Slot::new(crop, 10);
+    let one = crate::market::sell_price(crop, 0, 0);
+    assert!(one > 0);
+    assert_eq!(crate::market::sell_slot(&mut bag, &mut coins, 0, false, 0), one);
+    assert_eq!(bag.s[0].n, 9);
+    let all = crate::market::sell_slot(&mut bag, &mut coins, 0, true, 0);
+    assert_eq!(all, one * 9);
+    assert!(bag.s[0].is_empty());
+    assert_eq!(coins, one * 10);
+    // 錢不夠買不了、夠就買得到
+    let f = crate::farm::Farm::default();
+    let (id, price) = crate::market::shop_list(&f)[0];
+    let mut poor = price - 1;
+    assert!(crate::market::buy(&mut bag, &mut poor, id, price, 1).is_err());
+    assert_eq!(crate::market::buy(&mut bag, &mut coins, id, price, 1), Ok(1));
+    assert_eq!(bag.count(id), 1);
+    // 穿在身上的裝備存起來再讀回來一樣
+    let mut w = crate::gear::Worn::default();
+    w.s[1] = Slot { id: crate::gear::id(3, 1), n: 1, g: 2 * crate::gear::G24 + 77 };
+    w.changed();
+    let back = crate::gear::Worn::from_text(&w.to_text());
+    assert_eq!(back.s, w.s);
+    assert_eq!(back.effs(), w.effs());
+}
+
+#[test]
+fn boss_needs_its_region_and_drops_when_beaten() {
+    let w = flat_world(2, 20);
+    let mut m = crate::mobs::Mobs::new(7);
+    let p = [0.5, 21.0, 0.5];
+    assert!(m.spawn_boss(&w, 0, 1, false, p, 0.0).is_err(), "在別的地區叫不出來");
+    assert!(m.spawn_boss(&w, 0, 0, true, p, 0.0).is_err(), "和平模式叫不出來");
+    assert!(m.spawn_boss(&w, 0, 0, false, p, 0.0).is_ok());
+    assert!(m.boss_near(p, 48.0).is_some());
+    let mut out = crate::mobs::Out::default();
+    let i = m.list.iter().position(|q| q.kind().boss.is_some()).unwrap();
+    let k = m.list[i].k;
+    assert!(m.hurt(i, 99_999, 0.0, 1.0, &mut out));
+    assert_eq!(out.boss_down.len(), 1);
+    assert_eq!(out.boss_down[0].0, k);
+    assert!(m.boss_near(p, 48.0).is_none());
+}
+
+#[test]
+fn village_quests_main_story_and_daily_jobs() {
+    use crate::prog::Ev;
+    use crate::village::{Now, Quests, def, daily_id};
+    let found = [0usize, 3, 5];
+    let w = Now { day: 4, found: &found, peace: false, reg: 0b11, tamed_kinds: 0 };
+    let none = |_| 0u32;
+    let mut q = Quests::default();
+    // 村長:第一章
+    assert_eq!(q.offer(0, &w), "m0");
+    assert_eq!(q.mark(0, &w, &none), '!');
+    assert!(q.accept("m0").is_some());
+    assert!(q.accept("m0").is_none(), "不能接兩次");
+    assert_eq!(q.offer(0, &w), "");
+    for _ in 0..4 {
+        assert!(q.note(Ev::Kill(4), 1).is_empty());
+    }
+    assert!(q.note(Ev::Kill(5), 1).is_empty(), "別的怪不算");
+    assert_eq!(q.note(Ev::Kill(4), 1).len(), 1);
+    assert_eq!(q.list[0].step, 1);
+    assert!(q.note(Ev::Boss(1), 1).is_empty(), "別的 Boss 不算");
+    q.note(Ev::Boss(0), 1);
+    assert_eq!(q.mark(0, &w, &none), '✓');
+    let (give, d) = q.hand_in("m0", 4, &none).unwrap();
+    assert!(give.is_none());
+    assert_eq!(d.r.0, 150);
+    assert_eq!(q.ch, 1);
+    assert_eq!(q.offer(0, &w), "m1");
+    // 三個村民的日常:每個 id 都讀得懂,同一天一樣、做完了當天不再給
+    for day in 1..60 {
+        let w = Now { day, found: &found, peace: false, reg: 0b11, tamed_kinds: day % 2 };
+        for i in 1..4 {
+            let id = daily_id(i, &w);
+            assert!(def(&id).is_some(), "第 {day} 天村民 {i}:{id}");
+            assert_eq!(daily_id(i, &w), id);
+        }
+    }
+    let id = "d1_give_303_5";
+    assert!(q.accept(id).is_some());
+    assert_eq!(q.mark(1, &w, &|_| 3), ' ');
+    assert_eq!(q.mark(1, &w, &|_| 5), '✓');
+    let (give, _) = q.hand_in(id, 4, &|_| 5).unwrap();
+    assert_eq!(give, Some((303, 5)));
+    assert_eq!(q.offer(1, &w), "", "今天做完了");
+    let w5 = Now { day: 5, ..w };
+    assert!(!q.offer(1, &w5).is_empty(), "明天又有");
+    // 和平模式:獵人沒事
+    assert_eq!(daily_id(2, &Now { peace: true, ..w }), "");
+    // 存起來再讀回來一樣;壞掉的 id 丟掉
+    q.accept("d2_kill_-1_8");
+    q.note(Ev::Kill(0), 3);
+    let t = q.to_text();
+    assert_eq!(Quests::from_text(&t), q);
+    assert!(Quests::from_text(&(t + "dx_bad 0 0\nm9 0 0\n")).list.len() == q.list.len());
+}
+
+#[test]
+fn achievements_count_and_save() {
+    use crate::prog::{ACH, Ctx, Ev, Prog};
+    let mut p = Prog::new();
+    let c = Ctx { crops_all: 32, pets_all: 13, lv_max: 30, ..Default::default() };
+    assert!(p.check(&c, 1).is_empty());
+    p.note(Ev::Kill(4));
+    p.note(Ev::Reg(2));
+    p.note(Ev::Boss(0));
+    p.note(Ev::Sold(1200));
+    let got: Vec<&str> = p.check(&c, 3).iter().map(|&k| ACH[k].id).collect();
+    assert_eq!(got, ["out", "k1", "b1", "s1k"]);
+    assert!(p.check(&c, 4).is_empty(), "拿過的不再跳");
+    let back = Prog::from_text(&p.to_text());
+    assert_eq!(back, p);
+    assert_eq!(back.got_n(), 4);
+}
+
+#[test]
+fn villagers_stand_on_open_ground_near_spawn() {
+    let g = terrain::Gen::new(SEED);
+    let mut w = World::default();
+    for cz in -2..=1 {
+        for cx in -2..=1 {
+            w.chunks.insert((cx, cz), g.generate((cx, cz)));
+        }
+    }
+    let l = crate::village::place(&w);
+    assert_eq!(l.len(), 4);
+    for (i, s) in l.iter().enumerate() {
+        let (x, y, z) = (s.x.floor() as i32, s.y as i32, s.z.floor() as i32);
+        assert!(solid(w.get(x, y - 1, z)), "村民 {i} 腳下是空的");
+        assert_eq!(w.get(x, y + 1, z), AIR);
+        assert!(s.x.hypot(s.z) < 19.0);
+        for o in &l[..i] {
+            assert!((o.x - s.x).hypot(o.z - s.z) >= 4.0);
+        }
+    }
+    let back = crate::village::spots_from(&crate::village::spots_text(&l));
+    assert_eq!(back.len(), 4);
 }

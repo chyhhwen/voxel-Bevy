@@ -1,0 +1,205 @@
+//! 面板裡三頁:跟村民說話(網頁版 npcDraw / npcAct)、成就(drawProg)、設定(和平模式、新手引導、操作說明)。
+
+use bevy::app::AppExit;
+use bevy::prelude::*;
+use bevy::window::CursorOptions;
+
+use crate::items::{Id, Slot};
+use crate::jobs::Page;
+use crate::prog::{ACH, CATS, Ev};
+use crate::ui::{DIM, GOLD, Hit, Inv, UiFont};
+use crate::village::{self, NPCS, Now};
+use crate::Game;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum TalkHit {
+    /// 對話框裡第幾張卡片的按鈕
+    Card(usize),
+    Bye,
+    Peace,
+    Tut,
+    Quit,
+}
+
+fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size: f32, c: Color) {
+    p.spawn((Text::new(s), font.tf(size), TextColor(c)));
+}
+
+fn btn(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, h: TalkHit, on: bool) {
+    p.spawn((
+        Node { padding: UiRect::axes(px(12), px(5)), border_radius: BorderRadius::all(px(5)), flex_shrink: 0.0, ..default() },
+        BackgroundColor(if on { Color::srgba(0.35, 0.55, 0.85, 0.9) } else { Color::srgba(1.0, 1.0, 1.0, 0.12) }),
+        Hit::Talk(h),
+    ))
+    .with_children(|c| text(c, font, label, 14.0, Color::WHITE));
+}
+
+/// 跟村民說話要的:對話、卡片
+fn talk_of(g: &Game, inv: &Inv, i: usize) -> (String, Vec<village::Card>) {
+    let (found, tk) = crate::people::now(g);
+    let w = Now { day: g.day, found: &found, peace: g.peace, reg: g.prog.reg, tamed_kinds: tk };
+    let count = |id: Id| inv.bag.count(id);
+    let hint = |r: usize| crate::dungeon::hint(&g.dungeons, r);
+    village::talk(&g.quests, i, &w, inv.creative, g.rpg.job.is_some(), &count, &hint)
+}
+
+pub fn talk_panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, i: usize, font: &UiFont) {
+    let (say, cards) = talk_of(g, inv, i);
+    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(10), width: px(640), ..default() }).with_children(|c| {
+        text(c, font, NPCS[i].n, 18.0, GOLD);
+        text(c, font, say, 15.0, Color::WHITE);
+        for (k, cd) in cards.iter().enumerate() {
+            c.spawn((
+                Node { flex_direction: FlexDirection::Column, row_gap: px(4), padding: UiRect::all(px(10)), border_radius: BorderRadius::all(px(8)), ..default() },
+                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.07)),
+            ))
+            .with_children(|b| {
+                text(b, font, format!("{} {}", if cd.act == 'i' { "✓" } else { "◆" }, cd.title), 15.0, Color::srgb(1.0, 0.92, 0.7));
+                for s in &cd.steps {
+                    text(b, font, s, 13.0, Color::WHITE);
+                }
+                text(b, font, format!("獎勵:{}", cd.reward), 13.0, GOLD);
+                b.spawn(Node { margin: UiRect::top(px(4)), ..default() }).with_children(|r| {
+                    if cd.act == ' ' {
+                        text(r, font, &cd.verb, 13.0, DIM);
+                    } else {
+                        btn(r, font, &cd.verb, TalkHit::Card(k), cd.act != 'n');
+                    }
+                });
+            });
+        }
+        c.spawn(Node { margin: UiRect::top(px(6)), ..default() }).with_children(|r| btn(r, font, "再見", TalkHit::Bye, false));
+    });
+}
+
+/// 跟村民 i 說話的按鈕:接受、交任務、放棄
+fn act(g: &mut Game, inv: &mut Inv, i: usize, k: usize, feet: [f32; 3]) {
+    if inv.creative {
+        return;
+    }
+    let (_, cards) = talk_of(g, inv, i);
+    let Some(cd) = cards.get(k) else { return };
+    match cd.act {
+        'o' => {
+            if let Some(t) = g.quests.accept(&cd.id) {
+                inv.toast(t);
+            }
+        }
+        'n' => {
+            g.quests.drop(&cd.id);
+            inv.show_hint("放棄了", 1.2);
+        }
+        'i' => {
+            let bag = inv.bag.clone();
+            let count = |id: Id| bag.count(id);
+            let day = g.day;
+            let Some((give, d)) = g.quests.hand_in(&cd.id, day, &count) else { return };
+            if let Some((id, n)) = give {
+                inv.bag.take(id, n as u16);
+            }
+            g.coins += d.r.0;
+            if g.rpg.job.is_some() {
+                g.rpg.gain_xp(d.r.1 as i32);
+            }
+            if d.r.2 != 0 {
+                let left = inv.give(d.r.2, d.r.3, 0);
+                if left > 0 {
+                    inv.show_hint("背包滿了,獎勵的東西掉在腳邊", 2.0);
+                    g.drops.at_feet(feet, Slot::new(d.r.2, left));
+                }
+            }
+            if d.npc > 0 {
+                inv.notes.push(Ev::Qd);
+            }
+            inv.toast(format!("任務完成:{}\n獎勵:{}", d.t, village::reward_text(d.r, g.rpg.job.is_some())));
+        }
+        _ => {}
+    }
+    inv.dirty = true;
+}
+
+/// 成就頁:總數、地區和 Boss,再一組一組列出來(拿到的亮、沒拿到的顯示進度)
+pub fn prog_panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, font: &UiFont) {
+    let pr = &g.prog;
+    let c = crate::prog_ctx(g);
+    text(
+        p,
+        font,
+        format!("成就 {} / {} · 地區 {} / 5 · Boss {} / 5 · 打倒怪物 {} · 收成 {} · 賣出 {} 金幣", pr.got_n(), ACH.len(), pr.regions(), pr.bosses(), pr.kill, pr.harv, pr.sold),
+        14.0,
+        GOLD,
+    );
+    text(p, font, "成就不跟著世界存,刪掉世界也還在(創造模式不算)", 12.0, DIM);
+    p.spawn((
+        Node { flex_direction: FlexDirection::Column, row_gap: px(4), width: px(760), height: px(440), overflow: Overflow::scroll_y(), ..default() },
+        ScrollPosition(Vec2::new(0.0, inv.craft_scroll)),
+        crate::ui::CraftScroll,
+        Hit::CraftList,
+    ))
+    .with_children(|l| {
+        for (ci, cat) in CATS.iter().enumerate() {
+            text(l, font, *cat, 15.0, Color::srgb(1.0, 0.92, 0.7));
+            for (k, a) in ACH.iter().enumerate().filter(|(_, a)| a.cat == ci) {
+                let got = pr.got[k] > 0;
+                let (v, goal) = ((a.v)(pr, &c), (a.goal)(&c));
+                l.spawn(Node { column_gap: px(10), padding: UiRect::axes(px(6), px(2)), flex_shrink: 0.0, ..default() }).with_children(|r| {
+                    let col = if got { Color::WHITE } else { DIM };
+                    r.spawn((Text::new(if got { "★" } else { "☆" }), font.tf(15.0), TextColor(if got { GOLD } else { DIM })));
+                    r.spawn((Text::new(a.n), font.tf(14.0), TextColor(col), Node { width: px(110), ..default() }));
+                    r.spawn((Text::new(a.d), font.tf(13.0), TextColor(col), Node { flex_grow: 1.0, ..default() }));
+                    let right = if got { format!("第 {} 天", pr.got[k]) } else { format!("{} / {}", v.min(goal), goal) };
+                    r.spawn((Text::new(right), font.tf(13.0), TextColor(if got { GOLD } else { DIM })));
+                });
+            }
+        }
+    });
+}
+
+pub const HELP: &str = "移動 W A S D · 跳 空白鍵 · 跑 Shift · 看 滑鼠\n\
+挖 左鍵(或 F)· 放、用、說話 右鍵(或 E)· 選格子 1–6 或滾輪 · 丟 Q\n\
+背包 I 或 Tab · 職業頁 J · 寵物 P · 技能 Z V · 創造模式 C(連按兩下空白鍵飛)\n\
+小地圖放大 M · 關閉面板 Esc";
+
+pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
+    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(12), width: px(640), ..default() }).with_children(|c| {
+        c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+            btn(r, font, if g.peace { "和平模式:開" } else { "和平模式:關" }, TalkHit::Peace, g.peace);
+            text(r, font, "開著時不會生怪物,也叫不出 Boss", 13.0, DIM);
+        });
+        c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+            btn(r, font, "重新看新手引導", TalkHit::Tut, false);
+            text(r, font, if g.tut.is_some() { "引導正在進行(畫面上方)" } else { "" }, 13.0, DIM);
+        });
+        text(c, font, "操作", 15.0, Color::srgb(1.0, 0.92, 0.7));
+        text(c, font, HELP, 13.0, Color::WHITE);
+        c.spawn(Node { margin: UiRect::top(px(8)), ..default() }).with_children(|r| btn(r, font, "存檔並離開", TalkHit::Quit, false));
+    });
+}
+
+pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &mut CursorOptions, exit: &mut MessageWriter<AppExit>) {
+    inv.dirty = true;
+    match h {
+        TalkHit::Card(k) => {
+            if let Page::Talk(i) = inv.page {
+                act(g, inv, i, k, feet);
+            }
+        }
+        TalkHit::Bye => crate::ui::set_open(inv, cursor, false),
+        TalkHit::Peace => {
+            g.peace = !g.peace;
+            if g.peace {
+                g.mobs.list.clear();
+                inv.toast("和平模式:不會再有怪物");
+            } else {
+                inv.toast("和平模式關掉了");
+            }
+        }
+        TalkHit::Tut => {
+            g.tut = Some(0);
+            crate::ui::set_open(inv, cursor, false);
+        }
+        TalkHit::Quit => {
+            exit.write(AppExit::Success);
+        }
+    }
+}

@@ -1,0 +1,248 @@
+//! 裝備(第 7 段):頭 · 身體 · 腳 · 武器 · 飾品 ×2。
+//! 一件裝備是普通的物品(一組 1 個,可以放背包、箱子、地上),格子的 g 記著稀有度 × 2^24 + 自己的亂數種子,
+//! 屬性每次從編號和 g 算出來。g = 0(創造模式拿的):普通,只有主屬性。照網頁版的 GSETS、GPART、gearStats。
+
+use crate::items::Id;
+
+pub const GEAR0: Id = 900;
+pub const G24: u32 = 16_777_216;
+
+pub struct Part {
+    pub n: &'static str,
+    /// 穿在哪裡
+    pub s: &'static str,
+    /// 主屬性(戒指照套裝)
+    pub m: Option<Stat>,
+}
+pub static PARTS: [Part; 5] = [
+    Part { n: "頭盔", s: "頭", m: Some(Stat::Def) },
+    Part { n: "胸甲", s: "身體", m: Some(Stat::Def) },
+    Part { n: "靴子", s: "腳", m: Some(Stat::Spd) },
+    Part { n: "戰刃", s: "武器", m: Some(Stat::Atk) },
+    Part { n: "戒指", s: "飾品", m: None },
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stat {
+    Atk,
+    Def,
+    Hp,
+    Mp,
+    Spd,
+    Crit,
+    Cdr,
+}
+pub const STATS: [Stat; 7] = [Stat::Atk, Stat::Def, Stat::Hp, Stat::Mp, Stat::Spd, Stat::Crit, Stat::Cdr];
+pub struct StatInfo {
+    pub n: &'static str,
+    pub b: f32,
+    pub u: &'static str,
+    pub cap: f32,
+}
+pub fn stat(k: Stat) -> &'static StatInfo {
+    static S: [StatInfo; 7] = [
+        StatInfo { n: "攻擊", b: 6.0, u: "%", cap: 100.0 },
+        StatInfo { n: "防禦", b: 5.0, u: "%", cap: 60.0 },
+        StatInfo { n: "生命", b: 1.0, u: " 顆心", cap: 1e9 },
+        StatInfo { n: "魔力", b: 6.0, u: "", cap: 1e9 },
+        StatInfo { n: "速度", b: 4.0, u: "%", cap: 30.0 },
+        StatInfo { n: "爆擊", b: 4.0, u: "%", cap: 50.0 },
+        StatInfo { n: "冷卻縮短", b: 4.0, u: "%", cap: 40.0 },
+    ];
+    &S[k as usize]
+}
+
+pub struct Rarity {
+    pub n: &'static str,
+    pub c: [u8; 3],
+}
+pub static RARITY: [Rarity; 5] = [
+    Rarity { n: "普通", c: [0xc9, 0xcc, 0xd2] },
+    Rarity { n: "優良", c: [0x5f, 0xd0, 0x68] },
+    Rarity { n: "稀有", c: [0x4a, 0x9c, 0xff] },
+    Rarity { n: "史詩", c: [0xb3, 0x6b, 0xff] },
+    Rarity { n: "傳說", c: [0xff, 0xa8, 0x34] },
+];
+
+pub struct Set {
+    pub n: &'static str,
+    pub t: f32,
+    pub col: [f32; 3],
+    /// 戒指的主屬性
+    pub acc: Stat,
+    /// 用什麼做
+    pub mat: Id,
+    /// 哪一區的怪物會掉(鐵、鑽石沒有)
+    pub reg: Option<usize>,
+}
+pub static SETS: [Set; 7] = [
+    Set { n: "鐵", t: 1.0, col: [190.0, 196.0, 204.0], acc: Stat::Crit, mat: 105, reg: None },
+    Set { n: "鑽石", t: 1.6, col: [120.0, 230.0, 230.0], acc: Stat::Cdr, mat: 106, reg: None },
+    Set { n: "凝膠", t: 1.3, col: [110.0, 206.0, 94.0], acc: Stat::Hp, mat: 850, reg: Some(0) },
+    Set { n: "樹精", t: 1.8, col: [112.0, 150.0, 60.0], acc: Stat::Mp, mat: 851, reg: Some(1) },
+    Set { n: "琥珀", t: 1.8, col: [236.0, 164.0, 56.0], acc: Stat::Spd, mat: 852, reg: Some(2) },
+    Set { n: "熔岩", t: 2.2, col: [255.0, 110.0, 32.0], acc: Stat::Atk, mat: 853, reg: Some(3) },
+    Set { n: "寒冰", t: 2.2, col: [150.0, 214.0, 255.0], acc: Stat::Def, mat: 854, reg: Some(4) },
+];
+
+pub fn id(set: usize, part: usize) -> Id {
+    GEAR0 + set as Id * 10 + part as Id
+}
+/// (套裝, 部位);不是裝備就 None
+pub fn of(id: Id) -> Option<(usize, usize)> {
+    let k = id.checked_sub(GEAR0)? as usize;
+    (k / 10 < SETS.len() && k % 10 < PARTS.len()).then_some((k / 10, k % 10))
+}
+pub fn all() -> Vec<Id> {
+    (0..SETS.len()).flat_map(|s| (0..PARTS.len()).map(move |p| id(s, p))).collect()
+}
+pub fn main_stat(id: Id) -> Stat {
+    let (s, p) = of(id).unwrap();
+    PARTS[p].m.unwrap_or(SETS[s].acc)
+}
+pub fn sell(id: Id) -> u32 {
+    let (s, p) = of(id).unwrap();
+    (20.0 * SETS[s].t * if p == 1 { 1.5 } else { 1.0 }).round() as u32
+}
+
+/// 從哪裡來的,決定稀有度的機率(% 普通 … 傳說)
+#[derive(Clone, Copy)]
+pub enum Src {
+    Craft,
+    Drop,
+    Boss,
+    Dungeon,
+}
+/// 新的一件:照來源擲稀有度,再給它自己的種子。r 是 0..1 的亂數
+pub fn roll(src: Src, r: &mut dyn FnMut() -> f32) -> u32 {
+    let w: [f32; 5] = match src {
+        Src::Craft => [70.0, 25.0, 5.0, 0.0, 0.0],
+        Src::Dungeon => [0.0, 30.0, 45.0, 20.0, 5.0],
+        Src::Drop => [25.0, 40.0, 25.0, 10.0, 0.0],
+        Src::Boss => [0.0, 0.0, 0.0, 60.0, 40.0],
+    };
+    let mut x = r() * 100.0;
+    let mut k = 0;
+    while k < 4 && x >= w[k] {
+        x -= w[k];
+        k += 1;
+    }
+    k as u32 * G24 + 1 + ((r() * (G24 - 1) as f32) as u32).min(G24 - 2)
+}
+/// 存檔或別處來的 g,檢查過
+pub fn clean(id: Id, g: u32) -> u32 {
+    if of(id).is_some() && g > 0 && g < 5 * G24 && g % G24 != 0 { g } else { 0 }
+}
+pub fn rarity(g: u32) -> usize {
+    (g / G24) as usize
+}
+
+/// 屬性:主屬性,然後稀有度每高一級多一行
+pub fn stats(id: Id, g: u32) -> Vec<(Stat, i32)> {
+    let Some((s, _)) = of(id) else { return Vec::new() };
+    let t = SETS[s].t;
+    let r = rarity(g);
+    // 自己的小亂數(mulberry32,跟網頁版一樣)
+    let mut a: u32 = (g % G24) ^ (id as u32).wrapping_mul(2_654_435_761);
+    let mut rnd = move || {
+        a = a.wrapping_add(0x6D2B_79F5);
+        let mut t = (a ^ (a >> 15)).wrapping_mul(1 | a);
+        t = t.wrapping_add((t ^ (t >> 7)).wrapping_mul(61 | t)) ^ t;
+        (t ^ (t >> 14)) as f64 / 4_294_967_296.0
+    };
+    let val = |k: Stat, f: f32, rnd: &mut dyn FnMut() -> f64| {
+        let j = if g != 0 { 0.8 + 0.4 * rnd() as f32 } else { 1.0 };
+        ((stat(k).b * t * (1.0 + 0.2 * r as f32) * f * j).round() as i32).max(1)
+    };
+    let m = main_stat(id);
+    let mut out = vec![(m, val(m, 1.0, &mut rnd))];
+    let mut pool: Vec<Stat> = STATS.iter().copied().filter(|&k| k != m).collect();
+    if g != 0 {
+        for _ in 0..r {
+            let k = pool.remove(((rnd() * pool.len() as f64) as usize).min(pool.len() - 1));
+            out.push((k, val(k, 0.6, &mut rnd)));
+        }
+    }
+    out
+}
+pub fn stat_text((k, v): (Stat, i32)) -> String {
+    format!("{} +{v}{}", stat(k).n, stat(k).u)
+}
+/// 格子的名字,裝備加上稀有度
+pub fn slot_name(id: Id, g: u32) -> String {
+    let n = crate::items::name(id);
+    if of(id).is_some() { format!("{n}({})", RARITY[rarity(g)].n) } else { n.to_string() }
+}
+
+/// 穿在身上的 6 格:頭、身體、腳、武器、飾品、飾品
+pub const EQ_PART: [usize; 6] = [0, 1, 2, 3, 4, 4];
+
+#[derive(Default, Clone)]
+pub struct Worn {
+    pub s: [crate::items::Slot; 6],
+    /// 全部加起來
+    pub sum: [i32; 7],
+}
+impl Worn {
+    pub fn changed(&mut self) {
+        self.sum = [0; 7];
+        for q in &self.s {
+            if q.id != 0 {
+                for (k, v) in stats(q.id, q.g) {
+                    self.sum[k as usize] += v;
+                }
+            }
+        }
+    }
+    /// 有上限的屬性取上限
+    pub fn eff(&self, k: Stat) -> f32 {
+        (self.sum[k as usize] as f32).min(stat(k).cap)
+    }
+    /// 7 個屬性(有上限的取上限),給職業和戰鬥用
+    pub fn effs(&self) -> [f32; 7] {
+        STATS.map(|k| self.eff(k))
+    }
+    /// 背包第 i 格穿上去(原本那格的換回背包)· want:想穿在哪一格(合的話)。回傳穿在第幾格
+    pub fn equip(&mut self, bag: &mut crate::items::Bag, i: usize, want: Option<usize>) -> Option<usize> {
+        let q = bag.s[i];
+        let (_, p) = of(q.id)?;
+        let mut k = match want {
+            Some(w) if EQ_PART[w] == p => w,
+            _ => EQ_PART.iter().position(|&x| x == p).unwrap(),
+        };
+        if want.is_none() && p == 4 && self.s[4].id != 0 && self.s[5].id == 0 {
+            k = 5;
+        }
+        bag.s[i] = self.s[k];
+        self.s[k] = q;
+        self.changed();
+        Some(k)
+    }
+    /// 脫下來放進背包第一個空格;背包滿了就 None
+    pub fn unequip(&mut self, bag: &mut crate::items::Bag, k: usize) -> Option<usize> {
+        if self.s[k].id == 0 {
+            return None;
+        }
+        let j = bag.s.iter().position(|s| s.id == 0)?;
+        bag.s[j] = self.s[k];
+        self.s[k] = crate::items::Slot::EMPTY;
+        self.changed();
+        Some(j)
+    }
+    pub fn to_text(&self) -> String {
+        self.s.iter().map(|q| format!("{} {}\n", q.id, q.g)).collect()
+    }
+    pub fn from_text(t: &str) -> Worn {
+        let mut w = Worn::default();
+        for (k, line) in t.lines().take(6).enumerate() {
+            let v: Vec<u32> = line.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+            let (Some(&id), g) = (v.first(), v.get(1).copied().unwrap_or(0)) else { continue };
+            let id = id as Id;
+            if of(id).is_some_and(|(_, p)| p == EQ_PART[k]) {
+                w.s[k] = crate::items::Slot { id, n: 1, g: clean(id, g) };
+            }
+        }
+        w.changed();
+        w
+    }
+}

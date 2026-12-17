@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use crate::block::*;
-use crate::farm;
+use crate::{farm, gear};
 
 pub type Id = u16;
 
@@ -31,6 +31,16 @@ pub const STAFF: Id = 800;
 pub const BOOK0: Id = 810;
 pub const SCROLL: Id = 820;
 pub const SCROLL2: Id = 821;
+/// Boss 召喚石(860 + 區域):在那一區右鍵叫出牠的 Boss
+pub const BOSS0: Id = 860;
+pub const BOSS_N: [&str; 5] = ["史萊姆王", "古樹王", "沙漠法老", "熔岩巨獸", "冰霜巨人"];
+/// 藍圖(700 + k):一次蓋好一棟建築;名字和市集價格
+pub const BP0: Id = 700;
+/// 藍圖是第幾種
+pub fn bp_index(id: Id) -> Option<usize> {
+    (BP0..BP0 + BP_LIST.len() as Id).contains(&id).then(|| (id - BP0) as usize)
+}
+pub const BP_LIST: [(&str, u32); 5] = [("鳥居", 250), ("枯山水庭園", 400), ("民家", 900), ("神社", 1600), ("五重塔", 4200)];
 pub const MATS: [(&str, u32); 5] = [("史萊姆凝膠", 8), ("樹精之心", 20), ("沙漠琥珀", 20), ("熔岩核心", 30), ("寒冰結晶", 30)];
 /// 兩種斜坡物品:放下去才決定是哪一塊(方向、轉角)
 pub const STEEP: Id = slope_id(0, 0, 0) as Id;
@@ -181,8 +191,21 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
         it.insert(farm::DISH0 + j as Id, m(d.n, 16, 0));
     }
     // 寵物帶回來的料理材料(第 6 段)
-    for (k, n) in ["雞蛋", "牛奶", "蜂蜜", "松露"].iter().enumerate() {
-        it.insert(crate::pets::ITEM_EGG + k as Id, m(n, 0, 0));
+    for (k, (n, st, sell)) in [("雞蛋", 0, 8), ("牛奶", 16, 12), ("蜂蜜", 16, 25), ("松露", 0, 80)].into_iter().enumerate() {
+        it.insert(crate::pets::ITEM_EGG + k as Id, m(n, st, sell));
+    }
+    // 第 7 段:裝備、召喚石、藍圖
+    for s in 0..gear::SETS.len() {
+        for p in 0..gear::PARTS.len() {
+            let id = gear::id(s, p);
+            it.insert(id, m(&format!("{}{}", gear::SETS[s].n, gear::PARTS[p].n), 1, gear::sell(id)));
+        }
+    }
+    for (r, n) in BOSS_N.iter().enumerate() {
+        it.insert(BOSS0 + r as Id, m(&format!("{n}召喚石"), 16, 40 + 20 * r as u32));
+    }
+    for (k, (n, _)) in BP_LIST.iter().enumerate() {
+        it.insert(BP0 + k as Id, m(&format!("{n}藍圖"), 16, 0));
     }
     it
 });
@@ -483,6 +506,32 @@ pub static RECIPES: LazyLock<Vec<Recipe>> = LazyLock::new(|| {
         r(&[(COAL_ITEM, 2), (plank, 2)], (SCROLL, 1)),
         r(&[(DIAMOND_ITEM, 1), (IRON_INGOT, 2)], (SCROLL2, 1)),
     ]);
+    // 裝備(第 7 段):鐵和鑽石用本身,各區的用那區的素材加鐵錠
+    for (si, st) in gear::SETS.iter().enumerate() {
+        let m = st.mat;
+        let list: [&[(Id, u16)]; 5] = match (st.reg, m) {
+            (None, IRON_INGOT) => [&[(m, 5)], &[(m, 8)], &[(m, 4)], &[(m, 3), (STICK, 1)], &[(m, 2), (DARK_CORE, 2)]],
+            (None, _) => [&[(m, 3)], &[(m, 5)], &[(m, 2)], &[(m, 2), (STICK, 1)], &[(m, 1), (DARK_CORE, 2)]],
+            _ => [
+                &[(m, 4), (IRON_INGOT, 2)],
+                &[(m, 6), (IRON_INGOT, 3)],
+                &[(m, 3), (IRON_INGOT, 2)],
+                &[(m, 3), (IRON_INGOT, 2), (STICK, 1)],
+                &[(m, 4), (DARK_CORE, 2)],
+            ],
+        };
+        for (p, ing) in list.into_iter().enumerate() {
+            v.push(r(ing, (gear::id(si, p), 1)));
+        }
+    }
+    // 召喚石:那區的素材和暗核(最難的兩隻再加一顆鑽石)
+    for k in 0..5u16 {
+        let mut ing = vec![(MAT0 + k, if k == 0 { 10 } else { 8 }), (DARK_CORE, [4, 6, 6, 8, 8][k as usize])];
+        if k >= 3 {
+            ing.push((DIAMOND_ITEM, 1));
+        }
+        v.push(r(&ing, (BOSS0 + k, 1)));
+    }
     v
 });
 
@@ -490,14 +539,15 @@ pub fn can_craft(bag: &Bag, r: &Recipe) -> bool {
     r.ins.iter().all(|&(id, n)| bag.has(id, n))
 }
 /// 做一個:材料夠就扣掉、成品放進背包。回傳放不下的成品數量(丟腳邊);材料不夠回傳 None。
-pub fn craft(bag: &mut Bag, r: &Recipe) -> Option<u16> {
+/// 做一個:g 是裝備自己的屬性(做裝備時才擲,其他東西給 0)
+pub fn craft(bag: &mut Bag, r: &Recipe, g: u32) -> Option<u16> {
     if !can_craft(bag, r) {
         return None;
     }
     for &(id, n) in &r.ins {
         bag.take(id, n);
     }
-    Some(bag.give(r.out.0, r.out.1, 0))
+    Some(bag.give(r.out.0, r.out.1, g))
 }
 
 // ---- 箱子:點一下整組搬到另一邊,拖曳放到想要的格子 ----

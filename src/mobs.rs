@@ -1,7 +1,7 @@
 //! 怪物、弓箭、玩家的血量。照網頁版 MOBK / spawnMob / tickEntities / hurtMob / hurtPlayer / melee / shoot。
 //! 不依賴 Bevy,`cargo test` 測得到。
 //!
-//! 一個人玩的版本:怪物只會找你;Boss 和召喚石、裝備掉落等第 7 段再加。
+//! 一個人玩的版本:怪物只會找你。第 7 段加了 Boss(召喚石叫出來,見 spawn_boss / boss_tick)和裝備掉落。
 //! 第 4 段加了:火球爆炸、貫穿箭、旋風斬、衝鋒、盾牆、光盾,和召喚出來幫你打的動物(Ally)。
 
 use crate::block::*;
@@ -38,6 +38,20 @@ pub struct Kind {
     /// 花紋:4 甲片 · 8 肋骨 · 9 繃帶 · 10 裂縫裡的岩漿
     pub pat: u8,
     pub parts: &'static [[f32; 8]],
+    /// Boss 才有:招式、傷害、顏色
+    pub boss: Option<Boss>,
+}
+
+/// Boss 的招式。sk:1 跳起來砸地(sd 傷害,落地 4.5 格內)· 2 叫兩隻地區的怪物 · 3 一排箭(an 支、ad 傷害)
+#[derive(Clone, Copy, Debug)]
+pub struct Boss {
+    pub sk: u8,
+    pub sd: i32,
+    pub ad: i32,
+    pub an: u32,
+    /// 粒子顏色
+    pub fx: u32,
+    pub xp: i32,
 }
 
 impl Kind {
@@ -63,10 +77,19 @@ pub const fn k(
     parts: &'static [[f32; 8]],
 ) -> Kind {
     let mat = if reg >= 0 { items::MAT0 + reg as Id } else { 0 };
-    Kind { n, hp, sp, dmg, sx, sy, core, w, reg, mat, shoot, pal, pat, parts }
+    Kind { n, hp, sp, dmg, sx, sy, core, w, reg, mat, shoot, pal, pat, parts, boss: None }
 }
 
-pub static KINDS: [Kind; 9] = [
+/// Boss:不會自己生(權重 0),不掉一般的區域素材(打倒時另外給)
+#[allow(clippy::too_many_arguments)]
+pub const fn kb(n: &'static str, hp: i32, sp: f32, dmg: i32, sx: f32, sy: f32, core: i32, reg: i8, pal: [[u8; 4]; 4], pat: u8, b: Boss, parts: &'static [[f32; 8]]) -> Kind {
+    Kind { n, hp, sp, dmg, sx, sy, core, w: 0.0, reg, mat: 0, shoot: 0, pal, pat, parts, boss: Some(b) }
+}
+
+/// 一般怪物有幾種(後面接 5 隻 Boss,照地區排)
+pub const NORMAL: usize = 9;
+
+pub static KINDS: [Kind; 14] = [
     k("怪物", 12, 2.6, 3, 1.0, 1.0, 1, 50.0, -1, 0,
         [[142, 114, 198, 0], [106, 82, 160, 0], [221, 208, 182, 0], [38, 37, 48, 2]], 0,
         &[[-0.22, 0.0, -0.1, -0.04, 0.62, 0.12, 1.0, 1.0], [0.04, 0.0, -0.1, 0.22, 0.62, 0.12, 1.0, 1.0],
@@ -129,6 +152,75 @@ pub static KINDS: [Kind; 9] = [
           [-0.15, 1.36, 0.26, 0.15, 1.6, 0.3, 1.0, 16.0], [-0.32, 1.52, 0.0, -0.2, 1.8, 0.1, 2.0, 0.0],
           [0.2, 1.52, 0.0, 0.32, 1.8, 0.1, 2.0, 0.0], [-0.16, 1.37, 0.3, -0.1, 1.42, 0.33, 2.0, 0.0],
           [0.1, 1.37, 0.3, 0.16, 1.42, 0.33, 2.0, 0.0]]),
+    kb(items::BOSS_N[0], 260, 2.4, 5, 2.3, 1.8, 4, 0,
+        [[108, 192, 112, 0], [63, 148, 84, 0], [242, 201, 76, 0], [38, 37, 48, 2]], 0,
+        Boss { sk: 1, sd: 5, ad: 0, an: 0, fx: 0x7bd36a, xp: 300 },
+        &[[-0.45, 0.0, -0.45, 0.45, 0.86, 0.45, 0.0, 20.0],
+          [-0.3, 0.86, -0.28, 0.3, 1.02, 0.28, 0.0, 4.0],
+          [-0.24, 1.02, -0.22, 0.24, 1.12, 0.22, 2.0, 4.0],
+          [-0.24, 1.12, -0.04, -0.16, 1.3, 0.04, 2.0, 4.0],
+          [0.16, 1.12, -0.04, 0.24, 1.3, 0.04, 2.0, 4.0],
+          [-0.04, 1.12, -0.22, 0.04, 1.3, -0.14, 2.0, 4.0],
+          [-0.04, 1.12, 0.14, 0.04, 1.36, 0.22, 2.0, 4.0],
+          [-0.2, 0.18, 0.45, 0.2, 0.28, 0.47, 1.0, 4.0],
+          [-0.48, 0.1, 0.1, -0.45, 0.34, 0.22, 1.0, 4.0],
+          [0.45, 0.16, -0.24, 0.48, 0.42, -0.1, 1.0, 4.0]]),
+    kb(items::BOSS_N[1], 360, 1.8, 7, 2.0, 2.4, 5, 1,
+        [[156, 102, 52, 0], [63, 148, 84, 0], [110, 68, 38, 0], [38, 37, 48, 2]], 0,
+        Boss { sk: 2, sd: 0, ad: 0, an: 0, fx: 0x9ac04a, xp: 400 },
+        &[[-0.34, 0.0, -0.2, -0.08, 0.48, 0.2, 2.0, 1.0],
+          [0.08, 0.0, -0.2, 0.34, 0.48, 0.2, 2.0, 1.0],
+          [-0.56, 0.56, -0.1, -0.32, 1.2, 0.1, 0.0, 1.0],
+          [0.32, 0.56, -0.1, 0.56, 1.2, 0.1, 0.0, 1.0],
+          [-0.3, 0.44, -0.24, 0.3, 1.32, 0.24, 0.0, 16.0],
+          [-0.52, 1.3, -0.44, 0.52, 1.62, 0.44, 1.0, 0.0],
+          [-0.36, 1.62, -0.3, 0.36, 1.74, 0.3, 1.0, 0.0],
+          [-0.48, 1.6, -0.06, -0.38, 1.92, 0.06, 2.0, 0.0],
+          [-0.62, 1.8, -0.06, -0.48, 1.9, 0.06, 2.0, 0.0],
+          [0.38, 1.6, -0.06, 0.48, 1.92, 0.06, 2.0, 0.0],
+          [0.48, 1.8, -0.06, 0.62, 1.9, 0.06, 2.0, 0.0]]),
+    kb(items::BOSS_N[2], 320, 2.7, 6, 1.7, 2.0, 5, 2,
+        [[246, 207, 78, 0], [62, 100, 176, 0], [246, 239, 224, 0], [38, 37, 48, 2]], 0,
+        Boss { sk: 3, sd: 0, ad: 4, an: 5, fx: 0xf0c060, xp: 400 },
+        &[[-0.3, 0.14, -0.22, 0.3, 0.86, 0.22, 2.0, 4.0],
+          [-0.26, 0.84, -0.16, 0.26, 1.36, 0.16, 2.0, 4.0],
+          [-0.3, 1.26, -0.18, 0.3, 1.38, 0.18, 0.0, 4.0],
+          [-0.16, 1.38, -0.12, 0.16, 1.68, 0.18, 2.0, 20.0],
+          [-0.24, 1.64, -0.2, 0.24, 1.84, 0.16, 0.0, 4.0],
+          [-0.26, 1.3, -0.16, -0.16, 1.68, 0.12, 1.0, 4.0],
+          [0.16, 1.3, -0.16, 0.26, 1.68, 0.12, 1.0, 4.0],
+          [-0.42, 0.98, -0.06, -0.28, 1.34, 0.18, 2.0, 4.0],
+          [0.28, 0.98, -0.06, 0.42, 1.34, 0.18, 2.0, 4.0],
+          [0.42, 0.2, 0.1, 0.48, 1.8, 0.16, 0.0, 4.0],
+          [0.38, 1.8, 0.08, 0.52, 1.94, 0.2, 1.0, 4.0],
+          [-0.04, 1.72, 0.16, 0.04, 1.84, 0.22, 1.0, 4.0]]),
+    kb(items::BOSS_N[3], 460, 2.0, 9, 2.4, 2.2, 6, 3,
+        [[80, 52, 48, 0], [64, 42, 40, 0], [255, 96, 28, 1], [255, 225, 74, 0]], 10,
+        Boss { sk: 3, sd: 0, ad: 6, an: 3, fx: 0xff7a2a, xp: 500 },
+        &[[-0.42, 0.0, 0.22, -0.22, 0.55, 0.42, 0.0, 1.0],
+          [0.22, 0.0, 0.22, 0.42, 0.55, 0.42, 0.0, 1.0],
+          [-0.42, 0.0, -0.5, -0.22, 0.55, -0.3, 0.0, 1.0],
+          [0.22, 0.0, -0.5, 0.42, 0.55, -0.3, 0.0, 1.0],
+          [-0.44, 0.5, -0.56, 0.44, 1.15, 0.48, 0.0, 0.0],
+          [-0.26, 0.62, 0.44, 0.26, 1.08, 0.78, 0.0, 18.0],
+          [-0.32, 1.0, 0.5, -0.22, 1.34, 0.6, 2.0, 0.0],
+          [0.22, 1.0, 0.5, 0.32, 1.34, 0.6, 2.0, 0.0],
+          [-0.1, 1.15, -0.4, 0.1, 1.38, 0.3, 2.0, 0.0],
+          [-0.08, 0.7, -0.82, 0.08, 0.86, -0.56, 0.0, 8.0],
+          [-0.18, 0.64, 0.78, 0.18, 0.76, 0.82, 2.0, 0.0]]),
+    kb(items::BOSS_N[4], 520, 2.1, 9, 2.2, 2.6, 6, 4,
+        [[166, 214, 242, 0], [230, 242, 250, 0], [182, 226, 248, 1], [38, 37, 48, 2]], 0,
+        Boss { sk: 1, sd: 7, ad: 0, an: 0, fx: 0xcfeaff, xp: 600 },
+        &[[-0.3, 0.0, -0.16, -0.06, 0.62, 0.16, 0.0, 1.0],
+          [0.06, 0.0, -0.16, 0.3, 0.62, 0.16, 0.0, 1.0],
+          [-0.56, 0.56, -0.14, -0.34, 1.36, 0.14, 0.0, 1.0],
+          [0.34, 0.56, -0.14, 0.56, 1.36, 0.14, 0.0, 1.0],
+          [-0.36, 0.6, -0.22, 0.36, 1.42, 0.22, 0.0, 0.0],
+          [-0.2, 1.42, -0.18, 0.2, 1.78, 0.2, 0.0, 18.0],
+          [-0.18, 1.2, 0.2, 0.18, 1.52, 0.28, 1.0, 0.0],
+          [-0.5, 1.38, -0.1, -0.38, 1.72, 0.08, 2.0, 0.0],
+          [0.38, 1.38, -0.1, 0.5, 1.72, 0.08, 2.0, 0.0],
+          [-0.12, 1.78, -0.06, 0.12, 1.92, 0.08, 2.0, 0.0]]),
 ];
 
 #[derive(Clone, Debug)]
@@ -159,6 +251,12 @@ pub struct Mob {
     pub ws: f32,
     /// 這一小步有沒有在走
     pub moving: bool,
+    /// 滿血(Boss 照來的人數加)
+    pub mx: i32,
+    /// Boss:幾秒後出招、砸地中(2 跳起來 · 1 在空中)、發怒了沒(剩一半血:快 1.3 倍、出招快)
+    pub sc: f32,
+    pub sl: u8,
+    pub rg: bool,
 }
 
 impl Mob {
@@ -166,7 +264,8 @@ impl Mob {
         &KINDS[self.k]
     }
     pub fn new(id: u32, k: usize, x: f32, y: f32, z: f32) -> Mob {
-        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp: KINDS[k].hp, gr: false, ht: 0.0, ck: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false }
+        let hp = KINDS[k].hp;
+        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false }
     }
 }
 
@@ -236,6 +335,8 @@ pub struct Health {
     pub wd: i32,
     /// 受傷減少的比例(守護者「厚皮」)
     pub dr: f32,
+    /// 裝備的防禦(%)
+    pub def: f32,
     /// 會被打倒時留 1 點血(守護者「不倒」),和它的冷卻
     pub ud: bool,
     pub ud_cd: f32,
@@ -259,6 +360,7 @@ impl Default for Health {
             ward: 0.0,
             wd: 0,
             dr: 0.0,
+            def: 0.0,
             ud: false,
             ud_cd: 0.0,
             saved: false,
@@ -290,6 +392,9 @@ impl Health {
         let mut n = n;
         if self.dr > 0.0 {
             n = ((n as f32 * (1.0 - self.dr)).round() as i32).max(1);
+        }
+        if self.def > 0.0 {
+            n = ((n as f32 * (1.0 - self.def / 100.0)).round() as i32).max(1);
         }
         if self.ward > 0.0 && self.wd > 0 {
             let a = n.min(self.wd);
@@ -395,12 +500,18 @@ pub struct Env<'a> {
 pub struct Out {
     pub core: i32,
     pub drops: Vec<(Id, [f32; 3])>,
+    /// 掉一件裝備的位置(地區的套裝,main 看地區、擲稀有度)
+    pub gear: Vec<[f32; 3]>,
     pub killed: Vec<usize>,
     /// 爆炸:位置和範圍(main 拿去炸方塊)
     pub booms: Vec<([f32; 3], f32)>,
     /// 技能的光圈:名字和位置(畫面用)
     pub rings: Vec<(&'static str, [f32; 3])>,
     pub puffs: Vec<Puff>,
+    /// 打倒的 Boss:哪一種、在哪(main 給裝備和素材)
+    pub boss_down: Vec<(usize, [f32; 3])>,
+    /// 大通知(Boss 發怒了……)
+    pub say: Vec<String>,
 }
 
 /// 召喚出來的動物(順序:狗、狐狸、小龍)。半徑、身高、飛多高照網頁版 PETS
@@ -749,17 +860,30 @@ impl Mobs {
     pub fn hurt(&mut self, i: usize, dmg: i32, fx: f32, fz: f32, out: &mut Out) -> bool {
         let extra = self.rnd() < 0.35;
         let drop = self.rnd() < 0.6;
+        let gear_roll = self.rnd();
         let m = &mut self.list[i];
         let kd = m.kind();
         m.hp -= dmg;
         m.ht = 0.25;
-        knock(m, fx, fz, 4.0 / (kd.sx * kd.sx), 4.5 / kd.sx);
+        if kd.boss.is_none() {
+            knock(m, fx, fz, 4.0 / (kd.sx * kd.sx), 4.5 / kd.sx);
+        }
         if m.hp > 0 {
             return false;
+        }
+        if kd.boss.is_some() {
+            out.boss_down.push((m.k, [m.x, m.y, m.z]));
+            out.killed.push(m.k);
+            self.list.remove(i);
+            return true;
         }
         out.core += kd.core + extra as i32;
         if kd.mat != 0 && drop {
             out.drops.push((kd.mat, [m.x, m.y + 0.5, m.z]));
+        }
+        // 偶爾掉一件地區的套裝(通常比做的好)
+        if gear_roll < if kd.mat != 0 { 0.06 } else { 0.03 } {
+            out.gear.push([m.x, m.y + 0.5, m.z]);
         }
         out.killed.push(m.k);
         self.list.remove(i);
@@ -993,7 +1117,7 @@ impl Mobs {
             m.ht = (m.ht - h).max(0.0);
             m.ck = (m.ck - h).max(0.0);
             m.jc = (m.jc - h).max(0.0);
-            if env.dayf > 0.5 && env.sun_el > 0.15 && !shadowed(w, [m.x, m.y + 1.7, m.z], env.sun) {
+            if kd.boss.is_none() && env.dayf > 0.5 && env.sun_el > 0.15 && !shadowed(w, [m.x, m.y + 1.7, m.z], env.sun) {
                 m.bn += h;
                 if m.bn > 1.6 {
                     m.hp -= 6;
@@ -1026,9 +1150,15 @@ impl Mobs {
             let (px, pz) = (m.x, m.z);
             let d = (me.pos[0] - m.x).hypot(me.pos[2] - m.z);
             let mut shot = None;
-            if !hp.dead && !env.creative && d < 16.0 {
+            let tg = !hp.dead && !env.creative && d < 16.0;
+            let mut boss_do = None;
+            if let Some(b) = kd.boss {
+                boss_do = boss_tick(m, kd, b, tg, h, out);
+            }
+            if tg {
                 let (dx, dz, dy) = (me.pos[0] - m.x, me.pos[2] - m.z, me.pos[1] - m.y);
-                let sp = if kd.shoot > 0 {
+                let angry = if m.rg { 1.3 } else { 1.0 };
+                let sp = angry * if kd.shoot > 0 {
                     if d > 9.0 { kd.sp } else if d < 5.0 { -kd.sp } else { 0.0 }
                 } else if d > 1.4 * kd.sx {
                     kd.sp
@@ -1065,6 +1195,58 @@ impl Mobs {
             let moved = (m.x - px).hypot(m.z - pz);
             m.ws += moved * 5.0;
             m.moving = moved > 1e-4;
+            let (mx_, my_, mz_) = (m.x, m.y, m.z);
+            match boss_do {
+                Some(BossDo::Slam(b)) => {
+                    // 落地:4.5 格內(上下 2.5 格)的人受傷
+                    if !hp.dead && !env.creative && (me.pos[0] - mx_).hypot(me.pos[2] - mz_) < 4.5 && (me.pos[1] - my_).abs() < 2.5 {
+                        hp.hurt(b.sd, Some((mx_, mz_)), me, env.creative);
+                    }
+                    for j in 0..14 {
+                        let a = j as f32 / 14.0 * std::f32::consts::TAU;
+                        out.puffs.push(Puff::new([mx_ + a.cos() * 3.0, my_ + 0.2, mz_ + a.sin() * 3.0], b.fx, 2, 0.6, 1.4));
+                    }
+                    out.rings.push(("boom", [mx_, my_ + 0.3, mz_]));
+                    if (me.pos[0] - mx_).hypot(me.pos[2] - mz_) < 10.0 {
+                        hp.shake_t = 0.35;
+                    }
+                }
+                Some(BossDo::Call(b)) => {
+                    let reg = kd.reg;
+                    let k = KINDS.iter().position(|q| q.boss.is_none() && q.reg == reg).unwrap_or(0);
+                    let mut n = 0;
+                    for _ in 0..8 {
+                        if n >= 2 || self.list.len() >= MOB_MAX {
+                            break;
+                        }
+                        let a = self.rnd() * std::f32::consts::TAU;
+                        let (x, y, z) = (mx_ + a.cos() * 2.2, my_ + 0.2, mz_ + a.sin() * 2.2);
+                        if !body_hits(w, x, y, z, 0.3, 1.6) {
+                            self.add(k, [x, y, z]);
+                            out.puffs.push(Puff::new([x, y + 1.0, z], b.fx, 8, 0.8, 1.8));
+                            n += 1;
+                        }
+                    }
+                }
+                Some(BossDo::Volley(b)) => {
+                    // 一排箭,射向你
+                    let y0 = my_ + 0.7 * kd.h() * kd.sy;
+                    let (dx, dy, dz) = (me.pos[0] - mx_, me.pos[1] + 1.2 - y0, me.pos[2] - mz_);
+                    let dd = dx.hypot(dz).max(1e-6);
+                    let (v, t) = (18.0, dd / 18.0);
+                    let (ux, uz) = (dx / dd, dz / dd);
+                    for j in 0..b.an {
+                        let o = (j as f32 - (b.an as f32 - 1.0) / 2.0) * 0.2;
+                        let (c, s) = (o.cos(), o.sin());
+                        let mut a = Arrow::new([mx_, y0, mz_], [(ux * c - uz * s) * v, dy / t + 8.0 * t, (ux * s + uz * c) * v], 3.0, b.ad);
+                        a.mob = true;
+                        self.arrows.push(a);
+                    }
+                    out.puffs.push(Puff::new([mx_, y0, mz_], b.fx, 10, 0.9, 2.0));
+                }
+                None => {}
+            }
+            let m = &mut self.list[i];
             let far = (m.x - me.pos[0]).abs() > 64.0 || (m.z - me.pos[2]).abs() > 64.0;
             if m.y < -8.0 || far || !w.loaded(m.x.floor() as i32, m.z.floor() as i32) {
                 self.list.remove(i);
@@ -1080,7 +1262,7 @@ impl Mobs {
                 self.arrows.push(a);
             }
         }
-        self.push_apart(w, me, hp.dead, h);
+        self.push_apart(w, me, hp.dead || env.creative, h);
         self.tick_allies(w, me, h, out);
 
         let mut i = self.arrows.len();
@@ -1171,7 +1353,7 @@ impl Mobs {
     fn push_apart(&mut self, w: &World, me: &mut Player, dead: bool, h: f32) {
         let k = (h * 8.0).min(1.0);
         let n = self.list.len();
-        let me_in = !dead && !me.flying;
+        let me_in = !dead && !me.flying; // dead:也包括創造模式(怪物不理你)
         for i in 0..n + me_in as usize {
             for j in i + 1..n + me_in as usize {
                 // n 號是你
@@ -1217,5 +1399,123 @@ impl Mobs {
                 }
             }
         }
+    }
+}
+
+/// Boss 這一步要出的招(在 tick 裡做,因為要動到別的怪物和箭)
+enum BossDo {
+    Slam(Boss),
+    Call(Boss),
+    Volley(Boss),
+}
+
+/// Boss 自己的動作:剩一半血發怒;砸地的跳起和落下;時間到就出招(tg:有人可以打)
+fn boss_tick(m: &mut Mob, kd: &Kind, b: Boss, tg: bool, h: f32, out: &mut Out) -> Option<BossDo> {
+    if !m.rg && m.hp < m.mx / 2 {
+        m.rg = true;
+        out.say.push(format!("{} 發怒了!變得更快", kd.n));
+    }
+    if m.sl == 2 && !m.gr {
+        m.sl = 1;
+    }
+    if m.sl == 1 && m.gr {
+        m.sl = 0;
+        return Some(BossDo::Slam(b));
+    }
+    if !tg {
+        return None;
+    }
+    m.sc -= h;
+    if m.sc > 0.0 {
+        return None;
+    }
+    m.sc = match b.sk {
+        2 => 12.0,
+        1 => 6.0,
+        _ => 4.0,
+    } * if m.rg { 0.6 } else { 1.0 };
+    match b.sk {
+        1 => {
+            if m.gr {
+                m.vy = 10.0;
+                m.sl = 2;
+            } else {
+                m.sc = 0.5;
+            }
+            None
+        }
+        2 => Some(BossDo::Call(b)),
+        _ => Some(BossDo::Volley(b)),
+    }
+}
+
+impl Mobs {
+    /// 現在世界上的 Boss(一次只有一隻)
+    pub fn boss_now(&self) -> Option<&Mob> {
+        self.list.iter().find(|m| m.kind().boss.is_some())
+    }
+    /// 區域 r 的 Boss 是第幾種
+    pub fn boss_kind(r: usize) -> usize {
+        KINDS.iter().position(|k| k.boss.is_some() && k.reg == r as i8).unwrap()
+    }
+    /// 叫不出來的原因(空字串 = 可以):和平模式、不在那個區域、已經有一隻
+    pub fn boss_why_not(&self, r: usize, here: usize, peace: bool) -> String {
+        let n = KINDS[Mobs::boss_kind(r)].n;
+        if peace {
+            return "和平模式不能叫 Boss".into();
+        }
+        if here != r {
+            const REG: [&str; 5] = ["草原", "森林", "沙漠", "火山", "雪山"];
+            return format!("{n}只在{}叫得出來(這裡是{})", REG[r], REG[here.min(4)]);
+        }
+        if let Some(b) = self.boss_now() {
+            return format!("{}還在,先打倒牠", b.kind().n);
+        }
+        String::new()
+    }
+    /// 在 p 前面幾格叫出區域 r 的 Boss(a:面向)。Err:為什麼不行
+    /// 離 p 在 r 格內最近的一隻 Boss
+    pub fn boss_near(&self, p: [f32; 3], r: f32) -> Option<&Mob> {
+        self.list
+            .iter()
+            .filter(|m| m.kind().boss.is_some() && m.hp > 0)
+            .map(|m| ((m.x - p[0]).powi(2) + (m.z - p[2]).powi(2), m))
+            .filter(|(d, _)| *d < r * r)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, m)| m)
+    }
+    pub fn spawn_boss(&mut self, w: &World, r: usize, here: usize, peace: bool, p: [f32; 3], a: f32) -> Result<String, String> {
+        let why = self.boss_why_not(r, here, peace);
+        if !why.is_empty() {
+            return Err(why);
+        }
+        let k = Mobs::boss_kind(r);
+        let kd = &KINDS[k];
+        for d in [5.0f32, 4.0, 6.0, 3.0, 7.0] {
+            for o in [0.0f32, 0.6, -0.6, 1.2, -1.2, 3.14] {
+                let px = (p[0] + (a + o).sin() * d).floor() + 0.5;
+                let pz = (p[2] + (a + o).cos() * d).floor() + 0.5;
+                let y = p[1].floor() as i32;
+                let mut gy = (y + 6).min(CH - 4);
+                while gy > (y - 8).max(0) {
+                    let below = solid_at(w, px, gy as f32 - 1.0, pz);
+                    if below && w.get(px.floor() as i32, gy, pz.floor() as i32) != WATER {
+                        if body_hits(w, px, gy as f32, pz, 0.3, 1.6) {
+                            break;
+                        }
+                        while self.list.len() >= MOB_MAX {
+                            self.list.pop();
+                        }
+                        self.seq += 1;
+                        let mut m = Mob::new(self.seq, k, px, gy as f32, pz);
+                        m.ck = 1.5;
+                        self.list.insert(0, m);
+                        return Ok(format!("{} 出現了!", kd.n));
+                    }
+                    gy -= 1;
+                }
+            }
+        }
+        Err("這裡太擠了,找個空曠一點的地方".into())
     }
 }

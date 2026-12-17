@@ -44,6 +44,12 @@ pub enum Page {
     Tree,
     /// 寵物頁(petui.rs)
     Pets,
+    /// 市集(market.rs)
+    Shop,
+    /// 跟第幾個村民說話、成就、設定(talkui.rs)
+    Talk(usize),
+    Prog,
+    Menu,
 }
 
 /// 職業頁、選職業、選派系上的按鈕
@@ -169,7 +175,7 @@ pub fn spawn_skills(row: &mut ChildSpawnerCommands, font: &UiFont) {
 }
 
 /// 每幀:等級、魔力、經驗、技能按鈕(冷卻、魔力不夠變暗、還沒學會半透明)、作用中的效果
-pub fn hud(g: Res<Game>, me: Single<&Me>, mut texts: Query<(&HudText, &mut Text, &mut TextColor)>, mut bars: Query<(&HudBar, &mut Node, &mut BackgroundColor, &mut Visibility)>) {
+pub fn hud(g: Res<Game>, inv: Res<Inv>, mut texts: Query<(&HudText, &mut Text, &mut TextColor)>, mut bars: Query<(&HudBar, &mut Node, &mut BackgroundColor, &mut Visibility)>) {
     let r = &g.rpg;
     let Some(j) = r.job else {
         for (b, _, _, mut v) in &mut bars {
@@ -179,7 +185,7 @@ pub fn hud(g: Res<Game>, me: Single<&Me>, mut texts: Query<(&HudText, &mut Text,
         }
         return;
     };
-    let creative = me.body.flying;
+    let creative = inv.creative;
     let mx = r.max_mp();
     let bar = r.skill_bar();
     let set = |t: &mut Text, s: String| {
@@ -313,7 +319,7 @@ pub fn cast(
 
 /// 放第 i 個按鈕的技能(Z 或 V),結果交給 give_loot
 pub fn cast_now(g: &mut Game, inv: &mut Inv, me: &mut Me, look: [f32; 3], i: usize) {
-    let creative = me.body.flying;
+    let creative = inv.creative;
     let mut out = mobs::Out::default();
     let Game { world, mobs, health, rpg, rng, .. } = g;
     let mut rnd = || {
@@ -568,8 +574,9 @@ fn job_page(p: &mut ChildSpawnerCommands, inv: &Inv, r: &Rpg, font: &UiFont) {
                         });
                     }
                     let confirm = inv.clock_now() - inv.confirm_at < 4.0;
+                    let label = if confirm { "再按一次:確定重選(點數會還你)".to_string() } else { reset_label(inv.creative) };
                     p.spawn(Node::default()).with_children(|b| {
-                        btn(b, font, if confirm { "再按一次:確定重選(點數會還你)" } else { "重選派系(免費,金幣第 7 段才有)" }, JobHit::Reset, confirm);
+                        btn(b, font, &label, JobHit::Reset, confirm);
                     });
                 }
             }
@@ -585,7 +592,7 @@ pub fn press(h: JobHit, inv: &mut Inv, g: &mut Game, me: &Me, cursor: &mut Curso
             let first = g.rpg.job.is_none();
             let kit = g.rpg.pick_job(j);
             for (id, n) in kit {
-                if me.body.flying {
+                if inv.creative {
                     continue;
                 }
                 let left = inv.give(id, n, 0);
@@ -629,7 +636,12 @@ pub fn press(h: JobHit, inv: &mut Inv, g: &mut Game, me: &Me, cursor: &mut Curso
             g.rpg.bar_put(k, i);
         }
         JobHit::Reset => {
-            if inv.clock_now() - inv.confirm_at < 4.0 {
+            if !inv.creative && g.coins < crate::rpg::FAC_RESET {
+                inv.show_hint(format!("重選要 {} 金幣,金幣不夠", crate::rpg::FAC_RESET), 1.6);
+            } else if inv.clock_now() - inv.confirm_at < 4.0 {
+                if !inv.creative {
+                    g.coins -= crate::rpg::FAC_RESET;
+                }
                 g.rpg.reset_fac();
                 g.health.set_max(g.rpg.max_hp());
                 inv.confirm_at = -9.0;
@@ -661,4 +673,8 @@ pub fn cast_hand(r: &Rpg) -> Option<(Id, f32, Vec2)> {
         _ => (-20.0 - 15.0 * up, Vec2::new(-40.0 * up, -60.0 * up)),
     };
     Some((weapon_of(j), rot, off))
+}
+
+fn reset_label(creative: bool) -> String {
+    if creative { "重選派系(創造模式免費)".into() } else { format!("重選派系({} 金幣)", crate::rpg::FAC_RESET) }
 }
