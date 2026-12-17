@@ -126,8 +126,37 @@ pub struct PersonTag(usize);
 
 #[derive(Resource, Default)]
 pub struct People {
-    made: bool,
-    mats: Vec<Handle<StandardMaterial>>,
+    mats: std::collections::HashMap<usize, Handle<StandardMaterial>>,
+}
+
+/// 看村民站在哪:Query<(&Person, &Spot)>
+pub type Folk<'w, 's> = Query<'w, 's, (&'static Person, &'static Spot)>;
+
+/// 村民站的地方,照編號排(還沒變成實體的接在後面)
+pub fn spots(story: &crate::Story, q: &Folk) -> Vec<Spot> {
+    let mut v: Vec<(usize, Spot)> = if story.wipe_npcs { Vec::new() } else { q.iter().map(|(p, s)| (p.0, *s)).collect() };
+    v.sort_by_key(|x| x.0);
+    let mut v: Vec<Spot> = v.into_iter().map(|x| x.1).collect();
+    v.extend(story.born_npcs.iter().copied());
+    v
+}
+
+/// 村民的實體:wipe 的拿掉、born 的生成(身體和名牌在 draw 第一次看到時做)
+pub fn sync(mut commands: Commands, mut story: ResMut<crate::Story>, mut look: ResMut<People>, have: Query<Entity, Or<(With<Person>, With<PersonTag>)>>, folk: Query<(), With<Person>>) {
+    let wiped = std::mem::take(&mut story.wipe_npcs);
+    if wiped {
+        for e in &have {
+            commands.entity(e).despawn();
+        }
+        look.mats.clear();
+    }
+    if story.born_npcs.is_empty() {
+        return;
+    }
+    let base = if wiped { 0 } else { folk.iter().count() };
+    for (k, s) in std::mem::take(&mut story.born_npcs).into_iter().enumerate() {
+        commands.spawn((Transform::from_xyz(s.x, s.y, s.z), Visibility::Visible, Person(base + k), s));
+    }
 }
 
 /// 準心指著的村民(4 格內,比方塊近)
@@ -162,41 +191,36 @@ pub fn draw(
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     cam: Single<(&Camera, &GlobalTransform), With<Me>>,
-    mut bodies: Query<(&Person, &mut Transform, &mut Visibility), (Without<Limb>, Without<Me>)>,
+    fresh: Query<(Entity, &Person), Added<Person>>,
+    mut bodies: Query<(&Person, &Spot, &mut Transform, &mut Visibility), (Without<Limb>, Without<Me>)>,
     mut limbs: Query<(&Limb, &mut Transform), (Without<Person>, Without<Me>)>,
     mut tags: Query<(&PersonTag, &mut Node, &mut Text, &mut TextColor, &mut Visibility), Without<Person>>,
 ) {
-    if story.npcs.is_empty() {
-        return;
-    }
-    if !look.made {
-        look.made = true;
-        for (i, s) in story.npcs.iter().enumerate() {
-            let n = &NPCS[i];
-            let mat = mats.add(StandardMaterial { unlit: true, ..default() });
-            look.mats.push(mat.clone());
-            let mut all: Vec<[f32; 8]> = BODY.to_vec();
-            all.extend_from_slice(if n.look == 0 { &ELDER[..] } else { &FOLK[..] });
-            all.extend_from_slice(&EYES);
-            commands
-                .spawn((Transform::from_xyz(s.x, s.y, s.z), Visibility::Visible, Person(i)))
-                .with_children(|c| {
-                    for sw in [0.0, 1.0, 2.0] {
-                        if let Some(m) = bake(&all, n.look, n.col, sw) {
-                            c.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), Transform::default(), Limb(sw)));
-                        }
-                    }
-                });
-            commands.spawn((
-                Text::new(""),
-                font.tf(14.0),
-                TextColor(Color::NONE),
-                TextLayout::justify(Justify::Center),
-                Node { position_type: PositionType::Absolute, width: px(140), ..default() },
-                Visibility::Hidden,
-                PersonTag(i),
-            ));
-        }
+    // 剛生成的村民:做身體和頭上的名字
+    for (e, p) in &fresh {
+        let i = p.0;
+        let Some(n) = NPCS.get(i) else { continue };
+        let mat = mats.add(StandardMaterial { unlit: true, ..default() });
+        look.mats.insert(i, mat.clone());
+        let mut all: Vec<[f32; 8]> = BODY.to_vec();
+        all.extend_from_slice(if n.look == 0 { &ELDER[..] } else { &FOLK[..] });
+        all.extend_from_slice(&EYES);
+        commands.entity(e).with_children(|c| {
+            for sw in [0.0, 1.0, 2.0] {
+                if let Some(m) = bake(&all, n.look, n.col, sw) {
+                    c.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), Transform::default(), Limb(sw)));
+                }
+            }
+        });
+        commands.spawn((
+            Text::new(""),
+            font.tf(14.0),
+            TextColor(Color::NONE),
+            TextLayout::justify(Justify::Center),
+            Node { position_type: PositionType::Absolute, width: px(140), ..default() },
+            Visibility::Hidden,
+            PersonTag(i),
+        ));
     }
     let (camera, ctf) = cam.into_inner();
     let eye = ctf.translation();
@@ -204,8 +228,11 @@ pub fn draw(
     let (sun_el, dayf, _) = crate::sun_now(clock.tod);
     let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * if clock.weather != 0 { 0.72 } else { 1.0 };
     let sky = (light * 0.7 + dayf * 0.4).min(1.0);
-    for (p, mut tf, mut vis) in &mut bodies {
-        let Some(s) = story.npcs.get(p.0) else { continue };
+    let mut at: Vec<Option<Spot>> = vec![None; NPCS.len()];
+    for (p, s, mut tf, mut vis) in &mut bodies {
+        if let Some(x) = at.get_mut(p.0) {
+            *x = Some(*s);
+        }
         let (dx, dz) = (eye.x - s.x, eye.z - s.z);
         let a = if dx * dx + dz * dz < 64.0 { dx.atan2(dz) } else { s.a };
         tf.translation = Vec3::new(s.x, s.y, s.z);
@@ -213,7 +240,7 @@ pub fn draw(
         *vis = Visibility::Visible;
         let tq = chunks.torch_at(s.x.floor() as i32, s.y as i32 + 1, s.z.floor() as i32) as f32 / 14.0;
         let b = sky.max((sky + tq * tq * 0.9).min(1.0));
-        if let Some(mut m) = look.mats.get(p.0).and_then(|h| mats.get_mut(h)) {
+        if let Some(mut m) = look.mats.get(&p.0).and_then(|h| mats.get_mut(h)) {
             m.base_color = Color::srgb(b, b, b);
         }
     }
@@ -226,7 +253,7 @@ pub fn draw(
     let w = Now { day: clock.day, found: &found, peace: story.peace, reg: prog.reg, tamed_kinds: tk };
     let count = |id| inv.bag.count(id);
     for (tag, mut node, mut txt, mut col, mut vis) in &mut tags {
-        let Some(s) = story.npcs.get(tag.0) else { continue };
+        let Some(s) = at.get(tag.0).copied().flatten() else { continue };
         let top = Vec3::new(s.x, s.y + 2.15, s.z);
         let d = top.distance(eye);
         if inv.open || d > 14.0 || crate::mobs::line_blocked(&world, eye.to_array(), top.to_array()) {

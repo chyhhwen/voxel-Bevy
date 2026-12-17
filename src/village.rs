@@ -436,8 +436,8 @@ pub fn talk(q: &Quests, i: usize, w: &Now, creative: bool, job: bool, count: &dy
     (say, cards)
 }
 
-/// 村民站的地方
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// 村民站的地方(也是村民實體上的 Component,跟 people::Person 一起)
+#[derive(Clone, Copy, Debug, PartialEq, bevy::prelude::Component)]
 pub struct Spot {
     pub x: f32,
     pub y: f32,

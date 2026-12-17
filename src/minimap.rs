@@ -148,7 +148,7 @@ pub fn toggle(keys: Res<ButtonInput<KeyCode>>, inv: Res<Inv>, mut mini: ResMut<M
     }
 }
 
-pub fn draw(time: Res<Time>, world: Res<crate::world::World>, clock: Res<crate::Clock>, mobs: Query<&crate::mobs::Mob>, farm: Res<crate::farm::Farm>, pets: crate::pets::PetsRef, story: Res<crate::Story>, prog: Res<crate::prog::Prog>, quests: Res<crate::village::Quests>, inv: Res<Inv>, me: Single<&Me>, mut mini: ResMut<Mini>, mut images: ResMut<Assets<Image>>) {
+pub fn draw(time: Res<Time>, world: Res<crate::world::World>, clock: Res<crate::Clock>, mobs: Query<&crate::mobs::Mob>, farm: Res<crate::farm::Farm>, pets: crate::pets::PetsRef, story: Res<crate::Story>, folk: crate::people::Folk, prog: Res<crate::prog::Prog>, quests: Res<crate::village::Quests>, inv: Res<Inv>, me: Single<&Me>, mut mini: ResMut<Mini>, mut images: ResMut<Assets<Image>>) {
     let dt = time.delta_secs();
     let n = if mini.big { 128 } else { 64 };
     let p = me.body.pos;
@@ -226,7 +226,7 @@ pub fn draw(time: Res<Time>, world: Res<crate::world::World>, clock: Res<crate::
     let (found, tk) = crate::people::now(&farm, &pets.st);
     let now = Now { day: clock.day, found: &found, peace: story.peace, reg: prog.reg, tamed_kinds: tk };
     let count = |id| inv.bag.count(id);
-    for (i, s) in story.npcs.iter().enumerate().take(NPCS.len()) {
+    for (i, s) in crate::people::spots(&story, &folk).iter().enumerate().take(NPCS.len()) {
         let m = if inv.creative { ' ' } else { quests.mark(i, &now, &count) };
         let ring = match m {
             '✓' => [95, 208, 104],

@@ -209,9 +209,20 @@ pub struct Story {
     pub dungeons: Vec<dungeon::Dun>,
     /// 和平模式:不生怪物、叫不出 Boss(設定)
     pub peace: bool,
-    pub npcs: Vec<village::Spot>,
+    /// 村民是實體(people::Person + village::Spot);這裡只放還沒變成實體的(people::sync 生成)
+    pub born_npcs: Vec<village::Spot>,
+    /// 下次 people::sync 先拿掉所有村民(進朋友的世界)
+    pub wipe_npcs: bool,
     /// 下次看地區、地城、成就的倒數(秒)
     pub prog_t: f32,
+}
+
+impl Story {
+    /// 拿掉所有村民(下次 people::sync 把實體拿掉)
+    pub fn clear_npcs(&mut self) {
+        self.born_npcs.clear();
+        self.wipe_npcs = true;
+    }
 }
 
 /// 新手引導:做完了哪幾步(位元,None 關掉了)、走了多遠、轉了多少、「做得好」還要顯示多久
@@ -258,6 +269,8 @@ pub struct Game<'w, 's> {
     pub ally_q: Query<'w, 's, &'static mut mobs::Ally>,
     /// 地上的東西也是實體(drops::pile 借成一排)
     pub drop_q: Query<'w, 's, &'static mut drops::Drop>,
+    pub npc_q: people::Folk<'w, 's>,
+    pub player_q: mp::PlayerQ<'w, 's>,
 }
 
 impl Game<'_, '_> {
@@ -383,7 +396,8 @@ fn main() {
                 tick_drops,
                 mp::system,
                 mobview::sync,
-                dropview::sync)
+                dropview::sync,
+                people::sync)
                     .chain(),
                 (start_meshing,
                 finish_meshing,
@@ -587,7 +601,7 @@ fn setup(
     commands.insert_resource(pets);
     commands.insert_resource(worn);
     commands.insert_resource(Wallet { coins });
-    commands.insert_resource(Story { boss_beaten, built, dungeons, peace, npcs, prog_t: 1.0 });
+    commands.insert_resource(Story { boss_beaten, built, dungeons, peace, born_npcs: npcs, wipe_npcs: false, prog_t: 1.0 });
     commands.insert_resource(prog);
     commands.insert_resource(quests);
     commands.insert_resource(Tut { on: tut, ..default() });
@@ -1046,9 +1060,9 @@ fn movement(
         let season = g.season();
         let mut pet_out = pets::Out::default();
         // 連線時一起玩的人(房主這邊的怪物也會追他們)
-        let (others, other_ids) = g.net.targets();
+        let (others, other_ids) = g.net.targets(&g.player_q);
         let guest = g.net.guest();
-        let Game { world, mobs, health, chunks, terrain, rpg, pets, story, net, mob_q, arrow_q, ally_q, .. } = &mut g;
+        let Game { world, mobs, health, chunks, terrain, rpg, pets, story, net, mob_q, arrow_q, ally_q, player_q, .. } = &mut g;
         let mut herd = mobs::herd(mobs, mob_q, arrow_q, ally_q);
         let mut pen = pets.pen();
         let (terrain_gen, peace) = (&terrain.0, &story.peace);
@@ -1081,7 +1095,7 @@ fn movement(
         drop(herd);
         for (k, d, fx, fz) in std::mem::take(&mut out.hit_others) {
             if let Some(&id) = other_ids.get(k) {
-                net.hurt(id, d, fx, fz, "");
+                net.hurt_other(player_q, id, d, fx, fz, "");
             }
         }
         if let Some(c) = health.guard.take() {
@@ -1195,7 +1209,7 @@ fn interact(
     let once = mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyE);
     // 動物:餵、馴服、摸摸(比準心的方塊近才算)
     let block_d = o.as_ref().map_or(f32::INFINITY, |o| dist3(eye, o.block));
-    if let Some(i) = people::pick(&g.story.npcs, eye, look, block_d) {
+    if let Some(i) = people::pick(&people::spots(&g.story, &g.npc_q), eye, look, block_d) {
         if once {
             inv.page = jobs::Page::Talk(i);
             inv.chest = None;
@@ -1799,6 +1813,7 @@ fn finish_meshing(mut commands: Commands, mut ch: ResMut<Chunks>, world: Res<Wor
 fn hud(
     (world, terrain, chunks, clock, mining, mob_q): (Res<crate::world::World>, Res<crate::Terrain>, Res<crate::Chunks>, Res<crate::Clock>, Res<crate::Mining>, Query<&crate::mobs::Mob>),
     (farm, pets, wallet, story, quests, tut): (Res<crate::farm::Farm>, crate::pets::PetsRef, Res<crate::Wallet>, Res<crate::Story>, Res<crate::village::Quests>, Res<crate::Tut>),
+    folk: people::Folk,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     me: Single<(&Me, &Transform)>,
     inv: Res<Inv>,
@@ -1881,7 +1896,7 @@ fn hud(
     let look = tf.forward().to_array();
     let eye = tf.translation.to_array();
     let block_d = physics::target(&world, eye, look, false).map_or(f32::INFINITY, |h| dist3(eye, h.block));
-    aim.0 = if let Some(i) = people::pick(&story.npcs, eye, look, block_d) {
+    aim.0 = if let Some(i) = people::pick(&people::spots(&story, &folk), eye, look, block_d) {
         format!("{} · 右鍵說話", village::NPCS[i].n)
     } else if let Some(i) = pets.view().pick(eye, look, block_d) {
         pets.view().tip(i, inv.held(), clock.day)
@@ -2838,7 +2853,7 @@ fn screenshot_and_quit(
     }
     // VOXEL_NPC=i:站在第 i 個村民前面看著他
     if pin && t > 1.0 && let Some(i) = std::env::var("VOXEL_NPC").ok().and_then(|s| s.parse::<usize>().ok())
-        && let Some(sp) = g.story.npcs.get(i).copied()
+        && let Some(sp) = people::spots(&g.story, &g.npc_q).get(i).copied()
     {
         me.body.pos = [sp.x + sp.a.sin() * 3.5, sp.y, sp.z + sp.a.cos() * 3.5];
         me.yaw = sp.a;

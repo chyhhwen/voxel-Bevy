@@ -52,8 +52,8 @@ pub struct Link {
     world: Option<(Vec<u8>, usize)>,
 }
 
-/// 一起玩的另一個人(位置是電腦版座標,面向用網頁版的角度:0 朝 +z)
-#[derive(Clone, Debug)]
+/// 一起玩的另一個人(位置是電腦版座標,面向用網頁版的角度:0 朝 +z)。是實體上的 Component(netui::draw_players 在上面做身體)
+#[derive(Clone, Debug, bevy::prelude::Component)]
 pub struct Other {
     pub id: u32,
     pub name: String,
@@ -77,7 +77,7 @@ pub struct Other {
 }
 
 impl Other {
-    fn new(id: u32, name: &str, col: usize, p: [f32; 3]) -> Other {
+    pub(crate) fn new(id: u32, name: &str, col: usize, p: [f32; 3]) -> Other {
         Other { id, name: name.into(), col, p, a: 0.0, b: 0.0, to: p, ta: 0.0, tb: 0.0, amp: 0.0, t: 0.0, fly: false, dead: false, held: 0, ht: 0.0, cr: false, j: -1, lv: 0 }
     }
 }
@@ -115,7 +115,11 @@ pub struct Net {
     pub links: Vec<Link>,
     /// 房主:邀請碼發出去、還沒貼回覆碼的 · 客人:回覆碼給了、房主還沒歡迎的
     pending: Option<Link>,
+    /// 一起玩的人是實體(Other)。這裡只在 mp::system 裡面有東西:開頭從實體抄進來,做完寫回去(load_players / store_players)。
+    /// 別的系統看 Game.player_q(PlayerQ)
     pub players: Vec<Other>,
+    /// 下次 mp::system 先拿掉所有一起玩的人(關房間)
+    wipe_players: bool,
     /// 一起玩的世界上次傳出去時的樣子(跟現在比就知道哪幾格改了)
     shadow: HashMap<ChunkPos, Vec<u8>>,
     tick: f32,
@@ -389,6 +393,7 @@ impl Net {
         self.links.clear();
         self.pending = None;
         self.players.clear();
+        self.wipe_players = true;
         self.shadow.clear();
         self.role = Role::Alone;
         self.code = None;
@@ -426,11 +431,21 @@ impl Net {
     }
 
     /// 給怪物追的人:位置、編號(倒下的、創造模式的不算)
-    pub fn targets(&self) -> (Vec<[f32; 3]>, Vec<u32>) {
+    pub fn targets(&self, q: &PlayerQ) -> (Vec<[f32; 3]>, Vec<u32>) {
         if !self.host() {
             return (Vec::new(), Vec::new());
         }
-        self.players.iter().filter(|q| !q.dead && !q.cr).map(|q| (q.p, q.id)).unzip()
+        let mut v: Vec<&Other> = q.iter().map(|(_, o)| o).filter(|o| !o.dead && !o.cr).collect();
+        v.sort_by_key(|o| o.id);
+        v.into_iter().map(|o| (o.p, o.id)).unzip()
+    }
+
+    /// 房主(mp::system 外面):一起玩的人被怪物打到,實體上的 ht 也設好
+    pub fn hurt_other(&mut self, q: &mut PlayerQ, id: u32, d: i32, fx: f32, fz: f32, by: &str) {
+        self.hurt(id, d, fx, fz, by);
+        if let Some((_, mut o)) = q.iter_mut().find(|(_, o)| o.id == id) {
+            o.ht = 0.25;
+        }
     }
 
     /// 房主:一起玩的人被怪物打到
@@ -1388,7 +1403,7 @@ fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, chunks: Vec<(
     g.mobs.remote = true;
     g.pets.clear();
     g.drops.clear();
-    g.story.npcs.clear();
+    g.story.clear_npcs();
     g.story.dungeons.clear();
     g.mining.at = None;
     me.body = crate::physics::Player::new(net.spawn);
@@ -1486,6 +1501,35 @@ mod tests {
 
 use bevy::prelude::*;
 
+/// 看/改一起玩的人:Query<(Entity, &mut Other)>
+pub type PlayerQ<'w, 's> = bevy::prelude::Query<'w, 's, (bevy::prelude::Entity, &'static mut Other)>;
+
+/// 一起玩的人從實體抄進 net.players(照 id 排);關過房間就不抄
+pub(crate) fn load_players(net: &mut Net, q: &PlayerQ) {
+    net.players.clear();
+    if std::mem::take(&mut net.wipe_players) {
+        return;
+    }
+    net.players.extend(q.iter().map(|(_, o)| o.clone()));
+    net.players.sort_by_key(|o| o.id);
+}
+
+/// net.players 寫回實體:同 id 的照抄、沒了的拿掉、新來的生成
+pub fn store_players(net: &mut Net, q: &mut PlayerQ, commands: &mut bevy::prelude::Commands) {
+    use bevy::prelude::*;
+    let mut left = std::mem::take(&mut net.players);
+    net.wipe_players = false;
+    for (e, mut o) in q.iter_mut() {
+        match left.iter().position(|p| p.id == o.id) {
+            Some(k) => *o = left.remove(k),
+            None => commands.entity(e).despawn(),
+        }
+    }
+    for p in left {
+        commands.spawn((Transform::from_translation(Vec3::from_array(p.p)), Visibility::Hidden, p));
+    }
+}
+
 /// 收發連線的訊息;客人要離開就重開遊戲
 #[allow(clippy::too_many_arguments)]
 pub fn system(
@@ -1495,23 +1539,18 @@ pub fn system(
     mut inv: ResMut<Inv>,
     mut me: Single<&mut Me>,
     mut exit: MessageWriter<AppExit>,
-    people: Query<Entity, Or<(With<crate::people::Person>, With<crate::people::PersonTag>)>>,
 ) {
     if g.saves.frozen {
         return;
     }
     let dt = time.delta_secs().min(0.1);
     let mut net = std::mem::take(&mut *g.net);
+    load_players(&mut net, &g.player_q);
     let mut wipe = Vec::new();
     run(&mut net, &mut g, &mut inv, &mut me, dt, &mut wipe);
+    store_players(&mut net, &mut g.player_q, &mut commands);
     for e in wipe {
         commands.entity(e).despawn();
-    }
-    // 朋友的世界沒有我們的村民
-    if net.guest() && g.story.npcs.is_empty() {
-        for e in &people {
-            commands.entity(e).despawn();
-        }
     }
     if std::mem::take(&mut net.dirty) {
         inv.dirty = true;

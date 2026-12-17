@@ -8,7 +8,7 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevy::window::{Ime, PrimaryWindow};
 
-use crate::mp::{MAX, Role, Typing};
+use crate::mp::{MAX, Other, Role, Typing};
 use crate::people::{BODY, EYES, SHIRT, bake};
 use crate::ui::{DIM, GOLD, Hit, Inv, UiFont};
 use crate::{Game, Me};
@@ -98,7 +98,7 @@ pub fn panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
                 }
             }
             Role::Host => {
-                text(c, font, format!("你的房間({} / {MAX} 人)", n.players.len() + 1), 16.0, GOLD);
+                text(c, font, format!("你的房間({} / {MAX} 人)", g.player_q.iter().count() + 1), 16.0, GOLD);
                 if n.making {
                     text(c, font, "正在做邀請碼…", 14.0, DIM);
                 } else if let Some(code) = &n.code {
@@ -129,7 +129,9 @@ pub fn panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
             {
                 who.push((h.name.clone(), 0, false));
             }
-            for q in n.players.iter().filter(|q| !(n.guest() && q.id == 1)) {
+            let mut ps: Vec<&crate::mp::Other> = g.player_q.iter().map(|(_, o)| o).collect();
+            ps.sort_by_key(|o| o.id);
+            for q in ps.into_iter().filter(|q| !(n.guest() && q.id == 1)) {
                 who.push((q.name.clone(), q.col, false));
             }
             c.spawn(Node { column_gap: px(14), flex_wrap: FlexWrap::Wrap, ..default() }).with_children(|r| {
@@ -291,10 +293,8 @@ pub fn chat_hud(mut commands: Commands, net: Res<crate::mp::Net>, font: Res<UiFo
     }
 }
 
-// ---- 一起玩的人:跟網頁版一樣的方塊人,上衣是自己的顏色 ----
+// ---- 一起玩的人:跟網頁版一樣的方塊人,上衣是自己的顏色(身體掛在 mp::Other 實體上) ----
 
-#[derive(Component)]
-pub struct Buddy(u32);
 #[derive(Component)]
 pub struct BuddyLimb(u32, u8);
 #[derive(Component)]
@@ -311,23 +311,22 @@ const PIVOT: [f32; 4] = [0.72, 0.72, 1.34, 1.34];
 #[allow(clippy::too_many_arguments)]
 pub fn draw_players(
     mut commands: Commands,
-    world: Res<crate::world::World>, chunks: Res<crate::Chunks>, clock: Res<crate::Clock>, net: Res<crate::mp::Net>,
+    world: Res<crate::world::World>, chunks: Res<crate::Chunks>, clock: Res<crate::Clock>,
     inv: Res<Inv>,
     font: Res<UiFont>,
     mut b: ResMut<Buddies>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     cam: Single<(&Camera, &GlobalTransform), With<Me>>,
-    mut bodies: Query<(Entity, &Buddy, &mut Transform, &mut Visibility), (Without<BuddyLimb>, Without<Me>)>,
-    mut limbs: Query<(&BuddyLimb, &mut Transform), (Without<Buddy>, Without<Me>)>,
-    mut tags: Query<(Entity, &BuddyTag, &mut Node, &mut Text, &mut TextColor, &mut Visibility), Without<Buddy>>,
+    fresh: Query<(Entity, &Other), Added<Other>>,
+    all: Query<&Other>,
+    mut bodies: Query<(&Other, &mut Transform, &mut Visibility), (Without<BuddyLimb>, Without<Me>)>,
+    mut limbs: Query<(&BuddyLimb, &mut Transform), (Without<Other>, Without<Me>)>,
+    mut tags: Query<(Entity, &BuddyTag, &mut Node, &mut Text, &mut TextColor, &mut Visibility), Without<Other>>,
 ) {
-    let others = &net.players;
-    // 新來的:做一個
-    for q in others {
-        if b.mats.contains_key(&q.id) {
-            continue;
-        }
+    let others: Vec<&Other> = all.iter().collect();
+    // 新來的:做身體和名牌
+    for (e, q) in &fresh {
         let mat = mats.add(StandardMaterial { unlit: true, ..default() });
         b.mats.insert(q.id, mat.clone());
         let mut still: Vec<[f32; 8]> = vec![BODY[2], BODY[5]];
@@ -337,7 +336,7 @@ pub fn draw_players(
         }
         let parts: [([f32; 8], u8); 4] = [(BODY[0], 0), (BODY[1], 1), (BODY[3], 2), (BODY[4], 3)];
         commands
-            .spawn((Transform::from_translation(Vec3::from_array(q.p)), Visibility::Visible, Buddy(q.id)))
+            .entity(e)
             .with_children(|c| {
                 if let Some(m) = bake(&still, 1, q.col, 0.0) {
                     c.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), Transform::default()));
@@ -370,11 +369,7 @@ pub fn draw_players(
     let (sun_el, dayf, _) = crate::sun_now(clock.tod);
     let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * if clock.weather != 0 { 0.72 } else { 1.0 };
     let sky = (light * 0.7 + dayf * 0.4).min(1.0);
-    for (e, bd, mut tf, mut vis) in &mut bodies {
-        let Some(q) = others.iter().find(|q| q.id == bd.0) else {
-            commands.entity(e).despawn();
-            continue;
-        };
+    for (q, mut tf, mut vis) in &mut bodies {
         tf.translation = Vec3::from_array(q.p);
         tf.rotation = Quat::from_rotation_y(q.a);
         *vis = if q.dead { Visibility::Hidden } else { Visibility::Visible };

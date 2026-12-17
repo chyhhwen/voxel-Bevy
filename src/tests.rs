@@ -1868,3 +1868,60 @@ fn ecs_drops_are_entities() {
     w.run_system_once(crate::dropview::sync).unwrap();
     assert!(ids(&mut w).is_empty());
 }
+
+/// 第 5 段:村民、一起玩的人是實體
+#[test]
+fn ecs_villagers_and_players_are_entities() {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::{Commands, ResMut};
+    use crate::mp::{Net, Other, PlayerQ};
+    use crate::people::{Folk, Person};
+    use crate::village::Spot;
+    let mut w = bevy::ecs::world::World::new();
+    let sp = |x: f32| Spot { x, y: 10.0, z: 2.0, a: 0.0 };
+    w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), peace: false, born_npcs: (0..4).map(|i| sp(i as f32)).collect(), wipe_npcs: false, prog_t: 1.0 });
+    w.insert_resource(crate::people::People::default());
+    let n = |w: &mut bevy::ecs::world::World| w.query::<&Person>().iter(w).count();
+    w.run_system_once(|st: bevy::prelude::Res<crate::Story>, q: Folk| assert_eq!(crate::people::spots(&st, &q).len(), 4, "還沒變成實體也看得到")).unwrap();
+    w.run_system_once(crate::people::sync).unwrap();
+    assert_eq!(n(&mut w), 4);
+    w.run_system_once(|st: bevy::prelude::Res<crate::Story>, q: Folk| {
+        let v = crate::people::spots(&st, &q);
+        assert_eq!(v.iter().map(|s| s.x).collect::<Vec<_>>(), vec![0.0, 1.0, 2.0, 3.0], "照編號排");
+    })
+    .unwrap();
+    w.resource_mut::<crate::Story>().clear_npcs();
+    w.run_system_once(crate::people::sync).unwrap();
+    assert_eq!(n(&mut w), 0, "進朋友的世界:村民拿掉");
+    // 一起玩的人
+    w.insert_resource(Net::default());
+    let m = |w: &mut bevy::ecs::world::World| w.query::<&Other>().iter(w).count();
+    w.run_system_once(|mut net: ResMut<Net>, mut q: PlayerQ, mut c: Commands| {
+        net.players.push(Other::new(2, "小明", 1, [1.0, 10.0, 1.0]));
+        net.players.push(Other::new(3, "小華", 2, [2.0, 10.0, 1.0]));
+        crate::mp::store_players(&mut net, &mut q, &mut c);
+        assert!(net.players.is_empty());
+    })
+    .unwrap();
+    assert_eq!(m(&mut w), 2);
+    // 抄進來、改位置、走一個,寫回去
+    w.run_system_once(|mut net: ResMut<Net>, mut q: PlayerQ, mut c: Commands| {
+        crate::mp::load_players(&mut net, &q);
+        assert_eq!(net.players.iter().map(|o| o.id).collect::<Vec<_>>(), vec![2, 3]);
+        net.players[0].p[0] = 9.0;
+        net.players.retain(|o| o.id != 3);
+        crate::mp::store_players(&mut net, &mut q, &mut c);
+    })
+    .unwrap();
+    let left: Vec<(u32, f32)> = w.query::<&Other>().iter(&w).map(|o| (o.id, o.p[0])).collect();
+    assert_eq!(left, vec![(2, 9.0)]);
+    // 關房間:下次不抄,全部拿掉
+    w.resource_mut::<Net>().close_room();
+    w.run_system_once(|mut net: ResMut<Net>, mut q: PlayerQ, mut c: Commands| {
+        crate::mp::load_players(&mut net, &q);
+        assert!(net.players.is_empty());
+        crate::mp::store_players(&mut net, &mut q, &mut c);
+    })
+    .unwrap();
+    assert_eq!(m(&mut w), 0);
+}
