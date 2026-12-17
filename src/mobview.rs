@@ -1211,6 +1211,10 @@ pub struct Body {
     pub crouch: f32,
     /// Boss 發怒了
     pub rage: bool,
+    /// Boss 吼叫(0 → 1 → 0):手舉高、往後仰
+    pub roar: f32,
+    /// 趴下(寵物坐著、睡覺):0 站著 → 1 趴好
+    pub rest: f32,
 }
 
 impl Body {
@@ -1218,7 +1222,7 @@ impl Body {
         Body {
             look: m.k,
             p: Vec3::new(m.x, m.y, m.z),
-            yaw: (me.x - m.x).atan2(me.z - m.z),
+            yaw: if m.yw.is_nan() { (me.x - m.x).atan2(me.z - m.z) } else { m.yw },
             moving: m.moving,
             ws: m.ws,
             hurt: m.ht > 0.0,
@@ -1231,6 +1235,8 @@ impl Body {
                 _ => 0.0,
             },
             rage: m.rg,
+            roar: if m.rr > 0.0 { (std::f32::consts::PI * (1.0 - m.rr / 1.4)).sin().max(0.0).sqrt() } else { 0.0 },
+            rest: 0.0,
         }
     }
     pub fn of_ally(a: &mobs::Ally) -> Body {
@@ -1246,6 +1252,8 @@ impl Body {
             hk: 0.0,
             crouch: 0.0,
             rage: false,
+            roar: 0.0,
+            rest: 0.0,
         }
     }
     /// 寵物和野生動物(接在召喚的動物後面)
@@ -1262,6 +1270,8 @@ impl Body {
             hk: 0.0,
             crouch: 0.0,
             rage: false,
+            roar: 0.0,
+            rest: p.rest,
         }
     }
 }
@@ -1375,12 +1385,14 @@ fn pose<F: bevy::ecs::query::QueryFilter>(
     mesh_q: &mut Query<&mut Mesh3d, With<MobMesh>>,
 ) -> Transform {
     let kd = kind_of(m.look);
-    l.wa += ((if m.moving { 1.0 } else { 0.0 }) - l.wa) * 0.25;
+    l.wa += ((if m.moving && m.rest < 0.2 { 1.0 } else { 0.0 }) - l.wa) * 0.25;
+    // 坐下:往下沉、前面抬高;趴著睡:再沉一點、放平
+    let (sit, lie) = (m.rest.min(1.0), (m.rest - 1.0).clamp(0.0, 1.0));
     let ph = m.ws % 6283.2 + t * 2.5;
     // 出手:很快往前撲再收回來;被打:往後仰、縮一下;平常:呼吸
     let lunge = if m.atk > 0.0 { (std::f32::consts::PI * (1.0 - m.atk.min(1.0))).sin() } else { 0.0 };
     // 手臂:出手時往前揮;Boss 蹲下準備跳時慢慢舉高,跳起來時舉過頭
-    let raise = (lunge * 0.55).max(if m.crouch > 0.0 { m.crouch * 0.9 } else if m.crouch < 0.0 { 1.0 } else { 0.0 });
+    let raise = (lunge * 0.55).max(if m.crouch > 0.0 { m.crouch * 0.9 } else if m.crouch < 0.0 { 1.0 } else { 0.0 }).max(m.roar);
     if let Ok(ch) = children.get(root) {
         for c in ch.iter() {
             if let Ok((p, mut ptf)) = parts.get_mut(c) {
@@ -1404,15 +1416,16 @@ fn pose<F: bevy::ecs::query::QueryFilter>(
             }
         }
     }
-    let lean = 0.35 * lunge - 0.3 * m.hk;
+    let lean = 0.35 * lunge - 0.3 * m.hk - 0.3 * m.roar - 0.2 * sit * (1.0 - lie);
     let fwd = Vec3::new(m.yaw.sin(), 0.0, m.yaw.cos());
     let breath = 1.0 + 0.025 * (t * 2.2 + m.p.x + m.p.z).sin();
-    let squash = breath * (1.0 - 0.12 * m.hk - 0.25 * m.crouch);
+    let squash = breath * (1.0 - 0.12 * m.hk - 0.25 * m.crouch - 0.1 * lie);
+    let sink = Vec3::Y * (0.2 * sit + 0.12 * lie) * kd.h() * kd.sy * m.scale;
     let wide = 1.0 + 0.06 * m.hk + 0.12 * m.crouch.max(0.0);
     // 發怒的 Boss 會一直抖
     let shake = if m.rage { Vec3::new((t * 53.0).sin(), 0.0, (t * 47.0).cos()) * 0.025 * kd.sx } else { Vec3::ZERO };
     Transform {
-        translation: m.p + shake + fwd * (0.22 * lunge - 0.1 * m.hk) * kd.sx,
+        translation: m.p + shake - sink + fwd * (0.22 * lunge - 0.1 * m.hk) * kd.sx,
         rotation: Quat::from_rotation_y(m.yaw) * Quat::from_rotation_x(lean),
         scale: Vec3::new(kd.sx * wide, kd.sy * squash, kd.sx * wide) * m.scale,
     }

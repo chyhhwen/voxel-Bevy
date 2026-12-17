@@ -23,6 +23,7 @@ mod minimap;
 mod mobs;
 mod mobview;
 mod mp;
+mod path;
 mod netui;
 mod rtc;
 mod people;
@@ -2552,7 +2553,7 @@ fn screenshot_and_quit(
                 inv.chest = Some([x, y, z]);
             }
             // mobs:清出一塊平地(只在示範用的世界)
-            if want.contains("mobs") || want.contains("fight") || want.split(',').any(|x| matches!(x, "pets" | "petfeed" | "eggs" | "poses" | "crowd")) {
+            if want.contains("mobs") || want.contains("fight") || want.split(',').any(|x| matches!(x, "pets" | "petfeed" | "eggs" | "poses" | "crowd" | "wall" | "flank" | "roar" | "petplay")) {
                 let p = me.body.pos.map(|v| v.floor() as i32);
                 for x in p[0] - 10..=p[0] + 10 {
                     for z in p[2] - 10..=p[2] + 10 {
@@ -2615,6 +2616,56 @@ fn screenshot_and_quit(
                     let (x, z) = (p[0] + f.x * d - f.z * side, p[2] + f.z * d + f.x * side);
                     g.herd().add(k, [x, p[1] + 0.5, z]);
                 }
+            }
+            // 拍怪物、寵物的動作時把村民拿掉(村長會擋在鏡頭前)
+            if want.split(',').any(|x| matches!(x, "wall" | "flank" | "roar" | "petplay")) {
+                g.story.wipe_npcs = true;
+            }
+            // wall:前面 4 格一道 3 格高、9 格寬的牆,牆後三隻會追人的(看牠們繞過來)
+            // flank:三隻擠在前面同一邊(看牠們散開包抄);兩種都把你往後退 5 格、抬到 6 格高(怪物 16 格內才會追)往下看
+            if want.split(',').any(|x| x == "wall" || x == "flank") {
+                let f = tf.forward();
+                let (fx, fz) = if f.x.abs() > f.z.abs() { (f.x.signum() as i32, 0) } else { (0, f.z.signum() as i32) };
+                let p = me.body.pos.map(|v| v.floor() as i32);
+                let wall = want.split(',').any(|x| x == "wall");
+                if wall {
+                    for w in -4..=4 {
+                        for y in 0..3 {
+                            g.world.set(p[0] + fx * 4 - fz * w, p[1] + y, p[2] + fz * 4 + fx * w, block::STONE);
+                        }
+                    }
+                }
+                g.mobs.clear();
+                let ks: Vec<usize> = (0..mobs::KINDS.len()).filter(|&k| mobs::KINDS[k].shoot == 0 && mobs::KINDS[k].boss.is_none()).take(3).collect();
+                for (j, k) in ks.into_iter().enumerate() {
+                    let side = (j as f32 - 1.0) * 0.9;
+                    let (x, z) = (p[0] as f32 + 0.5 + fx as f32 * 7.5 - fz as f32 * side, p[2] as f32 + 0.5 + fz as f32 * 7.5 + fx as f32 * side);
+                    g.herd().add(k, [x, p[1] as f32 + 0.2, z]);
+                }
+                // 包抄:改成在正上方 12 格往下看,三隻從哪個方向過來看得清楚
+                let back = if wall { 5.0 } else { 0.0 };
+                me.body.pos[0] -= fx as f32 * back;
+                me.body.pos[2] -= fz as f32 * back;
+                me.body.pos[1] += if wall { 6.0 } else { 12.0 };
+                me.body.flying = true;
+                me.body.g = 0.0;
+            }
+            // petplay:四隻收服的寵物在身邊(第一、二隻追著玩,第三隻跑過來蹭你,第四隻坐下),你在 6 格高往下看
+            if want.split(',').any(|x| x == "petplay") {
+                let p = me.body.pos;
+                let f = tf.forward();
+                let mut pen = g.pets.pen();
+                pen.clear();
+                for (j, s) in [0usize, 1, 2, 4].into_iter().enumerate() {
+                    let a = j as f32 * 1.4 - 2.1;
+                    let i = pen.add(s, [p[0] + f.x * 4.0 + a, p[1] + 0.3, p[2] + f.z * 4.0], false);
+                    pen.list[i].aff = 80;
+                }
+                drop(pen);
+                // 抬到 6 格高往下看,繞著你跑的也拍得到
+                me.body.pos[1] += 6.0;
+                me.body.flying = true;
+                me.body.g = 0.0;
             }
             if want.contains("bag") || want.contains("chest") {
                 inv.info = Some(6);
@@ -2875,7 +2926,7 @@ fn screenshot_and_quit(
             }
         }
         // boss:第一個地區的 Boss 站在前面,掉了一半血
-        if want.split(',').any(|x| x == "boss") && g.herd().boss_near(me.body.pos, 48.0).is_none() {
+        if want.split(',').any(|x| x == "boss" || x == "roar") && g.herd().boss_near(me.body.pos, 48.0).is_none() {
             let p = me.body.pos;
             let a = me.yaw + std::f32::consts::PI;
             // VOXEL_BOSS_I=0..4:換成第幾個地區的 Boss(拍對照圖用)
@@ -2892,7 +2943,25 @@ fn screenshot_and_quit(
             mobs.add(k, [x, y as f32 + 1.0, z]);
             if let Some(m) = mobs.list.last_mut() {
                 m.hp = m.mx / 2;
-                m.ck = 99.0;
+                if !want.split(',').any(|x| x == "roar") {
+                    m.ck = 99.0;
+                }
+            }
+        }
+        // roar:Boss 站在前面,剛好一半血;連拍一開始再打一下,看牠吼、換招
+        if want.split(',').any(|x| x == "roar") && t > at + 0.3 && !*posed {
+            if let Some(m) = g.herd().list.iter_mut().find(|m| m.kind().boss.is_some()) {
+                m.hp = m.mx / 2 - 1;
+                *posed = true;
+            }
+        }
+        if want.split(',').any(|x| x == "petplay") && t > at - 0.5 && !*posed {
+            let mut pen = g.pets.pen();
+            if pen.list.len() >= 3 {
+                pen.list[0].act(2, 0.0);
+                pen.list[1].act(2, std::f32::consts::PI);
+                pen.list[2].act(1, 0.0);
+                *posed = true;
             }
         }
         if want.split(',').any(|x| x == "pets") && t <= at {
@@ -2912,6 +2981,10 @@ fn screenshot_and_quit(
                 q.vy = 0.0;
                 q.still();
                 q.a = (p[0] - x).atan2(p[2] - z) + 0.5;
+                // VOXEL_PET_REST=1 坐著、2 趴著睡(拍姿勢對照)
+                if let Some(r) = std::env::var("VOXEL_PET_REST").ok().and_then(|v| v.parse().ok()) {
+                    q.rest = r;
+                }
             }
         }
         if want.split(',').any(|x| x == "petfeed") && t <= at {

@@ -2053,3 +2053,239 @@ fn export_art() {
     }
     std::fs::write(dir.join("models.txt"), list).unwrap();
 }
+
+// ---- 行為:找路、包抄、Boss 換招 ----
+
+/// 平地上 x=12 一道 3 格高的牆(z 0..=14),牆的另一頭開著
+fn wall_world() -> World {
+    let mut w = flat_world(2, 10);
+    for z in 0..=14 {
+        for y in 11..=13 {
+            w.set(12, y, z, STONE);
+        }
+    }
+    w
+}
+
+#[test]
+fn path_goes_around_a_wall() {
+    use crate::path;
+    let w = wall_world();
+    let p = path::find(&w, [16, 11, 8], [8, 11, 8]).expect("站得住");
+    assert_eq!(*p.last().unwrap(), [8, 11, 8], "走得到");
+    assert!(p.iter().any(|c| c[2] >= 15), "從牆的另一頭繞過去:{p:?}");
+    assert!(!path::direct(&w, [16, 11, 8], [8.5, 11.0, 8.5]), "直直走不過去");
+    // 牆另一邊的怪物真的繞過來打到你
+    let e = env(&w, false, false, &dark);
+    let mut mm = Mobs::new(5);
+    let mut m = mobs::Herd::alone(&mut mm);
+    let k = melee_kind();
+    m.add(k, [16.5, 11.0, 8.5]);
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let mut hp = Health::default();
+    run(&mut m, &e, &mut me, &mut hp, 12.0);
+    let mb = m.list.iter().find(|x| x.k == k).unwrap();
+    let d = (mb.x - me.pos[0]).hypot(mb.z - me.pos[2]);
+    assert!(d < 3.0 && hp.hp < mobs::HP_MAX, "繞過來了:距離 {d}、血 {}", hp.hp);
+    // 柱子上的人:走到最近的地方等
+    let mut w2 = flat_world(2, 10);
+    for y in 11..=14 {
+        w2.set(8, y, 8, STONE);
+    }
+    let p2 = path::find(&w2, [16, 11, 8], [8, 15, 8]).unwrap();
+    let end = *p2.last().unwrap();
+    assert!((end[0] - 8).abs() <= 1 && (end[2] - 8).abs() <= 1, "柱子旁邊:{end:?}");
+}
+
+#[test]
+fn mobs_flank_from_both_sides() {
+    // 三隻從同一邊過來:走到 3 格內時,繞著你的角度散開多少
+    let w = flat_world(2, 10);
+    let e = env(&w, false, false, &dark);
+    let mut mm = Mobs::new(9);
+    let mut m = mobs::Herd::alone(&mut mm);
+    let k = melee_kind();
+    for z in [7.9, 8.5, 9.1] {
+        m.add(k, [22.5, 11.0, z]);
+    }
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let mut hp = Health::default();
+    hp.wall = 999.0; // 盾牆:不會被打倒
+    let mut out = Out::default();
+    let mut spread = 0.0;
+    for _ in 0..600 {
+        m.tick(&e, &mut me, &mut hp, 0.02, &mut out);
+        // 只看一開始那三隻(晚上會一直生新的)
+        let three: Vec<&mobs::Mob> = m.list.iter().map(|x| &**x).filter(|x| x.id <= 3).collect();
+        let a: Vec<f32> = three.iter().map(|x| (x.z - me.pos[2]).atan2(x.x - me.pos[0])).collect();
+        if three.iter().all(|x| (x.x - me.pos[0]).hypot(x.z - me.pos[2]) < 3.2) {
+            spread = a.iter().cloned().fold(f32::MIN, f32::max) - a.iter().cloned().fold(f32::MAX, f32::min);
+            break;
+        }
+    }
+    for x in m.list.iter().filter(|x| x.id <= 3) {
+        println!("  #{} ({:.1}, {:.1}) 偏 {:?}", x.id, x.x - me.pos[0], x.z - me.pos[2], x.wp.len());
+    }
+    println!("三隻散開的角度:{:.0} 度", spread.to_degrees());
+    assert!(spread > 1.2, "從不同方向圍過來:{:.0} 度", spread.to_degrees());
+}
+
+#[test]
+fn boss_roars_at_half_and_uses_a_second_move() {
+    let w = flat_world(2, 10);
+    let e = env(&w, false, false, &dark);
+    let mut mm = Mobs::new(4);
+    let mut m = mobs::Herd::alone(&mut mm);
+    let k = Mobs::boss_kind(0);
+    let i = m.add(k, [12.5, 11.0, 8.5]);
+    let mx = m.list[i].mx;
+    m.list[i].hp = mx / 2 - 1;
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let mut hp = Health::default();
+    let mut out = Out::default();
+    m.tick(&e, &mut me, &mut hp, 0.02, &mut out);
+    assert!(out.say.iter().any(|s| s.contains("怒吼")), "{:?}", out.say);
+    assert!(m.list[i].rr > 0.0 && m.list[i].rg);
+    assert_eq!(hp.hp, mobs::HP_MAX - 2, "吼叫扣 1 顆心");
+    // 第二階段:史萊姆王除了砸地,也會叫史萊姆
+    hp.wall = 999.0;
+    // 第二階段:史萊姆王除了砸地,也會在身邊叫史萊姆(晚上自己生的怪在 10 格外,不算)
+    let mut seen: Vec<u32> = m.list.iter().map(|x| x.id).collect();
+    let (mut called, mut slams) = (0, 0);
+    for _ in 0..1000 {
+        let bp = m.list.iter().find(|x| x.k == k).map(|b| (b.x, b.z)).unwrap();
+        let mut o = Out::default();
+        physics::step(e.world, &mut me, 0.02, 0.0, 0.0, 0.0, 4.3, 0.0);
+        m.tick(&e, &mut me, &mut hp, 0.02, &mut o);
+        slams += o.rings.len();
+        for x in m.list.iter() {
+            if !seen.contains(&x.id) {
+                seen.push(x.id);
+                if x.k == 4 && (x.x - bp.0).hypot(x.z - bp.1) < 4.0 {
+                    called += 1;
+                }
+            }
+        }
+    }
+    println!("第二階段 20 秒:砸地 {slams} 次、叫出 {called} 隻史萊姆");
+    assert!(called > 0 && slams > 0, "兩招都用了:砸地 {slams}、叫 {called}");
+}
+
+#[test]
+#[ignore]
+fn path_speed() {
+    // 量找路要多久:迷宮一樣的地,每隔一排一道有缺口的牆
+    use crate::path;
+    let mut w = flat_world(2, 10);
+    for x in (0..40).step_by(3) {
+        for z in 0..40 {
+            if (z + x * 7) % 13 != 0 {
+                for y in 11..=12 {
+                    w.set(x, y, z, STONE);
+                }
+            }
+        }
+    }
+    let t = std::time::Instant::now();
+    let mut n = 0;
+    for i in 0..200 {
+        let a = [1 + (i % 2) * 37, 11, 2 + i % 30];
+        if let Some(p) = path::find(&w, a, [38 - (i % 2) * 37, 11, 30 - i % 25]) {
+            n += p.len();
+        }
+    }
+    let ms = t.elapsed().as_secs_f64() * 1000.0;
+    println!("找 200 次路:{ms:.1} ms,一次 {:.2} ms(轉彎點共 {n} 個)", ms / 200.0);
+}
+
+// ---- 寵物的互動:坐下、討食、睡覺、蹭你、追著玩 ----
+
+fn pet_run(ps: &mut crate::pets::Pen, w: &mut World, l: &crate::pets::Lead, sky: &crate::pets::Sky, secs: f32) -> Vec<u32> {
+    let mut mm = Mobs::new(1);
+    let mut herd = mobs::Herd::alone(&mut mm);
+    let mut cols = vec![];
+    let mut t = 0.0;
+    while t < secs {
+        let mut out = crate::pets::Out::default();
+        let mut mo = Out::default();
+        ps.tick(w, l, &mut herd, sky, 0.02, &mut out, &mut mo);
+        cols.extend(mo.puffs.iter().filter(|p| p.glyph).map(|p| p.col));
+        t += 0.02;
+    }
+    cols
+}
+
+#[test]
+fn pets_sit_beg_sleep_and_play() {
+    use crate::pets::{self, Lead, PETS, Pets, Sky};
+    let mut w = flat_world(2, 10);
+    let day = Sky { dayf: 1.0, sun_el: 1.0, season: 0 };
+    let night = Sky { dayf: 0.0, sun_el: -1.0, season: 0 };
+    let mut pp = Pets::new(3);
+    let mut ps = pets::Pen::alone(&mut pp);
+    let i = ps.add(0, [11.5, 11.0, 8.5], false);
+    ps.list[i].aff = 30;
+    let mut l = Lead { x: 8.5, y: 11.0, z: 8.5, a: 0.0, fly: false, held: 0, dead: false };
+    // 你站著不動:走到旁邊坐下
+    pet_run(&mut ps, &mut w, &l, &day, 7.0);
+    assert!(ps.list[i].rest > 0.9, "坐下了:{}", ps.list[i].rest);
+    // 拿著牠最愛吃的:站起來、看著你跳
+    l.held = PETS[0].food;
+    let mut hops = 0;
+    for _ in 0..100 {
+        pet_run(&mut ps, &mut w, &l, &day, 0.02);
+        if ps.list[i].vy > 3.0 {
+            hops += 1;
+        }
+    }
+    assert_eq!(ps.list[i].mood, 3);
+    assert!(ps.list[i].rest < 0.2 && hops > 0, "討食:rest {} 跳 {hops} 次", ps.list[i].rest);
+    l.held = 0;
+    // 待在家、晚上:趴著睡,冒 z
+    ps.list[i].mode = 1;
+    (ps.list[i].hx, ps.list[i].hy, ps.list[i].hz) = (ps.list[i].x, ps.list[i].y, ps.list[i].z);
+    let cols = pet_run(&mut ps, &mut w, &l, &night, 6.0);
+    assert!(ps.list[i].rest > 1.5 && cols.contains(&0xbcd6ff), "睡著了:{}", ps.list[i].rest);
+    // 好感高:偶爾跑過來蹭你(冒愛心)
+    ps.list[i].mode = 0;
+    ps.list[i].aff = 80;
+    let cols = pet_run(&mut ps, &mut w, &l, &day, 90.0);
+    let hearts = cols.iter().filter(|&&c| c == 0xff5d86).count();
+    println!("90 秒蹭了你 {hearts} 次");
+    assert!(hearts > 0);
+    // 兩隻:偶爾繞著你追著玩
+    let j = ps.add(2, [6.5, 11.0, 8.5], false);
+    let (a, b) = (ps.list[i].id, ps.list[j].id);
+    let mut both = 0;
+    for _ in 0..3000 {
+        pet_run(&mut ps, &mut w, &l, &day, 0.04);
+        let m = |id: u32| ps.list.iter().find(|p| p.id == id).map_or(0, |p| p.mood);
+        if m(a) == 2 && m(b) == 2 {
+            both += 1;
+        }
+    }
+    println!("120 秒裡追著玩 {:.1} 秒", both as f32 * 0.04);
+    assert!(both > 0, "追著玩過");
+}
+
+#[test]
+fn mobs_go_around_a_wall_to_a_flying_player() {
+    // 你飛在牆另一邊 6 格高:怪物還是繞過牆,走到你正下方
+    let w = wall_world();
+    let e = env(&w, false, false, &dark);
+    let mut mm = Mobs::new(5);
+    let mut m = mobs::Herd::alone(&mut mm);
+    let k = melee_kind();
+    m.add(k, [16.5, 11.0, 8.5]);
+    let mut me = Player::new([8.5, 17.0, 8.5]);
+    me.flying = true;
+    let mut hp = Health::default();
+    for _ in 0..600 {
+        me.pos = [8.5, 17.0, 8.5];
+        run(&mut m, &e, &mut me, &mut hp, 0.02);
+    }
+    let mb = m.list.iter().find(|x| x.k == k).unwrap();
+    let d = (mb.x - 8.5).hypot(mb.z - 8.5);
+    println!("12 秒後在 ({:.1}, {:.1}),離你正下方 {d:.1} 格", mb.x, mb.z);
+    assert!(d < 3.0, "繞到你下面了:{d}");
+}

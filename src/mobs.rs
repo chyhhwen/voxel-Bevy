@@ -6,6 +6,7 @@
 
 use crate::block::*;
 use crate::items::{self, Id};
+use crate::path;
 use crate::physics::{self, Player};
 use crate::world::{CH, World};
 
@@ -304,6 +305,17 @@ pub struct Mob {
     pub sc: f32,
     pub sl: u8,
     pub rg: bool,
+    /// Boss 吼叫還剩幾秒(剩一半血時:站著吼、把人推開,之後換第二階段)
+    pub rr: f32,
+    /// Boss 出過幾次招(第二階段單數次換另一招)
+    pub mv: u8,
+    /// 面向(0 朝 +z);NaN = 沒算過(連線的客人那邊),畫的時候面向自己
+    pub yw: f32,
+    /// 找到的路(每個轉彎的腳底中心),和幾秒後重找
+    pub wp: Vec<[f32; 3]>,
+    pub pt: f32,
+    /// 骷髏射手橫著走:正負是方向,大小是還要走幾秒
+    pub sf: f32,
 }
 
 impl Mob {
@@ -312,7 +324,7 @@ impl Mob {
     }
     pub fn new(id: u32, k: usize, x: f32, y: f32, z: f32) -> Mob {
         let hp = KINDS[k].hp;
-        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false }
+        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0 }
     }
 }
 
@@ -1385,9 +1397,14 @@ impl<'a> Herd<'a> {
     /// 一個小步(h 秒):怪物追你、打你、射箭,曬太陽、泡岩漿會受傷;箭飛;時間到就生新的
     pub fn tick(&mut self, env: &Env, me: &mut Player, hp: &mut Health, h: f32, out: &mut Out) {
         let w = env.world;
+        let me_ok = !hp.dead && !env.creative;
+        let flank = flank_slots(self.list.iter().map(|m| &**m), me_ok, me.pos, env.others);
+        // 一步最多找 3 次路(迷宮裡一次約 1.6 ms),其他的下一步再找
+        let mut finds = 0;
         let mut i = if self.st.remote { 0 } else { self.list.len() };
         while i > 0 {
             i -= 1;
+            let r0 = self.rnd();
             let m: &mut Mob = &mut self.list[i];
             let kd = m.kind();
             m.ht = (m.ht - h).max(0.0);
@@ -1426,24 +1443,10 @@ impl<'a> Herd<'a> {
             knock_slow(m, h);
             let (px, pz) = (m.x, m.z);
             // 追最近的人(16 格內):你,或連線時一起玩的人(ti = Some(第幾個))
-            let mut d = 16.0;
-            let mut ti: Option<Option<usize>> = None;
-            let mut tp = me.pos;
-            if !hp.dead && !env.creative {
-                let dm = (me.pos[0] - m.x).hypot(me.pos[2] - m.z);
-                if dm < d {
-                    d = dm;
-                    ti = Some(None);
-                }
-            }
-            for (k, o) in env.others.iter().enumerate() {
-                let dk = (o[0] - m.x).hypot(o[2] - m.z);
-                if dk < d {
-                    d = dk;
-                    ti = Some(Some(k));
-                    tp = *o;
-                }
-            }
+            let (ti, tp, d) = match pick_target(m, me_ok, me.pos, env.others) {
+                Some((t, p, d)) => (Some(t), p, d),
+                None => (None, me.pos, 16.0),
+            };
             let mut shot = None;
             let tg = ti.is_some();
             let mut boss_do = None;
@@ -1451,16 +1454,91 @@ impl<'a> Herd<'a> {
                 boss_do = boss_tick(m, kd, b, tg, h, out);
             }
             if tg {
-                let (dx, dz, dy) = (tp[0] - m.x, tp[2] - m.z, tp[1] - m.y);
+                let dy = tp[1] - m.y;
                 let angry = if m.rg { 1.3 } else { 1.0 };
-                let sp = angry * if kd.shoot > 0 {
-                    if d > 9.0 { kd.sp } else if d < 5.0 { -kd.sp } else { 0.0 }
+                let eye = [m.x, m.y + 1.5, m.z];
+                let aim = [tp[0], tp[1] + 1.2, tp[2]];
+                let los = kd.shoot > 0 && !line_blocked(w, eye, aim);
+                // 要走去哪、多快(負的 = 往後退)、要不要橫著走
+                let mut goal = tp;
+                let mut side = 0.0;
+                let sp = angry * if m.rr > 0.0 {
+                    0.0
+                } else if kd.shoot > 0 {
+                    if d > 9.0 || (!los && d > 2.5) {
+                        kd.sp
+                    } else if d < 5.0 {
+                        -kd.sp
+                    } else {
+                        // 距離剛好:一邊橫著走一邊射
+                        if m.sf.abs() < 1e-3 {
+                            m.sf = if r0 < 0.5 { 1.0 } else { -1.0 } * (1.2 + r0 * 1.5);
+                        }
+                        side = m.sf.signum();
+                        kd.sp * 0.6
+                    }
                 } else if d > 1.4 * kd.sx {
                     kd.sp
                 } else {
                     0.0
                 };
-                let (mx, mz) = (dx / d.max(1e-6) * sp * h, dz / d.max(1e-6) * sp * h);
+                m.sf = if m.sf > 0.0 { (m.sf - h).max(0.0) } else { (m.sf + h).min(0.0) };
+                // 包抄:幾隻追同一個人時,每隻從自己那一邊繞過去
+                let off = flank.get(i).copied().unwrap_or(0.0);
+                if off != 0.0 && d > 3.0 && sp > 0.0 {
+                    let (ux, uz) = ((m.x - tp[0]) / d, (m.z - tp[2]) / d);
+                    let (c, s) = (off.cos(), off.sin());
+                    // 目標點:在你旁邊、跟牠差 off 角度、距離是牠的七成(一路斜著繞過來)
+                    let r = d * 0.7;
+                    goal = [tp[0] + (ux * c + uz * s) * r, tp[1], tp[2] + (uz * c - ux * s) * r];
+                }
+                // 找路:直直走不過去(牆、坑、岩漿)就繞;很近了就直接撲過去
+                m.pt -= h;
+                if sp <= 0.0 || side != 0.0 || d < 2.2 {
+                    m.wp.clear();
+                } else if m.pt <= 0.0 && m.gr && finds < 3 {
+                    m.pt = 0.5 + r0 * 0.3;
+                    m.wp.clear();
+                    if let Some(c) = path::cell_of(w, [m.x, m.y, m.z])
+                        && !path::direct(w, c, goal)
+                    {
+                        finds += 1;
+                        let gc = path::cell_of(w, goal)
+                            .or_else(|| path::cell_of(w, tp))
+                            .unwrap_or([tp[0].floor() as i32, tp[1].floor() as i32, tp[2].floor() as i32]);
+                        if let Some(p) = path::find(w, c, gc) {
+                            m.wp = p.iter().map(|q| [q[0] as f32 + 0.5, q[1] as f32, q[2] as f32 + 0.5]).collect();
+                        }
+                    }
+                }
+                while let Some(q) = m.wp.first() {
+                    if (q[0] - m.x).hypot(q[2] - m.z) < 0.4 && (q[1] - m.y).abs() < 1.2 {
+                        m.wp.remove(0);
+                    } else {
+                        break;
+                    }
+                }
+                let (gx, gz) = match m.wp.first() {
+                    Some(q) => {
+                        // 下一格比較高:走近了就先跳
+                        if q[1] > m.y + 0.5 && m.gr && m.jc == 0.0 && (q[0] - m.x).hypot(q[2] - m.z) < 1.5 {
+                            m.vy = 7.4;
+                            m.jc = 0.6;
+                        }
+                        (q[0], q[2])
+                    }
+                    None if sp < 0.0 => (tp[0], tp[2]),
+                    None => (goal[0], goal[2]),
+                };
+                let (gdx, gdz) = (gx - m.x, gz - m.z);
+                let gd = gdx.hypot(gdz).max(1e-6);
+                let (ux, uz) = if side != 0.0 {
+                    let (tx, tz) = ((tp[0] - m.x) / d.max(1e-6), (tp[2] - m.z) / d.max(1e-6));
+                    (-tz * side, tx * side)
+                } else {
+                    (gdx / gd, gdz / gd)
+                };
+                let (mx, mz) = (ux * sp * h, uz * sp * h);
                 let knocked = m.kx != 0.0 || m.kz != 0.0;
                 if knocked {
                     let (kx, kz) = (m.kx * h, m.kz * h);
@@ -1468,19 +1546,27 @@ impl<'a> Herd<'a> {
                 } else {
                     body_move(w, m, mx, m.vy * h, mz);
                 }
-                if m.gr && m.jc == 0.0 && !knocked && (m.x - px).abs() + (m.z - pz).abs() < mx.abs() + mz.abs() - 1e-4 {
+                let stuck = !knocked && (m.x - px).abs() + (m.z - pz).abs() < mx.abs() + mz.abs() - 1e-4;
+                if stuck && side != 0.0 {
+                    m.sf = -m.sf;
+                } else if m.gr && m.jc == 0.0 && stuck {
                     m.vy = 7.4;
                     m.jc = 0.6;
                 }
+                // 面向:走路時看前面,快打到、射箭、站著時看人
+                let ta = if kd.shoot > 0 || d < 3.0 || sp <= 0.0 || side != 0.0 || !m.moving {
+                    (tp[0] - m.x).atan2(tp[2] - m.z)
+                } else {
+                    ux.atan2(uz)
+                };
+                m.yw = turn(m.yw, ta, h * 8.0);
                 if kd.shoot > 0 {
-                    let from = [m.x, m.y + 1.5, m.z];
-                    let to = [tp[0], tp[1] + 1.2, tp[2]];
-                    if d < 14.0 && m.ck == 0.0 && !line_blocked(w, from, to) {
+                    if d < 14.0 && m.ck == 0.0 && los {
                         m.ck = 2.2;
                         m.at = 0.35;
-                        shot = Some((from, to, kd.shoot));
+                        shot = Some((eye, aim, kd.shoot));
                     }
-                } else if d < 1.5 * kd.sx && dy.abs() < 2.0 && m.ck == 0.0 {
+                } else if d < 1.5 * kd.sx && dy.abs() < 2.0 && m.ck == 0.0 && m.rr <= 0.0 {
                     m.ck = 1.0;
                     m.at = 0.35;
                     match ti {
@@ -1489,6 +1575,7 @@ impl<'a> Herd<'a> {
                     }
                 }
             } else {
+                m.wp.clear();
                 let (kx, kz) = (m.kx * h, m.kz * h);
                 body_move(w, m, kx, m.vy * h, kz);
             }
@@ -1548,6 +1635,31 @@ impl<'a> Herd<'a> {
                         self.arrows.push(Held::New(a));
                     }
                     out.puffs.push(Puff::new([mx_, y0, mz_], b.fx, 10, 0.9, 2.0));
+                }
+                Some(BossDo::Roar) => {
+                    // 6 格內(上下 3 格)的人被推開、扣 1 顆心
+                    let fx = kd.boss.map_or(0xffffff, |b| b.fx);
+                    let near = |p: &[f32; 3]| (p[0] - mx_).hypot(p[2] - mz_) < 6.0 && (p[1] - my_).abs() < 3.0;
+                    if me_ok && near(&me.pos) {
+                        hp.hurt(2, Some((mx_, mz_)), me, env.creative);
+                        let (dx, dz) = (me.pos[0] - mx_, me.pos[2] - mz_);
+                        let l = dx.hypot(dz).max(1e-6);
+                        me.vx += dx / l * 5.0;
+                        me.vz += dz / l * 5.0;
+                    }
+                    for (k, o) in env.others.iter().enumerate() {
+                        if near(o) {
+                            out.hit_others.push((k, 2, mx_, mz_));
+                        }
+                    }
+                    for j in 0..20 {
+                        let a = j as f32 / 20.0 * std::f32::consts::TAU;
+                        out.puffs.push(Puff::new([mx_ + a.cos() * 1.5, my_ + 1.0 * kd.sy, mz_ + a.sin() * 1.5], fx, 2, 0.8, 2.2));
+                    }
+                    out.rings.push(("boom", [mx_, my_ + 0.3, mz_]));
+                    if (me.pos[0] - mx_).hypot(me.pos[2] - mz_) < 14.0 {
+                        hp.shake_t = 0.5;
+                    }
                 }
                 None => {}
             }
@@ -1725,25 +1837,118 @@ impl<'a> Herd<'a> {
     }
 }
 
+/// 這隻要追誰:(None 你 · Some(k) 第 k 個一起玩的人, 他的腳, 水平距離)。16 格內最近的
+fn pick_target(m: &Mob, me_ok: bool, me: [f32; 3], others: &[[f32; 3]]) -> Option<(Option<usize>, [f32; 3], f32)> {
+    let mut best = None;
+    let mut d = 16.0;
+    if me_ok {
+        let dm = (me[0] - m.x).hypot(me[2] - m.z);
+        if dm < d {
+            d = dm;
+            best = Some((None, me, dm));
+        }
+    }
+    for (k, o) in others.iter().enumerate() {
+        let dk = (o[0] - m.x).hypot(o[2] - m.z);
+        if dk < d {
+            d = dk;
+            best = Some((Some(k), *o, dk));
+        }
+    }
+    best
+}
+
+/// 包抄:追同一個人、還在 3 格外的近戰怪物,照繞著那個人的角度排,
+/// 每隻往自己那一邊偏一點(回傳每隻要偏的角度,0 = 直直走)
+fn flank_slots<'a>(list: impl Iterator<Item = &'a Mob>, me_ok: bool, me: [f32; 3], others: &[[f32; 3]]) -> Vec<f32> {
+    let mut off = vec![];
+    // (追誰, 從那個人看過來的方向, 第幾隻)
+    let mut v: Vec<(i32, f32, f32, usize)> = vec![];
+    for (i, m) in list.enumerate() {
+        off.push(0.0);
+        let kd = m.kind();
+        if kd.shoot > 0 || kd.boss.is_some() {
+            continue;
+        }
+        if let Some((t, tp, d)) = pick_target(m, me_ok, me, others)
+            && d > 3.0
+        {
+            v.push((t.map_or(-1, |k| k as i32), (m.x - tp[0]) / d, (m.z - tp[2]) / d, i));
+        }
+    }
+    v.sort_by_key(|e| e.0);
+    for g in v.chunk_by(|a, b| a.0 == b.0) {
+        if g.len() < 2 {
+            continue;
+        }
+        // 平均方向當正前方,每隻照偏左偏右排好
+        let (sx, sz) = g.iter().fold((0.0, 0.0), |a, e| (a.0 + e.1, a.1 + e.2));
+        let base = sx.atan2(sz);
+        let mut r: Vec<(f32, usize)> = g.iter().map(|e| (wrap(e.1.atan2(e.2) - base), e.3)).collect();
+        r.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let n = r.len() as f32;
+        for (j, (_, i)) in r.into_iter().enumerate() {
+            off[i] = ((j as f32 - (n - 1.0) / 2.0) * 0.6).clamp(-1.2, 1.2);
+        }
+    }
+    off
+}
+
+/// 角度換到 −π..π
+fn wrap(a: f32) -> f32 {
+    let t = std::f32::consts::TAU;
+    let a = a.rem_euclid(t);
+    if a > std::f32::consts::PI { a - t } else { a }
+}
+
+/// 從 a 往 b 轉(k:這一步轉多少比例);a 是 NaN 就直接轉到 b
+fn turn(a: f32, b: f32, k: f32) -> f32 {
+    if a.is_nan() {
+        return b;
+    }
+    wrap(a + wrap(b - a) * k.min(1.0))
+}
+
 /// Boss 這一步要出的招(在 tick 裡做,因為要動到別的怪物和箭)
 enum BossDo {
     Slam(Boss),
     Call(Boss),
     Volley(Boss),
+    /// 剩一半血:吼一聲,把 6 格內的人推開
+    Roar,
+}
+
+/// 第二階段每兩次出招換一次的招:史萊姆王、法老叫手下,古樹王、熔岩巨獸跳起來砸地,冰霜巨人射冰柱
+fn alt_sk(reg: i8) -> u8 {
+    match reg {
+        0 | 2 => 2,
+        1 | 3 => 1,
+        _ => 3,
+    }
 }
 
 /// Boss 自己的動作:剩一半血發怒;砸地的跳起和落下;時間到就出招(tg:有人可以打)
 fn boss_tick(m: &mut Mob, kd: &Kind, b: Boss, tg: bool, h: f32, out: &mut Out) -> Option<BossDo> {
-    if !m.rg && m.hp < m.mx / 2 {
-        m.rg = true;
-        out.say.push(format!("{} 發怒了!變得更快", kd.n));
-    }
+    // 第二階段用的招式數值(原本沒有的那招給一組)
+    let b2 = Boss { sd: if b.sd > 0 { b.sd } else { 4 + kd.reg as i32 }, ad: if b.ad > 0 { b.ad } else { 5 }, an: if b.an > 0 { b.an } else { 5 }, ..b };
     if m.sl == 2 && !m.gr {
         m.sl = 1;
     }
     if m.sl == 1 && m.gr {
         m.sl = 0;
-        return Some(BossDo::Slam(b));
+        return Some(BossDo::Slam(b2));
+    }
+    if !m.rg && m.hp < m.mx / 2 {
+        m.rg = true;
+        m.rr = 1.4;
+        m.mv = 0;
+        m.sc = 1.0;
+        out.say.push(format!("{} 怒吼一聲,變快了,還會用新的招!", kd.n));
+        return Some(BossDo::Roar);
+    }
+    if m.rr > 0.0 {
+        m.rr = (m.rr - h).max(0.0);
+        return None;
     }
     if !tg {
         return None;
@@ -1752,12 +1957,15 @@ fn boss_tick(m: &mut Mob, kd: &Kind, b: Boss, tg: bool, h: f32, out: &mut Out) -
     if m.sc > 0.0 {
         return None;
     }
-    m.sc = match b.sk {
-        2 => 12.0,
+    m.mv = m.mv.wrapping_add(1);
+    let sk = if m.rg && m.mv % 2 == 0 { alt_sk(kd.reg) } else { b.sk };
+    m.sc = match sk {
+        2 => if b.sk == 2 { 12.0 } else { 8.0 },
         1 => 6.0,
         _ => 4.0,
     } * if m.rg { 0.6 } else { 1.0 };
-    match b.sk {
+    let b = b2;
+    match sk {
         1 => {
             if m.gr {
                 m.vy = 10.0;

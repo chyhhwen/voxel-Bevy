@@ -428,9 +428,23 @@ pub struct Pet {
     side_t: f32,
     fw: bool,
     fb: [f32; 2],
+    /// 坐下、趴下:0 站著 · 1 坐著(你站著不動時)· 2 趴著睡(待在家、該睡的時候)
+    pub rest: f32,
+    /// 正在做的事:0 沒有 · 1 跑過來蹭你 · 2 跟另一隻繞著你追著玩 · 3 討食;還剩幾秒
+    pub mood: u8,
+    mt: f32,
+    /// 幾秒後可以再來蹭你、找人玩;追著玩的相位;睡覺冒 z 的計時
+    fun: f32,
+    ph: f32,
+    zt: f32,
 }
 
 impl Pet {
+    /// 截圖用:馬上開始做某件事(1 蹭你、2 追著玩,ph 是繞圈的起點),做久一點
+    pub fn act(&mut self, mood: u8, ph: f32) {
+        (self.mood, self.ph, self.fun) = (mood, ph, 99.0);
+        self.mt = if mood == 2 { 99.0 } else { 5.0 };
+    }
     fn new(id: u32, s: usize, [x, y, z]: [f32; 3], wild: bool, rng: &mut Rng) -> Pet {
         Pet {
             id,
@@ -468,6 +482,12 @@ impl Pet {
             side_t: 0.0,
             fw: false,
             fb: [0.0, 0.0],
+            rest: 0.0,
+            mood: 0,
+            mt: 0.0,
+            fun: 10.0 + rng.f() * 20.0,
+            ph: 0.0,
+            zt: 0.0,
         }
     }
     pub fn r(&self) -> f32 {
@@ -559,11 +579,14 @@ pub struct Pets {
     pub rng: Rng,
     /// 寵物頁按的「叫過來」(下一步拉到你旁邊)
     pub calls: Vec<u32>,
+    /// 你站著不動幾秒了、上一步在哪
+    still: f32,
+    last: [f32; 2],
 }
 
 impl Pets {
     pub fn new(seed: u32) -> Pets {
-        Pets { born: Vec::new(), gone: Vec::new(), wipe: false, seen: 0, tamed: 0, coins: 0, seq: 0, spawn_t: 2.0, think_t: 0.0, rng: Rng(seed.max(1)), calls: Vec::new() }
+        Pets { born: Vec::new(), gone: Vec::new(), wipe: false, seen: 0, tamed: 0, coins: 0, seq: 0, spawn_t: 2.0, think_t: 0.0, rng: Rng(seed.max(1)), calls: Vec::new(), still: 0.0, last: [0.0, 0.0] }
     }
     pub fn seen_n(&self) -> u32 {
         self.seen.count_ones()
@@ -1123,6 +1146,11 @@ impl Pen<'_> {
             self.st.spawn_t = 4.0 + self.st.rng.f() * 3.0;
             self.spawn_animal(w, l, sky);
         }
+        // 你站著不動多久了(寵物會坐下、跑來蹭你、找人玩)
+        let mv = (l.x - self.st.last[0]).hypot(l.z - self.st.last[1]);
+        self.st.still = if mv < 0.02 && !l.dead { self.st.still + h } else { 0.0 };
+        self.st.last = [l.x, l.z];
+        let still = self.st.still;
         self.st.think_t -= h;
         let think = self.st.think_t <= 0.0;
         if think {
@@ -1140,6 +1168,26 @@ impl Pen<'_> {
         let mut fan_j = 0;
         let spots: Vec<(u32, f32, f32)> = list.iter().filter(|p| !p.wild).map(|p| (p.id, p.x, p.z)).collect();
         let rng = &mut self.st.rng;
+        // 兩隻跟著你、閒著的寵物,偶爾繞著你追著玩(平均二十幾秒找一次)
+        if think && still > 2.0 && rng.f() < 0.012 {
+            let idle: Vec<usize> = (0..list.len())
+                .filter(|&i| {
+                    let p = &list[i];
+                    !p.wild && p.mode == 0 && p.mood == 0 && p.fun <= 0.0 && p.foe.is_none() && PETS[p.s].fly == 0.0
+                })
+                .collect();
+            if idle.len() >= 2 {
+                let a = rng.pick(idle.len());
+                let b = (a + 1 + rng.pick(idle.len() - 1)) % idle.len();
+                for (j, i) in [idle[a], idle[b]].into_iter().enumerate() {
+                    let p = &mut list[i];
+                    p.mood = 2;
+                    p.mt = 5.0;
+                    p.ph = j as f32 * std::f32::consts::PI;
+                    p.fun = 30.0 + rng.f() * 30.0;
+                }
+            }
+        }
         let mut k = list.len();
         while k > 0 {
             k -= 1;
@@ -1254,6 +1302,84 @@ impl Pen<'_> {
                 }
                 if (p.x - p.hx).hypot(p.z - p.hz) > 12.0 || p.y < p.hy - 8.0 {
                     (p.x, p.y, p.z, p.vy) = (p.hx, p.hy, p.hz, 0.0);
+                }
+            }
+            if !p.wild {
+                let dl = (l.x - p.x).hypot(l.z - p.z);
+                p.fun = (p.fun - h).max(0.0);
+                p.mt = (p.mt - h).max(0.0);
+                if p.mt <= 0.0 {
+                    p.mood = 0;
+                }
+                if l.held == d.food && dl < 7.0 && !l.dead && p.mood != 2 {
+                    // 討食:你拿著牠最愛吃的,走過來看著你跳
+                    p.mood = 3;
+                    p.mt = 0.3;
+                    look = Some([l.x, l.z]);
+                    if dl > p.r() + 1.2 {
+                        (gx, gz, speed) = (l.x, l.z, d.spd * 1.2);
+                    } else {
+                        speed = 0.0;
+                        if p.gr && d.fly == 0.0 && p.vy <= 0.0 && rng.f() < h * 2.5 {
+                            p.vy = 4.0;
+                        }
+                    }
+                } else if think && p.mood == 0 && p.mode == 0 && p.fun <= 0.0 && p.aff >= 50 && still > 2.0 && dl < 9.0 && rng.f() < 0.02 {
+                    // 好感 50 以上:偶爾跑過來蹭你
+                    p.mood = 1;
+                    p.mt = 5.0;
+                    p.fun = 25.0 + rng.f() * 25.0;
+                }
+                match p.mood {
+                    1 => {
+                        if dl > p.r() + 0.6 {
+                            (gx, gz, speed) = (l.x, l.z, d.spd * 1.5);
+                            look = None;
+                        } else {
+                            speed = 0.0;
+                            look = Some([l.x, l.z]);
+                            if p.mt > 1.2 {
+                                p.mt = 1.2;
+                                if d.fly == 0.0 && p.gr {
+                                    p.vy = 4.5;
+                                }
+                                mob_out.puffs.push(Puff::glyph([p.x, p.y + p.h() + 0.1, p.z], 0xff5d86, 5, 0.5, 1.3));
+                            }
+                        }
+                    }
+                    2 => {
+                        // 兩隻在你身邊的圓上,一前一後追著跑
+                        p.ph += h * 1.6;
+                        let r = 2.8 + d.r;
+                        (gx, gz, speed) = (l.x + p.ph.sin() * r, l.z + p.ph.cos() * r, d.spd * 1.5);
+                        look = None;
+                    }
+                    _ => {}
+                }
+                // 坐下(你站著不動 4 秒)、趴著睡(待在家、該睡的時候:晚上,貓頭鷹是白天)
+                let sleepy = match d.time {
+                    Time::Night => sky.dayf > 0.6,
+                    _ => sky.dayf < 0.25,
+                };
+                let want = if p.foe.is_some() || p.mood != 0 || d.fly > 0.0 {
+                    0.0
+                } else if p.mode == 1 && sleepy {
+                    2.0
+                } else if p.mode == 0 && still > 4.0 && speed == 0.0 {
+                    1.0
+                } else {
+                    0.0
+                };
+                p.rest += (want - p.rest).clamp(-h * 3.0, h * 1.5);
+                if want > 0.0 {
+                    speed = 0.0;
+                }
+                if p.rest > 1.5 {
+                    p.zt -= h;
+                    if p.zt <= 0.0 {
+                        p.zt = 2.0 + rng.f();
+                        mob_out.puffs.push(Puff::glyph([p.x, p.y + p.h() * 0.7 + 0.2, p.z], 0xbcd6ff, 1, 0.1, 0.5));
+                    }
                 }
             }
             if d.dmg > 0 && !p.wild {
