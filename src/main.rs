@@ -1,5 +1,5 @@
-//! VOXEL 電腦版。遊戲邏輯(方塊、地形、世界、光、網格、物理、存檔)在其他檔案,不依賴 Bevy;
-//! 這裡只負責接上畫面、輸入、日夜和介面。
+//! VOXEL 電腦版。遊戲規則(方塊、地形、世界、光、網格、物理、存檔)在其他檔案,不碰畫面;
+//! 遊戲狀態是一份份 Bevy 資源(下面「遊戲狀態」),這裡接上畫面、輸入、日夜和介面。
 
 mod block;
 mod drops;
@@ -21,6 +21,9 @@ mod mesh;
 mod minimap;
 mod mobs;
 mod mobview;
+mod mp;
+mod netui;
+mod rtc;
 mod people;
 mod pets;
 mod petui;
@@ -89,7 +92,7 @@ struct VoxelUniform {
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
-struct VoxelMaterial {
+pub struct VoxelMaterial {
     #[uniform(0)]
     u: VoxelUniform,
     #[texture(1, dimension = "2d_array")]
@@ -114,88 +117,28 @@ impl Material for VoxelMaterial {
     }
 }
 
-// ---- 遊戲狀態 ----
+// ---- 遊戲狀態:一份份資源,系統只拿自己要的 ----
 
+/// 地形產生器(背景執行緒也要用,所以包在 Arc 裡)
 #[derive(Resource)]
-struct Game {
-    world: World,
-    terrain_gen: Arc<terrain::Gen>,
+pub struct Terrain(pub Arc<terrain::Gen>);
+
+/// 區塊的畫面:網格實體、背景畫的工作、火把光、兩種材質
+#[derive(Resource)]
+pub struct Chunks {
     /// 每個區塊的兩個網格(不透明、半透明)
-    entities: HashMap<ChunkPos, [Option<Entity>; 2]>,
-    tasks: HashMap<ChunkPos, Task<mesh::MeshData>>,
-    pending: HashSet<ChunkPos>,
-    dir: PathBuf,
-    solid: Handle<VoxelMaterial>,
-    blend: Handle<VoxelMaterial>,
-    day: u32,
-    tod: f32,
-    weather: u8,
-    rng: u32,
-    cloud_t: f32,
-    /// 地上的東西
-    drops: drops::Drops,
-    /// 正在挖哪一格、挖了多少(0..1)
-    mine: Option<([i32; 3], f32)>,
-    /// 按住 E 連續放方塊的間隔
-    use_cd: f32,
+    pub entities: HashMap<ChunkPos, [Option<Entity>; 2]>,
+    pub tasks: HashMap<ChunkPos, Task<mesh::MeshData>>,
+    pub pending: HashSet<ChunkPos>,
     /// 每個區塊的火把光(畫網格時順便算好的),怪物生成和亮度用
-    torch: HashMap<ChunkPos, Vec<u8>>,
-    mobs: mobs::Mobs,
-    health: mobs::Health,
-    /// 職業、等級、魔力、技能
-    rpg: rpg::Rpg,
-    /// 技能的粒子和光圈
-    fx: fx::Fx,
-    /// 種田:農場時鐘、發現的作物、料理效果
-    farm: farm::Farm,
-    /// 寵物:野生動物、你的寵物、圖鑑
-    pets: pets::Pets,
-    /// 穿在身上的裝備
-    worn: gear::Worn,
-    /// 金幣(市集買賣、鸚鵡撿回來的)
-    coins: u32,
-    /// 打倒過哪些地區的 Boss(一個位元一個地區)
-    boss_beaten: u8,
-    /// 每種藍圖蓋過幾棟(成就用)
-    built: [u16; 5],
-    /// 這個世界的地城
-    dungeons: Vec<dungeon::Dun>,
-    /// 和平模式:不生怪物、叫不出 Boss(設定)
-    peace: bool,
-    /// 進度和成就(跟著你,不跟著世界)
-    prog: prog::Prog,
-    /// 村民的任務
-    quests: village::Quests,
-    /// 村民站的地方
-    npcs: Vec<village::Spot>,
-    /// 下次看地區、地城、成就的倒數(秒)
-    prog_t: f32,
-    /// 新手引導:做完了哪幾步(位元);None 關掉了
-    tut: Option<u8>,
-    /// 新手引導:走了多遠、轉了多少、「做得好」還要顯示多久、上一格的位置和面向
-    tut_last: Option<([f32; 3], f32)>,
-    tut_walk: f32,
-    tut_turn: f32,
-    tut_ok: f32,
-    /// 要跳出來的通知(沒有背包可用的地方先放這裡,例如換季)
-    say: Vec<String>,
-    /// 睡覺後畫面從黑慢慢亮回來(1 → 0)
-    sleep_fade: f32,
-    /// 下一格就存檔(睡醒)
-    save_now: bool,
-    /// 早上 6 點到了(或睡醒):寵物帶東西回來
-    morning: bool,
-    /// 拖進來、等你按「換成這個世界」的網頁版存檔
-    import: Option<Box<websave::Import>>,
-    /// 按了「換成這個世界」:下一次存檔時換
-    import_go: bool,
-    /// 已經換掉了、正在重開:不再寫任何存檔
-    frozen: bool,
+    pub torch: HashMap<ChunkPos, Vec<u8>>,
+    pub solid: Handle<VoxelMaterial>,
+    pub blend: Handle<VoxelMaterial>,
 }
 
-impl Game {
+impl Chunks {
     /// 火把光 0–14(區塊還沒畫好就當 0)
-    fn torch_at(&self, x: i32, y: i32, z: i32) -> u8 {
+    pub fn torch_at(&self, x: i32, y: i32, z: i32) -> u8 {
         if !(0..world::CH).contains(&y) {
             return 0;
         }
@@ -204,28 +147,142 @@ impl Game {
     }
 }
 
-impl Game {
-    fn season(&self) -> usize {
+/// 存檔:資料夾、什麼時候存、匯入的網頁版存檔
+#[derive(Resource)]
+pub struct Saves {
+    pub dir: PathBuf,
+    /// 下一格就存檔(睡醒)
+    pub save_now: bool,
+    /// 拖進來、等你按「換成這個世界」的網頁版存檔
+    pub import: Option<Box<websave::Import>>,
+    /// 按了「換成這個世界」:下一次存檔時換
+    pub import_go: bool,
+    /// 已經換掉了、正在重開:不再寫任何存檔
+    pub frozen: bool,
+}
+
+/// 時間和天氣
+#[derive(Resource)]
+pub struct Clock {
+    pub day: u32,
+    pub tod: f32,
+    pub weather: u8,
+    pub rng: u32,
+    pub cloud_t: f32,
+    /// 睡覺後畫面從黑慢慢亮回來(1 → 0)
+    pub sleep_fade: f32,
+    /// 早上 6 點到了(或睡醒):寵物帶東西回來
+    pub morning: bool,
+}
+
+impl Clock {
+    pub fn season(&self) -> usize {
         farm::season_of(self.day)
     }
-    /// 生命上限:職業給的,加上味噌湯的「生命+2心」
-    fn max_hp(&self) -> i32 {
-        self.rpg.max_hp() + if self.farm.buff(farm::Fx::Hp) { 4 } else { 0 }
-    }
-    /// 半夜:下一天,也許換季,擲天氣
-    fn new_day(&mut self) {
-        let was = self.season();
-        self.day += 1;
-        if self.season() != was {
-            self.say.push(format!("{}天到了", SEASONS[self.season()]));
-        }
-        let (p, kind) = [(0.3, 1), (0.2, 1), (0.25, 1), (0.45, 2)][self.season()];
-        self.weather = if self.rnd() < p { kind } else { 0 };
-    }
-    fn rnd(&mut self) -> f32 {
+    pub fn rnd(&mut self) -> f32 {
         self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (self.rng >> 8) as f32 / 16_777_216.0
     }
+}
+
+/// 正在挖哪一格、挖了多少(0..1);按住 E 連續放方塊的間隔
+#[derive(Resource, Default)]
+pub struct Mining {
+    pub at: Option<([i32; 3], f32)>,
+    pub cd: f32,
+}
+
+/// 金幣(市集買賣、鸚鵡撿回來的)
+#[derive(Resource, Default)]
+pub struct Wallet {
+    pub coins: u32,
+}
+
+/// 這個世界的故事:Boss、蓋過的房子、地城、村民站的地方
+#[derive(Resource)]
+pub struct Story {
+    /// 打倒過哪些地區的 Boss(一個位元一個地區)
+    pub boss_beaten: u8,
+    /// 每種藍圖蓋過幾棟(成就用)
+    pub built: [u16; 5],
+    pub dungeons: Vec<dungeon::Dun>,
+    /// 和平模式:不生怪物、叫不出 Boss(設定)
+    pub peace: bool,
+    pub npcs: Vec<village::Spot>,
+    /// 下次看地區、地城、成就的倒數(秒)
+    pub prog_t: f32,
+}
+
+/// 新手引導:做完了哪幾步(位元,None 關掉了)、走了多遠、轉了多少、「做得好」還要顯示多久
+#[derive(Resource, Default)]
+pub struct Tut {
+    pub on: Option<u8>,
+    pub last: Option<([f32; 3], f32)>,
+    pub walk: f32,
+    pub turn: f32,
+    pub ok: f32,
+}
+
+/// 要跳出來的通知(沒有背包可用的地方先放這裡,例如換季)
+#[derive(Resource, Default, Deref, DerefMut)]
+pub struct Says(pub Vec<String>);
+
+/// 大部分系統用不到這麼多;只有串起整個遊戲的那幾個(移動、互動、連線、存檔)一次拿全部
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Game<'w> {
+    pub world: ResMut<'w, World>,
+    pub terrain: Res<'w, Terrain>,
+    pub chunks: ResMut<'w, Chunks>,
+    pub saves: ResMut<'w, Saves>,
+    pub clock: ResMut<'w, Clock>,
+    pub drops: ResMut<'w, drops::Drops>,
+    pub mining: ResMut<'w, Mining>,
+    pub mobs: ResMut<'w, mobs::Mobs>,
+    pub health: ResMut<'w, mobs::Health>,
+    pub rpg: ResMut<'w, rpg::Rpg>,
+    pub fx: ResMut<'w, fx::Fx>,
+    pub farm: ResMut<'w, farm::Farm>,
+    pub pets: ResMut<'w, pets::Pets>,
+    pub worn: ResMut<'w, gear::Worn>,
+    pub wallet: ResMut<'w, Wallet>,
+    pub story: ResMut<'w, Story>,
+    pub prog: ResMut<'w, prog::Prog>,
+    pub quests: ResMut<'w, village::Quests>,
+    pub tut: ResMut<'w, Tut>,
+    pub say: ResMut<'w, Says>,
+    pub net: ResMut<'w, mp::Net>,
+}
+
+impl Game<'_> {
+    fn torch_at(&self, x: i32, y: i32, z: i32) -> u8 {
+        self.chunks.torch_at(x, y, z)
+    }
+    fn season(&self) -> usize {
+        self.clock.season()
+    }
+    /// 生命上限:職業給的,加上味噌湯的「生命+2心」
+    fn max_hp(&self) -> i32 {
+        max_hp(&self.rpg, &self.farm)
+    }
+    fn rnd(&mut self) -> f32 {
+        self.clock.rnd()
+    }
+}
+
+/// 生命上限:職業給的,加上味噌湯的「生命+2心」
+fn max_hp(rpg: &rpg::Rpg, farm: &farm::Farm) -> i32 {
+    rpg.max_hp() + if farm.buff(farm::Fx::Hp) { 4 } else { 0 }
+}
+
+/// 半夜:下一天,也許換季,擲天氣
+fn new_day(c: &mut Clock, say: &mut Says) {
+    let was = c.season();
+    c.day += 1;
+    if c.season() != was {
+        say.push(format!("{}天到了", SEASONS[c.season()]));
+    }
+    let (p, kind) = [(0.3, 1), (0.2, 1), (0.25, 1), (0.45, 2)][c.season()];
+    c.weather = if c.rnd() < p { kind } else { 0 };
 }
 
 #[derive(Component)]
@@ -276,7 +333,9 @@ fn main() {
             .and_then(|im| websave::install(&im, &save_dir()).map_err(|e| format!("換世界失敗:{e}")))
             .map_or_else(|e| e, |old| websave::done_msg(old.as_deref()));
         let _ = START_MSG.set(msg);
-    } else if let Some(b) = std::env::var_os("VOXEL_IMPORTED") {
+    } else if let Some(m) = std::env::var_os("VOXEL_NET_MSG") {
+        let _ = START_MSG.set(m.to_string_lossy().into_owned());
+    }    if let Some(b) = std::env::var_os("VOXEL_IMPORTED") {
         let b = PathBuf::from(b);
         let _ = START_MSG.set(websave::done_msg(Some(&b).filter(|b| !b.as_os_str().is_empty()).map(|b| b.as_path())));
     }
@@ -291,11 +350,13 @@ fn main() {
         .insert_resource(ClearColor(Color::srgb(0.55, 0.7, 0.9)))
         .insert_resource(AutoSave(Timer::from_seconds(5.0, TimerMode::Repeating)))
         .init_resource::<people::People>()
+        .init_resource::<netui::Buddies>()
         .add_systems(Startup, (setup, mobview::setup, fx::setup))
         .add_systems(
             Update,
             (
-                (grab_cursor,
+                (netui::typing,
+                grab_cursor,
                 petui::type_name,
                 ui::keys,
                 ui::panel_mouse,
@@ -307,7 +368,9 @@ fn main() {
                 jobs::cast,
                 combat_ui,
                 simulate,
-                tick_drops)
+                farming,
+                tick_drops,
+                mp::system)
                     .chain(),
                 (start_meshing,
                 finish_meshing,
@@ -323,6 +386,8 @@ fn main() {
                 jobs::hud,
                 weather_fx,
                 autosave)
+                    .chain(),
+                (netui::draw_players, netui::chat_hud)
                     .chain(),
             )
                 .chain(),
@@ -481,58 +546,43 @@ fn setup(
         Some(v) => ((v[6] as u32).max(1), v[7].rem_euclid(1.0), (v[8] as u8).min(2)),
         None => (1, 0.35, 0),
     };
-    commands.insert_resource(Game {
-        world: World::default(),
-        terrain_gen: terrain_gen0,
+    commands.insert_resource(World::default());
+    commands.insert_resource(Terrain(terrain_gen0));
+    commands.insert_resource(Chunks {
         entities: HashMap::new(),
         tasks: HashMap::new(),
         pending: HashSet::new(),
-        dir,
+        torch: HashMap::new(),
         solid: solid.clone(),
         blend,
-        day,
-        tod,
-        weather,
-        rng: 12345,
-        cloud_t: 0.0,
-        drops: {
-            let mut d = drops::Drops::default();
-            for (s, p) in save::load_drops(&dir_for_drops) {
-                d.spawn(s, p, [0.0; 3], 0.0);
-            }
-            d
-        },
-        mine: None,
-        use_cd: 0.0,
-        torch: HashMap::new(),
-        mobs: mobs::Mobs::new(SEED ^ 0x5eed),
-        health: mobs::Health::with_hp(saved.map_or(rpg.max_hp(), |v| v[9] as i32), rpg.max_hp()),
-        rpg,
-        fx: fx::Fx::default(),
-        farm,
-        pets,
-        worn,
-        coins,
-        boss_beaten,
-        built,
-        dungeons,
-        peace,
-        prog,
-        quests,
-        npcs,
-        prog_t: 1.0,
-        tut,
-        tut_last: None,
-        tut_walk: 0.0,
-        tut_turn: 0.0,
-        tut_ok: 0.0,
-        say: Vec::new(),
-        sleep_fade: 0.0,
-        save_now: false,
-        morning: false,
-        import: None,
-        import_go: false,
-        frozen: false,
+    });
+    commands.insert_resource(Saves { dir, save_now: false, import: None, import_go: false, frozen: false });
+    commands.insert_resource(Clock { day, tod, weather, rng: 12345, cloud_t: 0.0, sleep_fade: 0.0, morning: false });
+    commands.insert_resource({
+        let mut d = drops::Drops::default();
+        for (s, p) in save::load_drops(&dir_for_drops) {
+            d.spawn(s, p, [0.0; 3], 0.0);
+        }
+        d
+    });
+    commands.insert_resource(Mining::default());
+    commands.insert_resource(mobs::Mobs::new(SEED ^ 0x5eed));
+    commands.insert_resource(mobs::Health::with_hp(saved.map_or(rpg.max_hp(), |v| v[9] as i32), rpg.max_hp()));
+    commands.insert_resource(rpg);
+    commands.insert_resource(fx::Fx::default());
+    commands.insert_resource(farm);
+    commands.insert_resource(pets);
+    commands.insert_resource(worn);
+    commands.insert_resource(Wallet { coins });
+    commands.insert_resource(Story { boss_beaten, built, dungeons, peace, npcs, prog_t: 1.0 });
+    commands.insert_resource(prog);
+    commands.insert_resource(quests);
+    commands.insert_resource(Tut { on: tut, ..default() });
+    commands.insert_resource(Says::default());
+    commands.insert_resource({
+        let mut n = mp::Net::default();
+        n.load_name();
+        n
     });
 
     let (pos, yaw, pitch, slot) = match saved {
@@ -654,9 +704,9 @@ fn grab_cursor(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     inv: Res<Inv>,
-    g: Res<Game>,
+    health: Res<crate::mobs::Health>,
 ) {
-    if inv.open || g.health.dead {
+    if inv.open || health.dead {
         return; // 面板開著:Esc 先關面板(ui::keys);被擊倒時要按重生
     }
     if keys.just_pressed(KeyCode::Escape) {
@@ -682,72 +732,87 @@ fn chunk_of(p: [f32; 3]) -> ChunkPos {
 }
 
 /// 一個區塊變了:它和旁邊八個都可能要重畫(火把光會跨區塊)
-fn mark_around(g: &mut Game, cp: ChunkPos) {
+fn mark_around(world: &World, ch: &mut Chunks, cp: ChunkPos) {
     for dz in -1..=1 {
         for dx in -1..=1 {
             let n = (cp.0 + dx, cp.1 + dz);
-            if g.world.chunks.contains_key(&n) {
-                g.pending.insert(n);
+            if world.chunks.contains_key(&n) {
+                ch.pending.insert(n);
             }
         }
     }
 }
 
 /// 載入視距內缺的區塊(近的先),卸下太遠的(改過的先存檔)
-fn stream_chunks(mut commands: Commands, mut g: ResMut<Game>, mut me: Single<&mut Me>) {
+/// 馬上載入(或生成)一個區塊(開房間時一次載入一起玩的整個世界)
+fn load_chunk_now(g: &mut Game, cp: ChunkPos) {
+    if !g.world.chunks.contains_key(&cp) {
+        load_chunk(&mut g.world, &mut g.chunks, &g.saves, &g.terrain, cp);
+    }
+}
+
+/// 從存檔讀一個區塊(沒有就生成),叫旁邊的區塊重畫
+fn load_chunk(world: &mut World, ch: &mut Chunks, saves: &Saves, terrain: &Terrain, cp: ChunkPos) {
+    let chunk = save::load_chunk(&saves.dir, cp).unwrap_or_else(|| terrain.0.generate(cp));
+    world.chunks.insert(cp, chunk);
+    world.wake_chunk(cp);
+    mark_around(world, ch, cp);
+}
+
+fn stream_chunks(mut commands: Commands, mut world: ResMut<World>, mut ch: ResMut<Chunks>, saves: Res<Saves>, terrain: Res<Terrain>, net: Res<mp::Net>, mut me: Single<&mut Me>) {
     let center = chunk_of(me.body.pos);
     let mut missing: Vec<(i32, ChunkPos)> = Vec::new();
+    // 在朋友的世界:只有房主傳來的那一塊,不載入、不生成、不存
+    let guest = net.guest();
+    let host = net.host();
     for dz in -VIEW..=VIEW {
         for dx in -VIEW..=VIEW {
             let d2 = dx * dx + dz * dz;
             let cp = (center.0 + dx, center.1 + dz);
-            if d2 <= VIEW * VIEW && !g.world.chunks.contains_key(&cp) {
+            if d2 <= VIEW * VIEW && !guest && !world.chunks.contains_key(&cp) {
                 missing.push((d2, cp));
             }
         }
     }
     missing.sort_unstable();
     for &(_, cp) in missing.iter().take(LOAD_PER_FRAME) {
-        let chunk = save::load_chunk(&g.dir, cp).unwrap_or_else(|| g.terrain_gen.generate(cp));
-        g.world.chunks.insert(cp, chunk);
-        g.world.wake_chunk(cp);
-        mark_around(&mut g, cp);
+        load_chunk(&mut world, &mut ch, &saves, &terrain, cp);
     }
 
-    let far: Vec<ChunkPos> = g
-        .world
+    let far: Vec<ChunkPos> = world
         .chunks
         .keys()
         .copied()
         .filter(|cp| {
             let (dx, dz) = (cp.0 - center.0, cp.1 - center.1);
-            dx * dx + dz * dz > (VIEW + 2) * (VIEW + 2)
+            // 開房間時一起玩的世界一直載著(客人在那裡走動)
+            !guest && !(host && mp::in_region(*cp)) && dx * dx + dz * dz > (VIEW + 2) * (VIEW + 2)
         })
         .collect();
     for cp in far {
-        let chunk = g.world.chunks.remove(&cp).unwrap();
-        g.world.forget_chunk(cp);
-        g.torch.remove(&cp);
-        g.pending.remove(&cp);
-        g.tasks.remove(&cp);
+        let chunk = world.chunks.remove(&cp).unwrap();
+        world.forget_chunk(cp);
+        ch.torch.remove(&cp);
+        ch.pending.remove(&cp);
+        ch.tasks.remove(&cp);
         if chunk.dirty
-            && let Err(e) = save::save_chunk(&g.dir, cp, &chunk)
+            && let Err(e) = save::save_chunk(&saves.dir, cp, &chunk)
         {
             error!("存檔失敗 {cp:?}: {e}");
         }
-        if let Some(es) = g.entities.remove(&cp) {
+        if let Some(es) = ch.entities.remove(&cp) {
             for e in es.into_iter().flatten() {
                 commands.entity(e).despawn();
             }
         }
     }
 
-    if !me.ready && g.world.chunks.contains_key(&center) {
+    if !me.ready && world.chunks.contains_key(&center) {
         if !me.from_save {
             // 第一次進來:站在出生點的地面上
             let (x, z) = (me.body.pos[0].floor() as i32, me.body.pos[2].floor() as i32);
             let mut y = world::CH - 1;
-            while y > 0 && !block::solid(g.world.get(x, y, z)) {
+            while y > 0 && !block::solid(world.get(x, y, z)) {
                 y -= 1;
             }
             me.body.pos[1] = y as f32 + 1.0;
@@ -757,17 +822,17 @@ fn stream_chunks(mut commands: Commands, mut g: ResMut<Game>, mut me: Single<&mu
 }
 
 /// 季節的顏色:草、樹葉、一部分的樹(春天開花、秋天紅葉),在一季的第一個早上慢慢換過去
-fn season_look(g: &Game) -> ([f32; 3], [f32; 3], [f32; 3], f32, f32) {
+fn season_look(c: &Clock) -> ([f32; 3], [f32; 3], [f32; 3], f32, f32) {
     const TG: [[f32; 3]; 4] = [[1.0, 1.0, 1.0], [0.92, 1.03, 0.78], [1.45, 1.0, 0.58], [1.2, 0.95, 0.74]];
     const TL: [[f32; 3]; 4] = [[1.0, 1.0, 1.0], [0.84, 0.96, 0.8], [1.84, 0.64, 0.19], [0.8, 0.94, 1.0]];
     const TL2: [[f32; 3]; 4] = [[2.17, 0.87, 1.71], [0.84, 0.96, 0.8], [1.95, 0.35, 0.19], [0.8, 0.94, 1.0]];
     const TM: [f32; 4] = [0.16, 0.0, 0.5, 0.0];
-    let s = g.season();
+    let s = c.season();
     let prev = (s + 3) % 4;
-    let k = if g.day <= DAYS_PER_SEASON {
+    let k = if c.day <= DAYS_PER_SEASON {
         1.0
     } else {
-        ((((g.day - 1) % DAYS_PER_SEASON) as f32 + g.tod) * 2.0).min(1.0)
+        ((((c.day - 1) % DAYS_PER_SEASON) as f32 + c.tod) * 2.0).min(1.0)
     };
     let mix3 = |a: [f32; 3], b: [f32; 3]| [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
     let snow = if s == 3 {
@@ -784,27 +849,33 @@ fn season_look(g: &Game) -> ([f32; 3], [f32; 3], [f32; 3], f32, f32) {
 fn clock(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
-    mut g: ResMut<Game>,
+    world: Res<crate::world::World>, chunks: Res<crate::Chunks>, mut clock: ResMut<crate::Clock>, mut farm: ResMut<crate::farm::Farm>, mut pets: ResMut<crate::pets::Pets>, mut say: ResMut<crate::Says>, net: Res<crate::mp::Net>,
     mut materials: ResMut<Assets<VoxelMaterial>>,
     me: Single<&Me>,
     mut sky: Single<&mut Transform, (With<SkyBox>, Without<Me>)>,
     mut clear: ResMut<ClearColor>,
 ) {
     let dt = time.delta_secs().min(0.1);
-    let d_tod = dt / 1440.0 * if keys.pressed(KeyCode::KeyT) { 100.0 } else { 1.0 };
-    if g.tod + d_tod >= 1.0 {
-        g.new_day();
+    // 在朋友的世界:時間跟著房主(這裡只是在房主每秒的時間之間走著)
+    let guest = net.guest();
+    let d_tod = dt / 1440.0 * if keys.pressed(KeyCode::KeyT) && !guest { 100.0 } else { 1.0 };
+    if clock.tod + d_tod >= 1.0 && !guest {
+        new_day(&mut clock, &mut say);
     }
-    let was = g.tod;
-    g.tod = (g.tod + d_tod) % 1.0;
-    if was < 0.25 && g.tod >= 0.25 {
-        g.morning = true;
+    let was = clock.tod;
+    clock.tod = (clock.tod + d_tod) % 1.0;
+    if guest {
+        // (天亮、作物、寵物長大都是房主那邊算)
+    } else {
+        if was < 0.25 && clock.tod >= 0.25 {
+            clock.morning = true;
+        }
+        farm.hours += d_tod as f64 * 24.0;
+        pets.grow(d_tod * 24.0);
     }
-    g.farm.hours += d_tod as f64 * 24.0;
-    g.pets.grow(d_tod * 24.0);
-    g.cloud_t += dt * 0.35;
+    clock.cloud_t += dt * 0.35;
 
-    let sun_a = (g.tod - 0.25) * std::f32::consts::TAU;
+    let sun_a = (clock.tod - 0.25) * std::f32::consts::TAU;
     let sun_el: f32 = sun_a.sin();
     let sun = Vec3::new(sun_a.cos(), sun_el, 0.15).normalize();
     let mut light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0);
@@ -815,26 +886,26 @@ fn clock(
     hor += (Vec3::new(250.0, 145.0, 88.0) - hor) * tw * 0.8;
     let t = time.elapsed_secs();
     let flk = 0.86 + 0.09 * (t * 1000.0 * 0.011).sin() + 0.05 * (t * 1000.0 * 0.027).sin();
-    let oc = if g.weather != 0 { 0.72 } else { 1.0 }; // 陰天整個暗一點
+    let oc = if clock.weather != 0 { 0.72 } else { 1.0 }; // 陰天整個暗一點
     light *= oc;
-    if g.farm.buff(farm::Fx::Night) {
+    if farm.buff(farm::Fx::Night) {
         light = light.max(0.62); // 夜視
     }
     let me_at = [me.body.pos[0], me.body.pos[1], me.body.pos[2]];
-    if dayf < 0.6 && g.pets.near(pets::Abil::Night, me_at, 12.0, 99.0) {
+    if dayf < 0.6 && pets.near(pets::Abil::Night, me_at, 12.0, 99.0) {
         light = light.max(0.55); // 貓頭鷹在身邊:看得到一點夜路
     }
     zen *= oc;
     hor *= oc;
-    let ct = if g.weather != 0 { -0.1 } else { 0.42 };
-    let cbr = (if g.weather != 0 { 140.0 } else { 70.0 }) + (if g.weather != 0 { 70.0 } else { 180.0 }) * dayf;
-    let far = if g.weather != 0 { 32.0 } else { ((VIEW - 1) * CW) as f32 };
-    let fs = if g.weather != 0 { 5.0 } else { far * 0.45 };
-    let (gr, lf, lf2, mixk, snow) = season_look(&g);
+    let ct = if clock.weather != 0 { -0.1 } else { 0.42 };
+    let cbr = (if clock.weather != 0 { 140.0 } else { 70.0 }) + (if clock.weather != 0 { 70.0 } else { 180.0 }) * dayf;
+    let far = if clock.weather != 0 { 32.0 } else { ((VIEW - 1) * CW) as f32 };
+    let fs = if clock.weather != 0 { 5.0 } else { far * 0.45 };
+    let (gr, lf, lf2, mixk, snow) = season_look(&clock);
     let eye = Vec3::new(me.body.pos[0], me.body.pos[1] + physics::EYE, me.body.pos[2]);
     let under = {
         let (x, y, z) = (eye.x.floor() as i32, eye.y.floor() as i32, eye.z.floor() as i32);
-        g.world.get(x, y, z) == block::WATER && (g.world.get(x, y + 1, z) == block::WATER || eye.y - (y as f32) < 0.875)
+        world.get(x, y, z) == block::WATER && (world.get(x, y + 1, z) == block::WATER || eye.y - (y as f32) < 0.875)
     };
     let u = VoxelUniform {
         sun: sun.extend(sun_el),
@@ -845,10 +916,10 @@ fn clock(
         leaf: Vec3::from_array(lf).extend(mixk),
         leaf2: Vec3::from_array(lf2).extend(t % 3600.0),
         eye: eye.extend(if under { 1.0 } else { 0.0 }),
-        cloud: Vec4::new(g.cloud_t, ct, cbr / 255.0, g.tod),
+        cloud: Vec4::new(clock.cloud_t, ct, cbr / 255.0, clock.tod),
         mine: Vec4::ZERO,
     };
-    for h in [g.solid.clone(), g.blend.clone()] {
+    for h in [chunks.solid.clone(), chunks.blend.clone()] {
         if let Some(mut m) = materials.get_mut(&h) {
             m.u = VoxelUniform { mine: m.u.mine, ..u };
         }
@@ -870,7 +941,7 @@ fn sun_now(tod: f32) -> (f32, f32, [f32; 3]) {
 fn movement(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
-    mut g: ResMut<Game>,
+    mut g: Game,
     mut inv: ResMut<Inv>,
     me: Single<(&mut Me, &mut Transform)>,
 ) {
@@ -956,12 +1027,16 @@ fn movement(
         let a = me.yaw + std::f32::consts::PI;
         let steps = (dt / 0.02).ceil().max(1.0) as i32;
         let h = dt / steps as f32;
-        let (sun_el, dayf, sun) = sun_now(g.tod);
+        let (sun_el, dayf, sun) = sun_now(g.clock.tod);
         let mut out = mobs::Out::default();
         let max_hp = g.max_hp();
         let season = g.season();
         let mut pet_out = pets::Out::default();
-        let Game { world, mobs, health, torch, terrain_gen, rpg, pets, peace, .. } = &mut *g;
+        // 連線時一起玩的人(房主這邊的怪物也會追他們)
+        let (others, other_ids) = g.net.targets();
+        let guest = g.net.guest();
+        let Game { world, mobs, health, chunks, terrain, rpg, pets, story, net, .. } = &mut g;
+        let (terrain_gen, peace) = (&terrain.0, &story.peace);
         // 小龍身邊 16 格(上下 16 格)不會生怪物
         let dragons: Vec<[f32; 3]> = pets.list.iter().filter(|p| !p.wild && p.s == pets::DRAGON).map(|p| [p.x, p.y, p.z]).collect();
         let peace = *peace;
@@ -971,13 +1046,7 @@ fn movement(
         health.dr = rpg.eff(rpg::Ef::Dr);
         health.def = rpg.g(gear::Stat::Def);
         health.ud = rpg.eff(rpg::Ef::Ud) > 0.0;
-        let torch_at = |x: i32, y: i32, z: i32| -> u8 {
-            if !(0..world::CH).contains(&y) {
-                return 0;
-            }
-            let (cp, lx, lz) = world::split(x, z);
-            torch.get(&cp).map_or(0, |t| t[world::Chunk::idx(lx, y, lz)])
-        };
+        let torch_at = |x: i32, y: i32, z: i32| chunks.torch_at(x, y, z);
         let region = |x: i32, z: i32| terrain_gen.region_at_world(x, z);
         for _ in 0..steps {
             let Me { body, .. } = &mut *me;
@@ -985,11 +1054,18 @@ fn movement(
             let fell = physics::step(world, body, h, a, -mu, mv, speed, lift);
             health.hurt(fell, None, body, creative);
             health.lava(world, body, h, creative);
-            let env = mobs::Env { world, dayf, sun_el, sun, torch: &torch_at, region: &region, creative, no_spawn: &no_spawn };
+            let env = mobs::Env { world, dayf, sun_el, sun, torch: &torch_at, region: &region, creative, no_spawn: &no_spawn, others: &others };
             mobs.tick(&env, body, health, h, &mut out);
             rpg.tick(h, creative, health.dead);
             let lead = pets::Lead { x: body.pos[0], y: body.pos[1], z: body.pos[2], a, fly: creative, held: inv.held(), dead: health.dead };
-            pets.tick(world, &lead, mobs, &sky, h, &mut pet_out, &mut out);
+            if !guest {
+                pets.tick(world, &lead, mobs, &sky, h, &mut pet_out, &mut out);
+            }
+        }
+        for (k, d, fx, fz) in std::mem::take(&mut out.hit_others) {
+            if let Some(&id) = other_ids.get(k) {
+                net.hurt(id, d, fx, fz, "");
+            }
         }
         if let Some(c) = health.guard.take() {
             out.puffs.push(mobs::Puff::glyph([me.body.pos[0], me.body.pos[1] + 1.0, me.body.pos[2]], c, 6, 0.8, 1.2));
@@ -1005,11 +1081,11 @@ fn movement(
             inv.toast(t);
         }
         give_all(&mut g, &mut inv, feet, &pet_out.gives);
-        if std::mem::take(&mut g.morning) {
-            let Game { world, pets, farm, .. } = &mut *g;
+        if std::mem::take(&mut g.clock.morning) && !guest {
+            let Game { world, pets, farm, .. } = &mut g;
             let m = pets.morning(world, farm);
             give_all(&mut g, &mut inv, feet, &m.gives);
-            g.coins += std::mem::take(&mut g.pets.coins);
+            g.wallet.coins += std::mem::take(&mut g.pets.coins);
             for t in m.toasts {
                 inv.toast(t);
             }
@@ -1026,7 +1102,7 @@ fn movement(
 #[allow(clippy::too_many_arguments)]
 fn interact(
     time: Res<Time>,
-    mut g: ResMut<Game>,
+    mut g: Game,
     mut inv: ResMut<Inv>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -1036,9 +1112,9 @@ fn interact(
 ) {
     let (me, tf) = me.into_inner();
     let dt = time.delta_secs().min(0.1);
-    g.use_cd = (g.use_cd - dt).max(0.0);
+    g.mining.cd = (g.mining.cd - dt).max(0.0);
     if inv.open || !grabbed(&cursor) || !me.ready || g.health.dead {
-        g.mine = None;
+        g.mining.at = None;
         return;
     }
     let eye = tf.translation.to_array();
@@ -1084,25 +1160,25 @@ fn interact(
     }
     // ---- 挖 ----
     if aimed {
-        g.mine = None;
+        g.mining.at = None;
     } else if mouse.pressed(MouseButton::Left) || keys.pressed(KeyCode::KeyF) {
         mine(&mut g, &mut inv, me, eye, look, dt);
     } else {
-        g.mine = None;
+        g.mining.at = None;
     }
 
     // ---- 用:箱子、水桶、放方塊 ----
-    let tap = mouse.just_pressed(MouseButton::Right) || (keys.pressed(KeyCode::KeyE) && g.use_cd <= 0.0);
+    let tap = mouse.just_pressed(MouseButton::Right) || (keys.pressed(KeyCode::KeyE) && g.mining.cd <= 0.0);
     if !tap {
         return;
     }
-    g.use_cd = 0.15;
+    g.mining.cd = 0.15;
     let o = physics::target(&g.world, eye, look, held == items::BUCKET);
     let b = o.as_ref().map_or(block::AIR, |o| g.world.get(o.block[0], o.block[1], o.block[2]));
     let once = mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyE);
     // 動物:餵、馴服、摸摸(比準心的方塊近才算)
     let block_d = o.as_ref().map_or(f32::INFINITY, |o| dist3(eye, o.block));
-    if let Some(i) = people::pick(&g.npcs, eye, look, block_d) {
+    if let Some(i) = people::pick(&g.story.npcs, eye, look, block_d) {
         if once {
             inv.page = jobs::Page::Talk(i);
             inv.chest = None;
@@ -1112,7 +1188,7 @@ fn interact(
         return;
     }
     if let Some(i) = g.pets.pick(eye, look, block_d) {
-        let day = g.day;
+        let day = g.clock.day;
         let u = g.pets.use_on(i, held, day, inv.creative);
         if u.used {
             if once {
@@ -1141,7 +1217,11 @@ fn interact(
     }
     if o.is_some() && b == block::BED {
         if once {
-            sleep(&mut g, &mut inv);
+            if g.net.guest() {
+                g.net.to_host(&serde_json::json!({"t": "sleep"}));
+            } else {
+                sleep(&mut g, &mut inv);
+            }
         }
         return;
     }
@@ -1173,7 +1253,7 @@ fn interact(
     if gear::of(held).is_some() && !inv.creative {
         if once {
             let sel = inv.sel;
-            let Game { worn, rpg, .. } = &mut *g;
+            let Game { worn, rpg, .. } = &mut g;
             if let Some(k) = worn.equip(&mut inv.bag, sel, None) {
                 rpg.gear = worn.effs();
                 let q = worn.s[k];
@@ -1197,7 +1277,7 @@ fn interact(
                     let b = &build::builds()[k];
                     let c = [(plan.x0 + plan.x1 + 1) as f32 / 2.0, plan.ay as f32 + 1.0, (plan.z0 + plan.z1 + 1) as f32 / 2.0];
                     g.fx.puff(&mobs::Puff::new(c, 0xebe1cd, 40, b.w.max(b.d) as f32 * 0.6, 3.0));
-                    g.built[k] = g.built[k].saturating_add(1);
+                    g.story.built[k] = g.story.built[k].saturating_add(1);
                     inv.notes.push(prog::Ev::Build);
                     inv.toast(format!("蓋好了:{}", items::BP_LIST[k].0));
                     inv.swing = 0.18;
@@ -1216,9 +1296,15 @@ fn interact(
                 return;
             }
             let p = me.body.pos;
-            let here = g.terrain_gen.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
-            let peace = g.peace;
-            let Game { mobs, world, .. } = &mut *g;
+            if g.net.guest() {
+                // 怪物是房主的:請房主叫(成功了房主會說,召喚石才拿掉)
+                g.net.ask_boss(r, p, me.yaw, me.pitch);
+                inv.swing = 0.18;
+                return;
+            }
+            let here = g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
+            let peace = g.story.peace;
+            let Game { mobs, world, .. } = &mut g;
             match mobs.spawn_boss(world, r, here, peace, p, me.yaw + std::f32::consts::PI) {
                 Ok(s) => {
                     inv.take_held();
@@ -1343,13 +1429,13 @@ fn interact(
 
 /// 用遊戲的亂數跑一段要亂數的程式(農場的規則拿 &mut dyn FnMut() -> f32)
 fn with_rnd<T>(g: &mut Game, f: impl FnOnce(&mut Game, &mut dyn FnMut() -> f32) -> T) -> T {
-    let mut seed = g.rng;
+    let mut seed = g.clock.rng;
     let mut rnd = || {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (seed >> 8) as f32 / 16_777_216.0
     };
     let out = f(g, &mut rnd);
-    g.rng = seed;
+    g.clock.rng = seed;
     out
 }
 
@@ -1365,26 +1451,26 @@ fn give_all(g: &mut Game, inv: &mut Inv, feet: [f32; 3], list: &[(Id, u16)]) {
 
 /// 床:晚上睡到天亮。作物照睡掉的時間長,怪物散掉,血補滿
 fn sleep(g: &mut Game, inv: &mut Inv) {
-    if g.tod > 0.25 && g.tod < 0.75 {
+    if g.clock.tod > 0.25 && g.clock.tod < 0.75 {
         inv.show_hint("只有晚上才能睡覺", 1.5);
         return;
     }
-    let hours = if g.tod >= 0.75 { 1.25 - g.tod } else { 0.25 - g.tod } * 24.0;
-    if g.tod >= 0.75 {
-        g.new_day();
+    let hours = if g.clock.tod >= 0.75 { 1.25 - g.clock.tod } else { 0.25 - g.clock.tod } * 24.0;
+    if g.clock.tod >= 0.75 {
+        new_day(&mut g.clock, &mut g.say);
     }
-    g.tod = 0.25;
+    g.clock.tod = 0.25;
     g.farm.hours += hours as f64;
     g.pets.grow(hours);
-    g.morning = true;
+    g.clock.morning = true;
     g.mobs.list.clear();
     g.mobs.arrows.clear();
     g.health.hp = g.max_hp();
-    g.sleep_fade = 1.0;
-    let day = g.day;
+    g.clock.sleep_fade = 1.0;
+    let day = g.clock.day;
     let season = SEASONS[g.season()];
     inv.toast(format!("早安!第 {day} 天 · {season}天"));
-    g.save_now = true;
+    g.saves.save_now = true;
 }
 
 /// 打倒怪物拿到的:暗核進背包(滿了掉腳邊),區域素材掉在地上;經驗;火球炸開的方塊;特效
@@ -1394,13 +1480,13 @@ fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::Out) {
         inv.notes.push(prog::Ev::Kill(k));
     }
     for &(p, r) in &out.booms {
-        let mut seed = g.rng;
+        let mut seed = g.clock.rng;
         let mut rnd = || {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (seed >> 8) as f32 / 16_777_216.0
         };
         let drops = rpg::boom_blocks(&mut g.world, p, r, &mut rnd);
-        g.rng = seed;
+        g.clock.rng = seed;
         for (id, q) in drops {
             let (vx, vz) = ((g.rnd() - 0.5) * 4.0, (g.rnd() - 0.5) * 4.0);
             g.drops.spawn(Slot::new(id, 1), q, [vx, 3.5, vz], 0.4);
@@ -1440,12 +1526,12 @@ fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::Out) {
         if let Some(b) = kd.boss {
             g.fx.puff(&mobs::Puff::new([p[0], p[1] + 1.5, p[2]], b.fx, 24, 1.6, 3.0));
         }
-        g.boss_beaten |= 1 << reg;
+        g.story.boss_beaten |= 1 << reg;
         inv.notes.push(prog::Ev::Boss(reg));
         inv.toast(format!("打倒了 {}!牠掉了一件裝備", kd.n));
     }
     for p in out.gear {
-        let reg = g.terrain_gen.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
+        let reg = g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
         let id = gear::id(2 + reg.min(4), (g.rnd() * 5.0) as usize % 5);
         let gg = gear::roll(gear::Src::Drop, &mut || g.rnd());
         g.drops.spawn(Slot { id, n: 1, g: gg }, p, [0.0, 3.4, 0.0], 0.4);
@@ -1455,13 +1541,13 @@ fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::Out) {
 /// 挖一下(按住每幀呼叫):對的工具挖得快,等級不夠挖不動,雜草一下就掉;挖下來的東西放進背包
 fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f32; 3], dt: f32) {
     let Some(hit) = physics::target(&g.world, eye, look, false) else {
-        g.mine = None;
+        g.mining.at = None;
         return;
     };
     let c = hit.block;
     let b = g.world.get(c[0], c[1], c[2]);
     if b == block::AIR || c[1] < 1 {
-        g.mine = None;
+        g.mining.at = None;
         return;
     }
     if inv.creative {
@@ -1474,33 +1560,33 @@ fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f32; 3], dt:
             inv.ccd = 0.2;
             inv.swing = 0.18;
         }
-        g.mine = None;
+        g.mining.at = None;
         return;
     }
     let held = inv.held();
-    let prog = match g.mine {
+    let prog = match g.mining.at {
         Some((cell, p)) if cell == c => p,
         _ => 0.0,
     };
     if b == block::TALL || b >= block::CROP0 {
         // 植物一下就掉:作物給作物或種子,雜草有時候給種子
         break_plant(g, inv, me, c);
-        g.mine = None;
+        g.mining.at = None;
         inv.swing = 0.18;
         return;
     }
     if let Some(h) = items::tier_hint(b, held) {
-        g.mine = Some((c, 0.0));
+        g.mining.at = Some((c, 0.0));
         inv.show_hint(h, 1.2);
         return;
     }
     let fast = if g.farm.buff(farm::Fx::Dig) { 1.6 } else { 1.0 };
     let prog = prog + dt * items::mine_rate(b, held) * fast;
     if prog < 1.0 {
-        g.mine = Some((c, prog));
+        g.mining.at = Some((c, prog));
         return;
     }
-    g.mine = None;
+    g.mining.at = None;
     inv.swing = 0.18;
     // 挖耕地(或任何東西)時,上面的作物一起掉
     let up = [c[0], c[1] + 1, c[2]];
@@ -1546,17 +1632,16 @@ fn break_plant(g: &mut Game, inv: &mut Inv, me: &Me, c: [i32; 3]) {
 }
 
 /// 地上的東西:跟著物理走(同樣的小步數),走過去就撿起來
-fn tick_drops(time: Res<Time>, mut g: ResMut<Game>, mut inv: ResMut<Inv>, me: Single<&Me>) {
-    if !me.ready || g.drops.list.is_empty() {
+fn tick_drops(time: Res<Time>, world: Res<World>, mut drops: ResMut<drops::Drops>, mut inv: ResMut<Inv>, me: Single<&Me>) {
+    if !me.ready || drops.list.is_empty() {
         return;
     }
     let dt = time.delta_secs().min(0.1);
     let steps = (dt / 0.02).ceil().max(1.0) as i32;
     let h = dt / steps as f32;
-    let Game { world, drops, .. } = &mut *g;
     let mut got = Vec::new();
     for _ in 0..steps {
-        got.extend(drops.tick(world, h, Some(me.body.pos), &mut inv.bag, |x, z| world.loaded(x.floor() as i32, z.floor() as i32)));
+        got.extend(drops.tick(&world, h, Some(me.body.pos), &mut inv.bag, |x, z| world.loaded(x.floor() as i32, z.floor() as i32)));
     }
     for p in got {
         inv.picked(p.id, p.n);
@@ -1577,7 +1662,8 @@ struct DropLook {
 #[allow(clippy::too_many_arguments)]
 fn draw_drops(
     mut commands: Commands,
-    g: Res<Game>,
+    clock: Res<crate::Clock>,
+    drops: Res<crate::drops::Drops>,
     icons: Res<Icons>,
     cam: Single<&Transform, With<Me>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -1588,14 +1674,13 @@ fn draw_drops(
 ) {
     let quad = look.quad.get_or_insert_with(|| meshes.add(Rectangle::new(1.0, 1.0))).clone();
     // 亮度:跟網頁版一樣看天色(火把的光這裡先不算)
-    let sun_el = ((g.tod - 0.25) * std::f32::consts::TAU).sin();
-    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * if g.weather != 0 { 0.72 } else { 1.0 };
+    let sun_el = ((clock.tod - 0.25) * std::f32::consts::TAU).sin();
+    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * if clock.weather != 0 { 0.72 } else { 1.0 };
     let dayf = (sun_el * 1.6 + 0.5).clamp(0.0, 1.0);
     let lv = (((light * 0.85 + dayf * 0.3).min(1.0) - 0.3) / 0.1).round().clamp(0.0, 7.0);
     let bright = 0.3 + 0.1 * lv;
     let eye = cam.translation;
-    let mut list: Vec<(f32, &drops::Drop)> = g
-        .drops
+    let mut list: Vec<(f32, &drops::Drop)> = drops
         .list
         .iter()
         .map(|d| (Vec3::new(d.p[0] - eye.x, d.p[1] + 0.15 - eye.y, d.p[2] - eye.z).length_squared(), d))
@@ -1653,89 +1738,90 @@ fn draw_drops(
 }
 
 /// 水和岩漿流動、沙子掉落、草地蔓延
-fn simulate(time: Res<Time>, mut g: ResMut<Game>, mut inv: ResMut<Inv>) {
+/// 水流、草長;改過的區塊排去重畫
+fn simulate(time: Res<Time>, mut world: ResMut<World>, mut ch: ResMut<Chunks>, clock: Res<Clock>, net: Res<mp::Net>) {
     let dt = time.delta_secs().min(0.1);
-    g.world.tick_liquids(dt);
-    let winter = g.season() == 3;
-    g.world.tick_grass(dt, winter);
-    farming(&mut g, &mut inv, dt);
-    let changed: Vec<ChunkPos> = g.world.remesh.drain().collect();
-    for cp in changed {
-        if g.world.chunks.contains_key(&cp) {
-            g.pending.insert(cp);
+    // 在朋友的世界:水、草、作物都是房主算好傳來的
+    if !net.guest() {
+        world.tick_liquids(dt);
+        world.tick_grass(dt, clock.season() == 3);
+    }
+    let World { remesh, chunks, .. } = &mut *world;
+    for cp in remesh.drain() {
+        if chunks.contains_key(&cp) {
+            ch.pending.insert(cp);
         }
     }
 }
 
-/// 種田:每 0.25 秒算一次田(濕度、生長、雜交),料理效果倒數,換季的通知
-fn farming(g: &mut Game, inv: &mut Inv, dt: f32) {
-    g.sleep_fade = (g.sleep_fade - dt * 0.8).max(0.0);
-    for s in std::mem::take(&mut g.say) {
+/// 農場時鐘、作物長大、蛋孵化;順便把換季之類的通知跳出來
+fn farming(
+    time: Res<Time>,
+    (mut world, ch, net): (ResMut<World>, Res<Chunks>, Res<mp::Net>),
+    (mut clock, mut say): (ResMut<Clock>, ResMut<Says>),
+    (mut farm, mut pets, mut fx): (ResMut<farm::Farm>, ResMut<pets::Pets>, ResMut<fx::Fx>),
+    (mut health, rpg): (ResMut<mobs::Health>, Res<rpg::Rpg>),
+    mut inv: ResMut<Inv>,
+) {
+    let dt = time.delta_secs().min(0.1);
+    clock.sleep_fade = (clock.sleep_fade - dt * 0.8).max(0.0);
+    for s in std::mem::take(&mut say.0) {
         inv.toast(s);
     }
-    let was_hp = g.farm.buff(farm::Fx::Hp);
-    if !g.farm.advance(dt, 0.0) {
+    let was_hp = farm.buff(farm::Fx::Hp);
+    if !farm.advance(dt, 0.0) || net.guest() {
         return;
     }
-    if was_hp && !g.farm.buff(farm::Fx::Hp) {
-        let max = g.max_hp();
-        g.health.set_max(max);
+    if was_hp && !farm.buff(farm::Fx::Hp) {
+        health.set_max(max_hp(&rpg, &farm));
     }
-    let (sun_el, _, _) = sun_now(g.tod);
-    let season = g.season();
-    let rain = g.weather == 1;
-    let news = with_rnd(g, |g, rnd| {
-        let Game { world, farm, torch, pets, .. } = g;
+    let (sun_el, _, _) = sun_now(clock.tod);
+    let season = clock.season();
+    let rain = clock.weather == 1;
+    let news = {
         let near = |ab: pets::Abil, p: [f32; 3], r: f32| pets.near(ab, p, r, 4.0);
         let hatch_room = pets::PET_MAX.saturating_sub(pets.tamed_count());
-        let torch_at = |x: i32, y: i32, z: i32| -> u8 {
-            if !(0..world::CH).contains(&y) {
-                return 0;
-            }
-            let (cp, lx, lz) = world::split(x, z);
-            torch.get(&cp).map_or(0, |t| t[world::Chunk::idx(lx, y, lz)])
-        };
+        let torch_at = |x: i32, y: i32, z: i32| ch.torch_at(x, y, z);
         let env = farm::Env { season, rain, sun_up: sun_el > 0.0, torch: &torch_at, pet: &near, hatch_room };
-        farm::tick(world, farm, &env, rnd)
-    });
+        let mut rnd = || clock.rnd();
+        farm::tick(&mut world, &mut farm, &env, &mut rnd)
+    };
     for n in news {
         match n {
             farm::News::Found(c) => inv.toast(format!("發現新品種:{}!", farm::CROPS[c].n)),
             farm::News::Hatch(egg, at) => {
-                let day = g.day;
-                let msg = g.pets.hatch(egg, at, day);
+                let msg = pets.hatch(egg, at, clock.day);
                 let p = [at[0] as f32 + 0.5, at[1] as f32 + 0.5, at[2] as f32 + 0.5];
-                g.fx.puff(&mobs::Puff::new(p, 0xfff6d8, 12, 0.6, 1.6));
+                fx.puff(&mobs::Puff::new(p, 0xfff6d8, 12, 0.6, 1.6));
                 inv.toast(msg);
             }
         }
     }
 }
 
-/// 把要重畫的區塊交給背景執行緒(近的先)
-fn start_meshing(mut g: ResMut<Game>, me: Single<&Me>) {
-    if g.pending.is_empty() || g.tasks.len() >= MESH_TASKS {
+fn start_meshing(mut ch: ResMut<Chunks>, world: Res<World>, me: Single<&Me>) {
+    if ch.pending.is_empty() || ch.tasks.len() >= MESH_TASKS {
         return;
     }
     let c = chunk_of(me.body.pos);
-    let mut list: Vec<(i32, ChunkPos)> = g
+    let mut list: Vec<(i32, ChunkPos)> = ch
         .pending
         .iter()
-        .filter(|cp| !g.tasks.contains_key(cp))
+        .filter(|cp| !ch.tasks.contains_key(cp))
         .map(|&cp| ((cp.0 - c.0).pow(2) + (cp.1 - c.1).pow(2), cp))
         .collect();
     list.sort_unstable();
     let pool = AsyncComputeTaskPool::get();
-    let room = MESH_TASKS - g.tasks.len();
+    let room = MESH_TASKS - ch.tasks.len();
     for (_, cp) in list.into_iter().take(room) {
-        g.pending.remove(&cp);
-        let pad = light::Pad::copy(&g.world, cp);
+        ch.pending.remove(&cp);
+        let pad = light::Pad::copy(&world, cp);
         let task = pool.spawn(async move {
             let mut pad = pad;
             pad.light();
             mesh::build(&pad)
         });
-        g.tasks.insert(cp, task);
+        ch.tasks.insert(cp, task);
     }
 }
 
@@ -1751,37 +1837,38 @@ fn to_mesh(b: mesh::Buffers) -> Mesh {
 }
 
 /// 畫好的網格放上畫面(換掉舊的)
-fn finish_meshing(mut commands: Commands, mut g: ResMut<Game>, mut meshes: ResMut<Assets<Mesh>>) {
+fn finish_meshing(mut commands: Commands, mut ch: ResMut<Chunks>, world: Res<World>, mut meshes: ResMut<Assets<Mesh>>) {
     let mut done = Vec::new();
-    for (cp, task) in g.tasks.iter_mut() {
+    for (cp, task) in ch.tasks.iter_mut() {
         if let Some(data) = block_on(poll_once(task)) {
             done.push((*cp, data));
         }
     }
     for (cp, mut data) in done {
-        g.tasks.remove(&cp);
-        if !g.world.chunks.contains_key(&cp) {
+        ch.tasks.remove(&cp);
+        if !world.chunks.contains_key(&cp) {
             continue;
         }
-        g.torch.insert(cp, std::mem::take(&mut data.torch));
-        let old = g.entities.remove(&cp).unwrap_or([None, None]);
+        ch.torch.insert(cp, std::mem::take(&mut data.torch));
+        let old = ch.entities.remove(&cp).unwrap_or([None, None]);
         for e in old.into_iter().flatten() {
             commands.entity(e).despawn();
         }
         let tf = Transform::from_xyz((cp.0 * CW) as f32, 0.0, (cp.1 * CW) as f32);
         let mut es = [None, None];
-        for (k, (buf, mat)) in [(data.solid, g.solid.clone()), (data.blend, g.blend.clone())].into_iter().enumerate() {
+        for (k, (buf, mat)) in [(data.solid, ch.solid.clone()), (data.blend, ch.blend.clone())].into_iter().enumerate() {
             if buf.is_empty() {
                 continue;
             }
             es[k] = Some(commands.spawn((Mesh3d(meshes.add(to_mesh(buf))), MeshMaterial3d(mat), tf)).id());
         }
-        g.entities.insert(cp, es);
+        ch.entities.insert(cp, es);
     }
 }
 
 fn hud(
-    g: Res<Game>,
+    (world, terrain, chunks, clock, mining, mobs): (Res<crate::world::World>, Res<crate::Terrain>, Res<crate::Chunks>, Res<crate::Clock>, Res<crate::Mining>, Res<crate::mobs::Mobs>),
+    (farm, pets, wallet, story, quests, tut): (Res<crate::farm::Farm>, Res<crate::pets::Pets>, Res<crate::Wallet>, Res<crate::Story>, Res<crate::village::Quests>, Res<crate::Tut>),
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     me: Single<(&Me, &Transform)>,
     inv: Res<Inv>,
@@ -1792,8 +1879,8 @@ fn hud(
     let (me, tf) = me.into_inner();
     let p = me.body.pos;
     let (wx, wz) = (p[0].floor() as i32, p[2].floor() as i32);
-    let region = terrain::REGION_NAMES[g.terrain_gen.region_at_world(wx, wz) as usize];
-    let mins = (g.tod * 24.0 * 60.0) as u32;
+    let region = terrain::REGION_NAMES[terrain.0.region_at_world(wx, wz) as usize];
+    let mins = (clock.tod * 24.0 * 60.0) as u32;
     let help = if inv.open {
         ""
     } else if grabbed(&cursor) {
@@ -1803,12 +1890,12 @@ fn hud(
     };
     text.0 = format!(
         "第 {} 天  {}  {:02}:{:02}  {}  金幣 {}\n{}  x {:.0}  y {:.0}  z {:.0}{}\n{}",
-        g.day,
-        SEASONS[g.season()],
+        clock.day,
+        SEASONS[clock.season()],
         mins / 60,
         mins % 60,
-        WEATHER[g.weather as usize],
-        g.coins,
+        WEATHER[clock.weather as usize],
+        wallet.coins,
         region,
         p[0],
         p[1],
@@ -1820,12 +1907,12 @@ fn hud(
         },
         help
     );
-    let buffs = farm::buff_text(&g.farm);
+    let buffs = farm::buff_text(&farm);
     if !buffs.is_empty() {
         text.0 += &format!("\n料理效果:{buffs}");
     }
     // Boss 血條:48 格內最近的一隻
-    if let Some(m) = g.mobs.boss_near(p, 48.0) {
+    if let Some(m) = mobs.boss_near(p, 48.0) {
         let n = 20usize;
         let fill = ((m.hp.max(0) as f32 / m.mx.max(1) as f32) * n as f32).ceil() as usize;
         text.0 += &format!(
@@ -1837,21 +1924,21 @@ fn hud(
             m.mx
         );
     }
-    let qline = g.quests.hud(&|id| inv.bag.count(id));
+    let qline = quests.hud(&|id| inv.bag.count(id));
     if !qline.is_empty() && !inv.creative {
         text.0 += &format!("\n{qline}");
     }
-    if let Some(t) = tut_line(&g) {
+    if let Some(t) = tut_line(&tut) {
         text.0 += &format!("\n{t}");
     }
     // 挖的裂痕:傳給著色器
-    let mine = match g.mine {
+    let mine = match mining.at {
         Some((c, p)) if p > 0.0 => {
             Vec4::new(c[0] as f32, c[1] as f32, c[2] as f32, textures::CRACK0 as f32 + (p.min(0.999) * 10.0).floor())
         }
         _ => Vec4::new(0.0, 0.0, 0.0, -1.0),
     };
-    for h in [g.solid.clone(), g.blend.clone()] {
+    for h in [chunks.solid.clone(), chunks.blend.clone()] {
         if let Some(m) = materials.get(&h)
             && m.u.mine != mine
             && let Some(mut m) = materials.get_mut(&h)
@@ -1861,18 +1948,18 @@ fn hud(
     }
     let look = tf.forward().to_array();
     let eye = tf.translation.to_array();
-    let block_d = physics::target(&g.world, eye, look, false).map_or(f32::INFINITY, |h| dist3(eye, h.block));
-    aim.0 = if let Some(i) = people::pick(&g.npcs, eye, look, block_d) {
+    let block_d = physics::target(&world, eye, look, false).map_or(f32::INFINITY, |h| dist3(eye, h.block));
+    aim.0 = if let Some(i) = people::pick(&story.npcs, eye, look, block_d) {
         format!("{} · 右鍵說話", village::NPCS[i].n)
-    } else if let Some(i) = g.pets.pick(eye, look, block_d) {
-        g.pets.tip(i, inv.held(), g.day)
-    } else if let Some(i) = g.mobs.under_aim(me.body.pos, look) {
-        let m = &g.mobs.list[i];
+    } else if let Some(i) = pets.pick(eye, look, block_d) {
+        pets.tip(i, inv.held(), clock.day)
+    } else if let Some(i) = mobs.under_aim(me.body.pos, look) {
+        let m = &mobs.list[i];
         format!("{}  {} / {}", m.kind().n, m.hp.max(0), m.mx)
     } else if let Some(k) = items::bp_index(inv.held()) {
         // 拿著藍圖:蓋得下嗎
-        let o = physics::target(&g.world, eye, look, false);
-        let (_, why) = build::blueprint_plan(&g.world, o.as_ref(), k, edit::facing_dir(look), me.body.pos);
+        let o = physics::target(&world, eye, look, false);
+        let (_, why) = build::blueprint_plan(&world, o.as_ref(), k, edit::facing_dir(look), me.body.pos);
         let b = &build::builds()[k];
         let what = if why.is_empty() {
             format!("右鍵在這裡蓋(寬 {} × 深 {} × 高 {},正面朝你)", b.w, b.d, b.h)
@@ -1881,21 +1968,21 @@ fn hud(
         };
         format!("{}藍圖 · {what}", items::BP_LIST[k].0)
     } else {
-        match physics::target(&g.world, tf.translation.to_array(), look, false) {
+        match physics::target(&world, tf.translation.to_array(), look, false) {
             Some(h) => {
-                let torch_at = |x: i32, y: i32, z: i32| g.torch_at(x, y, z);
-                let near = |ab: pets::Abil, p: [f32; 3], r: f32| g.pets.near(ab, p, r, 4.0);
-                let hatch_room = pets::PET_MAX.saturating_sub(g.pets.tamed_count());
+                let torch_at = |x: i32, y: i32, z: i32| chunks.torch_at(x, y, z);
+                let near = |ab: pets::Abil, p: [f32; 3], r: f32| pets.near(ab, p, r, 4.0);
+                let hatch_room = pets::PET_MAX.saturating_sub(pets.tamed_count());
                 let env = farm::Env {
-                    season: g.season(),
-                    rain: g.weather == 1,
-                    sun_up: sun_now(g.tod).0 > 0.0,
+                    season: clock.season(),
+                    rain: clock.weather == 1,
+                    sun_up: sun_now(clock.tod).0 > 0.0,
                     torch: &torch_at,
                     pet: &near,
                     hatch_room,
                 };
-                farm::tip(&g.world, h.block, &env)
-                    .unwrap_or_else(|| block::name(g.world.get(h.block[0], h.block[1], h.block[2])).to_string())
+                farm::tip(&world, h.block, &env)
+                    .unwrap_or_else(|| block::name(world.get(h.block[0], h.block[1], h.block[2])).to_string())
             }
             None => String::new(),
         }
@@ -1905,19 +1992,19 @@ fn hud(
 /// 雨是往下斜的細線、雪是飄的小點(網頁版畫在 2D 畫布上)
 fn weather_fx(
     time: Res<Time>,
-    g: Res<Game>,
+    clock: Res<crate::Clock>,
     window: Single<&Window, With<PrimaryWindow>>,
     mut drops: Query<(&mut RainDrop, &mut Node, &mut BackgroundColor)>,
 ) {
     let dt = time.delta_secs().min(0.1);
     let (vw, vh) = (window.width(), window.height());
     for (mut d, mut node, mut bg) in &mut drops {
-        if g.weather == 0 {
+        if clock.weather == 0 {
             node.display = Display::None;
             continue;
         }
         node.display = Display::Flex;
-        if g.weather == 1 {
+        if clock.weather == 1 {
             d.y += 420.0 * dt * 1.5;
             d.x += 45.0 * dt;
             node.width = px(1.0);
@@ -1945,13 +2032,11 @@ fn weather_fx(
 /// 血量的心、受傷變紅、被擊倒的畫面;按重生(或 R)回出生點
 #[allow(clippy::too_many_arguments)]
 fn combat_ui(
-    mut g: ResMut<Game>,
-    keys: Res<ButtonInput<KeyCode>>,
-    time: Res<Time>,
+    clock: Res<crate::Clock>, mut mining: ResMut<crate::Mining>, mut mobs: ResMut<crate::mobs::Mobs>, mut health: ResMut<crate::mobs::Health>, net: Res<crate::mp::Net>,
+    (keys, mouse, time): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>, Res<Time>),
     mut me: Single<&mut Me>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
     mut inv: ResMut<Inv>,
-    mouse: Res<ButtonInput<MouseButton>>,
     window: Single<&Window, With<PrimaryWindow>>,
     button: Query<(&ComputedNode, &UiGlobalTransform), With<RespawnButton>>,
     mut hearts: Query<(&ui::HeartFill, &mut Node)>,
@@ -1960,8 +2045,8 @@ fn combat_ui(
     mut dead_ui: Single<&mut Visibility, (With<DeadOverlay>, Without<DmgOverlay>, Without<ui::Heart>)>,
 ) {
     let creative = inv.creative;
-    let hp = g.health.hp;
-    let max = g.health.max;
+    let hp = health.hp;
+    let max = health.max;
     for (h, mut n) in hearts.iter_mut() {
         let v = hp - h.0 as i32 * 2;
         n.width = percent(if v >= 2 { 100.0 } else if v > 0 { 50.0 } else { 0.0 });
@@ -1972,7 +2057,7 @@ fn combat_ui(
         *v = if creative || h.0 >= shown { Visibility::Hidden } else { Visibility::Inherited };
     }
     // 四周的紅:被擊倒、剛被打、血少的時候一直微微閃
-    let h = &g.health;
+    let h = &health;
     let t = time.elapsed_secs();
     let o = if h.dead {
         0.55
@@ -1984,10 +2069,10 @@ fn combat_ui(
         0.0
     };
     let (grad, vis) = &mut *dmg;
-    if g.sleep_fade > 0.0 {
+    if clock.sleep_fade > 0.0 {
         // 睡醒:黑畫面慢慢亮回來
         **vis = Visibility::Visible;
-        let a = g.sleep_fade.min(1.0);
+        let a = clock.sleep_fade.min(1.0);
         let c = Color::srgba(0.0, 0.0, 0.02, a);
         grad.0 = vec![Gradient::Linear(LinearGradient::new(0.0, vec![ColorStop::auto(c), ColorStop::auto(c)]))];
     } else if o > 0.0 {
@@ -2003,7 +2088,7 @@ fn combat_ui(
     } else {
         **vis = Visibility::Hidden;
     }
-    let dead = g.health.dead;
+    let dead = health.dead;
     **dead_ui = if dead { Visibility::Visible } else { Visibility::Hidden };
     if !dead {
         return;
@@ -2017,9 +2102,11 @@ fn combat_ui(
     let pressed = mouse.just_pressed(MouseButton::Left)
         && window.physical_cursor_position().is_some_and(|c| button.iter().any(|(n, tf)| n.contains_point(*tf, c)));
     if pressed || keys.just_pressed(KeyCode::KeyR) || keys.just_pressed(KeyCode::Enter) {
-        g.health.respawn();
-        g.mobs.clear();
-        g.mine = None;
+        health.respawn();
+        if !net.on() {
+            mobs.clear();
+        }
+        mining.at = None;
         me.body = physics::Player::new([0.5, 0.0, 0.5]);
         me.ready = false;
         me.from_save = false;
@@ -2033,7 +2120,7 @@ fn combat_ui(
 fn draw_mobs(
     mut commands: Commands,
     time: Res<Time>,
-    g: Res<Game>,
+    chunks: Res<crate::Chunks>, clock: Res<crate::Clock>, mobs: Res<crate::mobs::Mobs>, pets: Res<crate::pets::Pets>,
     cam: Single<&Transform, With<Me>>,
     me: Single<&Me>,
     mut look: ResMut<mobview::MobLook>,
@@ -2044,27 +2131,27 @@ fn draw_mobs(
     mut mesh_q: Query<&mut Mesh3d, With<mobview::MobMesh>>,
 ) {
     // 跟方塊的打光一樣:天光 × 0.7 + 白天的太陽,火把旁邊再亮起來
-    let (sun_el, dayf, _) = sun_now(g.tod);
-    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * if g.weather != 0 { 0.72 } else { 1.0 };
+    let (sun_el, dayf, _) = sun_now(clock.tod);
+    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * if clock.weather != 0 { 0.72 } else { 1.0 };
     let sky = (light * 0.7 + dayf * 0.4).min(1.0);
     let bright = |p: Vec3| -> f32 {
-        let t = g.torch_at(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32) as f32 / 14.0;
+        let t = chunks.torch_at(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32) as f32 / 14.0;
         sky.max((sky + t * t * 0.9).min(1.0))
     };
     let p = me.body.pos;
     let mev = Vec3::new(p[0], p[1], p[2]);
     let bodies: Vec<mobview::Body> =
-        g.mobs
+        mobs
         .list
         .iter()
         .map(|m| mobview::Body::of_mob(m, mev))
-        .chain(g.mobs.allies.iter().map(mobview::Body::of_ally))
-        .chain(g.pets.list.iter().map(mobview::Body::of_pet))
+        .chain(mobs.allies.iter().map(mobview::Body::of_ally))
+        .chain(pets.list.iter().map(mobview::Body::of_pet))
         .collect();
     mobview::draw(
         &mut commands,
         time.elapsed_secs() % 3600.0,
-        (&bodies, &g.mobs.arrows),
+        (&bodies, &mobs.arrows),
         **cam,
         Vec3::new(p[0], p[1], p[2]),
         bright,
@@ -2082,7 +2169,7 @@ fn draw_mobs(
 /// 在一個暫用的世界裡蓋好,改到的區塊直接存檔,之後照平常載入
 /// world.txt:打倒過的 Boss、蓋過的藍圖、和平模式
 fn world_text(g: &Game) -> String {
-    format!("w7\n{}\n{}\n{}\n", g.boss_beaten, g.built.map(|b| b.to_string()).join(" "), g.peace as u8)
+    format!("w7\n{}\n{}\n{}\n", g.story.boss_beaten, g.story.built.map(|b| b.to_string()).join(" "), g.story.peace as u8)
 }
 fn world_from_text(t: &str) -> (u8, [u16; 5], bool) {
     let mut l = t.lines();
@@ -2167,47 +2254,47 @@ const TUT: [&str; 6] = [
 ];
 /// 新手引導:第 k 步做到了
 fn tut_mark(g: &mut Game, inv: &mut Inv, k: usize) {
-    let Some(v) = g.tut else { return };
+    let Some(v) = g.tut.on else { return };
     if v >> k & 1 != 0 {
         return;
     }
     let v = v | 1 << k;
     if v == 63 {
-        g.tut = None;
+        g.tut.on = None;
         inv.toast("新手引導完成!更多玩法在背包的「設定」頁");
     } else {
-        g.tut = Some(v);
-        g.tut_ok = 1.4;
+        g.tut.on = Some(v);
+        g.tut.ok = 1.4;
     }
 }
 /// 新手引導:走了幾步、轉了多少頭、打開背包了沒
 fn tut_tick(g: &mut Game, inv: &mut Inv, feet: [f32; 3], yaw: f32, dt: f32) {
-    if g.tut.is_none() {
+    if g.tut.on.is_none() {
         return;
     }
-    g.tut_ok = (g.tut_ok - dt).max(0.0);
-    if let Some((p, a)) = g.tut_last {
+    g.tut.ok = (g.tut.ok - dt).max(0.0);
+    if let Some((p, a)) = g.tut.last {
         let d = ((feet[0] - p[0]).powi(2) + (feet[2] - p[2]).powi(2)).sqrt();
         if d < 2.0 {
-            g.tut_walk += d;
+            g.tut.walk += d;
         }
-        g.tut_turn += (yaw - a).abs().min(0.5);
+        g.tut.turn += (yaw - a).abs().min(0.5);
     }
-    g.tut_last = Some((feet, yaw));
-    if g.tut_walk > 4.0 {
+    g.tut.last = Some((feet, yaw));
+    if g.tut.walk > 4.0 {
         tut_mark(g, inv, 0);
     }
-    if g.tut_turn > 1.4 {
+    if g.tut.turn > 1.4 {
         tut_mark(g, inv, 1);
     }
     if inv.open && inv.chest.is_none() && inv.page == jobs::Page::Bag {
         tut_mark(g, inv, 4);
     }
 }
-fn tut_line(g: &Game) -> Option<String> {
-    let v = g.tut?;
+fn tut_line(t: &Tut) -> Option<String> {
+    let v = t.on?;
     let n = v.count_ones() as usize;
-    if g.tut_ok > 0.0 {
+    if t.ok > 0.0 {
         return Some(format!("新手引導 {n} / 6  ✓ 做得好!"));
     }
     let k = (0..6).find(|k| v >> k & 1 == 0)?;
@@ -2226,18 +2313,18 @@ fn prog_tick(g: &mut Game, inv: &mut Inv, feet: [f32; 3], dt: f32) {
             inv.toast(t);
         }
     }
-    g.prog_t -= dt;
-    if g.prog_t > 0.0 {
+    g.story.prog_t -= dt;
+    if g.story.prog_t > 0.0 {
         return;
     }
-    g.prog_t = 2.0;
+    g.story.prog_t = 2.0;
     let (x, z) = (feet[0].floor() as i32, feet[2].floor() as i32);
-    let reg = g.terrain_gen.region_at_world(x, z) as usize;
+    let reg = g.terrain.0.region_at_world(x, z) as usize;
     if g.prog.reg >> reg & 1 == 0 {
         g.prog.note(prog::Ev::Reg(reg));
     }
-    if let Some(k) = dungeon::in_treasure(&g.dungeons, feet) {
-        let r = g.dungeons[k].r;
+    if let Some(k) = dungeon::in_treasure(&g.story.dungeons, feet) {
+        let r = g.story.dungeons[k].r;
         if g.prog.dun >> r & 1 == 0 {
             g.prog.note(prog::Ev::Dun(r));
             inv.toast(format!("走到{}地城的寶箱房了!", terrain::REGION_NAMES[r]));
@@ -2249,7 +2336,7 @@ fn prog_tick(g: &mut Game, inv: &mut Inv, feet: [f32; 3], dt: f32) {
         }
     }
     let ctx = prog_ctx(g);
-    let day = g.day;
+    let day = g.clock.day;
     for k in g.prog.check(&ctx, day) {
         inv.toast(format!("成就達成:{}", prog::ACH[k].n));
         g.fx.puff(&mobs::Puff::new([feet[0], feet[1] + 1.6, feet[2]], 0xffd24a, 18, 0.9, 2.4));
@@ -2257,10 +2344,14 @@ fn prog_tick(g: &mut Game, inv: &mut Inv, feet: [f32; 3], dt: f32) {
 }
 
 fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
-    if g.frozen {
+    if g.saves.frozen {
         return;
     }
-    let dir = g.dir.clone();
+    if g.net.guest() {
+        save_pockets(g, inv);
+        return;
+    }
+    let dir = g.saves.dir.clone();
     let mut n = 0;
     for (cp, chunk) in g.world.chunks.iter_mut() {
         if chunk.dirty {
@@ -2275,7 +2366,7 @@ fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
     }
     if me.ready {
         let p = me.body.pos;
-        let v = [p[0], p[1], p[2], me.yaw, me.pitch, inv.sel as f32, g.day as f32, g.tod, g.weather as f32, g.health.hp.max(1) as f32];
+        let v = [p[0], p[1], p[2], me.yaw, me.pitch, inv.sel as f32, g.clock.day as f32, g.clock.tod, g.clock.weather as f32, g.health.hp.max(1) as f32];
         if let Err(e) = save::save_player(&dir, v) {
             error!("玩家存檔失敗: {e}");
         }
@@ -2293,7 +2384,7 @@ fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
         if let Err(e) = save::save_text(&dir, "eq.txt", &g.worn.to_text()) {
             error!("裝備存檔失敗: {e}");
         }
-        if let Err(e) = save::save_text(&dir, "coins.txt", &g.coins.to_string()) {
+        if let Err(e) = save::save_text(&dir, "coins.txt", &g.wallet.coins.to_string()) {
             error!("金幣存檔失敗: {e}");
         }
         if let Err(e) = save::save_text(&dir, "creative.txt", &creative::to_text(inv.creative, &inv.cinv)) {
@@ -2309,7 +2400,7 @@ fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
         if let Err(e) = save::save_text(top, "achievements.txt", &g.prog.to_text()) {
             error!("成就存檔失敗: {e}");
         }
-        let tut = g.tut.map_or("done".to_string(), |v| v.to_string());
+        let tut = g.tut.on.map_or("done".to_string(), |v| v.to_string());
         if let Err(e) = save::save_text(top, "tut.txt", &tut) {
             error!("新手引導存檔失敗: {e}");
         }
@@ -2326,29 +2417,69 @@ fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
     }
 }
 
-fn autosave(time: Res<Time>, mut timer: ResMut<AutoSave>, mut g: ResMut<Game>, me: Single<&Me>, mut inv: ResMut<Inv>, mut exit: MessageWriter<AppExit>) {
-    if g.import_go {
-        g.import_go = false;
+/// 在朋友的世界:只存跟著自己的東西(背包、錢、職業、裝備、創造模式、成就),自己的世界不動
+fn save_pockets(g: &Game, inv: &Inv) {
+    let dir = g.saves.dir.clone();
+    let mut bad = Vec::new();
+    if g.rpg.job.is_some() && save::save_rpg(&dir, &g.rpg.to_text()).is_err() {
+        bad.push("職業");
+    }
+    if save::save_text(&dir, "eq.txt", &g.worn.to_text()).is_err() {
+        bad.push("裝備");
+    }
+    if save::save_text(&dir, "coins.txt", &g.wallet.coins.to_string()).is_err() {
+        bad.push("金幣");
+    }
+    if save::save_text(&dir, "creative.txt", &creative::to_text(inv.creative, &inv.cinv)).is_err() {
+        bad.push("創造模式");
+    }
+    if save::save_bag(&dir, &inv.bag).is_err() {
+        bad.push("背包");
+    }
+    let top = dir.parent().unwrap_or(&dir);
+    if save::save_text(top, "achievements.txt", &g.prog.to_text()).is_err() {
+        bad.push("成就");
+    }
+    if !bad.is_empty() {
+        error!("存檔失敗:{}", bad.join("、"));
+    }
+}
+
+/// 離開朋友的世界(或房主不見了):存好口袋,重開遊戲回到自己的世界
+fn net_leave(g: &mut Game, inv: &Inv, why: &str, exit: &mut MessageWriter<AppExit>) {
+    info!("連線:離開了({why}),重開回自己的世界");
+    save_pockets(g, inv);
+    g.saves.frozen = true;
+    let again = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).env("VOXEL_NET_MSG", why).env_remove("VOXEL_DROP").env_remove("VOXEL_NET_TEST").spawn());
+    if let Err(e) = again {
+        error!("回到自己的世界要重開遊戲,但重開失敗,請自己再開一次: {e}");
+    }
+    exit.write(AppExit::Success);
+}
+
+fn autosave(time: Res<Time>, mut timer: ResMut<AutoSave>, mut g: Game, me: Single<&Me>, mut inv: ResMut<Inv>, mut exit: MessageWriter<AppExit>) {
+    if g.saves.import_go {
+        g.saves.import_go = false;
         import_now(&mut g, &me, &mut inv, &mut exit);
         return;
     }
-    if timer.0.tick(time.delta()).just_finished() || g.save_now {
-        g.save_now = false;
+    if timer.0.tick(time.delta()).just_finished() || g.saves.save_now {
+        g.saves.save_now = false;
         save_all(&mut g, &me, &inv);
     }
 }
 
 /// 換成拖進來的網頁版世界:先把現在的存好,整個資料夾改名留著,寫進轉好的,再重開遊戲
 fn import_now(g: &mut Game, me: &Me, inv: &mut Inv, exit: &mut MessageWriter<AppExit>) {
-    let Some(im) = g.import.take() else { return };
+    let Some(im) = g.saves.import.take() else { return };
     save_all(g, me, inv);
-    let dir = g.dir.clone();
+    let dir = g.saves.dir.clone();
     match websave::install(&im, &dir) {
         Ok(old) => {
             // 之後這個行程再寫什麼都寫進留著的舊世界,不碰新的
-            g.frozen = true;
+            g.saves.frozen = true;
             if let Some(b) = &old {
-                g.dir = b.clone();
+                g.saves.dir = b.clone();
             }
             let name = old.as_ref().and_then(|b| b.file_name()).map(|n| n.to_os_string()).unwrap_or_default();
             let again = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).env("VOXEL_IMPORTED", &name).env_remove("VOXEL_DROP").spawn());
@@ -2362,7 +2493,7 @@ fn import_now(g: &mut Game, me: &Me, inv: &mut Inv, exit: &mut MessageWriter<App
 }
 
 /// 把網頁版匯出的存檔拖進視窗:讀得懂就打開設定頁問要不要換
-fn drop_file(mut drops: MessageReader<bevy::window::FileDragAndDrop>, mut g: ResMut<Game>, mut inv: ResMut<Inv>, mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>, mut demo: Local<bool>, time: Res<Time>) {
+fn drop_file(mut drops: MessageReader<bevy::window::FileDragAndDrop>, mut saves: ResMut<crate::Saves>, mut inv: ResMut<Inv>, mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>, mut demo: Local<bool>, time: Res<Time>) {
     let mut paths: Vec<PathBuf> = drops
         .read()
         .filter_map(|d| match d {
@@ -2378,12 +2509,12 @@ fn drop_file(mut drops: MessageReader<bevy::window::FileDragAndDrop>, mut g: Res
         }
     }
     let Some(path) = paths.pop() else { return };
-    if g.frozen || g.import_go {
+    if saves.frozen || saves.import_go {
         return;
     }
     match websave::read_file(&path) {
         Ok(im) => {
-            g.import = Some(Box::new(im));
+            saves.import = Some(Box::new(im));
             ui::set_open(&mut inv, &mut cursor, true);
             inv.page = jobs::Page::Menu;
         }
@@ -2391,7 +2522,7 @@ fn drop_file(mut drops: MessageReader<bevy::window::FileDragAndDrop>, mut g: Res
     }
 }
 
-fn save_on_exit(mut exit: MessageReader<AppExit>, mut g: ResMut<Game>, me: Query<&Me>, inv: Option<Res<Inv>>) {
+fn save_on_exit(mut exit: MessageReader<AppExit>, mut g: Game, me: Query<&Me>, inv: Option<Res<Inv>>) {
     if exit.read().next().is_some()
         && let Ok(p) = me.single()
         && let Some(inv) = inv
@@ -2415,7 +2546,7 @@ fn screenshot_and_quit(
     mut shot: Local<bool>,
     mut exit: MessageWriter<AppExit>,
     me: Single<(&mut Me, &Transform)>,
-    mut g: ResMut<Game>,
+    mut g: Game,
     mut inv: ResMut<Inv>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
     mut demo: Local<bool>,
@@ -2592,7 +2723,7 @@ fn screenshot_and_quit(
             }
             if want.split(',').any(|x| x == "petpage") {
                 g.pets.seen |= 0x0fff;
-                g.coins = 23;
+                g.wallet.coins = 23;
             }
             if want.split(',').any(|x| x == "petfeed") {
                 let f = tf.forward();
@@ -2632,7 +2763,7 @@ fn screenshot_and_quit(
                     inv.bag.give(farm::CROP_ITEM0 + c, n, 0);
                 }
                 inv.info = Some(8);
-                g.coins = 640;
+                g.wallet.coins = 640;
                 set_open_demo(&mut inv, &mut cursor);
                 if want.split(',').any(|x| x == "shop") {
                     inv.page = jobs::Page::Shop;
@@ -2653,7 +2784,7 @@ fn screenshot_and_quit(
                     g.prog.note(e);
                 }
                 let c = prog_ctx(&g);
-                let day = g.day;
+                let day = g.clock.day;
                 g.prog.check(&c, day);
                 set_open_demo(&mut inv, &mut cursor);
                 inv.page = jobs::Page::Prog;
@@ -2661,6 +2792,16 @@ fn screenshot_and_quit(
             if want.split(',').any(|x| x == "menu") {
                 set_open_demo(&mut inv, &mut cursor);
                 inv.page = jobs::Page::Menu;
+            }
+            if want.split(',').any(|x| x == "net" || x == "room") {
+                if want.split(',').any(|x| x == "room") {
+                    let mut n = std::mem::take(&mut *g.net);
+                    n.open_room(&mut g);
+                    n.invite();
+                    *g.net = n;
+                }
+                set_open_demo(&mut inv, &mut cursor);
+                inv.page = jobs::Page::Net;
             }
             if want.split(',').any(|x| x == "big") {
                 inv.notes.clear();
@@ -2690,7 +2831,7 @@ fn screenshot_and_quit(
         if want.contains("mine")
             && let Some(h) = &hit
         {
-            g.mine = Some((h.block, 0.55));
+            g.mining.at = Some((h.block, 0.55));
         }
         // mobs:九種怪物排成半圈站在前面(每幀擺回原位、不會曬傷),幾隻掉了血、一隻剛被打
         if want.contains("mobs") {
@@ -2702,7 +2843,7 @@ fn screenshot_and_quit(
                 let k = g.mobs.list.len();
                 g.mobs.add(k, p);
             }
-            let Game { mobs, world, .. } = &mut *g;
+            let Game { mobs, world, .. } = &mut g;
             for (k, m) in mobs.list.iter_mut().enumerate() {
                 let a = base + (k as f32 - 4.0) * 0.26;
                 let d = 7.0;
@@ -2724,7 +2865,7 @@ fn screenshot_and_quit(
             let p = me.body.pos;
             let a = me.yaw + std::f32::consts::PI;
             let k = mobs::Mobs::boss_kind(0);
-            let Game { mobs, world, .. } = &mut *g;
+            let Game { mobs, world, .. } = &mut g;
             let d = 8.0;
             let (x, z) = (p[0] + a.sin() * d, p[2] + a.cos() * d);
             let (cx, cz) = (x.floor() as i32, z.floor() as i32);
@@ -2741,7 +2882,7 @@ fn screenshot_and_quit(
         if want.split(',').any(|x| x == "pets") && t <= at {
             let base = me.yaw + std::f32::consts::PI;
             let p = me.body.pos;
-            let Game { pets, world, .. } = &mut *g;
+            let Game { pets, world, .. } = &mut g;
             for (k, q) in pets.list.iter_mut().enumerate() {
                 let (row, col, n) = if k < 7 { (0, k, 7) } else { (1, k - 7, 6) };
                 let a = base + (col as f32 - (n - 1) as f32 / 2.0) * if row == 0 { 0.3 } else { 0.26 };
@@ -2796,7 +2937,7 @@ fn screenshot_and_quit(
     }
     // VOXEL_NPC=i:站在第 i 個村民前面看著他
     if pin && t > 1.0 && let Some(i) = std::env::var("VOXEL_NPC").ok().and_then(|s| s.parse::<usize>().ok())
-        && let Some(sp) = g.npcs.get(i).copied()
+        && let Some(sp) = g.story.npcs.get(i).copied()
     {
         me.body.pos = [sp.x + sp.a.sin() * 3.5, sp.y, sp.z + sp.a.cos() * 3.5];
         me.yaw = sp.a;
@@ -2807,7 +2948,7 @@ fn screenshot_and_quit(
     if let Some(tod) = std::env::var("VOXEL_TOD").ok().and_then(|s| s.parse::<f32>().ok())
         && pin
     {
-        g.tod = tod;
+        g.clock.tod = tod;
     }
     if t > at && !*shot {
         *shot = true;

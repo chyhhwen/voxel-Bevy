@@ -1,0 +1,8 @@
+{
+  "name": "voxel-net-test",
+  "private": true,
+  "description": "假的網頁版玩家:網頁版原本的互傳碼和世界打包程式 + 真的 libwebrtc",
+  "dependencies": {
+    "@roamhq/wrtc": "^0.10.0"
+  }
+}

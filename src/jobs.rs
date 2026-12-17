@@ -50,6 +50,8 @@ pub enum Page {
     Talk(usize),
     Prog,
     Menu,
+    /// 連線(netui.rs)
+    Net,
 }
 
 /// 職業頁、選職業、選派系上的按鈕
@@ -175,8 +177,8 @@ pub fn spawn_skills(row: &mut ChildSpawnerCommands, font: &UiFont) {
 }
 
 /// 每幀:等級、魔力、經驗、技能按鈕(冷卻、魔力不夠變暗、還沒學會半透明)、作用中的效果
-pub fn hud(g: Res<Game>, inv: Res<Inv>, mut texts: Query<(&HudText, &mut Text, &mut TextColor)>, mut bars: Query<(&HudBar, &mut Node, &mut BackgroundColor, &mut Visibility)>) {
-    let r = &g.rpg;
+pub fn hud(health: Res<crate::mobs::Health>, rpg: Res<crate::rpg::Rpg>, inv: Res<Inv>, mut texts: Query<(&HudText, &mut Text, &mut TextColor)>, mut bars: Query<(&HudBar, &mut Node, &mut BackgroundColor, &mut Visibility)>) {
+    let r = &rpg;
     let Some(j) = r.job else {
         for (b, _, _, mut v) in &mut bars {
             if matches!(b, HudBar::Row | HudBar::Btn(_)) {
@@ -205,11 +207,11 @@ pub fn hud(g: Res<Game>, inv: Res<Inv>, mut texts: Query<(&HudText, &mut Text, &
                 if r.eagle > 0.0 {
                     v.push(format!("鷹眼 {}", r.eagle.ceil() as i32));
                 }
-                if g.health.wall > 0.0 {
-                    v.push(format!("盾牆 {}", g.health.wall.ceil() as i32));
+                if health.wall > 0.0 {
+                    v.push(format!("盾牆 {}", health.wall.ceil() as i32));
                 }
-                if g.health.ward > 0.0 {
-                    v.push(format!("光盾 {} 點", g.health.wd));
+                if health.ward > 0.0 {
+                    v.push(format!("光盾 {} 點", health.wd));
                 }
                 set(&mut t, v.join(" · "));
             }
@@ -259,7 +261,7 @@ pub fn hud(g: Res<Game>, inv: Res<Inv>, mut texts: Query<(&HudText, &mut Text, &
 #[allow(clippy::too_many_arguments)]
 pub fn cast(
     keys: Res<ButtonInput<KeyCode>>,
-    mut g: ResMut<Game>,
+    mut g: Game,
     mut inv: ResMut<Inv>,
     me: Single<(&mut Me, &Transform)>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
@@ -321,11 +323,8 @@ pub fn cast(
 pub fn cast_now(g: &mut Game, inv: &mut Inv, me: &mut Me, look: [f32; 3], i: usize) {
     let creative = inv.creative;
     let mut out = mobs::Out::default();
-    let Game { world, mobs, health, rpg, rng, .. } = g;
-    let mut rnd = || {
-        *rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        (*rng >> 8) as f32 / 16_777_216.0
-    };
+    let Game { world, mobs, health, rpg, clock, .. } = g;
+    let mut rnd = || clock.rnd();
     let mut c = rpg::Cast { world, me: &mut me.body, look, mobs, hp: health, creative, out: &mut out, rnd: &mut rnd };
     if let Err(msg) = rpg.cast(i, &mut c)
         && !msg.is_empty()
@@ -346,14 +345,14 @@ pub fn open_page(inv: &mut Inv, cursor: &mut CursorOptions, page: Page) {
 pub fn draw_fx(
     mut commands: Commands,
     time: Res<Time>,
-    mut g: ResMut<Game>,
+    mut fx: ResMut<crate::fx::Fx>,
     mut look: ResMut<FxLook>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut q: Query<(&mut Transform, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>), With<FxPart>>,
     mut gizmos: Gizmos,
 ) {
-    g.fx.tick(time.delta_secs().min(0.1));
-    crate::fx::draw(&mut commands, &g.fx, &mut look, &mut mats, &mut q, &mut gizmos);
+    fx.tick(time.delta_secs().min(0.1));
+    crate::fx::draw(&mut commands, &fx, &mut look, &mut mats, &mut q, &mut gizmos);
 }
 
 // ---- 面板:選職業、選派系、職業頁 ----
@@ -636,11 +635,11 @@ pub fn press(h: JobHit, inv: &mut Inv, g: &mut Game, me: &Me, cursor: &mut Curso
             g.rpg.bar_put(k, i);
         }
         JobHit::Reset => {
-            if !inv.creative && g.coins < crate::rpg::FAC_RESET {
+            if !inv.creative && g.wallet.coins < crate::rpg::FAC_RESET {
                 inv.show_hint(format!("重選要 {} 金幣,金幣不夠", crate::rpg::FAC_RESET), 1.6);
             } else if inv.clock_now() - inv.confirm_at < 4.0 {
                 if !inv.creative {
-                    g.coins -= crate::rpg::FAC_RESET;
+                    g.wallet.coins -= crate::rpg::FAC_RESET;
                 }
                 g.rpg.reset_fac();
                 g.health.set_max(g.rpg.max_hp());

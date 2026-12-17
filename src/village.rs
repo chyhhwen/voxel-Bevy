@@ -170,6 +170,7 @@ pub struct Quest {
 
 /// 這個世界的任務
 #[derive(Clone, Debug, Default, PartialEq)]
+#[derive(bevy::prelude::Resource)]
 pub struct Quests {
     pub list: Vec<Quest>,
     /// 主線做完幾章

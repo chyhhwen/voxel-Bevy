@@ -23,7 +23,7 @@ fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size:
 
 /// 標題列的分頁按鈕:背包 · 料理 · 品種圖
 pub fn tabs(p: &mut ChildSpawnerCommands, inv: &Inv, font: &UiFont) {
-    for (page, label) in [(Page::Bag, "背包"), (Page::Shop, "市集"), (Page::Cook, "料理"), (Page::Tree, "品種圖"), (Page::Pets, "寵物"), (Page::Prog, "成就"), (Page::Menu, "設定")] {
+    for (page, label) in [(Page::Bag, "背包"), (Page::Shop, "市集"), (Page::Cook, "料理"), (Page::Tree, "品種圖"), (Page::Pets, "寵物"), (Page::Prog, "成就"), (Page::Net, "連線"), (Page::Menu, "設定")] {
         let on = inv.page == page;
         p.spawn((
             Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },

@@ -8,10 +8,10 @@ use bevy::prelude::*;
 
 use crate::ui::{Inv, UiFont};
 use crate::village::{NPCS, Now, Spot};
-use crate::{Game, Me};
+use crate::Me;
 
 /// 方塊 [x0, y0, z0, x1, y1, z1, 顏色, 擺動]:朝 +z,腳在 0。顏色 0 上衣、1 皮膚、2 褲子、3 頭髮、4–5 樣子自己的
-const BODY: [[f32; 8]; 6] = [
+pub(crate) const BODY: [[f32; 8]; 6] = [
     [-0.24, 0.0, -0.12, -0.01, 0.72, 0.12, 2.0, 1.0],
     [0.01, 0.0, -0.12, 0.24, 0.72, 0.12, 2.0, 2.0],
     [-0.24, 0.72, -0.13, 0.24, 1.36, 0.13, 0.0, 0.0],
@@ -31,7 +31,7 @@ const FOLK: [[f32; 8]; 3] = [
     [-0.2, 0.4, 0.13, 0.2, 1.2, 0.16, 5.0, 0.0],
 ];
 /// 眼睛(網頁版畫在臉上)
-const EYES: [[f32; 8]; 2] = [[-0.13, 1.56, 0.23, -0.06, 1.63, 0.24, 6.0, 0.0], [0.06, 1.56, 0.23, 0.13, 1.63, 0.24, 6.0, 0.0]];
+pub(crate) const EYES: [[f32; 8]; 2] = [[-0.13, 1.56, 0.23, -0.06, 1.63, 0.24, 6.0, 0.0], [0.06, 1.56, 0.23, 0.13, 1.63, 0.24, 6.0, 0.0]];
 
 pub const SHIRT: [[f32; 3]; 8] = [
     [0.31, 0.56, 0.97],
@@ -72,7 +72,7 @@ fn shade(n: Vec3) -> f32 {
 }
 
 /// 一組方塊烤成一個網格;sw:只要這種擺動的(0 不動、1、2)
-fn bake(boxes: &[[f32; 8]], look: u8, shirt: usize, sw: f32) -> Option<Mesh> {
+pub(crate) fn bake(boxes: &[[f32; 8]], look: u8, shirt: usize, sw: f32) -> Option<Mesh> {
     let (mut pos, mut nrm, mut col, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::<u32>::new());
     for q in boxes.iter().filter(|q| q[7] == sw) {
         let (a, b) = (Vec3::new(q[0], q[1], q[2]), Vec3::new(q[3], q[4], q[5]));
@@ -145,16 +145,17 @@ pub fn pick(spots: &[Spot], eye: [f32; 3], look: [f32; 3], block: f32) -> Option
 }
 
 /// 村民今天的樣子要的資料
-pub fn now(g: &Game) -> (Vec<usize>, u32) {
-    let found: Vec<usize> = (0..crate::farm::CROPS.len()).filter(|&c| g.farm.discovered >> c & 1 != 0).collect();
-    (found, g.pets.tamed_n())
+pub fn now(farm: &crate::farm::Farm, pets: &crate::pets::Pets) -> (Vec<usize>, u32) {
+    let found: Vec<usize> = (0..crate::farm::CROPS.len()).filter(|&c| farm.discovered >> c & 1 != 0).collect();
+    (found, pets.tamed_n())
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     mut commands: Commands,
     time: Res<Time>,
-    g: Res<Game>,
+    (world, chunks, clock): (Res<crate::world::World>, Res<crate::Chunks>, Res<crate::Clock>),
+    (story, prog, quests, farm, pets): (Res<crate::Story>, Res<crate::prog::Prog>, Res<crate::village::Quests>, Res<crate::farm::Farm>, Res<crate::pets::Pets>),
     inv: Res<Inv>,
     font: Res<UiFont>,
     mut look: ResMut<People>,
@@ -165,12 +166,12 @@ pub fn draw(
     mut limbs: Query<(&Limb, &mut Transform), (Without<Person>, Without<Me>)>,
     mut tags: Query<(&PersonTag, &mut Node, &mut Text, &mut TextColor, &mut Visibility), Without<Person>>,
 ) {
-    if g.npcs.is_empty() {
+    if story.npcs.is_empty() {
         return;
     }
     if !look.made {
         look.made = true;
-        for (i, s) in g.npcs.iter().enumerate() {
+        for (i, s) in story.npcs.iter().enumerate() {
             let n = &NPCS[i];
             let mat = mats.add(StandardMaterial { unlit: true, ..default() });
             look.mats.push(mat.clone());
@@ -200,17 +201,17 @@ pub fn draw(
     let (camera, ctf) = cam.into_inner();
     let eye = ctf.translation();
     let t = time.elapsed_secs() % 3600.0;
-    let (sun_el, dayf, _) = crate::sun_now(g.tod);
-    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * if g.weather != 0 { 0.72 } else { 1.0 };
+    let (sun_el, dayf, _) = crate::sun_now(clock.tod);
+    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * if clock.weather != 0 { 0.72 } else { 1.0 };
     let sky = (light * 0.7 + dayf * 0.4).min(1.0);
     for (p, mut tf, mut vis) in &mut bodies {
-        let Some(s) = g.npcs.get(p.0) else { continue };
+        let Some(s) = story.npcs.get(p.0) else { continue };
         let (dx, dz) = (eye.x - s.x, eye.z - s.z);
         let a = if dx * dx + dz * dz < 64.0 { dx.atan2(dz) } else { s.a };
         tf.translation = Vec3::new(s.x, s.y, s.z);
         tf.rotation = tf.rotation.slerp(Quat::from_rotation_y(a), 0.15);
         *vis = Visibility::Visible;
-        let tq = g.torch_at(s.x.floor() as i32, s.y as i32 + 1, s.z.floor() as i32) as f32 / 14.0;
+        let tq = chunks.torch_at(s.x.floor() as i32, s.y as i32 + 1, s.z.floor() as i32) as f32 / 14.0;
         let b = sky.max((sky + tq * tq * 0.9).min(1.0));
         if let Some(mut m) = look.mats.get(p.0).and_then(|h| mats.get_mut(h)) {
             m.base_color = Color::srgb(b, b, b);
@@ -221,14 +222,14 @@ pub fn draw(
         let s = (t * 1.6).sin() * 0.02;
         tf.translation = Vec3::new(0.0, 0.0, if l.0 == 1.0 { s } else if l.0 == 2.0 { -s } else { 0.0 });
     }
-    let (found, tk) = now(&g);
-    let w = Now { day: g.day, found: &found, peace: g.peace, reg: g.prog.reg, tamed_kinds: tk };
+    let (found, tk) = now(&farm, &pets);
+    let w = Now { day: clock.day, found: &found, peace: story.peace, reg: prog.reg, tamed_kinds: tk };
     let count = |id| inv.bag.count(id);
     for (tag, mut node, mut txt, mut col, mut vis) in &mut tags {
-        let Some(s) = g.npcs.get(tag.0) else { continue };
+        let Some(s) = story.npcs.get(tag.0) else { continue };
         let top = Vec3::new(s.x, s.y + 2.15, s.z);
         let d = top.distance(eye);
-        if inv.open || d > 14.0 || crate::mobs::line_blocked(&g.world, eye.to_array(), top.to_array()) {
+        if inv.open || d > 14.0 || crate::mobs::line_blocked(&world, eye.to_array(), top.to_array()) {
             *vis = Visibility::Hidden;
             continue;
         }
@@ -236,7 +237,7 @@ pub fn draw(
             *vis = Visibility::Hidden;
             continue;
         };
-        let m = if inv.creative { ' ' } else { g.quests.mark(tag.0, &w, &count) };
+        let m = if inv.creative { ' ' } else { quests.mark(tag.0, &w, &count) };
         let s = match m {
             '✓' => format!("✓ {}", NPCS[tag.0].n),
             '!' => format!("! {}", NPCS[tag.0].n),

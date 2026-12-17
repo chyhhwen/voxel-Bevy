@@ -65,6 +65,7 @@ pub fn split(wx: i32, wz: i32) -> (ChunkPos, i32, i32) {
 pub const OUTSIDE: u8 = STONE;
 
 #[derive(Default)]
+#[derive(bevy::prelude::Resource)]
 pub struct World {
     pub chunks: HashMap<ChunkPos, Chunk>,
     /// 要重畫的區塊

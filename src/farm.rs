@@ -200,6 +200,7 @@ pub fn season_of(day: u32) -> usize {
 }
 
 /// 農場的狀態:時鐘、發現了哪些作物、收成過幾次、料理的效果
+#[derive(bevy::prelude::Resource)]
 pub struct Farm {
     /// 農場時鐘(遊戲小時)
     pub hours: f64,

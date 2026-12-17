@@ -31,6 +31,7 @@ pub struct Drop {
 }
 
 #[derive(Default)]
+#[derive(bevy::prelude::Resource)]
 pub struct Drops {
     pub list: Vec<Drop>,
     merge_t: f32,

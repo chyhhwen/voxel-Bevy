@@ -14,7 +14,7 @@ use crate::textures::{TEX, layer};
 use crate::ui::Inv;
 use crate::village::{NPCS, Now};
 use crate::world::CH;
-use crate::{Game, Me};
+use crate::Me;
 
 const PX: usize = 3;
 const MAP_GRASS: [[u8; 3]; 4] = [[109, 187, 74], [90, 168, 60], [184, 164, 68], [223, 230, 234]];
@@ -88,12 +88,12 @@ pub fn setup(commands: &mut Commands, images: &mut Assets<Image>, pix: &[u8]) {
 }
 
 /// 一格最上面的方塊(玻璃看穿過去)
-fn column_top(g: &Game, x: i32, z: i32) -> Option<(i32, u8)> {
-    if !g.world.chunks.contains_key(&crate::world::split(x, z).0) {
+fn column_top(world: &crate::world::World, x: i32, z: i32) -> Option<(i32, u8)> {
+    if !world.chunks.contains_key(&crate::world::split(x, z).0) {
         return None;
     }
     for y in (0..CH).rev() {
-        let b = g.world.get(x, y, z);
+        let b = world.get(x, y, z);
         if b == AIR || b == TORCH || b == GLASS {
             continue;
         }
@@ -102,17 +102,16 @@ fn column_top(g: &Game, x: i32, z: i32) -> Option<(i32, u8)> {
     Some((0, AIR))
 }
 
-fn colour(g: &Game, cols: &[[u8; 3]], x: i32, z: i32) -> [u8; 3] {
-    let Some((y, b)) = column_top(g, x, z) else { return [26, 20, 16] };
-    let sea = g.season();
+fn colour(world: &crate::world::World, sea: usize, cols: &[[u8; 3]], x: i32, z: i32) -> [u8; 3] {
+    let Some((y, b)) = column_top(world, x, z) else { return [26, 20, 16] };
     let (c, relief) = if b >= CROP0 || is_farm(b) {
-        let under = if b >= CROP0 { g.world.get(x, y - 1, z) } else { b };
+        let under = if b >= CROP0 { world.get(x, y - 1, z) } else { b };
         let wet = under == FARM_W || under == FARM_FW;
         let soil = if wet { [74, 50, 32] } else { [122, 86, 54] };
         if b >= CROP0 && stage_of(b) == 3 { (cols[b as usize], false) } else { (soil, false) }
     } else if b == WATER {
         let mut d = 0;
-        while d < 8 && y - d > 0 && g.world.get(x, y - d - 1, z) == WATER {
+        while d < 8 && y - d > 0 && world.get(x, y - d - 1, z) == WATER {
             d += 1;
         }
         ([58 - d as u8 * 4, 120 - d as u8 * 7, 216 - d as u8 * 8], false)
@@ -149,7 +148,7 @@ pub fn toggle(keys: Res<ButtonInput<KeyCode>>, inv: Res<Inv>, mut mini: ResMut<M
     }
 }
 
-pub fn draw(time: Res<Time>, g: Res<Game>, inv: Res<Inv>, me: Single<&Me>, mut mini: ResMut<Mini>, mut images: ResMut<Assets<Image>>) {
+pub fn draw(time: Res<Time>, world: Res<crate::world::World>, clock: Res<crate::Clock>, mobs: Res<crate::mobs::Mobs>, farm: Res<crate::farm::Farm>, pets: Res<crate::pets::Pets>, story: Res<crate::Story>, prog: Res<crate::prog::Prog>, quests: Res<crate::village::Quests>, inv: Res<Inv>, me: Single<&Me>, mut mini: ResMut<Mini>, mut images: ResMut<Assets<Image>>) {
     let dt = time.delta_secs();
     let n = if mini.big { 128 } else { 64 };
     let p = me.body.pos;
@@ -161,7 +160,8 @@ pub fn draw(time: Res<Time>, g: Res<Game>, inv: Res<Inv>, me: Single<&Me>, mut m
         mini.t = 0.5;
         mini.at = (x0, z0, n);
         let cols = std::mem::take(&mut mini.cols);
-        mini.ground = (0..n * n).map(|k| colour(&g, &cols, x0 + (k % n) as i32, z0 + (k / n) as i32)).collect();
+        let sea = clock.season();
+        mini.ground = (0..n * n).map(|k| colour(&world, sea, &cols, x0 + (k % n) as i32, z0 + (k / n) as i32)).collect();
         mini.cols = cols;
         mini.dots_t = 0.0;
     }
@@ -207,7 +207,7 @@ pub fn draw(time: Res<Time>, g: Res<Game>, inv: Res<Inv>, me: Single<&Me>, mut m
             }
         }
     };
-    for d in &g.dungeons {
+    for d in &story.dungeons {
         let (cx, cz) = (d.e[0] as f32 + 0.5, d.e[2] as f32 + 0.5);
         for dz in -4..=4 {
             for dx in -4..=4 {
@@ -216,18 +216,18 @@ pub fn draw(time: Res<Time>, g: Res<Game>, inv: Res<Inv>, me: Single<&Me>, mut m
             }
         }
     }
-    for pt in g.pets.list.iter().filter(|q| !q.wild) {
+    for pt in pets.list.iter().filter(|q| !q.wild) {
         disc(data, pt.x, pt.z, 2.0, [255, 255, 255], None);
     }
-    for m in &g.mobs.list {
+    for m in &mobs.list {
         let boss = m.kind().boss.is_some();
         disc(data, m.x, m.z, if boss { 5.0 } else { 3.0 }, if boss { [255, 194, 58] } else { [255, 90, 60] }, boss.then_some([0, 0, 0]));
     }
-    let (found, tk) = crate::people::now(&g);
-    let now = Now { day: g.day, found: &found, peace: g.peace, reg: g.prog.reg, tamed_kinds: tk };
+    let (found, tk) = crate::people::now(&farm, &pets);
+    let now = Now { day: clock.day, found: &found, peace: story.peace, reg: prog.reg, tamed_kinds: tk };
     let count = |id| inv.bag.count(id);
-    for (i, s) in g.npcs.iter().enumerate().take(NPCS.len()) {
-        let m = if inv.creative { ' ' } else { g.quests.mark(i, &now, &count) };
+    for (i, s) in story.npcs.iter().enumerate().take(NPCS.len()) {
+        let m = if inv.creative { ' ' } else { quests.mark(i, &now, &count) };
         let ring = match m {
             '✓' => [95, 208, 104],
             '!' => [255, 194, 58],

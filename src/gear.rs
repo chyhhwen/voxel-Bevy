@@ -178,6 +178,7 @@ pub fn slot_name(id: Id, g: u32) -> String {
 pub const EQ_PART: [usize; 6] = [0, 1, 2, 3, 4, 4];
 
 #[derive(Default, Clone)]
+#[derive(bevy::prelude::Resource)]
 pub struct Worn {
     pub s: [crate::items::Slot; 6],
     /// 全部加起來

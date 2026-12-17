@@ -317,6 +317,7 @@ impl Puff {
 
 /// 玩家的血量
 #[derive(Clone, Debug)]
+#[derive(bevy::prelude::Resource)]
 pub struct Health {
     pub hp: i32,
     /// 剛被打(畫面變紅)
@@ -493,6 +494,8 @@ pub struct Env<'a> {
     pub creative: bool,
     /// 怪物不會在這裡出生(小龍身邊)
     pub no_spawn: &'a dyn Fn(f32, f32, f32) -> bool,
+    /// 連線時一起玩的人(腳的位置;倒下的、創造模式的不算):怪物也會追他們、打他們
+    pub others: &'a [[f32; 3]],
 }
 
 /// 這一步發生的事:要給背包的暗核、掉在地上的東西、打倒幾隻
@@ -512,6 +515,8 @@ pub struct Out {
     pub boss_down: Vec<(usize, [f32; 3])>,
     /// 大通知(Boss 發怒了……)
     pub say: Vec<String>,
+    /// 一起玩的人被打到:第幾個(Env.others 的順序)、幾點、從哪裡打來
+    pub hit_others: Vec<(usize, i32, f32, f32)>,
 }
 
 /// 召喚出來的動物(順序:狗、狐狸、小龍)。半徑、身高、飛多高照網頁版 PETS
@@ -572,10 +577,14 @@ pub struct Ally {
 }
 
 #[derive(Default)]
+#[derive(bevy::prelude::Resource)]
 pub struct Mobs {
     pub list: Vec<Mob>,
     pub arrows: Vec<Arrow>,
     pub allies: Vec<Ally>,
+    /// 連線時當客人:怪物是房主的(位置房主傳來),這裡不動牠們、不生新的,打到了記在 hits 給房主算
+    pub remote: bool,
+    pub hits: Vec<(u32, i32)>,
     seq: u32,
     spawn_t: f32,
     rng: u32,
@@ -858,6 +867,12 @@ impl Mobs {
 
     /// 打怪物 i(被往 fx, fz 的反方向打飛)。打倒了就拿掉,回傳 true
     pub fn hurt(&mut self, i: usize, dmg: i32, fx: f32, fz: f32, out: &mut Out) -> bool {
+        if self.remote {
+            let m = &mut self.list[i];
+            m.ht = 0.25;
+            self.hits.push((m.id, dmg));
+            return false;
+        }
         let extra = self.rnd() < 0.35;
         let drop = self.rnd() < 0.6;
         let gear_roll = self.rnd();
@@ -1109,7 +1124,7 @@ impl Mobs {
     /// 一個小步(h 秒):怪物追你、打你、射箭,曬太陽、泡岩漿會受傷;箭飛;時間到就生新的
     pub fn tick(&mut self, env: &Env, me: &mut Player, hp: &mut Health, h: f32, out: &mut Out) {
         let w = env.world;
-        let mut i = self.list.len();
+        let mut i = if self.remote { 0 } else { self.list.len() };
         while i > 0 {
             i -= 1;
             let m = &mut self.list[i];
@@ -1148,15 +1163,33 @@ impl Mobs {
             m.vy = physics::fall_v(m.vy, h);
             knock_slow(m, h);
             let (px, pz) = (m.x, m.z);
-            let d = (me.pos[0] - m.x).hypot(me.pos[2] - m.z);
+            // 追最近的人(16 格內):你,或連線時一起玩的人(ti = Some(第幾個))
+            let mut d = 16.0;
+            let mut ti: Option<Option<usize>> = None;
+            let mut tp = me.pos;
+            if !hp.dead && !env.creative {
+                let dm = (me.pos[0] - m.x).hypot(me.pos[2] - m.z);
+                if dm < d {
+                    d = dm;
+                    ti = Some(None);
+                }
+            }
+            for (k, o) in env.others.iter().enumerate() {
+                let dk = (o[0] - m.x).hypot(o[2] - m.z);
+                if dk < d {
+                    d = dk;
+                    ti = Some(Some(k));
+                    tp = *o;
+                }
+            }
             let mut shot = None;
-            let tg = !hp.dead && !env.creative && d < 16.0;
+            let tg = ti.is_some();
             let mut boss_do = None;
             if let Some(b) = kd.boss {
                 boss_do = boss_tick(m, kd, b, tg, h, out);
             }
             if tg {
-                let (dx, dz, dy) = (me.pos[0] - m.x, me.pos[2] - m.z, me.pos[1] - m.y);
+                let (dx, dz, dy) = (tp[0] - m.x, tp[2] - m.z, tp[1] - m.y);
                 let angry = if m.rg { 1.3 } else { 1.0 };
                 let sp = angry * if kd.shoot > 0 {
                     if d > 9.0 { kd.sp } else if d < 5.0 { -kd.sp } else { 0.0 }
@@ -1179,14 +1212,17 @@ impl Mobs {
                 }
                 if kd.shoot > 0 {
                     let from = [m.x, m.y + 1.5, m.z];
-                    let to = [me.pos[0], me.pos[1] + 1.2, me.pos[2]];
+                    let to = [tp[0], tp[1] + 1.2, tp[2]];
                     if d < 14.0 && m.ck == 0.0 && !line_blocked(w, from, to) {
                         m.ck = 2.2;
                         shot = Some((from, to, kd.shoot));
                     }
                 } else if d < 1.5 * kd.sx && dy.abs() < 2.0 && m.ck == 0.0 {
                     m.ck = 1.0;
-                    hp.hurt(kd.dmg, None, me, env.creative);
+                    match ti {
+                        Some(Some(k)) => out.hit_others.push((k, kd.dmg, m.x, m.z)),
+                        _ => hp.hurt(kd.dmg, None, me, env.creative),
+                    }
                 }
             } else {
                 let (kx, kz) = (m.kx * h, m.kz * h);
@@ -1201,6 +1237,11 @@ impl Mobs {
                     // 落地:4.5 格內(上下 2.5 格)的人受傷
                     if !hp.dead && !env.creative && (me.pos[0] - mx_).hypot(me.pos[2] - mz_) < 4.5 && (me.pos[1] - my_).abs() < 2.5 {
                         hp.hurt(b.sd, Some((mx_, mz_)), me, env.creative);
+                    }
+                    for (k, o) in env.others.iter().enumerate() {
+                        if (o[0] - mx_).hypot(o[2] - mz_) < 4.5 && (o[1] - my_).abs() < 2.5 {
+                            out.hit_others.push((k, b.sd, mx_, mz_));
+                        }
                     }
                     for j in 0..14 {
                         let a = j as f32 / 14.0 * std::f32::consts::TAU;
@@ -1231,7 +1272,7 @@ impl Mobs {
                 Some(BossDo::Volley(b)) => {
                     // 一排箭,射向你
                     let y0 = my_ + 0.7 * kd.h() * kd.sy;
-                    let (dx, dy, dz) = (me.pos[0] - mx_, me.pos[1] + 1.2 - y0, me.pos[2] - mz_);
+                    let (dx, dy, dz) = (tp[0] - mx_, tp[1] + 1.2 - y0, tp[2] - mz_);
                     let dd = dx.hypot(dz).max(1e-6);
                     let (v, t) = (18.0, dd / 18.0);
                     let (ux, uz) = (dx / dd, dz / dd);
@@ -1247,7 +1288,8 @@ impl Mobs {
                 None => {}
             }
             let m = &mut self.list[i];
-            let far = (m.x - me.pos[0]).abs() > 64.0 || (m.z - me.pos[2]).abs() > 64.0;
+            let off = |p: &[f32; 3]| (m.x - p[0]).abs() > 64.0 || (m.z - p[2]).abs() > 64.0;
+            let far = off(&me.pos) && env.others.iter().all(off);
             if m.y < -8.0 || far || !w.loaded(m.x.floor() as i32, m.z.floor() as i32) {
                 self.list.remove(i);
                 continue;
@@ -1262,7 +1304,9 @@ impl Mobs {
                 self.arrows.push(a);
             }
         }
-        self.push_apart(w, me, hp.dead || env.creative, h);
+        if !self.remote {
+            self.push_apart(w, me, hp.dead || env.creative, h);
+        }
         self.tick_allies(w, me, h, out);
 
         let mut i = self.arrows.len();
@@ -1313,8 +1357,12 @@ impl Mobs {
                 }
             } else {
                 let p = me.pos;
-                if !hp.dead && !env.creative && (p[0] - nx).abs() < 0.4 && (p[2] - nz).abs() < 0.4 && ny > p[1] - 0.1 && ny < p[1] + 1.9 {
+                let on = |p: &[f32; 3]| (p[0] - nx).abs() < 0.4 && (p[2] - nz).abs() < 0.4 && ny > p[1] - 0.1 && ny < p[1] + 1.9;
+                if !hp.dead && !env.creative && on(&p) {
                     hp.hurt(a.d, Some((a.x - a.vx, a.z - a.vz)), me, env.creative);
+                    hit = true;
+                } else if let Some(k) = env.others.iter().position(on) {
+                    out.hit_others.push((k, a.d, a.x - a.vx, a.z - a.vz));
                     hit = true;
                 }
             }
@@ -1329,14 +1377,24 @@ impl Mobs {
         }
 
         hp.tick(h, env.creative);
+        if self.remote {
+            return;
+        }
         self.spawn_t -= h;
         if self.spawn_t <= 0.0 {
             self.spawn_t = 2.5;
-            if !env.creative {
+            // 連線時輪流在每個人身邊生(跟網頁版 someone() 一樣)
+            let n = env.others.len();
+            let pick = if n == 0 { n } else { (self.rnd() * (n + 1) as f32) as usize };
+            let (at, ok) = match env.others.get(pick) {
+                Some(o) => (*o, true),
+                None => (me.pos, !env.creative),
+            };
+            if ok {
                 if env.dayf < 0.25 {
-                    self.spawn(env, me.pos, false);
+                    self.spawn(env, at, false);
                 }
-                self.spawn(env, me.pos, true);
+                self.spawn(env, at, true);
             }
         }
         // 白天,晚上留下來的慢慢走掉(地道裡的不會)

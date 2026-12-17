@@ -28,6 +28,12 @@ pub const CAST_DUR: f32 = 0.45;
 /// 打倒每種怪物的經驗(順序跟 mobs::KINDS 一樣)
 pub const KILL_XP: [i32; 9] = [15, 20, 10, 45, 12, 35, 28, 50, 45];
 
+/// 打倒一隻 kind 拿到的經驗(連線時房主算好送給打倒的人)
+pub fn xp_for(kind: usize) -> i32 {
+    let xp = mobs::KINDS.get(kind).and_then(|k| k.boss).map(|b| b.xp);
+    xp.or(KILL_XP.get(kind).copied()).unwrap_or(15)
+}
+
 pub use items::{SCROLL, SCROLL2, STAFF};
 
 pub struct Job {
@@ -292,6 +298,7 @@ pub enum News {
 
 /// 一個玩家的職業資料
 #[derive(Clone, Debug)]
+#[derive(bevy::prelude::Resource)]
 pub struct Rpg {
     pub job: Option<usize>,
     pub lv: i32,
@@ -590,8 +597,7 @@ impl Rpg {
 
     /// 打倒一隻怪物(你或你召喚的動物打的)
     pub fn kill(&mut self, kind: usize) {
-        let xp = mobs::KINDS.get(kind).and_then(|k| k.boss).map(|b| b.xp);
-        self.gain_xp(xp.or(KILL_XP.get(kind).copied()).unwrap_or(15));
+        self.gain_xp(xp_for(kind));
     }
 
     /// 讀技能書或修練卷軸(右鍵):讀了回傳 Ok(提示),手上的那本要拿掉;不能讀回傳 Err(提示)

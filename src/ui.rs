@@ -48,7 +48,7 @@ pub struct Inv {
     pub dirty: bool,
     hint: String,
     hint_t: f32,
-    toasts: Vec<(String, f32)>,
+    pub(crate) toasts: Vec<(String, f32)>,
     /// 換手上的東西時,快捷欄上面顯示名字和用途
     held_t: f32,
     held_id: Id,
@@ -214,6 +214,8 @@ pub enum Hit {
     Cat(bool, Id),
     /// 村民對話、成就、設定
     Talk(crate::talkui::TalkHit),
+    /// 連線頁
+    Net(crate::netui::NetHit),
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Btn {
@@ -686,11 +688,12 @@ fn draw_panel(
                     (false, Page::Talk(_)) => "村民",
                     (false, Page::Prog) => "成就和進度",
                     (false, Page::Menu) => "設定",
+                    (false, Page::Net) => "連線 · 跟朋友一起玩",
                     (false, _) => "",
                 };
                 heading(t, font, title);
                 t.spawn(Node { column_gap: px(8), ..default() }).with_children(|b| {
-                    if inv.chest.is_none() && matches!(inv.page, Page::Bag | Page::Cook | Page::Tree | Page::Pets | Page::Shop | Page::Prog | Page::Menu) {
+                    if inv.chest.is_none() && matches!(inv.page, Page::Bag | Page::Cook | Page::Tree | Page::Pets | Page::Shop | Page::Prog | Page::Menu | Page::Net) {
                         crate::farmui::tabs(b, inv, font);
                     }
                     if inv.chest.is_none() && inv.page == Page::Bag && rpg.job.is_some() {
@@ -707,7 +710,7 @@ fn draw_panel(
                 });
             });
             if inv.chest.is_none() && inv.page == Page::Pets {
-                crate::petui::panel(p, inv, &g.pets, g.day, eggs, icons, font);
+                crate::petui::panel(p, inv, &g.pets, g.clock.day, eggs, icons, font);
                 return;
             }
             if inv.chest.is_none() {
@@ -715,11 +718,12 @@ fn draw_panel(
                     Page::Talk(i) => return crate::talkui::talk_panel(p, inv, g, i, font),
                     Page::Prog => return crate::talkui::prog_panel(p, inv, g, font),
                     Page::Menu => return crate::talkui::menu_panel(p, g, font),
+                    Page::Net => return crate::netui::panel(p, g, font),
                     _ => {}
                 }
             }
             if inv.chest.is_none() && inv.page == Page::Shop {
-                crate::market::panel(p, inv, &g.farm, g.coins, g.season(), icons, font);
+                crate::market::panel(p, inv, &g.farm, g.wallet.coins, g.season(), icons, font);
                 return;
             }
             if inv.chest.is_none() && matches!(inv.page, Page::Cook | Page::Tree) {
@@ -831,7 +835,7 @@ pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     scroll: Res<AccumulatedMouseScroll>,
     mut inv: ResMut<Inv>,
-    mut g: ResMut<Game>,
+    mut g: Game,
     me: Single<&Me>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
@@ -888,7 +892,7 @@ pub fn keys(
                 // 創造模式:憑空丟出來
                 let out = if inv.creative { Slot::new(s.id, n) } else { inv.bag.take_from(sel, n) };
                 let (f, a, b) = feet_and_aim(&me);
-                let Game { world, drops, .. } = &mut *g;
+                let Game { world, drops, .. } = &mut g;
                 drops.toss(world, f, a, b, out);
                 inv.swing = 0.18;
                 inv.dirty = true;
@@ -928,7 +932,7 @@ pub fn panel_mouse(
     mut list: Query<(&mut ScrollPosition, &ComputedNode, &UiGlobalTransform, Has<Scroll2>), Or<(With<CraftScroll>, With<Scroll2>)>>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
     mut inv: ResMut<Inv>,
-    mut g: ResMut<Game>,
+    mut g: Game,
     me: Single<&Me>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -995,7 +999,7 @@ pub fn panel_mouse(
         && let Some(pr) = inv.press.take()
     {
         inv.dirty = true;
-        let Game { world, drops, .. } = &mut *g;
+        let Game { world, drops, .. } = &mut g;
         match chest_at {
             None => {
                 let i = pr.k;
@@ -1058,7 +1062,7 @@ pub fn panel_mouse(
                 Btn::Close => set_open(&mut inv, &mut cursor, false),
                 Btn::Equip => {
                     if let Some(i) = inv.info {
-                        let Game { worn, rpg, .. } = &mut *g;
+                        let Game { worn, rpg, .. } = &mut g;
                         if let Some(k) = worn.equip(&mut inv.bag, i, None) {
                             rpg.gear = worn.effs();
                             let q = worn.s[k];
@@ -1068,7 +1072,7 @@ pub fn panel_mouse(
                 }
                 Btn::Unequip => {
                     if let Some(k) = inv.eq_sel {
-                        let Game { worn, rpg, .. } = &mut *g;
+                        let Game { worn, rpg, .. } = &mut g;
                         let q = worn.s[k];
                         match worn.unequip(&mut inv.bag, k) {
                             Some(j) => {
@@ -1109,7 +1113,7 @@ pub fn panel_mouse(
                 }
                 Btn::TakeAll | Btn::PutAll => {
                     if let Some(c) = chest_at {
-                        let Game { world, .. } = &mut *g;
+                        let Game { world, .. } = &mut g;
                         if let Some(ch) = world.chest_mut(c[0], c[1], c[2]) {
                             let short = if b == Btn::TakeAll {
                                 items::chest_take_all(&mut inv.bag, ch)
@@ -1130,10 +1134,11 @@ pub fn panel_mouse(
         Some(Hit::Pet(h)) => crate::petui::press(h, &mut inv, &mut g.pets, &mut window),
         Some(Hit::Shop(h)) => {
             let season = g.season();
-            crate::market::press(h, &mut inv, &mut g.coins, season);
+            crate::market::press(h, &mut inv, &mut g.wallet.coins, season);
         }
         Some(Hit::Cat(hot, id)) => crate::creative::press(hot, id, &mut inv),
         Some(Hit::Talk(h)) => crate::talkui::press(h, &mut inv, &mut g, me.body.pos, &mut cursor, &mut exit),
+        Some(Hit::Net(h)) => crate::netui::press(h, &mut inv, &mut g, &mut window),
         Some(Hit::Eq(k)) => {
             inv.eq_sel = (g.worn.s[k].id != 0).then_some(k);
             inv.dirty = true;
@@ -1167,7 +1172,7 @@ pub fn draw(
     time: Res<Time>,
     window: Single<&Window, With<PrimaryWindow>>,
     mut inv: ResMut<Inv>,
-    mut g: ResMut<Game>,
+    mut g: Game,
     me: Single<&Me>,
     icons: Res<Icons>,
     font: Res<UiFont>,

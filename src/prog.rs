@@ -30,6 +30,7 @@ pub enum Ev {
 pub const REG_MOBS: [usize; 5] = [4, 5, 6, 7, 8];
 
 #[derive(Clone, Debug, Default, PartialEq)]
+#[derive(bevy::prelude::Resource)]
 pub struct Prog {
     pub kill: u32,
     pub kk: Vec<u32>,

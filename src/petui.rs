@@ -9,7 +9,7 @@ use crate::items;
 use crate::jobs::Page;
 use crate::pets::{self, PET_ICON0, PET_MAX, PETS, Pets};
 use crate::ui::{DIM, Hit, Icons, Inv, UiFont, icon};
-use crate::{Game, Me};
+use crate::Me;
 
 const PINK: Color = Color::srgb(1.0, 0.48, 0.58);
 const OK: Color = Color::srgb(0.55, 0.9, 0.55);
@@ -246,7 +246,7 @@ pub fn type_name(
     mut keys: MessageReader<KeyboardInput>,
     mut ime: MessageReader<Ime>,
     mut inv: ResMut<Inv>,
-    mut g: ResMut<Game>,
+    mut pets: ResMut<crate::pets::Pets>,
     mut window: Single<&mut Window, With<PrimaryWindow>>,
 ) {
     if inv.rename.is_none() {
@@ -255,7 +255,7 @@ pub fn type_name(
         return;
     }
     if !inv.open || inv.page != Page::Pets {
-        finish_rename(&mut inv, &mut g.pets, &mut window, true);
+        finish_rename(&mut inv, &mut pets, &mut window, true);
         return;
     }
     let mut add = String::new();
@@ -291,7 +291,7 @@ pub fn type_name(
         inv.dirty = true;
     }
     if let Some(keep) = done {
-        finish_rename(&mut inv, &mut g.pets, &mut window, keep);
+        finish_rename(&mut inv, &mut pets, &mut window, keep);
     }
 }
 
@@ -301,7 +301,7 @@ pub struct NameTag(usize);
 /// 頭上的名牌:9 格內、看得到的自己的寵物,名字和好感
 pub fn name_tags(
     mut commands: Commands,
-    g: Res<Game>,
+    world: Res<crate::world::World>, pets: Res<crate::pets::Pets>,
     cam: Single<(&Camera, &GlobalTransform), With<Me>>,
     font: Res<UiFont>,
     mut tags: Query<(&NameTag, &mut Node, &mut Text, &mut TextColor, &mut Visibility)>,
@@ -309,10 +309,10 @@ pub fn name_tags(
     let (camera, ctf) = cam.into_inner();
     let eye = ctf.translation();
     let mut shown = Vec::new();
-    for q in g.pets.list.iter().filter(|q| !q.wild) {
+    for q in pets.list.iter().filter(|q| !q.wild) {
         let top = Vec3::new(q.x, q.y + q.h() + 0.35, q.z);
         let d = top.distance(eye);
-        if d > 9.0 || crate::mobs::line_blocked(&g.world, eye.to_array(), top.to_array()) {
+        if d > 9.0 || crate::mobs::line_blocked(&world, eye.to_array(), top.to_array()) {
             continue;
         }
         let Ok(sp) = camera.world_to_viewport(ctf, top) else { continue };

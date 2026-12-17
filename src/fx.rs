@@ -27,6 +27,7 @@ struct Ring {
 }
 
 #[derive(Default)]
+#[derive(bevy::prelude::Resource)]
 pub struct Fx {
     parts: Vec<Part>,
     rings: Vec<Ring>,

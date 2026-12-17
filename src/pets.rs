@@ -455,6 +455,7 @@ pub struct Morning {
     pub toasts: Vec<String>,
 }
 
+#[derive(bevy::prelude::Resource)]
 pub struct Pets {
     pub list: Vec<Pet>,
     /// 圖鑑:見過、馴服過哪幾種(一個位元一種)

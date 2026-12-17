@@ -465,6 +465,7 @@ fn env<'a>(w: &'a World, day: bool, creative: bool, torch: &'a dyn Fn(i32, i32, 
         region: &REGION,
         creative,
         no_spawn: &NO,
+        others: &[],
     }
 }
 
@@ -1646,4 +1647,60 @@ fn web_save_imports_world_bag_job_and_more() {
     // 不是網頁版存檔的檔案
     assert!(crate::websave::parse("{\"a\":1}").is_err());
     assert!(crate::websave::parse("not json").is_err());
+}
+
+// ---- ECS:不開視窗,把真的系統放進 Bevy 的 World 跑 ----
+
+fn ecs_world() -> bevy::ecs::world::World {
+    use crate::{Chunks, Clock, Says};
+    let mut w = bevy::ecs::world::World::new();
+    w.insert_resource(bevy::prelude::Time::<()>::default());
+    w.insert_resource(flat_world(1, 10));
+    w.insert_resource(Chunks {
+        entities: Default::default(),
+        tasks: Default::default(),
+        pending: Default::default(),
+        torch: Default::default(),
+        solid: Default::default(),
+        blend: Default::default(),
+    });
+    w.insert_resource(Clock { day: 1, tod: 0.35, weather: 0, rng: 1, cloud_t: 0.0, sleep_fade: 0.0, morning: false });
+    w.insert_resource(Says::default());
+    w.insert_resource(crate::mp::Net::default());
+    w.insert_resource(crate::farm::Farm::default());
+    w.insert_resource(crate::pets::Pets::new(SEED));
+    w.insert_resource(crate::fx::Fx::default());
+    w.insert_resource(crate::mobs::Health::with_hp(20, 20));
+    w.insert_resource(crate::rpg::Rpg::default());
+    w.insert_resource(crate::ui::Inv::new(crate::items::Bag::new_kit(), 0));
+    w
+}
+
+#[test]
+fn ecs_simulate_queues_remesh() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut w = ecs_world();
+    // 世界裡改過的區塊(和一個沒載入的)交給 simulate:載入的排去重畫,沒載入的丟掉
+    w.resource_mut::<World>().remesh.extend([(0, 0), (1, -1), (9, 9)]);
+    w.run_system_once(crate::simulate).unwrap();
+    let pending = &w.resource::<crate::Chunks>().pending;
+    assert!(pending.contains(&(0, 0)) && pending.contains(&(1, -1)));
+    assert!(!pending.contains(&(9, 9)));
+    assert!(w.resource::<World>().remesh.is_empty());
+}
+
+#[test]
+fn ecs_farming_shows_notices() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut w = ecs_world();
+    // 換季的通知放在 Says,農場系統把它變成跳出來的通知
+    {
+        let mut c = w.resource_mut::<crate::Clock>();
+        c.day = crate::farm::DAYS_PER_SEASON;
+    }
+    w.run_system_once(|mut c: bevy::prelude::ResMut<crate::Clock>, mut s: bevy::prelude::ResMut<crate::Says>| crate::new_day(&mut c, &mut s)).unwrap();
+    assert_eq!(w.resource::<crate::Clock>().season(), 1);
+    w.run_system_once(crate::farming).unwrap();
+    assert!(w.resource::<crate::Says>().is_empty());
+    assert!(w.resource::<crate::ui::Inv>().toasts.iter().any(|(s, _)| s == "夏天到了"));
 }

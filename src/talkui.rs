@@ -39,10 +39,10 @@ fn btn(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, h: TalkHit, on:
 
 /// 跟村民說話要的:對話、卡片
 fn talk_of(g: &Game, inv: &Inv, i: usize) -> (String, Vec<village::Card>) {
-    let (found, tk) = crate::people::now(g);
-    let w = Now { day: g.day, found: &found, peace: g.peace, reg: g.prog.reg, tamed_kinds: tk };
+    let (found, tk) = crate::people::now(&g.farm, &g.pets);
+    let w = Now { day: g.clock.day, found: &found, peace: g.story.peace, reg: g.prog.reg, tamed_kinds: tk };
     let count = |id: Id| inv.bag.count(id);
-    let hint = |r: usize| crate::dungeon::hint(&g.dungeons, r);
+    let hint = |r: usize| crate::dungeon::hint(&g.story.dungeons, r);
     village::talk(&g.quests, i, &w, inv.creative, g.rpg.job.is_some(), &count, &hint)
 }
 
@@ -95,12 +95,12 @@ fn act(g: &mut Game, inv: &mut Inv, i: usize, k: usize, feet: [f32; 3]) {
         'i' => {
             let bag = inv.bag.clone();
             let count = |id: Id| bag.count(id);
-            let day = g.day;
+            let day = g.clock.day;
             let Some((give, d)) = g.quests.hand_in(&cd.id, day, &count) else { return };
             if let Some((id, n)) = give {
                 inv.bag.take(id, n as u16);
             }
-            g.coins += d.r.0;
+            g.wallet.coins += d.r.0;
             if g.rpg.job.is_some() {
                 g.rpg.gain_xp(d.r.1 as i32);
             }
@@ -165,16 +165,16 @@ pub const HELP: &str = "移動 W A S D · 跳 空白鍵 · 跑 Shift · 看 滑�
 
 pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(12), width: px(640), ..default() }).with_children(|c| {
-        if let Some(im) = &g.import {
-            import_box(c, font, im, g.import_go);
+        if let Some(im) = &g.saves.import {
+            import_box(c, font, im, g.saves.import_go);
         }
         c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-            btn(r, font, if g.peace { "和平模式:開" } else { "和平模式:關" }, TalkHit::Peace, g.peace);
+            btn(r, font, if g.story.peace { "和平模式:開" } else { "和平模式:關" }, TalkHit::Peace, g.story.peace);
             text(r, font, "開著時不會生怪物,也叫不出 Boss", 13.0, DIM);
         });
         c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
             btn(r, font, "重新看新手引導", TalkHit::Tut, false);
-            text(r, font, if g.tut.is_some() { "引導正在進行(畫面上方)" } else { "" }, 13.0, DIM);
+            text(r, font, if g.tut.on.is_some() { "引導正在進行(畫面上方)" } else { "" }, 13.0, DIM);
         });
         text(c, font, "網頁版的舊存檔:在網頁版匯出 voxel-save.json,拖進這個視窗就能換過來。做法寫在 README", 13.0, DIM);
         text(c, font, "操作", 15.0, Color::srgb(1.0, 0.92, 0.7));
@@ -218,8 +218,8 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
         }
         TalkHit::Bye => crate::ui::set_open(inv, cursor, false),
         TalkHit::Peace => {
-            g.peace = !g.peace;
-            if g.peace {
+            g.story.peace = !g.story.peace;
+            if g.story.peace {
                 g.mobs.list.clear();
                 inv.toast("和平模式:不會再有怪物");
             } else {
@@ -227,13 +227,13 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
             }
         }
         TalkHit::Tut => {
-            g.tut = Some(0);
+            g.tut.on = Some(0);
             crate::ui::set_open(inv, cursor, false);
         }
         TalkHit::Quit => {
             exit.write(AppExit::Success);
         }
-        TalkHit::Import => g.import_go = g.import.is_some(),
-        TalkHit::NoImport => g.import = None,
+        TalkHit::Import => g.saves.import_go = g.saves.import.is_some(),
+        TalkHit::NoImport => g.saves.import = None,
     }
 }
