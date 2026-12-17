@@ -21,12 +21,12 @@ fn shade(c: Px, k: f32) -> Px {
 }
 
 /// 網頁版的 seeded():mulberry32,讓材質每次都長一樣
-struct Rng(u32);
+pub struct Rng(u32);
 impl Rng {
-    fn new(s: u32) -> Self {
+    pub fn new(s: u32) -> Self {
         Rng(s)
     }
-    fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> f32 {
         self.0 = self.0.wrapping_add(0x6D2B_79F5);
         let s = self.0;
         let mut t = (s ^ (s >> 15)).wrapping_mul(1 | s);

@@ -1,0 +1,642 @@
+//! 快捷欄、背包、手上、地上用的小圖:方塊是 32×32 的立體小方塊,其他東西是 16×16 的像素畫。
+//! 照網頁版的 cubeIcon / shapeIcon / sprite / pxTones / toolSprite / farmToolIcons / makeIcons 搬過來。
+//! 只算出 RGBA 像素,不依賴 Bevy;main.rs 再把它們變成貼圖。
+
+use std::collections::HashMap;
+
+use crate::block::*;
+use crate::items::{self, Id};
+use crate::physics::{DX, DZ, shape_ray};
+use crate::textures::{self, Rng, TEX};
+
+/// 一張小圖:邊長(32 或 16)和 RGBA
+pub struct Icon {
+    pub size: u32,
+    pub rgba: Vec<u8>,
+}
+
+type C = [f32; 3];
+const PX_OUTLINE: C = [38.0, 37.0, 48.0];
+const STICK_D: C = [98.0, 70.0, 38.0];
+const STICK_L: C = [150.0, 112.0, 64.0];
+
+fn shade_c(c: C, k: f32) -> C {
+    [(c[0] * k).min(255.0), (c[1] * k).min(255.0), (c[2] * k).min(255.0)]
+}
+/// JavaScript 的 Math.round(.5 往上)
+fn jround(v: f32) -> i32 {
+    (v + 0.5).floor() as i32
+}
+
+// ---- 方塊:用上面和側面的材質畫成立體小方塊 ----
+
+struct Canvas {
+    px: Vec<[f32; 4]>,
+}
+impl Canvas {
+    fn new() -> Self {
+        Canvas { px: vec![[0.0; 4]; 32 * 32] }
+    }
+    /// 把 16×16 的一層用仿射變換 m 畫上去(不平滑),再蓋一層 dark 的黑
+    fn face(&mut self, tex: &[u8], layer: usize, m: [f32; 6], dark: f32) {
+        let [a, b, c, d, e, f] = m;
+        let det = a * d - b * c;
+        for py in 0..32 {
+            for px in 0..32 {
+                let (x, y) = (px as f32 + 0.5 - e, py as f32 + 0.5 - f);
+                let u = (d * x - c * y) / det;
+                let v = (-b * x + a * y) / det;
+                if !(0.0..16.0).contains(&u) || !(0.0..16.0).contains(&v) {
+                    continue;
+                }
+                let k = (layer * TEX * TEX + v as usize * TEX + u as usize) * 4;
+                let sa = tex[k + 3] as f32 / 255.0;
+                if sa <= 0.0 {
+                    continue;
+                }
+                let src = [tex[k] as f32 * (1.0 - dark), tex[k + 1] as f32 * (1.0 - dark), tex[k + 2] as f32 * (1.0 - dark)];
+                let q = &mut self.px[py * 32 + px];
+                let da = q[3] / 255.0;
+                let oa = sa + da * (1.0 - sa);
+                for j in 0..3 {
+                    q[j] = (src[j] * sa + q[j] * da * (1.0 - sa)) / oa;
+                }
+                q[3] = oa * 255.0;
+            }
+        }
+    }
+    fn done(self) -> Icon {
+        Icon { size: 32, rgba: self.px.iter().flat_map(|p| p.map(|v| v.round().clamp(0.0, 255.0) as u8)).collect() }
+    }
+}
+
+fn cube_icon(tex: &[u8], id: u8) -> Icon {
+    let mut c = Canvas::new();
+    c.face(tex, textures::layer(id, 0), [15.0 / 16.0, 7.5 / 16.0, -15.0 / 16.0, 7.5 / 16.0, 16.0, 1.0], 0.0);
+    c.face(tex, textures::layer(id, 1), [15.0 / 16.0, 7.5 / 16.0, 0.0, 15.0 / 16.0, 1.0, 8.5], 0.22);
+    c.face(tex, textures::layer(id, 1), [15.0 / 16.0, -7.5 / 16.0, 0.0, 15.0 / 16.0, 16.0, 16.0], 0.4);
+    c.done()
+}
+
+/// 紙燈籠、石燈籠、箱子的小模型(1/16 格)
+fn model_boxes(id: u8) -> Option<Vec<[f32; 6]>> {
+    let v: Vec<[f32; 6]> = match id {
+        LANTERN => vec![[4., 3., 4., 12., 13., 12.], [5., 13., 5., 11., 16., 11.], [5., 1., 5., 11., 3., 11.]],
+        TOURO => vec![
+            [3., 0., 3., 13., 3., 13.],
+            [6., 3., 6., 10., 8., 10.],
+            [4., 8., 4., 12., 12., 12.],
+            [2., 12., 2., 14., 14., 14.],
+            [7., 14., 7., 9., 16., 9.],
+        ],
+        _ if is_chest(id) => {
+            let latch = [[15., 7., 7., 16., 11., 9.], [7., 7., 15., 9., 11., 16.], [0., 7., 7., 1., 11., 9.], [7., 7., 0., 9., 11., 1.]];
+            vec![[1., 0., 1., 15., 14., 15.], latch[(id - CHEST0) as usize]]
+        }
+        _ => return None,
+    };
+    Some(v.into_iter().map(|q| q.map(|x| x / 16.0)).collect())
+}
+
+/// 一個面上的材質座標:u 橫、v 往下(側面頂端是 0);斜面順著坡往下
+fn face_uv(n: [f32; 3], f: [f32; 3]) -> (f32, f32) {
+    let ([nx, ny, nz], [fx, fy, fz]) = (n, f);
+    if ny.abs() > 0.99 {
+        return (fx, if ny > 0.0 { fz } else { 1.0 - fz });
+    }
+    if nx.abs() > 0.99 {
+        return (if nx > 0.0 { fz } else { 1.0 - fz }, 1.0 - fy);
+    }
+    if nz.abs() > 0.99 {
+        return (if nz > 0.0 { 1.0 - fx } else { fx }, 1.0 - fy);
+    }
+    let d: u8 = if nx.abs() > nz.abs() { if nx < 0.0 { 0 } else { 2 } } else if nz < 0.0 { 1 } else { 3 };
+    let u = match d {
+        0 => fz,
+        1 => 1.0 - fx,
+        2 => 1.0 - fz,
+        _ => fx,
+    };
+    (u, 1.0 - across(d, fx, fz))
+}
+
+/// 半磚、斜坡、燈籠、箱子:用跟立體小方塊一樣的角度,一個像素一條射線打過去
+fn shape_icon(tex: &[u8], id: u8) -> Icon {
+    let base = textures::base(id);
+    let boxes = model_boxes(id);
+    let mut out = vec![0u8; 32 * 32 * 4];
+    for py in 0..32 {
+        for px in 0..32 {
+            // 小方塊把 (x, y, z) 畫在 (16 + 15(x − z), 16 + 7.5(x + z) − 15y):每個像素的射線沿著 −(1, 1, 1)
+            let u = (px as f32 + 0.5 - 16.0) / 15.0;
+            let v = (py as f32 + 0.5 - 16.0 + 30.0) / 7.5;
+            let (ox, oz, oy) = ((u + v) / 2.0, (v - u) / 2.0, 2.0f32);
+            let mut best = f32::INFINITY;
+            let mut n = [0.0f32; 3];
+            let bx = |q: [f32; 6], best: &mut f32, n: &mut [f32; 3]| {
+                let (tx, ty, tz) = (ox - q[3], oy - q[4], oz - q[5]);
+                let t = tx.max(ty).max(tz);
+                if ox - t < q[0] - 1e-6 || oy - t < q[1] - 1e-6 || oz - t < q[2] - 1e-6 || t >= *best {
+                    return;
+                }
+                *best = t;
+                let nx = if t == tx { 1.0 } else { 0.0 };
+                let ny = if t == ty && nx == 0.0 { 1.0 } else { 0.0 };
+                *n = [nx, ny, if nx == 0.0 && ny == 0.0 { 1.0 } else { 0.0 }];
+            };
+            match &boxes {
+                Some(bs) => {
+                    for &q in bs {
+                        bx(q, &mut best, &mut n);
+                    }
+                }
+                None => {
+                    bx([0.0, 0.0, 0.0, 1.0, 1.0, 1.0], &mut best, &mut n);
+                    if best.is_infinite() {
+                        continue;
+                    }
+                    match shape_ray(id, [0, 0, 0], [ox, oy, oz], [-1.0, -1.0, -1.0], best, ox.min(oy).min(oz), n) {
+                        Some((t, hn)) => {
+                            best = t;
+                            n = hn;
+                        }
+                        None => continue,
+                    }
+                }
+            }
+            if best.is_infinite() {
+                continue;
+            }
+            let f = [ox - best, oy - best, oz - best];
+            let (tu, tv) = face_uv(n, f);
+            let front = if is_chest(id) && n[0] * DX[(id - CHEST0) as usize] as f32 + n[2] * DZ[(id - CHEST0) as usize] as f32 > 0.5 { 2 } else { 0 };
+            let face = if n[1] > 0.5 { 0 } else if n[1] < -0.5 { 2 } else { 1 };
+            let layer = base + face + front;
+            let k = layer * 1024 + (((tv * 16.0) as usize).min(15) * 16 + ((tu * 16.0) as usize).min(15)) * 4;
+            let dark = 1.0 - 0.22 * n[2].max(0.0) - 0.4 * n[0].max(0.0);
+            let o = (py * 32 + px) * 4;
+            for j in 0..3 {
+                out[o + j] = (tex[k + j] as f32 * dark).round() as u8;
+            }
+            out[o + 3] = 255;
+        }
+    }
+    Icon { size: 32, rgba: out }
+}
+
+// ---- 像素畫:1 像素的深色外框,光從左上來,每個色系最多 4 個色階 ----
+
+struct Sprite {
+    px: [Option<C>; 256],
+}
+impl Sprite {
+    fn set(&mut self, x: f32, y: f32, c: C) {
+        let (x, y) = (jround(x), jround(y));
+        if (0..16).contains(&x) && (0..16).contains(&y) {
+            self.px[(y * 16 + x) as usize] = Some(c);
+        }
+    }
+}
+
+/// 同一個色系超過 4 個顏色就照亮度分成 4 階,每階換成那一階的平均色
+fn px_tones(px: &mut [Option<C>; 256]) {
+    let lum = |c: C| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    let mut fam: Vec<(C, Vec<usize>)> = Vec::new();
+    for (i, c) in px.iter().enumerate() {
+        let Some(c) = *c else { continue };
+        if c[0].min(c[1]).min(c[2]) > 247.0 {
+            continue;
+        }
+        let t = c[0] + c[1] + c[2] + 30.0;
+        let h = [c[0] / t, c[1] / t, c[2] / t];
+        match fam.iter_mut().find(|f| (f.0[0] - h[0]).abs() + (f.0[1] - h[1]).abs() + (f.0[2] - h[2]).abs() < 0.07) {
+            Some(f) => f.1.push(i),
+            None => fam.push((h, vec![i])),
+        }
+    }
+    for (_, l) in fam.iter_mut() {
+        let mut kinds: Vec<[i32; 3]> = l.iter().map(|&i| px[i].unwrap().map(|v| jround(v))).collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        if kinds.len() <= 4 {
+            continue;
+        }
+        // 亮的在前(JavaScript 的 sort 是穩定的,一樣亮的照原來順序)
+        l.sort_by(|&a, &b| lum(px[b].unwrap()).partial_cmp(&lum(px[a].unwrap())).unwrap());
+        let n = l.len() as f32;
+        let tone = |k: usize| {
+            let r = k as f32 / n;
+            (r >= 0.15) as usize + (r >= 0.6) as usize + (r >= 0.9) as usize
+        };
+        let mut sum = [[0.0f32; 4]; 4];
+        for (k, &i) in l.iter().enumerate() {
+            let m = &mut sum[tone(k)];
+            let c = px[i].unwrap();
+            for j in 0..3 {
+                m[j] += c[j];
+            }
+            m[3] += 1.0;
+        }
+        for (k, &i) in l.iter().enumerate() {
+            let m = sum[tone(k)];
+            px[i] = Some([0, 1, 2].map(|j| jround(m[j] / m[3]) as f32));
+        }
+    }
+}
+
+fn sprite(draw: impl FnOnce(&mut Sprite)) -> Icon {
+    let mut s = Sprite { px: [None; 256] };
+    draw(&mut s);
+    px_tones(&mut s.px);
+    let mut out = vec![0u8; 256 * 4];
+    for i in 0..256 {
+        let c = match s.px[i] {
+            Some(c) => c,
+            None => {
+                let (x, y) = (i & 15, i >> 4);
+                let p = &s.px;
+                if (x > 0 && p[i - 1].is_some())
+                    || (x < 15 && p[i + 1].is_some())
+                    || (y > 0 && p[i - 16].is_some())
+                    || (y < 15 && p[i + 16].is_some())
+                {
+                    PX_OUTLINE
+                } else {
+                    continue;
+                }
+            }
+        };
+        for j in 0..3 {
+            out[i * 4 + j] = c[j].round().clamp(0.0, 255.0) as u8;
+        }
+        out[i * 4 + 3] = 255;
+    }
+    Icon { size: 16, rgba: out }
+}
+
+/// 一層材質原樣當小圖(雜草這種平面的)
+fn flat(tex: &[u8], layer: usize) -> Icon {
+    Icon { size: 16, rgba: tex[layer * 1024..(layer + 1) * 1024].to_vec() }
+}
+
+fn handle(s: &mut Sprite, len: i32) {
+    for i in 0..=len {
+        let i = i as f32;
+        s.set(2.0 + i, 13.0 - i, STICK_D);
+        s.set(3.0 + i, 13.0 - i, STICK_L);
+    }
+}
+
+fn tool_sprite(kind: items::Tool, col: C) -> Icon {
+    use items::Tool::*;
+    let (hi, lo) = (shade_c(col, 1.25), shade_c(col, 0.7));
+    sprite(|s| {
+        if kind == Sword {
+            for i in 0..10 {
+                let f = i as f32;
+                s.set(5.0 + f, 10.0 - f, if i > 7 { hi } else { col });
+                s.set(6.0 + f, 10.0 - f, hi);
+                s.set(5.0 + f, 9.0 - f, lo);
+            }
+            for i in -2..=2 {
+                s.set(4.0 + i as f32, 11.0 + i as f32, [90.0, 70.0, 50.0]);
+            }
+            s.set(3.0, 12.0, STICK_L);
+            s.set(2.0, 13.0, STICK_D);
+            s.set(1.0, 14.0, [90.0, 70.0, 50.0]);
+            return;
+        }
+        handle(s, if kind == Pick { 9 } else { 8 });
+        match kind {
+            Pick => {
+                let mut t = -1.0f32;
+                while t <= 1.001 {
+                    let bx = 11.6 + t * 6.0 * 0.707 - t * t * 2.2 * 0.707;
+                    let by = 3.6 + t * 6.0 * 0.707 + t * t * 2.2 * 0.707;
+                    s.set(bx, by, col);
+                    s.set(bx + 0.7, by - 0.7, hi);
+                    s.set(bx - 0.7, by + 0.7, lo);
+                    t += 0.02;
+                }
+            }
+            Axe => {
+                for y in 0..16 {
+                    for x in 0..16 {
+                        let (rx, ry) = (x as f32 - 10.5, y as f32 - 4.5);
+                        let (a, b) = ((rx - ry) * 0.707, (-rx - ry) * 0.707);
+                        if a > -3.6 && a < 1.8 && b > -0.8 && b < 5.2 - ((a + 0.9).abs() - 1.6).max(0.0) * 0.9 {
+                            s.set(x as f32, y as f32, if b > 4.0 { hi } else if b < 0.6 { lo } else { col });
+                        }
+                    }
+                }
+            }
+            Hoe => {
+                for x in 8..=12 {
+                    s.set(x as f32, 2.0, hi);
+                    s.set(x as f32, 3.0, if x == 8 { lo } else { col });
+                }
+                s.set(12.0, 4.0, col);
+                s.set(11.0, 4.0, lo);
+            }
+            _ => {
+                for y in 0..=7 {
+                    for x in 8..=15 {
+                        let (dx, dy) = (x as f32 - 12.0, y as f32 - 3.5);
+                        if dx * dx + dy * dy < 7.5 {
+                            s.set(x as f32, y as f32, if dx + dy < -1.5 { hi } else if dx + dy > 1.5 { lo } else { col });
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn pail(fill: u8) -> Icon {
+    sprite(|s| {
+        for y in 6..14 {
+            for x in 3..13 {
+                let w = 5.0 - (y - 6) as f32 * 0.25;
+                if (x as f32 - 7.5).abs() <= w {
+                    s.set(x as f32, y as f32, if x < 6 { [200.0, 204.0, 210.0] } else { [150.0, 154.0, 162.0] });
+                }
+            }
+        }
+        for x in 3..13 {
+            let c = match fill {
+                1 => if x % 3 != 0 { [60.0, 120.0, 220.0] } else { [120.0, 180.0, 250.0] },
+                2 => if x % 3 != 0 { [236.0, 88.0, 22.0] } else { [255.0, 196.0, 70.0] },
+                _ => [90.0, 94.0, 100.0],
+            };
+            s.set(x as f32, 6.0, c);
+        }
+        for q in 0..9 {
+            let q = q as f32;
+            s.set(3.5 + q, 5.0 - (q / 8.0 * std::f32::consts::PI).sin() * 3.0, [120.0, 124.0, 130.0]);
+        }
+    })
+}
+
+fn sprinkler(col: C) -> Icon {
+    sprite(|s| {
+        for x in 4..12 {
+            s.set(x as f32, 14.0, shade_c(col, 0.7));
+        }
+        for y in 7..14 {
+            s.set(7.0, y as f32, col);
+            s.set(8.0, y as f32, shade_c(col, 0.8));
+        }
+        for x in 5..11 {
+            s.set(x as f32, 6.0, shade_c(col, 1.15));
+        }
+        for x in 6..10 {
+            s.set(x as f32, 5.0, col);
+        }
+        for (x, y) in [(3, 3), (12, 3), (2, 6), (13, 6), (5, 1), (10, 1)] {
+            s.set(x as f32, y as f32, [120.0, 190.0, 250.0]);
+        }
+    })
+}
+
+/// 所有物品的小圖。tex 是 `textures::make()` 的材質。
+pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
+    let mut m: HashMap<Id, Icon> = HashMap::new();
+    for id in [SAND, DIRT, WOOD, LEAF, GLASS, STONE, COAL, IRON, DIAMOND, GRASS, CACTUS, SNOWB, ICE, BASALT, MAGMA] {
+        m.insert(id as Id, cube_icon(tex, id));
+    }
+    for id in [ROOF, PLASTER, TIMBER, CEDAR, SHOJI, TATAMI, LACQUER, GRAVEL, PAVING, PLANK] {
+        m.insert(id as Id, cube_icon(tex, id));
+    }
+    // 箱子:鎖扣朝左邊亮的那面
+    for (item, id) in [
+        (SLAB_ROOF as Id, SLAB_ROOF),
+        (SLAB_WOOD as Id, SLAB_WOOD),
+        (items::STEEP, slope_id(0, 0, 2)),
+        (items::GENTLE, slope_id(1, 0, 2)),
+        (LANTERN as Id, LANTERN),
+        (TOURO as Id, TOURO),
+        (CHEST0 as Id, CHEST0 + 1),
+    ] {
+        m.insert(item, shape_icon(tex, id));
+    }
+    m.insert(
+        TORCH as Id,
+        sprite(|s| {
+            for y in 6..15 {
+                s.set(7.0, y as f32, [138.0, 104.0, 60.0]);
+                s.set(8.0, y as f32, [104.0, 76.0, 42.0]);
+            }
+            s.set(7.0, 4.0, [255.0, 250.0, 205.0]);
+            s.set(8.0, 4.0, [255.0, 214.0, 92.0]);
+            s.set(7.0, 5.0, [255.0, 206.0, 80.0]);
+            s.set(8.0, 5.0, [245.0, 160.0, 40.0]);
+            s.set(7.0, 3.0, [255.0, 190.0, 70.0]);
+        }),
+    );
+    m.insert(
+        items::STICK,
+        sprite(|s| {
+            for i in 0..10 {
+                let i = i as f32;
+                s.set(3.0 + i, 12.0 - i, STICK_D);
+                s.set(4.0 + i, 12.0 - i, STICK_L);
+            }
+        }),
+    );
+    m.insert(
+        items::ARROW,
+        sprite(|s| {
+            for i in 0..10 {
+                let i = i as f32;
+                s.set(3.0 + i, 12.0 - i, STICK_L);
+            }
+            for (x, y, c) in [
+                (13, 1, 200.0),
+                (12, 1, 150.0),
+                (13, 2, 150.0),
+                (12, 2, 220.0),
+                (11, 3, 170.0),
+            ] {
+                s.set(x as f32, y as f32, [c, c, c + 5.0]);
+            }
+            for (x, y, c) in [(2, 12, 240.0), (3, 13, 240.0), (1, 12, 210.0), (3, 14, 210.0), (2, 14, 230.0), (1, 13, 230.0)] {
+                s.set(x as f32, y as f32, [c, c, c]);
+            }
+        }),
+    );
+    m.insert(
+        items::BOW,
+        sprite(|s| {
+            let mut a = std::f32::consts::PI;
+            while a <= 1.5 * std::f32::consts::PI + 0.01 {
+                s.set(14.0 + a.cos() * 11.5, 14.0 + a.sin() * 11.5, [140.0, 100.0, 55.0]);
+                s.set(14.0 + a.cos() * 12.4, 14.0 + a.sin() * 12.4, [104.0, 72.0, 38.0]);
+                a += 0.03;
+            }
+            for x in 3..=13 {
+                s.set(x as f32, 16.4 - x as f32, [230.0, 230.0, 222.0]);
+            }
+        }),
+    );
+    m.insert(
+        items::COAL_ITEM,
+        sprite(|s| {
+            let mut r = Rng::new(91);
+            for y in 3..14 {
+                for x in 2..14 {
+                    let (dx, dy) = ((x as f32 - 7.5) / 5.5, (y as f32 - 8.5) / 4.8);
+                    if dx * dx + dy * dy < 1.0 - r.next() * 0.25 {
+                        let c = if r.next() < 0.2 { [72.0, 72.0, 76.0] } else { [34.0, 34.0, 36.0] };
+                        s.set(x as f32, y as f32, c);
+                    }
+                }
+            }
+        }),
+    );
+    m.insert(
+        items::IRON_INGOT,
+        sprite(|s| {
+            for y in 5..12 {
+                for x in 1..15 {
+                    let (xf, yf) = (x as f32, y as f32);
+                    let top = y < 8 && xf >= 4.0 - (yf - 5.0) && xf <= 13.0 - (yf - 5.0) + 1.0 && xf >= 1.0 + (7.0 - yf);
+                    let front = y >= 8 && (2..=12).contains(&x);
+                    let side = y >= 8 && x > 12 && xf <= 14.0 - (yf - 8.0) * 0.6;
+                    if top {
+                        s.set(xf, yf, [240.0, 236.0, 228.0]);
+                    } else if front {
+                        s.set(xf, yf, if y == 8 { [214.0, 206.0, 196.0] } else { [196.0, 188.0, 178.0] });
+                    } else if side {
+                        s.set(xf, yf, [150.0, 142.0, 134.0]);
+                    }
+                }
+            }
+        }),
+    );
+    m.insert(
+        items::DIAMOND_ITEM,
+        sprite(|s| {
+            for y in 2..14 {
+                for x in 2..14 {
+                    let (xf, yf) = (x as f32, y as f32);
+                    let d = (xf - 7.5).abs() + (yf - 6.0).abs() * if y < 6 { 2.2 } else { 1.1 };
+                    if d < 6.0 {
+                        let c = if y < 6 {
+                            [200.0, 255.0, 250.0]
+                        } else if x < 7 {
+                            [110.0, 236.0, 228.0]
+                        } else {
+                            [60.0, 190.0, 190.0]
+                        };
+                        s.set(xf, yf, c);
+                    }
+                }
+            }
+        }),
+    );
+    m.insert(
+        items::DARK_CORE,
+        sprite(|s| {
+            for y in 2..15 {
+                for x in 2..15 {
+                    let (dx, dy) = (x as f32 - 8.0, y as f32 - 8.5);
+                    let d = (dx * dx + dy * dy).sqrt();
+                    if d < 5.6 {
+                        let c = if d < 1.8 {
+                            [236.0, 190.0, 255.0]
+                        } else if dx + dy < -3.0 {
+                            [170.0, 110.0, 220.0]
+                        } else if d > 4.4 {
+                            [70.0, 36.0, 100.0]
+                        } else {
+                            [123.0, 79.0, 168.0]
+                        };
+                        s.set(x as f32, y as f32, c);
+                    }
+                }
+            }
+        }),
+    );
+    const TIER_C: [C; 5] = [[0.0; 3], [168.0, 128.0, 76.0], [140.0, 140.0, 140.0], [226.0, 226.0, 226.0], [96.0, 226.0, 216.0]];
+    for id in items::all() {
+        if let Some((k, t)) = items::info(id).tool {
+            m.insert(id, tool_sprite(k, TIER_C[t as usize]));
+        }
+    }
+    m.insert(
+        items::CAN,
+        sprite(|s| {
+            for y in 6..14 {
+                for x in 3..11 {
+                    s.set(x as f32, y as f32, if x < 5 { [150.0, 200.0, 214.0] } else { [110.0, 168.0, 186.0] });
+                }
+            }
+            for q in 0..5 {
+                s.set(11.0 + q as f32, 8.0 - q as f32 * 0.8, [110.0, 168.0, 186.0]);
+            }
+            for x in 4..10 {
+                s.set(x as f32, 4.0, [90.0, 140.0, 160.0]);
+            }
+            s.set(4.0, 5.0, [90.0, 140.0, 160.0]);
+            s.set(9.0, 5.0, [90.0, 140.0, 160.0]);
+            s.set(15.0, 3.0, [120.0, 190.0, 250.0]);
+            s.set(14.0, 2.0, [120.0, 190.0, 250.0]);
+        }),
+    );
+    m.insert(items::BUCKET, pail(0));
+    m.insert(items::WATER_BUCKET, pail(1));
+    m.insert(items::LAVA_BUCKET, pail(2));
+    m.insert(
+        items::FERT,
+        sprite(|s| {
+            for y in 5..15 {
+                for x in 3..13 {
+                    if !(y < 7 && (x < 5 || x > 10)) {
+                        s.set(x as f32, y as f32, if x < 6 { [176.0, 140.0, 90.0] } else { [140.0, 106.0, 64.0] });
+                    }
+                }
+            }
+            for x in 5..11 {
+                s.set(x as f32, 4.0, [110.0, 84.0, 50.0]);
+            }
+            s.set(7.0, 9.0, [90.0, 170.0, 70.0]);
+            s.set(8.0, 8.0, [110.0, 190.0, 80.0]);
+            s.set(8.0, 10.0, [90.0, 170.0, 70.0]);
+            s.set(7.0, 11.0, [70.0, 140.0, 60.0]);
+        }),
+    );
+    m.insert(SPRINK as Id, sprinkler([160.0, 166.0, 174.0]));
+    m.insert(SPRINK2 as Id, sprinkler([226.0, 190.0, 80.0]));
+    m.insert(
+        BED as Id,
+        sprite(|s| {
+            for y in 7..12 {
+                for x in 1..15 {
+                    let c = if x < 5 {
+                        [244.0, 242.0, 236.0]
+                    } else if y == 7 {
+                        [226.0, 80.0, 64.0]
+                    } else {
+                        [200.0, 58.0, 48.0]
+                    };
+                    s.set(x as f32, y as f32, c);
+                }
+            }
+            for y in 12..15 {
+                s.set(1.0, y as f32, [140.0, 100.0, 60.0]);
+                s.set(14.0, y as f32, [140.0, 100.0, 60.0]);
+            }
+            for x in 1..15 {
+                s.set(x as f32, 12.0, [150.0, 110.0, 64.0]);
+            }
+        }),
+    );
+    // 網頁版沒畫的(耕地、水、岩漿、蛋,一般拿不到):用方塊的材質頂著
+    m.insert(TALL as Id, flat(tex, textures::TALL_L));
+    for id in items::all() {
+        if !m.contains_key(&id) && id < 100 {
+            m.insert(id, cube_icon(tex, id as u8));
+        }
+    }
+    m
+}

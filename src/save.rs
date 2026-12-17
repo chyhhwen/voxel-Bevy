@@ -1,15 +1,20 @@
 //! 存檔寫在硬碟,一個改過的區塊一個檔:`saves/<世界>/c_<x>_<z>.bin`。
 //! 內容先是方塊,再是液體離源頭幾格,各自用「值、連續幾格」兩個位元組一組壓(跟網頁版 voxelW4 一樣的壓法)。
 //! 沒改過的區塊不存,讀不到檔就重新生成。
-//! VXC2 是第 1 段的格式(方塊編號改成跟網頁版一樣),骨架版的 VXC1 讀不進來,所以存在另一個資料夾。
+//! VXC3(第 2 段):VXC2 後面再接箱子:箱子數 u16,每個是格子編號 u16 + 24 格 × (物品 u16、數量 u16、屬性 u32),小端序。
+//! 第 1 段存的 VXC2 照樣讀得進來(沒有箱子)。骨架版的 VXC1 讀不進來,所以存在另一個資料夾。
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use std::collections::HashMap;
+
+use crate::items::{self, BAG, Bag, CHEST_SLOTS, Slot};
 use crate::world::{CHUNK_LEN, Chunk, ChunkPos};
 
-const MAGIC: &[u8; 4] = b"VXC2";
+const MAGIC: &[u8; 4] = b"VXC3";
+const MAGIC2: &[u8; 4] = b"VXC2";
 
 pub fn chunk_path(dir: &Path, cp: ChunkPos) -> PathBuf {
     dir.join(format!("c_{}_{}.bin", cp.0, cp.1))
@@ -50,14 +55,57 @@ pub fn encode(c: &Chunk) -> Vec<u8> {
     out.extend_from_slice(MAGIC);
     rle(&mut out, &c.blocks);
     rle(&mut out, &c.flow);
+    let mut keys: Vec<&u16> = c.chests.keys().collect();
+    keys.sort_unstable();
+    out.extend_from_slice(&(keys.len() as u16).to_le_bytes());
+    for k in keys {
+        out.extend_from_slice(&k.to_le_bytes());
+        for s in c.chests[k].iter() {
+            out.extend_from_slice(&s.id.to_le_bytes());
+            out.extend_from_slice(&s.n.to_le_bytes());
+            out.extend_from_slice(&s.g.to_le_bytes());
+        }
+    }
     out
 }
 
+/// 一格:編號不認得或數量超過一組的就當空的(檔案被改壞時也不會塞進怪東西)
+fn slot_ok(id: u16, n: u16, g: u32) -> Slot {
+    if id == 0 || n == 0 || !items::exists(id) { Slot::EMPTY } else { Slot { id, n: n.min(items::max_stack(id)), g } }
+}
+
 pub fn decode(bytes: &[u8]) -> Option<Chunk> {
-    let body = bytes.strip_prefix(MAGIC)?;
+    let (body, v3) = match bytes.strip_prefix(MAGIC) {
+        Some(b) => (b, true),
+        None => (bytes.strip_prefix(MAGIC2)?, false),
+    };
     let (blocks, n) = unrle(body)?;
     let (flow, m) = unrle(&body[n..])?;
-    (n + m == body.len()).then_some(Chunk { blocks, flow, dirty: false })
+    let mut rest = &body[n + m..];
+    let mut chests = HashMap::new();
+    if v3 {
+        let u16_ = |r: &mut &[u8]| -> Option<u16> {
+            let (a, b) = r.split_first_chunk::<2>()?;
+            *r = b;
+            Some(u16::from_le_bytes(*a))
+        };
+        let count = u16_(&mut rest)?;
+        for _ in 0..count {
+            let k = u16_(&mut rest)?;
+            let mut s = Box::new([Slot::EMPTY; CHEST_SLOTS]);
+            for q in s.iter_mut() {
+                let id = u16_(&mut rest)?;
+                let n = u16_(&mut rest)?;
+                let (g, r) = rest.split_first_chunk::<4>()?;
+                rest = r;
+                *q = slot_ok(id, n, u32::from_le_bytes(*g));
+            }
+            if (k as usize) < CHUNK_LEN {
+                chests.insert(k, s);
+            }
+        }
+    }
+    rest.is_empty().then_some(Chunk { blocks, flow, dirty: false, chests })
 }
 
 /// 先寫暫存檔再改名,存到一半當掉也不會留下壞掉的區塊。
@@ -86,4 +134,43 @@ pub fn load_player(dir: &Path) -> Option<[f32; STATE_LEN]> {
     let s = fs::read_to_string(dir.join("player.txt")).ok()?;
     let v: Vec<f32> = s.split_whitespace().filter_map(|t| t.parse().ok()).collect();
     v.try_into().ok()
+}
+
+/// 背包:一行一格「物品 數量 屬性」,24 行
+pub fn save_bag(dir: &Path, b: &Bag) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let text: String = b.s.iter().map(|s| format!("{} {} {}\n", s.id, s.n, s.g)).collect();
+    fs::write(dir.join("bag.txt"), text)
+}
+
+pub fn load_bag(dir: &Path) -> Option<Bag> {
+    let s = fs::read_to_string(dir.join("bag.txt")).ok()?;
+    let mut b = Bag::default();
+    for (i, line) in s.lines().take(BAG).enumerate() {
+        let v: Vec<u32> = line.split_whitespace().filter_map(|t| t.parse().ok()).collect();
+        if let [id, n, g] = v[..] {
+            b.s[i] = slot_ok(id as u16, n.min(u16::MAX as u32) as u16, g);
+        }
+    }
+    Some(b)
+}
+
+/// 地上的東西:一行一個「物品 數量 屬性 x y z」
+pub fn save_drops(dir: &Path, d: &[(Slot, [f32; 3])]) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let text: String = d.iter().map(|(s, p)| format!("{} {} {} {} {} {}\n", s.id, s.n, s.g, p[0], p[1], p[2])).collect();
+    fs::write(dir.join("drops.txt"), text)
+}
+
+pub fn load_drops(dir: &Path) -> Vec<(Slot, [f32; 3])> {
+    let Ok(s) = fs::read_to_string(dir.join("drops.txt")) else { return Vec::new() };
+    s.lines()
+        .filter_map(|line| {
+            let t: Vec<&str> = line.split_whitespace().collect();
+            let [id, n, g, x, y, z] = t[..] else { return None };
+            let q = slot_ok(id.parse().ok()?, n.parse().ok()?, g.parse().ok()?);
+            let p = [x.parse().ok()?, y.parse().ok()?, z.parse().ok()?];
+            (!q.is_empty() && p.iter().all(|v: &f32| v.is_finite())).then_some((q, p))
+        })
+        .collect()
 }

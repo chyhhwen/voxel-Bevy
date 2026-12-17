@@ -260,7 +260,7 @@ pub const DX: [i32; 4] = [1, 0, -1, 0];
 pub const DZ: [i32; 4] = [0, 1, 0, -1];
 
 /// 射線打半磚、斜坡:只打實心的部分(射線可以從斜坡低的那邊上面飛過)。回傳 (t, 法線)
-fn shape_ray(b: u8, c: [i32; 3], o: [f32; 3], d: [f32; 3], t0: f32, t1: f32, n0: [f32; 3]) -> Option<(f32, [f32; 3])> {
+pub fn shape_ray(b: u8, c: [i32; 3], o: [f32; 3], d: [f32; 3], t0: f32, t1: f32, n0: [f32; 3]) -> Option<(f32, [f32; 3])> {
     let l = [o[0] - c[0] as f32, o[1] - c[1] as f32, o[2] - c[2] as f32];
     let mut best: Option<(f32, [f32; 3])> = None;
     // 一塊凸的部分:格子被 n·l ≤ c 這些平面切出來

@@ -1,0 +1,649 @@
+//! 物品:名字、挖多久、要什麼工具、挖下來給什麼、一組幾個;背包 24 格;合成表;箱子的格子怎麼搬。
+//! 照網頁版的 IT / TKIND / RCP / give / take / chestApply / chDrop。不依賴 Bevy,`cargo test` 測得到。
+//!
+//! 物品編號跟網頁版一樣:方塊 1–99 就是方塊編號,100–106 材料,110 起工具,160–164 水壺水桶肥料。
+//! 種子、作物、料理、寵物、裝備、召喚石、藍圖的編號也照網頁版,等各自的階段再加進來。
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use crate::block::*;
+
+pub type Id = u16;
+
+pub const BOW: Id = 100;
+pub const ARROW: Id = 101;
+pub const DARK_CORE: Id = 102;
+pub const STICK: Id = 103;
+pub const COAL_ITEM: Id = 104;
+pub const IRON_INGOT: Id = 105;
+pub const DIAMOND_ITEM: Id = 106;
+pub const CAN: Id = 160;
+pub const BUCKET: Id = 161;
+pub const WATER_BUCKET: Id = 162;
+pub const FERT: Id = 163;
+pub const LAVA_BUCKET: Id = 164;
+/// 兩種斜坡物品:放下去才決定是哪一塊(方向、轉角)
+pub const STEEP: Id = slope_id(0, 0, 0) as Id;
+pub const GENTLE: Id = slope_id(1, 0, 0) as Id;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tool {
+    Pick,
+    Sword,
+    Axe,
+    Shovel,
+    Hoe,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Info {
+    pub name: String,
+    /// 空手挖幾秒(0 = 沒寫,當 0.5)
+    pub hd: f32,
+    /// 用哪種工具挖得快
+    pub tl: Option<Tool>,
+    /// 要幾級以上的工具才挖得動(1 木、2 石、3 鐵、4 鑽石)
+    pub tr: u8,
+    /// 挖下來給什麼(0 = 自己)
+    pub dp: Id,
+    /// 一組最多幾個(0 = 64)
+    pub st: u16,
+    /// 工具:種類和等級
+    pub tool: Option<(Tool, u8)>,
+    pub spd: f32,
+    pub dmg: i32,
+    pub sell: u32,
+    pub bow: bool,
+}
+
+/// 工具的四種材料等級:名字、用什麼做
+pub const TMAT: [(&str, Id); 5] = [("", 0), ("木", WOOD as Id), ("石", STONE as Id), ("鐵", IRON_INGOT), ("鑽石", DIAMOND_ITEM)];
+/// 工具種類:種類、名字、第一個編號、要幾個材料、基本傷害、有幾級
+const TKIND: [(Tool, &str, Id, u16, i32, u8); 5] = [
+    (Tool::Pick, "鎬", 110, 3, 2, 4),
+    (Tool::Sword, "劍", 120, 2, 4, 4),
+    (Tool::Axe, "斧", 130, 3, 3, 3),
+    (Tool::Shovel, "鏟", 140, 1, 1, 3),
+    (Tool::Hoe, "鋤", 150, 2, 1, 4),
+];
+
+fn b(name: &str, hd: f32, tl: Option<Tool>, tr: u8, dp: Id, sell: u32) -> Info {
+    Info { name: name.into(), hd, tl, tr, dp, sell, ..Default::default() }
+}
+fn m(name: &str, st: u16, sell: u32) -> Info {
+    Info { name: name.into(), st, sell, ..Default::default() }
+}
+
+static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
+    use Tool::*;
+    let mut it: HashMap<Id, Info> = HashMap::new();
+    let mut put = |id: u8, i: Info| {
+        it.insert(id as Id, i);
+    };
+    put(SAND, b("沙土", 0.55, Some(Shovel), 0, 0, 0));
+    put(DIRT, b("泥土", 0.55, Some(Shovel), 0, 0, 0));
+    put(WOOD, b("木頭", 1.3, Some(Axe), 0, 0, 2));
+    put(LEAF, b("樹葉", 0.3, None, 0, 0, 0));
+    put(GLASS, b("玻璃", 0.4, None, 0, 0, 2));
+    put(TORCH, b("火把", 0.1, None, 0, 0, 0));
+    put(STONE, b("石頭", 1.6, Some(Pick), 1, 0, 1));
+    put(COAL, b("煤礦", 2.2, Some(Pick), 1, COAL_ITEM, 0));
+    put(IRON, b("鐵礦", 2.8, Some(Pick), 2, IRON_INGOT, 0));
+    put(DIAMOND, b("鑽石礦", 4.2, Some(Pick), 3, DIAMOND_ITEM, 0));
+    put(GRASS, b("草地", 0.6, Some(Shovel), 0, DIRT as Id, 0));
+    put(FARM, b("耕地", 0.55, Some(Shovel), 0, DIRT as Id, 0));
+    put(FARM_W, b("濕潤的耕地", 0.55, Some(Shovel), 0, DIRT as Id, 0));
+    put(FARM_F, b("施過肥的耕地", 0.55, Some(Shovel), 0, DIRT as Id, 0));
+    put(FARM_FW, b("施過肥的耕地", 0.55, Some(Shovel), 0, DIRT as Id, 0));
+    put(WATER, b("水", 0.0, None, 0, 0, 0));
+    put(TALL, b("雜草", 0.05, None, 0, 0, 0));
+    put(SPRINK, b("灑水器", 0.4, None, 0, 0, 60));
+    put(SPRINK2, b("高級灑水器", 0.4, None, 0, 0, 200));
+    put(BED, b("床", 0.4, None, 0, 0, 30));
+    put(PLANK, b("木板", 1.0, Some(Axe), 0, 0, 1));
+    put(22, Info { st: 16, ..b("寵物蛋", 0.3, None, 0, 0, 60) });
+    put(23, Info { st: 16, ..b("稀有寵物蛋", 0.3, None, 0, 0, 200) });
+    put(24, Info { st: 16, ..b("龍蛋", 0.3, None, 0, 0, 800) });
+    put(CACTUS, b("仙人掌", 0.5, None, 0, 0, 2));
+    put(SNOWB, b("雪塊", 0.5, Some(Shovel), 0, 0, 1));
+    put(BASALT, b("火山岩", 2.0, Some(Pick), 1, 0, 1));
+    put(MAGMA, b("岩漿石", 2.4, Some(Pick), 2, 0, 6));
+    put(LAVA, b("岩漿", 0.0, None, 0, 0, 0));
+    put(ICE, b("冰塊", 0.8, Some(Pick), 0, 0, 1));
+    put(ROOF, b("屋瓦", 1.0, Some(Pick), 0, 0, 2));
+    put(PLASTER, b("白灰牆", 1.0, Some(Pick), 0, 0, 2));
+    put(TIMBER, b("木柱", 1.2, Some(Axe), 0, 0, 2));
+    put(CEDAR, b("燒杉板", 1.0, Some(Axe), 0, 0, 2));
+    put(SHOJI, b("紙拉門", 0.4, None, 0, 0, 3));
+    put(TATAMI, b("榻榻米", 0.6, None, 0, 0, 3));
+    put(LACQUER, b("朱紅木", 1.0, Some(Axe), 0, 0, 3));
+    put(GRAVEL, b("白碎石", 0.6, Some(Shovel), 0, 0, 1));
+    put(PAVING, b("石板", 1.5, Some(Pick), 1, 0, 2));
+    put(LANTERN, b("紙燈籠", 0.3, None, 0, 0, 8));
+    put(TOURO, b("石燈籠", 1.5, Some(Pick), 1, 0, 20));
+    put(SLAB_ROOF, b("屋瓦半磚", 0.7, Some(Pick), 0, 0, 1));
+    put(SLAB_WOOD, b("木板半磚", 0.6, Some(Axe), 0, 0, 1));
+    put(SLAB_ROOF_T, b("屋瓦半磚", 0.7, Some(Pick), 0, SLAB_ROOF as Id, 1));
+    put(SLAB_WOOD_T, b("木板半磚", 0.6, Some(Axe), 0, SLAB_WOOD as Id, 1));
+    for s in SLOPE0..SLOPE_END {
+        let (item, name) = if slope_fam(s) != 0 { (GENTLE, "屋瓦斜坡(緩)") } else { (STEEP, "屋瓦斜坡(陡)") };
+        put(s, b(name, 0.9, Some(Pick), 0, item, 1));
+    }
+    for d in 0..4 {
+        put(CHEST0 + d, b("箱子", 1.4, Some(Axe), 0, CHEST0 as Id, 8));
+    }
+
+    it.insert(BOW, Info { bow: true, ..m("弓", 1, 0) });
+    it.insert(ARROW, m("箭", 0, 0));
+    it.insert(DARK_CORE, m("暗核", 0, 10));
+    it.insert(STICK, m("木棒", 0, 0));
+    it.insert(COAL_ITEM, m("煤炭", 0, 5));
+    it.insert(IRON_INGOT, m("鐵錠", 0, 15));
+    it.insert(DIAMOND_ITEM, m("鑽石", 0, 80));
+    for (k, name, first, _, d, tiers) in TKIND {
+        for t in 1..=tiers {
+            let spd = ((1.0 + t as f32 * 1.9) * 10.0).round() / 10.0;
+            let dmg = (d as f32 + t as f32 * 1.4).floor() as i32;
+            let name = format!("{}{}", TMAT[t as usize].0, name);
+            it.insert(first + t as Id - 1, Info { name, st: 1, tool: Some((k, t)), spd, dmg, ..Default::default() });
+        }
+    }
+    it.insert(CAN, m("澆水壺", 1, 0));
+    it.insert(BUCKET, m("水桶", 1, 0));
+    it.insert(WATER_BUCKET, m("裝水的水桶", 1, 0));
+    it.insert(FERT, m("肥料", 0, 4));
+    it.insert(LAVA_BUCKET, m("裝岩漿的水桶", 1, 0));
+    it
+});
+
+static NONE: LazyLock<Info> = LazyLock::new(Info::default);
+
+pub fn info(id: Id) -> &'static Info {
+    IT.get(&id).unwrap_or(&NONE)
+}
+pub fn exists(id: Id) -> bool {
+    IT.contains_key(&id)
+}
+pub fn name(id: Id) -> &'static str {
+    &info(id).name
+}
+pub fn max_stack(id: Id) -> u16 {
+    match info(id).st {
+        0 => 64,
+        s => s,
+    }
+}
+/// 拿在手上右鍵會放成方塊的(耕地、水、雜草不行)
+pub fn placeable(id: Id) -> bool {
+    id > 0 && id < 100 && !(FARM as Id..=FARM_FW as Id).contains(&id) && id != WATER as Id && id != TALL as Id
+}
+/// 所有物品編號(小到大),給測試和圖示用
+pub fn all() -> Vec<Id> {
+    let mut v: Vec<Id> = IT.keys().copied().collect();
+    v.sort_unstable();
+    v
+}
+
+// ---- 挖方塊 ----
+
+/// 拿著 held 挖方塊 b 的速度倍數(對的工具才快)
+pub fn break_speed(b: u8, held: Id) -> f32 {
+    let t = info(held);
+    match (t.tool, info(b as Id).tl) {
+        (Some((k, _)), Some(tl)) if k == tl => t.spd,
+        _ => 1.0,
+    }
+}
+/// 挖一秒前進多少(到 1 就挖下來)
+pub fn mine_rate(b: u8, held: Id) -> f32 {
+    let hd = match info(b as Id).hd {
+        h if h > 0.0 => h,
+        _ => 0.5,
+    };
+    break_speed(b, held) / hd
+}
+/// 拿的東西等級不夠時的提示,夠的話 None
+pub fn tier_hint(b: u8, held: Id) -> Option<String> {
+    let bi = info(b as Id);
+    let have = info(held).tool.map_or(0, |t| t.1);
+    (bi.tr > have).then(|| {
+        format!("需要{}質以上的{}", TMAT[bi.tr as usize].0, if bi.tl == Some(Tool::Pick) { "鎬" } else { "工具" })
+    })
+}
+/// 挖下方塊 b 拿到什麼
+pub fn drop_of(b: u8) -> Id {
+    match info(b as Id).dp {
+        0 => b as Id,
+        d => d,
+    }
+}
+
+// ---- 格子和背包 ----
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Slot {
+    pub id: Id,
+    pub n: u16,
+    /// 裝備自己的屬性(第 3 段才用到),其他東西都是 0
+    pub g: u32,
+}
+impl Slot {
+    pub const EMPTY: Slot = Slot { id: 0, n: 0, g: 0 };
+    pub fn new(id: Id, n: u16) -> Slot {
+        Slot { id, n, g: 0 }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.id == 0 || self.n == 0
+    }
+}
+
+pub const BAG: usize = 24;
+/// 第一排 6 格是快捷欄
+pub const HOT: usize = 6;
+pub const CHEST_SLOTS: usize = 24;
+
+/// 把 n 個 id 塞進這些格子:先疊到同樣的東西上,再放空格。回傳放不下的數量。
+pub fn fill(slots: &mut [Slot], id: Id, mut n: u16, g: u32) -> u16 {
+    let m = max_stack(id);
+    for s in slots.iter_mut() {
+        if n == 0 {
+            break;
+        }
+        if s.id == id && s.n < m {
+            let k = (m - s.n).min(n);
+            s.n += k;
+            n -= k;
+        }
+    }
+    for s in slots.iter_mut() {
+        if n == 0 {
+            break;
+        }
+        if s.is_empty() {
+            let k = m.min(n);
+            *s = Slot { id, n: k, g };
+            n -= k;
+        }
+    }
+    n
+}
+/// 這些格子還放得下幾個(最多 n)
+pub fn room(slots: &[Slot], id: Id, n: u16) -> u16 {
+    let m = max_stack(id) as u32;
+    let r: u32 = slots
+        .iter()
+        .map(|s| if s.is_empty() { m } else if s.id == id { m.saturating_sub(s.n as u32) } else { 0 })
+        .sum();
+    r.min(n as u32) as u16
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bag {
+    pub s: [Slot; BAG],
+}
+
+impl Default for Bag {
+    fn default() -> Self {
+        Bag { s: [Slot::EMPTY; BAG] }
+    }
+}
+
+impl Bag {
+    /// 新世界的背包。網頁版還有鋤頭、澆水壺、種子、料理,等第 5 段種田做好再放進來。
+    pub fn new_kit() -> Bag {
+        let mut b = Bag::default();
+        b.s[0] = Slot::new(DIRT as Id, 16);
+        b.s[1] = Slot::new(TORCH as Id, 8);
+        b
+    }
+    /// 放進背包,回傳放不下的數量(呼叫的人把它丟在腳邊)
+    pub fn give(&mut self, id: Id, n: u16, g: u32) -> u16 {
+        if id == 0 || !exists(id) {
+            return 0;
+        }
+        fill(&mut self.s, id, n, g)
+    }
+    pub fn room_for(&self, id: Id, n: u16) -> u16 {
+        room(&self.s, id, n)
+    }
+    pub fn count(&self, id: Id) -> u32 {
+        self.s.iter().filter(|s| s.id == id).map(|s| s.n as u32).sum()
+    }
+    pub fn has(&self, id: Id, n: u16) -> bool {
+        self.count(id) >= n as u32
+    }
+    pub fn take(&mut self, id: Id, mut n: u16) -> bool {
+        if !self.has(id, n) {
+            return false;
+        }
+        for s in self.s.iter_mut() {
+            if n == 0 {
+                break;
+            }
+            if s.id == id {
+                let k = s.n.min(n);
+                s.n -= k;
+                n -= k;
+                if s.n == 0 {
+                    *s = Slot::EMPTY;
+                }
+            }
+        }
+        true
+    }
+    /// 從第 i 格拿走 n 個(不夠就拿全部),回傳拿到的
+    pub fn take_from(&mut self, i: usize, n: u16) -> Slot {
+        let s = &mut self.s[i];
+        let k = s.n.min(n);
+        let out = Slot { id: s.id, n: k, g: s.g };
+        s.n -= k;
+        if s.n == 0 {
+            *s = Slot::EMPTY;
+        }
+        out
+    }
+    /// 拖曳:第 i 格放到第 j 格,一樣的東西疊起來,不一樣就交換
+    pub fn drag(&mut self, i: usize, j: usize) {
+        if i == j || self.s[i].is_empty() {
+            return;
+        }
+        let (a, b) = (self.s[i], self.s[j]);
+        let m = max_stack(a.id);
+        if a.id == b.id && b.n < m {
+            let k = (m - b.n).min(a.n);
+            self.s[j].n += k;
+            self.s[i].n -= k;
+            if self.s[i].n == 0 {
+                self.s[i] = Slot::EMPTY;
+            }
+        } else {
+            self.s[i] = b;
+            self.s[j] = a;
+        }
+    }
+    /// 分一半(往下取整)到第 to 格;沒指定就放第一個空格(先找快捷欄以外的)。回傳放到哪一格。
+    pub fn split(&mut self, i: usize, to: Option<usize>) -> Option<usize> {
+        let a = self.s[i];
+        if a.is_empty() || a.n < 2 {
+            return None;
+        }
+        let to = match to {
+            Some(t) => t,
+            None => (HOT..BAG).chain(0..HOT).find(|&j| self.s[j].is_empty())?,
+        };
+        let b = self.s[to];
+        if to == i || (!b.is_empty() && b.id != a.id) {
+            return None;
+        }
+        let k = a.n / 2;
+        let k = if b.is_empty() { k } else { k.min(max_stack(a.id) - b.n) };
+        if k == 0 {
+            return None;
+        }
+        self.s[to] = Slot { id: a.id, n: if b.is_empty() { k } else { b.n + k }, g: a.g };
+        self.s[i].n -= k;
+        Some(to)
+    }
+}
+
+// ---- 合成 ----
+
+pub struct Recipe {
+    pub ins: Vec<(Id, u16)>,
+    pub out: (Id, u16),
+}
+
+/// 合成表,順序跟網頁版一樣。要用作物的(床、小麥肥料、紙拉門、榻榻米)等第 5 段種田再加。
+pub static RECIPES: LazyLock<Vec<Recipe>> = LazyLock::new(|| {
+    let r = |ins: &[(Id, u16)], out: (Id, u16)| Recipe { ins: ins.to_vec(), out };
+    let (wood, leaf, plank, glass, torch) = (WOOD as Id, LEAF as Id, PLANK as Id, GLASS as Id, TORCH as Id);
+    let (dirt, stone, sand, roof, shoji) = (DIRT as Id, STONE as Id, SAND as Id, ROOF as Id, SHOJI as Id);
+    let mut v = vec![
+        r(&[(wood, 1)], (torch, 4)),
+        r(&[(wood, 1)], (STICK, 4)),
+        r(&[(wood, 1)], (ARROW, 4)),
+        r(&[(wood, 2), (leaf, 2)], (BOW, 1)),
+        r(&[(DARK_CORE, 1)], (torch, 8)),
+        r(&[(COAL_ITEM, 1), (STICK, 1)], (torch, 4)),
+    ];
+    for (_, _, first, c, _, tiers) in TKIND {
+        for t in 1..=tiers {
+            v.push(r(&[(TMAT[t as usize].1, c), (STICK, 2)], (first + t as Id - 1, 1)));
+        }
+    }
+    v.extend([
+        r(&[(wood, 1)], (plank, 4)),
+        r(&[(IRON_INGOT, 3)], (BUCKET, 1)),
+        r(&[(IRON_INGOT, 2), (plank, 1)], (CAN, 1)),
+        r(&[(IRON_INGOT, 2), (glass, 1)], (SPRINK as Id, 1)),
+        r(&[(IRON_INGOT, 2), (DIAMOND_ITEM, 1)], (SPRINK2 as Id, 1)),
+        r(&[(plank, 8)], (CHEST0 as Id, 1)),
+        r(&[(DARK_CORE, 1)], (FERT, 4)),
+        r(&[(dirt, 2), (COAL_ITEM, 1)], (roof, 4)),
+        r(&[(roof, 3)], (STEEP, 4)),
+        r(&[(roof, 3)], (GENTLE, 4)),
+        r(&[(roof, 1)], (SLAB_ROOF as Id, 2)),
+        r(&[(plank, 1)], (SLAB_WOOD as Id, 2)),
+        r(&[(stone, 1), (sand, 1)], (PLASTER as Id, 2)),
+        r(&[(wood, 1)], (TIMBER as Id, 2)),
+        r(&[(plank, 4), (COAL_ITEM, 1)], (CEDAR as Id, 4)),
+        r(&[(plank, 4), (IRON_INGOT, 1)], (LACQUER as Id, 4)),
+        r(&[(stone, 1)], (GRAVEL as Id, 2)),
+        r(&[(stone, 1)], (PAVING as Id, 1)),
+        r(&[(shoji, 1), (torch, 1)], (LANTERN as Id, 1)),
+        r(&[(stone, 4), (torch, 1)], (TOURO as Id, 1)),
+    ]);
+    v
+});
+
+pub fn can_craft(bag: &Bag, r: &Recipe) -> bool {
+    r.ins.iter().all(|&(id, n)| bag.has(id, n))
+}
+/// 做一個:材料夠就扣掉、成品放進背包。回傳放不下的成品數量(丟腳邊);材料不夠回傳 None。
+pub fn craft(bag: &mut Bag, r: &Recipe) -> Option<u16> {
+    if !can_craft(bag, r) {
+        return None;
+    }
+    for &(id, n) in &r.ins {
+        bag.take(id, n);
+    }
+    Some(bag.give(r.out.0, r.out.1, 0))
+}
+
+// ---- 箱子:點一下整組搬到另一邊,拖曳放到想要的格子 ----
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Area {
+    Bag,
+    Chest,
+}
+
+/// 點一下:箱子裡的整組搬進背包(放得下多少搬多少),背包的整組搬進箱子。回傳提示。
+pub fn chest_tap(bag: &mut Bag, chest: &mut [Slot], src: Area, k: usize) -> Option<&'static str> {
+    match src {
+        Area::Chest => {
+            let q = chest[k];
+            if q.is_empty() {
+                return None;
+            }
+            let n = bag.room_for(q.id, q.n);
+            if n == 0 {
+                return Some("背包滿了");
+            }
+            chest[k].n -= n;
+            if chest[k].n == 0 {
+                chest[k] = Slot::EMPTY;
+            }
+            bag.give(q.id, n, q.g);
+        }
+        Area::Bag => {
+            let q = bag.s[k];
+            if q.is_empty() {
+                return None;
+            }
+            let n = room(chest, q.id, q.n);
+            if n == 0 {
+                return Some("箱子滿了");
+            }
+            bag.take_from(k, n);
+            fill(chest, q.id, n, q.g);
+        }
+    }
+    None
+}
+
+/// 拖曳:從 (src, k) 放到 (dst, j)。空格或同樣的東西就疊上去,不一樣就交換。
+pub fn chest_drag(bag: &mut Bag, chest: &mut [Slot], src: Area, k: usize, dst: Area, j: usize) {
+    if src == dst && k == j {
+        return;
+    }
+    match (src, dst) {
+        (Area::Bag, Area::Bag) => bag.drag(k, j),
+        (Area::Chest, Area::Chest) => {
+            let (a, b) = (chest[k], chest[j]);
+            if a.is_empty() {
+                return;
+            }
+            let m = max_stack(a.id);
+            if a.id == b.id && b.n < m {
+                let c = a.n.min(m - b.n);
+                chest[j].n += c;
+                chest[k].n -= c;
+                if chest[k].n == 0 {
+                    chest[k] = Slot::EMPTY;
+                }
+            } else {
+                chest[k] = b;
+                chest[j] = a;
+            }
+        }
+        _ => {
+            let (from, to): (&mut [Slot], &mut [Slot]) =
+                if src == Area::Chest { (chest, &mut bag.s[..]) } else { (&mut bag.s[..], chest) };
+            let (a, b) = (from[k], to[j]);
+            if a.is_empty() {
+                return;
+            }
+            if b.is_empty() || b.id == a.id {
+                let n = a.n.min(max_stack(a.id) - if b.is_empty() { 0 } else { b.n });
+                if n == 0 {
+                    return;
+                }
+                to[j] = Slot { id: a.id, n: if b.is_empty() { n } else { b.n + n }, g: a.g };
+                from[k].n -= n;
+                if from[k].n == 0 {
+                    from[k] = Slot::EMPTY;
+                }
+            } else {
+                from[k] = b;
+                to[j] = a;
+            }
+        }
+    }
+}
+
+/// 全部拿出來:背包放得下多少拿多少。回傳是不是有東西拿不出來。
+pub fn chest_take_all(bag: &mut Bag, chest: &mut [Slot]) -> bool {
+    let mut short = false;
+    for k in 0..chest.len() {
+        let q = chest[k];
+        if q.is_empty() {
+            continue;
+        }
+        let n = bag.room_for(q.id, q.n);
+        if n < q.n {
+            short = true;
+        }
+        if n > 0 {
+            bag.give(q.id, n, q.g);
+            chest[k].n -= n;
+            if chest[k].n == 0 {
+                chest[k] = Slot::EMPTY;
+            }
+        }
+    }
+    short
+}
+/// 全部放進箱子:快捷欄以外的背包格子。回傳是不是有東西放不進去。
+pub fn chest_put_all(bag: &mut Bag, chest: &mut [Slot]) -> bool {
+    let mut short = false;
+    for j in HOT..BAG {
+        let q = bag.s[j];
+        if q.is_empty() {
+            continue;
+        }
+        let n = room(chest, q.id, q.n);
+        if n < q.n {
+            short = true;
+        }
+        if n > 0 {
+            bag.take_from(j, n);
+            fill(chest, q.id, n, q.g);
+        }
+    }
+    short
+}
+
+// ---- 一句話說明這東西做什麼(網頁版 itemHow,只留已經搬過來的) ----
+
+pub fn how(id: Id) -> String {
+    let it = info(id);
+    if id == 0 || it.name.is_empty() {
+        return String::new();
+    }
+    if let Some((k, t)) = it.tool {
+        return match k {
+            Tool::Pick => format!(
+                "鎬:挖石頭和礦石,{}",
+                ["", "能挖石頭、煤礦", "也能挖鐵礦", "也能挖鑽石礦", "什麼礦都能挖,最快"][t as usize]
+            ),
+            Tool::Sword => format!("劍:打怪物,每下 {} 點傷害(第 3 段有怪物)", it.dmg),
+            Tool::Axe => "斧頭:砍木頭、木板很快".into(),
+            Tool::Shovel => "鏟子:挖泥土、沙土、草地很快".into(),
+            Tool::Hoe => "鋤頭:翻土種菜(第 5 段種田才能用)".into(),
+        };
+    }
+    let s = match id {
+        CAN => "對耕地澆水(第 5 段種田才能用)",
+        BUCKET => "對著水或岩漿右鍵,裝一桶",
+        LAVA_BUCKET => "右鍵把岩漿倒出來(碰到水變成火山岩)",
+        WATER_BUCKET => "右鍵把水倒出來",
+        FERT => "對耕地施肥(第 5 段種田才能用)",
+        BOW => "弓(第 3 段有怪物和射箭)",
+        ARROW => "弓的箭,用木頭做",
+        DARK_CORE => "怪物掉的,可以做火把和肥料",
+        STICK => "做工具和火把的材料",
+        COAL_ITEM => "做火把的材料",
+        IRON_INGOT => "做鐵工具、水桶、澆水壺、灑水器",
+        DIAMOND_ITEM => "做鑽石工具和高級灑水器,也很值錢",
+        _ => "",
+    };
+    if !s.is_empty() {
+        return s.into();
+    }
+    let b = id as u8;
+    let s = match b {
+        TORCH => "右鍵放下,照亮四周",
+        BED => "放下後可以睡覺(睡覺等第 5 段)",
+        _ if is_chest(b) => "右鍵放下,再對它右鍵打開:可以放 24 格東西;打破箱子時,裡面的東西會掉出來",
+        SPRINK => "放在田裡,周圍 3×3 的耕地一直保持濕潤(第 5 段)",
+        SPRINK2 => "放在田裡,周圍 5×5 的耕地一直保持濕潤(第 5 段)",
+        GLASS => "透明的方塊",
+        MAGMA => "方塊:右鍵放下,會發光",
+        _ if id == STEEP => "45° 屋頂斜坡,朝你面對的方向往上斜;對著斜面右鍵往上接,轉角會自動接成屋簷的角",
+        _ if id == GENTLE => "日式屋頂常見的緩坡(兩格升一格),上下兩段自動接好;對著斜面右鍵往上接,轉角自動接好",
+        SLAB_ROOF | SLAB_WOOD => "半格高:點方塊頂面放下半格,點側面上半部放上半格;兩片疊起來變成一整塊",
+        SHOJI => "半透明的紙門窗,光透得過:晚上屋裡點燈,從外面看得到",
+        LANTERN | TOURO => "右鍵放下,會發光",
+        ROOF => "方塊:蓋在屋脊上;也能做成屋瓦斜坡和半磚",
+        _ if placeable(id) => "方塊:右鍵放下",
+        _ => "",
+    };
+    s.into()
+}
+
+/// 合成卡片上的文字:成品 ×n
+pub fn recipe_title(r: &Recipe) -> String {
+    if r.out.1 > 1 { format!("{} ×{}", name(r.out.0), r.out.1) } else { name(r.out.0).to_string() }
+}

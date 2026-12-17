@@ -249,6 +249,9 @@ fn slopes_at_right_angles_make_a_corner() {
 /// 量數字:`cargo test measure -- --nocapture`
 #[test]
 fn measure() {
+    let icons = crate::icons::make(&crate::textures::make());
+    let px: usize = icons.values().map(|i| i.rgba.len()).sum();
+    println!("物品 {} 種,合成表 {} 條,圖示 {} 張共 {} 位元組", crate::items::all().len(), crate::items::RECIPES.len(), icons.len(), px);
     let r = 8;
     let g = terrain::Gen::new(SEED);
     let start = std::time::Instant::now();
@@ -283,4 +286,155 @@ fn measure() {
     println!("抄周圍(主執行緒){:?}(每個 {:?})", copy_t, copy_t / n as u32);
     println!("光 + 網格(背景){:?}(每個 {:?}),共 {tris} 個三角形、{verts} 個頂點", mesh_t, mesh_t / n as u32);
     println!("一個區塊原始 {} 位元組 × 2,壓縮後平均 {avg}、最大 {max}", CHUNK_LEN);
+}
+
+// ---- 第 2 段:物品 ----
+
+use crate::drops::Drops;
+use crate::items::{self, Area, Bag, Id, Slot};
+
+#[test]
+fn bag_give_take_split_drag() {
+    let mut b = Bag::default();
+    let stone = STONE as Id;
+    assert_eq!(b.give(stone, 150, 0), 0);
+    assert_eq!(b.count(stone), 150);
+    assert_eq!(b.s[0].n, items::max_stack(stone), "先疊滿第一格");
+    assert!(b.take(stone, 140));
+    assert_eq!(b.count(stone), 10);
+    assert!(!b.take(stone, 11), "不夠就不扣");
+    assert_eq!(b.count(stone), 10);
+    let to = b.split(b.s.iter().position(|s| s.id == stone).unwrap(), None).unwrap();
+    assert_eq!(b.count(stone), 10, "分一半不會變多變少");
+    assert_eq!(b.s[to].n, 5);
+    b.drag(to, 23);
+    assert_eq!(b.s[23].n, 5);
+    // 塞滿:每格都放不同的東西,再給就回傳放不下的數量
+    let mut f = Bag::default();
+    let ids: Vec<Id> = items::all().into_iter().filter(|&i| items::max_stack(i) > 1).take(24).collect();
+    assert_eq!(ids.len(), 24);
+    for &i in &ids {
+        f.give(i, items::max_stack(i), 0);
+    }
+    assert_eq!(f.give(items::STICK, 3, 0), 3, "背包滿了,三根都放不下");
+}
+
+#[test]
+fn every_recipe_crafts_and_every_item_has_an_icon() {
+    for r in items::RECIPES.iter() {
+        let mut b = Bag::default();
+        for &(id, n) in &r.ins {
+            b.give(id, n, 0);
+        }
+        assert!(items::can_craft(&b, r), "{}", items::recipe_title(r));
+        assert_eq!(items::craft(&mut b, r), Some(0));
+        assert_eq!(b.count(r.out.0), r.out.1 as u32, "{}", items::recipe_title(r));
+        for &(id, _) in &r.ins {
+            if id != r.out.0 {
+                assert_eq!(b.count(id), 0, "材料要扣掉");
+            }
+        }
+        assert_eq!(items::craft(&mut b, r).filter(|_| r.ins.iter().all(|&(i, _)| i != r.out.0)), None);
+    }
+    let icons = crate::icons::make(&crate::textures::make());
+    for id in items::all() {
+        let ic = icons.get(&id).unwrap_or_else(|| panic!("{} 沒有圖示", items::name(id)));
+        assert_eq!(ic.rgba.len() as u32, ic.size * ic.size * 4);
+        assert!(ic.rgba.chunks(4).any(|p| p[3] > 0), "{} 的圖示是空的", items::name(id));
+    }
+}
+
+#[test]
+fn chest_moves_and_saves_v3() {
+    let mut w = flat_world(1, 10);
+    w.set(3, 11, 3, CHEST0);
+    let mut bag = Bag::default();
+    bag.give(TORCH as Id, 20, 0);
+    {
+        let c = w.chest_mut(3, 11, 3).expect("是箱子");
+        items::chest_tap(&mut bag, c, Area::Bag, 0);
+        assert_eq!(c[0], Slot::new(TORCH as Id, 20));
+    }
+    w.chest_changed(3, 11, 3);
+    assert_eq!(bag.count(TORCH as Id), 0);
+    assert!(w.chest_mut(3, 12, 3).is_none(), "不是箱子的格子沒有箱子");
+
+    // 存檔:VXC3 帶箱子內容
+    let c = &w.chunks[&(0, 0)];
+    let back = save::decode(&save::encode(c)).expect("decode v3");
+    assert_eq!(back.chests.len(), 1);
+    assert_eq!(back.chests.values().next().unwrap()[0], Slot::new(TORCH as Id, 20));
+
+    // 拿回來、全部放回去
+    let mut w2 = flat_world(1, 10);
+    w2.chunks.insert((0, 0), back);
+    let c = w2.chest_mut(3, 11, 3).unwrap();
+    assert!(items::chest_take_all(&mut bag, c) == false);
+    assert_eq!(bag.count(TORCH as Id), 20);
+    assert!(c.iter().all(|s| s.is_empty()));
+    w2.chest_changed(3, 11, 3);
+    assert!(w2.chunks[&(0, 0)].chests.is_empty(), "空箱子不存");
+
+    // 「全部放進箱子」不動快捷欄(網頁版也是),背包後面的才放
+    bag.drag(bag.s.iter().position(|q| q.id == TORCH as Id).unwrap(), 10);
+    let c = w2.chest_mut(3, 11, 3).unwrap();
+    assert!(!items::chest_put_all(&mut bag, c));
+    // 打破箱子:東西拿出來
+    w2.chest_changed(3, 11, 3);
+    let got = w2.take_chest(3, 11, 3).expect("有東西");
+    assert_eq!(got[0], Slot::new(TORCH as Id, 20));
+    assert!(w2.take_chest(3, 11, 3).is_none());
+}
+
+#[test]
+fn old_v2_saves_still_load_and_bag_file_roundtrips() {
+    let c = terrain::Gen::new(SEED).generate((0, 0));
+    let mut v3 = save::encode(&c);
+    // 把 VXC3 改回 VXC2:拿掉最後的箱子數量(0 個 = 2 bytes)
+    v3.truncate(v3.len() - 2);
+    v3[..4].copy_from_slice(b"VXC2");
+    let back = save::decode(&v3).expect("舊存檔要讀得到");
+    assert_eq!(back.blocks, c.blocks);
+    assert!(back.chests.is_empty());
+
+    let dir = std::env::temp_dir().join(format!("voxel-bag-{}", std::process::id()));
+    let mut b = Bag::new_kit();
+    b.give(items::IRON_INGOT, 7, 0);
+    save::save_bag(&dir, &b).unwrap();
+    assert_eq!(save::load_bag(&dir).unwrap().s, b.s);
+    let d = vec![(Slot::new(DIRT as Id, 3), [1.5, 20.25, -4.0])];
+    save::save_drops(&dir, &d).unwrap();
+    assert_eq!(save::load_drops(&dir), d);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn drops_fall_rest_get_picked_and_burn() {
+    let mut w = flat_world(1, 10);
+    let mut d = Drops::default();
+    let mut bag = Bag::default();
+    d.spawn(Slot::new(DIRT as Id, 2), [5.5, 15.0, 5.5], [0.0, 0.0, 0.0], 0.0);
+    d.spawn(Slot::new(DIRT as Id, 3), [5.6, 15.0, 5.4], [0.0, 0.0, 0.0], 0.0);
+    for _ in 0..200 {
+        d.tick(&w, 0.02, None, &mut bag, |_, _| true);
+    }
+    assert_eq!(d.list.len(), 1, "疊在一起的合成一組");
+    let p = d.list[0].p;
+    assert!((p[1] - 11.0).abs() < 0.05, "落到地上:y = {}", p[1]);
+    assert_eq!(d.list[0].s.n, 5);
+    // 走過去撿
+    let mut got = 0;
+    for _ in 0..200 {
+        got += d.tick(&w, 0.02, Some([5.5, 11.0, 6.5]), &mut bag, |_, _| true).iter().map(|g| g.n as u32).sum::<u32>();
+    }
+    assert_eq!(got, 5);
+    assert_eq!(bag.count(DIRT as Id), 5);
+    assert!(d.list.is_empty());
+    // 掉進岩漿燒掉
+    w.set(8, 11, 8, LAVA);
+    d.spawn(Slot::new(DIRT as Id, 1), [8.5, 13.0, 8.5], [0.0, 0.0, 0.0], 0.0);
+    for _ in 0..200 {
+        d.tick(&w, 0.02, None, &mut bag, |_, _| true);
+    }
+    assert!(d.list.is_empty(), "岩漿燒掉");
 }

@@ -214,10 +214,6 @@ pub fn name(b: u8) -> &'static str {
     }
 }
 
-/// 快捷欄 1–9:第 2 段做出背包和合成之前,先用這些方塊試世界
-pub const HOTBAR: [u8; 9] =
-    [GRASS, STONE, PLANK, TORCH, GLASS, WATER, slope_id(0, 0, 0), SLAB_ROOF, LANTERN];
-
 
 /// 斜坡在格子內 (fx, fz) 的表面高度(0..1)
 pub fn slope_top(b: u8, fx: f32, fz: f32) -> f32 {

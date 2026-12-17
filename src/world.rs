@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::block::*;
+use crate::items::{CHEST_SLOTS, Slot};
 
 pub const CW: i32 = 16; // 區塊寬(x、z)
 pub const CH: i32 = 64; // 世界高(y),跟網頁版一樣
@@ -20,11 +21,13 @@ pub struct Chunk {
     pub flow: Vec<u8>,
     /// 改過、還沒存檔。沒改過的區塊不存,下次直接重新生成。
     pub dirty: bool,
+    /// 箱子裡的東西,用區塊內的格子編號(`Chunk::idx`)找。放了東西才有。
+    pub chests: HashMap<u16, Box<[Slot; CHEST_SLOTS]>>,
 }
 
 impl Chunk {
     pub fn empty() -> Self {
-        Chunk { blocks: vec![AIR; CHUNK_LEN], flow: vec![0; CHUNK_LEN], dirty: false }
+        Chunk { blocks: vec![AIR; CHUNK_LEN], flow: vec![0; CHUNK_LEN], dirty: false, chests: HashMap::new() }
     }
     #[inline]
     pub fn idx(x: i32, y: i32, z: i32) -> usize {
@@ -127,6 +130,39 @@ impl World {
         }
         self.poke((x, y, z));
         true
+    }
+
+    /// 這格的箱子(沒放過東西就給一個空的)。不是箱子回傳 None。改了要記得 `chest_changed`。
+    pub fn chest_mut(&mut self, x: i32, y: i32, z: i32) -> Option<&mut [Slot; CHEST_SLOTS]> {
+        if !(0..CH).contains(&y) || !is_chest(self.get(x, y, z)) {
+            return None;
+        }
+        let (cp, lx, lz) = split(x, z);
+        let c = self.chunks.get_mut(&cp)?;
+        let s = c.chests.entry(Chunk::idx(lx, y, lz) as u16).or_insert_with(|| Box::new([Slot::EMPTY; CHEST_SLOTS]));
+        Some(s)
+    }
+    /// 箱子的內容改了:區塊要存檔(全空就不留)
+    pub fn chest_changed(&mut self, x: i32, y: i32, z: i32) {
+        let (cp, lx, lz) = split(x, z);
+        if let Some(c) = self.chunks.get_mut(&cp) {
+            let i = Chunk::idx(lx, y, lz) as u16;
+            if c.chests.get(&i).is_some_and(|s| s.iter().all(Slot::is_empty)) {
+                c.chests.remove(&i);
+            }
+            c.dirty = true;
+        }
+    }
+    /// 拿走這格箱子裡的東西(箱子被打破時)
+    pub fn take_chest(&mut self, x: i32, y: i32, z: i32) -> Option<[Slot; CHEST_SLOTS]> {
+        if !(0..CH).contains(&y) {
+            return None;
+        }
+        let (cp, lx, lz) = split(x, z);
+        let c = self.chunks.get_mut(&cp)?;
+        let s = c.chests.remove(&(Chunk::idx(lx, y, lz) as u16))?;
+        c.dirty = true;
+        Some(*s)
     }
 
     // ---- 液體和掉落的方塊 ----

@@ -11,6 +11,7 @@ struct Voxel {
     leaf2: vec4<f32>, // 第二種樹葉顏色(春天開花、秋天紅葉),w 時間(秒)
     eye: vec4<f32>,   // 眼睛位置,w 1 = 眼睛在水裡
     cloud: vec4<f32>, // 雲的飄移、門檻、亮度、一天的時間 0..1
+    mine: vec4<f32>,  // 正在挖的格子 xyz,w 裂痕那一層(沒在挖是 -1)
 };
 
 @group(3) @binding(0) var<uniform> u: Voxel;
@@ -192,6 +193,11 @@ fn fragment(in: In) -> @location(0) vec4<f32> {
         alpha = mix(0.72, 1.0, f);
     }
 
+    if (u.mine.w >= 0.0 && all(floor(wp - n * 0.001) == u.mine.xyz)) {
+        // 正在挖的方塊:裂痕慢慢長出來(網頁版 mark *= 1 - .7 × 裂痕)
+        let cr = textureSampleLevel(tex, samp, fract(in.uv), i32(u.mine.w), 0.0).a;
+        c = c * (1.0 - 0.7 * cr);
+    }
     // 霧:遠的地方變成地平線的顏色
     c = mix(c, horizon(rd), clamp((dist - u.fog.x) * u.fog.y, 0.0, 1.0) * u.fog.z);
     if (u.eye.w > 0.5) {

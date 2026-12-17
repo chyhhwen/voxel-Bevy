@@ -2,13 +2,17 @@
 //! 這裡只負責接上畫面、輸入、日夜和介面。
 
 mod block;
+mod drops;
 mod edit;
+mod icons;
+mod items;
 mod light;
 mod mesh;
 mod physics;
 mod save;
 mod terrain;
 mod textures;
+mod ui;
 mod world;
 #[cfg(test)]
 mod tests;
@@ -20,7 +24,7 @@ use std::sync::Arc;
 use bevy::asset::RenderAssetUsages;
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
-use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
+use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
@@ -31,6 +35,8 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use bevy::text::FontSize;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
+use items::{Id, Slot};
+use ui::{Icons, Inv, UiFont};
 use world::{CW, ChunkPos, World};
 
 /// 視距(區塊半徑)。8 = 周圍約 200 個區塊、半徑 128 格。網頁版整個世界是 256 × 256。
@@ -58,6 +64,8 @@ struct VoxelUniform {
     leaf2: Vec4,
     eye: Vec4,
     cloud: Vec4,
+    /// 正在挖的那格(xyz),w 裂痕的層(沒在挖是 -1)
+    mine: Vec4,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -104,6 +112,12 @@ struct Game {
     weather: u8,
     rng: u32,
     cloud_t: f32,
+    /// 地上的東西
+    drops: drops::Drops,
+    /// 正在挖哪一格、挖了多少(0..1)
+    mine: Option<([i32; 3], f32)>,
+    /// 按住 E 連續放方塊的間隔
+    use_cd: f32,
 }
 
 impl Game {
@@ -121,7 +135,6 @@ struct Me {
     body: physics::Player,
     yaw: f32,
     pitch: f32,
-    slot: usize,
     jump_cd: f32,
     /// 腳下的區塊載入了才開始算物理
     ready: bool,
@@ -131,13 +144,12 @@ struct Me {
 #[derive(Component)]
 struct Hud;
 #[derive(Component)]
-struct HudBar;
-#[derive(Component)]
 struct HudAim;
 #[derive(Component)]
 struct SkyBox;
+/// 雨滴、雪花(畫面上的小點)
 #[derive(Component)]
-struct Drop {
+struct RainDrop {
     x: f32,
     y: f32,
     ph: f32,
@@ -160,11 +172,31 @@ fn main() {
         .add_systems(Startup, setup)
         .add_systems(
             Update,
-            (grab_cursor, look, stream_chunks, clock, movement, interact, simulate, start_meshing, finish_meshing, hud, weather_fx, autosave)
+            (
+                (grab_cursor,
+                ui::keys,
+                ui::panel_mouse,
+                look,
+                stream_chunks,
+                clock,
+                movement,
+                interact,
+                simulate,
+                tick_drops)
+                    .chain(),
+                (start_meshing,
+                finish_meshing,
+                ui::draw,
+                hud,
+                draw_drops,
+                weather_fx,
+                autosave)
+                    .chain(),
+            )
                 .chain(),
         )
         .add_systems(Last, save_on_exit)
-        .add_systems(Update, screenshot_and_quit.run_if(|| std::env::var_os("VOXEL_SHOT").is_some()))
+        .add_systems(Update, screenshot_and_quit.after(interact).before(hud).run_if(|| std::env::var_os("VOXEL_SHOT").is_some()))
         .run();
 }
 
@@ -173,8 +205,7 @@ fn save_dir() -> PathBuf {
 }
 
 /// 256 層 16×16 材質,加上 8、4、2、1 像素的縮小版(遠處才不會閃)
-fn texture_array() -> Image {
-    let base = textures::make();
+fn texture_array(base: &[u8]) -> Image {
     let t = textures::TEX;
     let mut data = Vec::with_capacity(base.len() * 4 / 3 + 1024);
     for l in 0..textures::LAYERS {
@@ -272,10 +303,27 @@ fn setup(
     assets: Res<AssetServer>,
 ) {
     let dir = save_dir();
-    let tex = images.add(texture_array());
+    let pixels = textures::make();
+    let mut icon_set = Icons::default();
+    for (id, ic) in icons::make(&pixels) {
+        let mut img = Image::new(
+            Extent3d { width: ic.size, height: ic.size, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            ic.rgba,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        img.sampler = ImageSampler::nearest();
+        icon_set.cube.insert(id, ic.size == 32);
+        icon_set.img.insert(id, images.add(img));
+    }
+    commands.insert_resource(icon_set);
+    let tex = images.add(texture_array(&pixels));
     let solid = materials.add(VoxelMaterial { u: VoxelUniform::default(), tex: tex.clone(), blend: false });
     let blend = materials.add(VoxelMaterial { u: VoxelUniform::default(), tex, blend: true });
     let saved = save::load_player(&dir);
+    let dir_for_drops = dir.clone();
+    let bag = save::load_bag(&dir).unwrap_or_else(items::Bag::new_kit);
     let (day, tod, weather) = match saved {
         Some(v) => ((v[6] as u32).max(1), v[7].rem_euclid(1.0), (v[8] as u8).min(2)),
         None => (1, 0.35, 0),
@@ -294,22 +342,35 @@ fn setup(
         weather,
         rng: 12345,
         cloud_t: 0.0,
+        drops: {
+            let mut d = drops::Drops::default();
+            for (s, p) in save::load_drops(&dir_for_drops) {
+                d.spawn(s, p, [0.0; 3], 0.0);
+            }
+            d
+        },
+        mine: None,
+        use_cd: 0.0,
     });
 
     let (pos, yaw, pitch, slot) = match saved {
-        Some(v) => ([v[0], v[1], v[2]], v[3], v[4], (v[5] as usize).min(block::HOTBAR.len() - 1)),
+        Some(v) => ([v[0], v[1], v[2]], v[3], v[4], (v[5].max(0.0) as usize).min(items::HOT - 1)),
         None => ([0.5, 0.0, 0.5], 0.0, -0.2, 0),
     };
+    commands.insert_resource(Inv::new(bag, slot));
     commands.spawn((
         Camera3d::default(),
         Tonemapping::None,
         DebandDither::Disabled,
         Transform::from_xyz(pos[0], pos[1] + physics::EYE, pos[2]),
-        Me { body: physics::Player::new(pos), yaw, pitch, slot, jump_cd: 0.0, ready: false, from_save: saved.is_some() },
+        Me { body: physics::Player::new(pos), yaw, pitch, jump_cd: 0.0, ready: false, from_save: saved.is_some() },
     ));
     commands.spawn((Mesh3d(meshes.add(sky_mesh())), MeshMaterial3d(solid), Transform::default(), SkyBox));
 
     let font: Handle<Font> = assets.load("fonts/voxel-tc.otf");
+    let ui_font = UiFont(font.clone());
+    ui::spawn(&mut commands, &ui_font);
+    commands.insert_resource(ui_font);
     let tf = |px: f32| TextFont { font: font.clone().into(), font_size: FontSize::Px(px), ..default() };
     // 準心
     commands
@@ -331,28 +392,21 @@ fn setup(
         Node { position_type: PositionType::Absolute, left: px(10), top: px(8), ..default() },
         Hud,
     ));
-    // 下面:看著的方塊、快捷欄
-    commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            bottom: px(14),
-            width: percent(100),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            row_gap: px(6),
-            ..default()
-        })
-        .with_children(|p| {
-            p.spawn((Text::new(""), tf(17.0), TextShadow::default(), HudAim));
-            p.spawn((Text::new(""), tf(18.0), TextShadow::default(), HudBar));
-        });
+    // 右上:看著的方塊
+    commands.spawn((
+        Text::new(""),
+        tf(15.0),
+        TextShadow::default(),
+        Node { position_type: PositionType::Absolute, right: px(12), top: px(8), ..default() },
+        HudAim,
+    ));
     // 雨和雪(畫面上的小點,跟網頁版一樣畫在最上層)
     for i in 0..160 {
         let x = (i as f32 * 97.31) % 1.0;
         commands.spawn((
             Node { position_type: PositionType::Absolute, width: px(1.6), height: px(1.6), display: Display::None, ..default() },
             BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.9)),
-            Drop { x: x * 1920.0, y: (i as f32 * 37.7) % 1080.0, ph: i as f32 * 1.7 },
+            RainDrop { x: x * 1920.0, y: (i as f32 * 37.7) % 1080.0, ph: i as f32 * 1.7 },
         ));
     }
 }
@@ -366,7 +420,11 @@ fn grab_cursor(
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
+    inv: Res<Inv>,
 ) {
+    if inv.open {
+        return; // 面板開著:Esc 先關面板(ui::keys)
+    }
     if keys.just_pressed(KeyCode::Escape) {
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
@@ -543,10 +601,11 @@ fn clock(
         leaf2: Vec3::from_array(lf2).extend(t % 3600.0),
         eye: eye.extend(if under { 1.0 } else { 0.0 }),
         cloud: Vec4::new(g.cloud_t, ct, cbr / 255.0, g.tod),
+        mine: Vec4::ZERO,
     };
     for h in [g.solid.clone(), g.blend.clone()] {
         if let Some(mut m) = materials.get_mut(&h) {
-            m.u = u;
+            m.u = VoxelUniform { mine: m.u.mine, ..u };
         }
     }
     sky.translation = eye;
@@ -577,11 +636,13 @@ fn movement(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, g: Res<Game>, me: 
             mu /= l.sqrt();
             mv /= l.sqrt();
         }
-        if keys.just_pressed(KeyCode::KeyF) {
+        // C:飛(第 7 段的創造模式做好之前,先用來到處看)
+        if keys.just_pressed(KeyCode::KeyC) {
             me.body.flying = !me.body.flying;
             me.body.g = 0.0;
         }
-        let run = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ControlLeft);
+        let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+        let run = (shift && !me.body.flying) || keys.pressed(KeyCode::ControlLeft);
         let speed = match (me.body.flying, run) {
             (true, true) => 14.0,
             (true, false) => 8.0,
@@ -592,7 +653,7 @@ fn movement(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, g: Res<Game>, me: 
             0.0
         } else if keys.pressed(KeyCode::Space) {
             1.0
-        } else if keys.pressed(KeyCode::KeyC) {
+        } else if shift {
             -1.0
         } else {
             0.0
@@ -621,61 +682,262 @@ fn movement(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, g: Res<Game>, me: 
     tf.rotation = Quat::from_euler(EulerRot::YXZ, me.yaw, me.pitch, 0.0);
 }
 
-/// 左鍵挖、右鍵放、1–9 或滾輪換方塊;看著的方塊畫外框
+/// 按住左鍵(或 F)挖、右鍵(或 E)用手上的東西;看著的方塊畫外框
+#[allow(clippy::too_many_arguments)]
 fn interact(
+    time: Res<Time>,
     mut g: ResMut<Game>,
+    mut inv: ResMut<Inv>,
     mouse: Res<ButtonInput<MouseButton>>,
-    scroll: Res<AccumulatedMouseScroll>,
     keys: Res<ButtonInput<KeyCode>>,
-    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
-    me: Single<(&mut Me, &Transform)>,
+    mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+    me: Single<(&Me, &Transform)>,
     mut gizmos: Gizmos,
 ) {
-    let (mut me, tf) = me.into_inner();
-    let digits = [
-        KeyCode::Digit1,
-        KeyCode::Digit2,
-        KeyCode::Digit3,
-        KeyCode::Digit4,
-        KeyCode::Digit5,
-        KeyCode::Digit6,
-        KeyCode::Digit7,
-        KeyCode::Digit8,
-        KeyCode::Digit9,
-    ];
-    for (i, k) in digits.iter().enumerate() {
-        if keys.just_pressed(*k) {
-            me.slot = i;
+    let (me, tf) = me.into_inner();
+    let dt = time.delta_secs().min(0.1);
+    g.use_cd = (g.use_cd - dt).max(0.0);
+    if inv.open || !grabbed(&cursor) || !me.ready {
+        g.mine = None;
+        return;
+    }
+    let eye = tf.translation.to_array();
+    let look = tf.forward().to_array();
+    let held = inv.held();
+    if let Some(hit) = physics::target(&g.world, eye, look, false) {
+        let [x, y, z] = hit.block;
+        let b = g.world.get(x, y, z);
+        let (lo, hi) = match block::shape(b) {
+            2 => (0.0, 0.5),
+            3 => (0.5, 1.0),
+            _ => (0.0, 1.0),
+        };
+        gizmos.cube(
+            Transform::from_xyz(x as f32 + 0.5, y as f32 + (lo + hi) / 2.0, z as f32 + 0.5)
+                .with_scale(Vec3::new(1.004, hi - lo + 0.004, 1.004)),
+            Color::srgba(0.0, 0.0, 0.0, 0.7),
+        );
+    }
+
+    // ---- 挖 ----
+    if mouse.pressed(MouseButton::Left) || keys.pressed(KeyCode::KeyF) {
+        mine(&mut g, &mut inv, me, eye, look, dt);
+    } else {
+        g.mine = None;
+    }
+
+    // ---- 用:箱子、水桶、放方塊 ----
+    let tap = mouse.just_pressed(MouseButton::Right) || (keys.pressed(KeyCode::KeyE) && g.use_cd <= 0.0);
+    if !tap {
+        return;
+    }
+    g.use_cd = 0.15;
+    let o = physics::target(&g.world, eye, look, held == items::BUCKET);
+    let b = o.as_ref().map_or(block::AIR, |o| g.world.get(o.block[0], o.block[1], o.block[2]));
+    if let Some(o) = &o
+        && block::is_chest(b)
+    {
+        inv.chest = Some(o.block);
+        inv.swing = 0.18;
+        ui::set_open(&mut inv, &mut cursor, true);
+        return;
+    }
+    let it = items::info(held);
+    if it.bow {
+        inv.show_hint("射箭要等第 3 段(怪物和戰鬥)", 1.5);
+        return;
+    }
+    let Some(o) = o else { return };
+    if held == items::BUCKET {
+        if block::is_liquid(b) {
+            let [x, y, z] = o.block;
+            g.world.set(x, y, z, block::AIR);
+            inv.swap_held(if b == block::WATER { items::WATER_BUCKET } else { items::LAVA_BUCKET });
+            inv.swing = 0.18;
+        }
+        return;
+    }
+    if held == items::WATER_BUCKET || held == items::LAVA_BUCKET {
+        let [x, y, z] = o.prev;
+        let cur = g.world.get(x, y, z);
+        if g.world.loaded(x, z) && (cur == block::AIR || cur == block::TALL) {
+            g.world.set(x, y, z, if held == items::WATER_BUCKET { block::WATER } else { block::LAVA });
+            inv.swap_held(items::BUCKET);
+            inv.swing = 0.18;
+        }
+        return;
+    }
+    match it.tool {
+        Some((items::Tool::Hoe, _)) => {
+            inv.show_hint("翻土要等第 5 段(種田)", 1.5);
+            return;
+        }
+        _ if held == items::CAN || held == items::FERT => {
+            inv.show_hint("澆水、施肥要等第 5 段(種田)", 1.5);
+            return;
+        }
+        _ => {}
+    }
+    if items::placeable(held) && edit::place(&mut g.world, &me.body, &o, held as u8, look) {
+        inv.take_held();
+        inv.swing = 0.18;
+    }
+}
+
+/// 挖一下(按住每幀呼叫):對的工具挖得快,等級不夠挖不動,雜草一下就掉;挖下來的東西放進背包
+fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f32; 3], dt: f32) {
+    let Some(hit) = physics::target(&g.world, eye, look, false) else {
+        g.mine = None;
+        return;
+    };
+    let c = hit.block;
+    let b = g.world.get(c[0], c[1], c[2]);
+    if b == block::AIR || c[1] < 1 {
+        g.mine = None;
+        return;
+    }
+    let held = inv.held();
+    let prog = match g.mine {
+        Some((cell, p)) if cell == c => p,
+        _ => 0.0,
+    };
+    if b == block::TALL || b >= block::CROP0 {
+        edit::break_block(&mut g.world, c); // 植物一下就掉(種子等第 5 段)
+        g.mine = None;
+        inv.swing = 0.18;
+        return;
+    }
+    if let Some(h) = items::tier_hint(b, held) {
+        g.mine = Some((c, 0.0));
+        inv.show_hint(h, 1.2);
+        return;
+    }
+    let prog = prog + dt * items::mine_rate(b, held);
+    if prog < 1.0 {
+        g.mine = Some((c, prog));
+        return;
+    }
+    g.mine = None;
+    inv.swing = 0.18;
+    let spilled = if block::is_chest(b) { g.world.take_chest(c[0], c[1], c[2]) } else { None };
+    let got = edit::break_block(&mut g.world, c);
+    if got == block::AIR {
+        return;
+    }
+    if let Some(s) = spilled {
+        g.drops.spill(c, &s);
+    }
+    let id = items::drop_of(got);
+    let left = inv.give(id, 1, 0);
+    if left > 0 {
+        g.drops.at_feet(me.body.pos, Slot::new(id, left));
+    }
+}
+
+/// 地上的東西:跟著物理走(同樣的小步數),走過去就撿起來
+fn tick_drops(time: Res<Time>, mut g: ResMut<Game>, mut inv: ResMut<Inv>, me: Single<&Me>) {
+    if !me.ready || g.drops.list.is_empty() {
+        return;
+    }
+    let dt = time.delta_secs().min(0.1);
+    let steps = (dt / 0.02).ceil().max(1.0) as i32;
+    let h = dt / steps as f32;
+    let Game { world, drops, .. } = &mut *g;
+    let mut got = Vec::new();
+    for _ in 0..steps {
+        got.extend(drops.tick(world, h, Some(me.body.pos), &mut inv.bag, |x, z| world.loaded(x.floor() as i32, z.floor() as i32)));
+    }
+    for p in got {
+        inv.picked(p.id, p.n);
+        inv.dirty = true;
+    }
+}
+
+/// 一個地上的東西在畫面上:朝著相機的小圖(最多疊三張),跟著亮度變暗
+#[derive(Component)]
+struct DropSprite;
+
+#[derive(Default)]
+struct DropLook {
+    quad: Option<Handle<Mesh>>,
+    mats: HashMap<Id, Handle<StandardMaterial>>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_drops(
+    mut commands: Commands,
+    g: Res<Game>,
+    icons: Res<Icons>,
+    cam: Single<&Transform, With<Me>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut look: Local<DropLook>,
+    mut pool: Local<Vec<Entity>>,
+    mut q: Query<(&mut Transform, &mut Mesh3d, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility), (With<DropSprite>, Without<Me>)>,
+) {
+    let quad = look.quad.get_or_insert_with(|| meshes.add(Rectangle::new(1.0, 1.0))).clone();
+    // 亮度:跟網頁版一樣看天色(火把的光這裡先不算)
+    let sun_el = ((g.tod - 0.25) * std::f32::consts::TAU).sin();
+    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * if g.weather != 0 { 0.72 } else { 1.0 };
+    let dayf = (sun_el * 1.6 + 0.5).clamp(0.0, 1.0);
+    let lv = (((light * 0.85 + dayf * 0.3).min(1.0) - 0.3) / 0.1).round().clamp(0.0, 7.0);
+    let bright = 0.3 + 0.1 * lv;
+    let eye = cam.translation;
+    let mut list: Vec<(f32, &drops::Drop)> = g
+        .drops
+        .list
+        .iter()
+        .map(|d| (Vec3::new(d.p[0] - eye.x, d.p[1] + 0.15 - eye.y, d.p[2] - eye.z).length_squared(), d))
+        .filter(|(d2, _)| *d2 < 576.0)
+        .collect();
+    list.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+    let mut used = 0;
+    let rot = cam.rotation;
+    let right = rot * Vec3::X;
+    let up = rot * Vec3::Y;
+    for (k, (_, d)) in list.iter().enumerate() {
+        let Some(img) = icons.img.get(&d.s.id) else { continue };
+        let mat = look
+            .mats
+            .entry(d.s.id)
+            .or_insert_with(|| {
+                mats.add(StandardMaterial {
+                    base_color_texture: Some(img.clone()),
+                    unlit: true,
+                    alpha_mode: AlphaMode::Mask(0.5),
+                    cull_mode: None,
+                    ..default()
+                })
+            })
+            .clone();
+        if let Some(mut m) = mats.get_mut(&mat) {
+            m.base_color = Color::srgb(bright, bright, bright);
+        }
+        let cube = icons.cube.get(&d.s.id).copied().unwrap_or(false);
+        let w = if cube { 0.5 } else { 0.4 };
+        let cy = d.p[1] + 0.16 + ((d.t * 2.4).sin() + 1.0) * 0.045;
+        let turn = (d.t * 1.6 + k as f32).cos();
+        let sx = if cube { 1.0 } else { turn.signum() * turn.abs().max(0.2) };
+        let copies = if d.s.n >= 16 { 2 } else if d.s.n > 1 { 1 } else { 0 };
+        for c in (0..=copies).rev() {
+            let pos = Vec3::new(d.p[0], cy, d.p[2]) + right * (c as f32 * w * 0.2) + up * (c as f32 * w * 0.16);
+            let t = Transform { translation: pos, rotation: rot, scale: Vec3::new(w * sx, w, 1.0) };
+            if used == pool.len() {
+                let e = commands.spawn((Mesh3d(quad.clone()), MeshMaterial3d(mat.clone()), t, Visibility::Visible, DropSprite)).id();
+                pool.push(e);
+            } else if let Ok((mut tf, mut m, mut mm, mut vis)) = q.get_mut(pool[used]) {
+                *tf = t;
+                m.0 = quad.clone();
+                mm.0 = mat.clone();
+                *vis = Visibility::Visible;
+            }
+            used += 1;
         }
     }
-    let n = block::HOTBAR.len() as i32;
-    if scroll.delta.y.abs() > 0.0 {
-        me.slot = (me.slot as i32 - scroll.delta.y.signum() as i32).rem_euclid(n) as usize;
-    }
-    if !grabbed(&cursor) || !me.ready {
-        return;
-    }
-    let look = tf.forward().to_array();
-    let Some(hit) = physics::target(&g.world, tf.translation.to_array(), look, false) else {
-        return;
-    };
-    let [x, y, z] = hit.block;
-    let b = g.world.get(x, y, z);
-    let (lo, hi) = match block::shape(b) {
-        2 => (0.0, 0.5),
-        3 => (0.5, 1.0),
-        _ => (0.0, 1.0),
-    };
-    gizmos.cube(
-        Transform::from_xyz(x as f32 + 0.5, y as f32 + (lo + hi) / 2.0, z as f32 + 0.5)
-            .with_scale(Vec3::new(1.004, hi - lo + 0.004, 1.004)),
-        Color::srgba(0.0, 0.0, 0.0, 0.7),
-    );
-    if mouse.just_pressed(MouseButton::Left) {
-        edit::break_block(&mut g.world, hit.block);
-    } else if mouse.just_pressed(MouseButton::Right) {
-        let id = block::HOTBAR[me.slot];
-        edit::place(&mut g.world, &me.body, &hit, id, look);
+    for &e in pool.iter().skip(used) {
+        if let Ok((_, _, _, mut vis)) = q.get_mut(e) {
+            *vis = Visibility::Hidden;
+        }
     }
 }
 
@@ -764,17 +1026,20 @@ fn hud(
     g: Res<Game>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     me: Single<(&Me, &Transform)>,
-    mut text: Single<&mut Text, (With<Hud>, Without<HudBar>, Without<HudAim>)>,
-    mut bar: Single<&mut Text, (With<HudBar>, Without<Hud>, Without<HudAim>)>,
-    mut aim: Single<&mut Text, (With<HudAim>, Without<Hud>, Without<HudBar>)>,
+    inv: Res<Inv>,
+    mut materials: ResMut<Assets<VoxelMaterial>>,
+    mut text: Single<&mut Text, (With<Hud>, Without<HudAim>)>,
+    mut aim: Single<&mut Text, (With<HudAim>, Without<Hud>)>,
 ) {
     let (me, tf) = me.into_inner();
     let p = me.body.pos;
     let (wx, wz) = (p[0].floor() as i32, p[2].floor() as i32);
     let region = terrain::REGION_NAMES[g.terrain_gen.region_at_world(wx, wz) as usize];
     let mins = (g.tod * 24.0 * 60.0) as u32;
-    let help = if grabbed(&cursor) {
-        "WASD 走  Shift 跑  空白鍵 跳  左鍵 挖  右鍵 放  1–9 換方塊  T 快轉時間  F 飛  Esc 放開滑鼠"
+    let help = if inv.open {
+        ""
+    } else if grabbed(&cursor) {
+        "WASD 走  Shift 跑  空白鍵 跳  左鍵/F 按住挖  右鍵/E 放、用  1–6 換  I 背包  Q 丟  T 快轉  C 飛  Esc 放開滑鼠"
     } else {
         "點一下畫面開始玩"
     };
@@ -792,12 +1057,21 @@ fn hud(
         if me.body.flying { "  飛行中" } else { "" },
         help
     );
-    let items: Vec<String> = block::HOTBAR
-        .iter()
-        .enumerate()
-        .map(|(i, &id)| if i == me.slot { format!("【{} {}】", i + 1, block::name(id)) } else { format!(" {} {} ", i + 1, block::name(id)) })
-        .collect();
-    bar.0 = items.join("");
+    // 挖的裂痕:傳給著色器
+    let mine = match g.mine {
+        Some((c, p)) if p > 0.0 => {
+            Vec4::new(c[0] as f32, c[1] as f32, c[2] as f32, textures::CRACK0 as f32 + (p.min(0.999) * 10.0).floor())
+        }
+        _ => Vec4::new(0.0, 0.0, 0.0, -1.0),
+    };
+    for h in [g.solid.clone(), g.blend.clone()] {
+        if let Some(m) = materials.get(&h)
+            && m.u.mine != mine
+            && let Some(mut m) = materials.get_mut(&h)
+        {
+            m.u.mine = mine;
+        }
+    }
     aim.0 = match physics::target(&g.world, tf.translation.to_array(), tf.forward().to_array(), false) {
         Some(h) => block::name(g.world.get(h.block[0], h.block[1], h.block[2])).to_string(),
         None => String::new(),
@@ -809,7 +1083,7 @@ fn weather_fx(
     time: Res<Time>,
     g: Res<Game>,
     window: Single<&Window, With<PrimaryWindow>>,
-    mut drops: Query<(&mut Drop, &mut Node, &mut BackgroundColor)>,
+    mut drops: Query<(&mut RainDrop, &mut Node, &mut BackgroundColor)>,
 ) {
     let dt = time.delta_secs().min(0.1);
     let (vw, vh) = (window.width(), window.height());
@@ -844,7 +1118,7 @@ fn weather_fx(
     }
 }
 
-fn save_all(g: &mut Game, me: &Me) {
+fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
     let dir = g.dir.clone();
     let mut n = 0;
     for (cp, chunk) in g.world.chunks.iter_mut() {
@@ -860,9 +1134,16 @@ fn save_all(g: &mut Game, me: &Me) {
     }
     if me.ready {
         let p = me.body.pos;
-        let v = [p[0], p[1], p[2], me.yaw, me.pitch, me.slot as f32, g.day as f32, g.tod, g.weather as f32];
+        let v = [p[0], p[1], p[2], me.yaw, me.pitch, inv.sel as f32, g.day as f32, g.tod, g.weather as f32];
         if let Err(e) = save::save_player(&dir, v) {
             error!("玩家存檔失敗: {e}");
+        }
+        if let Err(e) = save::save_bag(&dir, &inv.bag) {
+            error!("背包存檔失敗: {e}");
+        }
+        let list: Vec<(Slot, [f32; 3])> = g.drops.list.iter().map(|d| (d.s, d.p)).collect();
+        if let Err(e) = save::save_drops(&dir, &list) {
+            error!("地上的東西存檔失敗: {e}");
         }
     }
     if n > 0 {
@@ -870,33 +1151,95 @@ fn save_all(g: &mut Game, me: &Me) {
     }
 }
 
-fn autosave(time: Res<Time>, mut timer: ResMut<AutoSave>, mut g: ResMut<Game>, me: Single<&Me>) {
+fn autosave(time: Res<Time>, mut timer: ResMut<AutoSave>, mut g: ResMut<Game>, me: Single<&Me>, inv: Res<Inv>) {
     if timer.0.tick(time.delta()).just_finished() {
-        save_all(&mut g, &me);
+        save_all(&mut g, &me, &inv);
     }
 }
 
-fn save_on_exit(mut exit: MessageReader<AppExit>, mut g: ResMut<Game>, me: Query<&Me>) {
+fn save_on_exit(mut exit: MessageReader<AppExit>, mut g: ResMut<Game>, me: Query<&Me>, inv: Option<Res<Inv>>) {
     if exit.read().next().is_some()
         && let Ok(p) = me.single()
+        && let Some(inv) = inv
     {
-        save_all(&mut g, p);
+        save_all(&mut g, p, &inv);
     }
 }
 
 /// 測試用:設了環境變數 VOXEL_SHOT=<檔名> 就在第 N 秒截圖(VOXEL_SHOT_AT,預設 8)、再過 3 秒結束。
 /// VOXEL_LOOK=水平角,仰角 可以指定看哪裡,VOXEL_TOD 指定時間。平常玩不會跑。
+fn set_open_demo(inv: &mut Inv, cursor: &mut CursorOptions) {
+    let chest = inv.chest;
+    ui::set_open(inv, cursor, true);
+    inv.chest = chest;
+}
+
+#[allow(clippy::too_many_arguments)]
 fn screenshot_and_quit(
     time: Res<Time>,
     mut commands: Commands,
     mut shot: Local<bool>,
     mut exit: MessageWriter<AppExit>,
-    mut me: Single<&mut Me>,
+    me: Single<(&mut Me, &Transform)>,
     mut g: ResMut<Game>,
+    mut inv: ResMut<Inv>,
+    mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+    mut demo: Local<bool>,
 ) {
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+    let (mut me, tf) = me.into_inner();
     let t = time.elapsed_secs();
     let at: f32 = std::env::var("VOXEL_SHOT_AT").ok().and_then(|s| s.parse().ok()).unwrap_or(8.0);
+    // VOXEL_DEMO=bag,chest,drops,mine:截圖前擺好背包、箱子、地上的東西、挖到一半的裂痕
+    let want = std::env::var("VOXEL_DEMO").unwrap_or_default();
+    let demo_at: f32 = std::env::var("VOXEL_DEMO_AT").ok().and_then(|s| s.parse().ok()).unwrap_or(at - 3.0);
+    if !want.is_empty() && me.ready && t > demo_at {
+        let eye = tf.translation.to_array();
+        let look = tf.forward().to_array();
+        let hit = physics::target(&g.world, eye, look, false);
+        if !*demo {
+            *demo = true;
+            let kit: [(Id, u16); 14] = [
+                (block::WOOD as Id, 12), (block::PLANK as Id, 40), (block::STONE as Id, 64), (items::STICK, 9),
+                (items::COAL_ITEM, 7), (items::IRON_INGOT, 5), (111, 1), (121, 1), (130, 1),
+                (block::GLASS as Id, 20), (block::LANTERN as Id, 3), (items::BUCKET, 1), (items::DIAMOND_ITEM, 2), (block::SAND as Id, 30),
+            ];
+            for (id, n) in kit {
+                if items::exists(id) {
+                    inv.bag.give(id, n, 0);
+                }
+            }
+            if want.contains("drops") {
+                let p = tf.translation + tf.forward() * 3.0;
+                for (i, id) in [block::DIRT as Id, block::STONE as Id, items::COAL_ITEM, block::TORCH as Id, items::IRON_INGOT].iter().enumerate() {
+                    let a = i as f32 * 1.3;
+                    g.drops.spawn(Slot::new(*id, 1 + i as u16), [p.x + a.cos() * 0.8, p.y + 1.0, p.z + a.sin() * 0.8], [0.0, 0.0, 0.0], 0.0);
+                }
+            }
+            if want.contains("chest")
+                && let Some(h) = &hit
+            {
+                let [x, y, z] = h.prev;
+                g.world.set(x, y, z, block::CHEST0);
+                if let Some(c) = g.world.chest_mut(x, y, z) {
+                    c[0] = Slot::new(block::TORCH as Id, 16);
+                    c[1] = Slot::new(items::IRON_INGOT, 3);
+                    c[5] = Slot::new(block::LANTERN as Id, 2);
+                }
+                g.world.chest_changed(x, y, z);
+                inv.chest = Some([x, y, z]);
+            }
+            if want.contains("bag") || want.contains("chest") {
+                inv.info = Some(6);
+                set_open_demo(&mut inv, &mut cursor);
+            }
+        }
+        if want.contains("mine")
+            && let Some(h) = &hit
+        {
+            g.mine = Some((h.block, 0.55));
+        }
+    }
     if let Ok(s) = std::env::var("VOXEL_LOOK") {
         let v: Vec<f32> = s.split(',').filter_map(|x| x.parse().ok()).collect();
         if v.len() == 2 {
