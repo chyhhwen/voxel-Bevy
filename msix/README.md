@@ -10,18 +10,39 @@
 
 ## 產生 .msix
 
-電腦要有 Rust 和 Windows SDK。在專案資料夾執行:
+兩種方法,跑的是同一支 `build.ps1`。
+
+### 用 GitHub Actions
+
+推一個 `v` 開頭的標籤就會自動打包(`.github/workflows/msix.yml`):
+
+```
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+也可以不用標籤:在 GitHub 的「Actions」頁選左邊的「打包 MSIX」,按「Run workflow」。
+
+跑完後在那次執行的頁面最下面「Artifacts」下載 `msix`(要登入 GitHub)。套件的版本號看 `Cargo.toml`,不看標籤。
+
+第一次 Bevy 要整個重編,會很久。在 `main` 手動跑過一次之後,編好的 Bevy 會留著,之後的就快很多;超過 7 天沒用到會被 GitHub 清掉。
+
+### 在自己電腦
+
+要有 Rust 和 Windows SDK。在專案資料夾執行,產出在 `target\msix`:
 
 ```
 powershell -ExecutionPolicy Bypass -File msix\build.ps1
 ```
 
-它會先編一份正式版,跟平常 `cargo run` 的分開放。第一次 Bevy 要整個重編,要等一陣子。產出在 `target\msix`:
+它會先編一份正式版,跟平常 `cargo run` 的分開放,所以第一次也要等一陣子。
+
+### 產出
 
 - `VOXEL_x.x.x.0_x64.msix`:上傳到 Partner Center。沒有簽章,點兩下裝不起來(見「在自己電腦測試」)
 - `test` 資料夾:在自己電腦測試用
 
-還不能送審的原因(Partner Center 的值還沒填、版本號是 0 開頭)會印黃色警告。
+還不能送審的原因(Partner Center 的值還沒填、版本號是 0 開頭)會印黃色警告。在 GitHub Actions 上,警告顯示在那次執行的頁面最上面。
 
 ## 送審前要改的
 

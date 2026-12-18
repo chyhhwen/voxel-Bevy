@@ -83,7 +83,7 @@ cargo run
 powershell -ExecutionPolicy Bypass -File msix\build.ps1
 ```
 
-要有 Windows SDK。產出在 `target\msix`:`.msix` 拿去送審,`test` 資料夾在自己電腦測。送審前要填的值、測試的步驟、送審要貼的文字見 [`msix/README.md`](msix/README.md)。
+要有 Windows SDK。產出在 `target\msix`:`.msix` 拿去送審,`test` 資料夾在自己電腦測。推一個 `v` 開頭的標籤,GitHub Actions 也會自動打包。送審前要填的值、測試的步驟、送審要貼的文字見 [`msix/README.md`](msix/README.md)。
 
 </details>
 
@@ -198,6 +198,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 每一次改動一行,新的在上面。
 
+- 推 `v` 開頭的標籤,GitHub Actions 會自動打包 MSIX;也可以在 Actions 頁手動執行。
 - 開遊戲先到主畫面,附近的世界在背景載入,按「進入遊戲」開始,還沒好會先等。移動時不再一頓一頓:讀區塊和存檔都移到背景,小地圖走一格只算新露出來的那一排。
 - 可以包成 MSIX 上架 Microsoft Store(`msix/`):裝起來的版本存檔放 `Saved Games\VOXEL`,解除安裝也留著;正式版不再另外開一個主控台視窗。
 - 晴天不再每幀印一行 `Mesh … contains no vertices` 警告:沒有雨雪在落時把天氣的網格藏起來,不送空的;下雨下雪的樣子沒變。

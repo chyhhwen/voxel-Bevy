@@ -21,6 +21,17 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
 
+if ($env:GITHUB_ACTIONS -eq 'true') {
+    # 不然 GitHub Actions 紀錄裡的中文會變問號。不能有 BOM:第一行是 ::warning:: 時會認不出來
+    try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
+}
+
+# 還不能送審、但可以先在自己電腦測的情況,只警告不中斷。
+# 在 GitHub Actions 上會變成黃色的警告,那次執行的頁面最上面就看得到
+function Warn([string]$Message) {
+    if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::warning::$Message" } else { Write-Warning $Message }
+}
+
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $OutDir) { $OutDir = Join-Path $repo 'target\msix' }
 # .NET 的函式不認得 PowerShell 的目前資料夾,相對路徑先換成完整路徑
@@ -57,8 +68,8 @@ if (-not $Version) {
 if ($Version -notmatch '^\d{1,5}(\.\d{1,5}){3}$') { throw "MSIX 的版本號要是四段數字:$Version" }
 $v = @($Version.Split('.') | ForEach-Object { [int]$_ })
 if (@($v | Where-Object { $_ -gt 65535 }).Count) { throw "MSIX 版本號每一段最大 65535:$Version" }
-if ($v[0] -eq 0) { Write-Warning "版本號 $Version 的第一段是 0,商店不收。送審前把 Cargo.toml 的版本升到 1.0.0 以上" }
-if ($v[3] -ne 0) { Write-Warning "版本號 $Version 的第四段不是 0,商店不收(第四段留給商店用)" }
+if ($v[0] -eq 0) { Warn "版本號 $Version 的第一段是 0,商店不收。送審前把 Cargo.toml 的版本升到 1.0.0 以上" }
+if ($v[3] -ne 0) { Warn "版本號 $Version 的第四段不是 0,商店不收(第四段留給商店用)" }
 
 # ---- 編正式版 ----
 
@@ -85,7 +96,7 @@ $ns = New-Object Xml.XmlNamespaceManager $manifest.NameTable
 $ns.AddNamespace('m', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
 $identity = $manifest.SelectSingleNode('/m:Package/m:Identity', $ns)
 if ($identity.GetAttribute('Name') -match 'FILL-IN') {
-    Write-Warning 'AppxManifest.xml 的 Name 還沒填 Partner Center 給的值。這個 .msix 可以在自己電腦測,但還不能送審'
+    Warn 'AppxManifest.xml 的 Name 還沒填 Partner Center 給的值。這個 .msix 可以在自己電腦測,但還不能送審'
 }
 $identity.SetAttribute('Version', $Version)
 $exeName = (Get-Item $Exe).Name

@@ -1,0 +1,36 @@
+name: 打包 MSIX
+
+on:
+  # 推一個 v 或 V 開頭的標籤(例如 v1.0.0)就會自動打包。套件的版本號看 Cargo.toml,不看標籤
+  push:
+    tags: ['v*', 'V*']
+  # 也可以在 Actions 頁面按「Run workflow」手動打包
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  msix:
+    # 這台機器本來就裝好 Rust 和 Windows SDK
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # 編好的依賴套件(主要是 Bevy)留著下次用。標籤之間不能共用快取,存在 main 的大家都拿得到,所以只有 main 存
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # 用 Windows PowerShell 跑,跟在自己電腦上測的是同一套
+      - name: 編正式版、打包
+        shell: powershell
+        run: ./msix/build.ps1
+
+      # 送審用的 .msix 和測試用的資料夾,放在這次執行的頁面最下面「Artifacts」的 msix。
+      # 不放進 Release:沒有簽章的 .msix,一般人點兩下也裝不起來
+      - uses: actions/upload-artifact@v7
+        with:
+          name: msix
+          path: target/msix/
+          if-no-files-found: error
