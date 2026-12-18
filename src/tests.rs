@@ -2815,3 +2815,17 @@ fn chief_gives_the_gift_once() {
     assert_ne!(say, STORY);
     assert!(cards.iter().all(|c| c.id != GIFT));
 }
+
+/// 分頁:背包 7 頁、Esc 選單 3 頁,每一頁只在一組裡出現一次
+#[test]
+fn tabs_split_into_bag_and_esc_menu() {
+    use crate::farmui::{BAG_TABS, ESC_TABS, esc_page, job_page};
+    use crate::jobs::Page;
+    assert_eq!(BAG_TABS.map(|t| t.1), ["背包", "合成", "料理", "品種圖", "寵物", "市集", "職業"]);
+    assert_eq!(ESC_TABS.map(|t| t.1), ["設定", "成就", "連線"]);
+    assert!(BAG_TABS.iter().all(|t| !esc_page(t.0)));
+    assert!(ESC_TABS.iter().all(|t| esc_page(t.0)));
+    for p in [Page::Job, Page::PickJob, Page::PickFac] {
+        assert!(job_page(p) && !esc_page(p));
+    }
+}

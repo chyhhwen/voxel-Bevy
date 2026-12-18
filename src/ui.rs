@@ -62,6 +62,8 @@ pub struct Inv {
     pub eq_sel: Option<usize>,
     /// 創造模式:開著沒、自己的快捷欄、目錄上指著的物品、挖方塊的間隔
     pub creative: bool,
+    /// Esc 選單開著、一個人玩:遊戲暫停中
+    pub paused: bool,
     pub cinv: [Id; 6],
     pub info_id: Id,
     pub ccd: f32,
@@ -111,6 +113,7 @@ impl Inv {
             craft_scroll: 0.0,
             scroll2: 0.0,
             eq_sel: None,
+            paused: false,
             creative: false,
             cinv: crate::creative::CINV0,
             info_id: 0,
@@ -754,33 +757,22 @@ fn draw_panel(
                     (false, Page::Bag) if inv.creative => "創造模式 · 全部物品",
                     (false, Page::Bag) => "背包 · 金框的第一排是快捷欄",
                     (false, Page::Craft) => "合成 · 材料夠的排在前面",
-                    (false, Page::Job) => "職業頁(J)",
+                    (false, Page::Job | Page::PickJob | Page::PickFac) => "職業(J)",
                     (false, Page::Cook) => "料理",
                     (false, Page::Tree) => "品種圖",
                     (false, Page::Pets) => "寵物(P)· 點名字可以改名",
                     (false, Page::Shop) => "市集",
                     (false, Page::Talk(_)) => "村民",
-                    (false, Page::Prog) => "成就和進度",
-                    (false, Page::Menu) => "設定",
-                    (false, Page::Net) => "連線 · 跟朋友一起玩",
-                    (false, _) => "",
+                    (false, Page::Prog | Page::Menu | Page::Net) if inv.paused => "選單 · 遊戲暫停中",
+                    (false, Page::Prog | Page::Menu | Page::Net) => "選單 · 連線中不會暫停",
                 };
                 heading(t, font, title);
                 t.spawn(Node { column_gap: px(8), ..default() }).with_children(|b| {
-                    if inv.chest.is_none() && matches!(inv.page, Page::Bag | Page::Craft | Page::Cook | Page::Tree | Page::Pets | Page::Shop | Page::Prog | Page::Menu | Page::Net) {
-                        crate::farmui::tabs(b, inv, font);
+                    if inv.chest.is_none() && !matches!(inv.page, Page::Talk(_)) {
+                        crate::farmui::tabs(b, inv, font, rpg.job.is_some());
                     }
-                    if inv.chest.is_none() && inv.page == Page::Bag && rpg.job.is_some() {
-                        b.spawn((
-                            Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
-                            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.12)),
-                            Hit::Job(JobHit::OpenJob),
-                        ))
-                        .with_children(|c| {
-                            c.spawn((Text::new("職業頁(J)"), font.tf(13.0), TextColor(DIM)));
-                        });
-                    }
-                    button(b, font, "關閉(Esc)", Btn::Close, false);
+                    let close = if crate::farmui::esc_page(inv.page) { "回到遊戲(Esc)" } else { "關閉(Esc)" };
+                    button(b, font, close, Btn::Close, false);
                 });
             });
             if inv.chest.is_none() && inv.page == Page::Pets {
@@ -946,6 +938,9 @@ pub fn keys(
     } else if toggle || (inv.open && keys.just_pressed(KeyCode::Escape)) {
         let open = toggle && !inv.open;
         set_open(&mut inv, &mut cursor, open);
+    } else if keys.just_pressed(KeyCode::Escape) && !g.health.dead {
+        // 面板沒開:Esc 打開選單(設定、成就、連線)
+        jobs::open_page(&mut inv, &mut cursor, Page::Menu);
     }
     // J:職業頁(還沒選職業就是選職業)
     if keys.just_pressed(KeyCode::KeyJ) && !g.health.dead {
@@ -1396,5 +1391,21 @@ pub fn draw(
         htf.rotation = Rot2::degrees(-12.0 - 35.0 * k);
         htf.translation = Val2::px(-20.0 * k, 30.0 * k);
         **hvis = Visibility::Visible;
+    }
+}
+
+/// Esc 選單開著、一個人玩:遊戲暫停(時間、怪物、天氣都停);連線時不停
+pub fn pause(mut inv: ResMut<Inv>, net: Res<crate::mp::Net>, mut vt: ResMut<Time<Virtual>>) {
+    let want = inv.open && inv.chest.is_none() && crate::farmui::esc_page(inv.page) && net.alone();
+    if want != vt.is_paused() {
+        if want {
+            vt.pause();
+        } else {
+            vt.unpause();
+        }
+    }
+    if inv.paused != want {
+        inv.paused = want;
+        inv.dirty = true;
     }
 }

@@ -63,7 +63,6 @@ pub enum JobHit {
     Fac(usize),
     FacLater,
     OpenFac,
-    OpenJob,
     Buy(usize),
     Bar(usize, usize),
     Reset,
@@ -631,7 +630,6 @@ pub fn press(h: JobHit, inv: &mut Inv, g: &mut Game, me: &Me, cursor: &mut Curso
         }
         JobHit::FacLater => ui::set_open(inv, cursor, false),
         JobHit::OpenFac => inv.page = Page::PickFac,
-        JobHit::OpenJob => inv.page = Page::Job,
         JobHit::Buy(i) => {
             let why = g.rpg.why_not(i);
             if !g.rpg.buy(i) {

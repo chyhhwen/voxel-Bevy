@@ -21,10 +21,25 @@ fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size:
     p.spawn((Text::new(s), font.tf(size), TextColor(c)));
 }
 
-/// 標題列的分頁按鈕:背包 · 料理 · 品種圖
-pub fn tabs(p: &mut ChildSpawnerCommands, inv: &Inv, font: &UiFont) {
-    for (page, label) in [(Page::Bag, "背包"), (Page::Craft, "合成"), (Page::Shop, "市集"), (Page::Cook, "料理"), (Page::Tree, "品種圖"), (Page::Pets, "寵物"), (Page::Prog, "成就"), (Page::Net, "連線"), (Page::Menu, "設定")] {
-        let on = inv.page == page;
+/// 背包(I / Tab)的分頁:跟道具和你養的東西有關的
+pub const BAG_TABS: [(Page, &str); 7] = [(Page::Bag, "背包"), (Page::Craft, "合成"), (Page::Cook, "料理"), (Page::Tree, "品種圖"), (Page::Pets, "寵物"), (Page::Shop, "市集"), (Page::Job, "職業")];
+/// Esc 選單的分頁
+pub const ESC_TABS: [(Page, &str); 3] = [(Page::Menu, "設定"), (Page::Prog, "成就"), (Page::Net, "連線")];
+
+/// 這頁在 Esc 選單裡
+pub fn esc_page(p: Page) -> bool {
+    matches!(p, Page::Menu | Page::Prog | Page::Net)
+}
+/// 職業頁(還沒選職業時是選職業、選派系)
+pub fn job_page(p: Page) -> bool {
+    matches!(p, Page::Job | Page::PickJob | Page::PickFac)
+}
+
+/// 標題列的分頁按鈕:背包那一組,或 Esc 選單那一組。job:選過職業了沒(沒有就點「職業」去選)
+pub fn tabs(p: &mut ChildSpawnerCommands, inv: &Inv, font: &UiFont, job: bool) {
+    let list: &[(Page, &str)] = if esc_page(inv.page) { &ESC_TABS } else { &BAG_TABS };
+    for &(page, label) in list {
+        let (page, on) = if page == Page::Job { (if job { Page::Job } else { Page::PickJob }, job_page(inv.page)) } else { (page, inv.page == page) };
         p.spawn((
             Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
             BackgroundColor(if on { Color::srgba(0.35, 0.55, 0.85, 0.9) } else { Color::srgba(1.0, 1.0, 1.0, 0.12) }),

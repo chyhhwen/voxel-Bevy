@@ -172,7 +172,7 @@ pub fn prog_panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, font: &UiFo
 pub const HELP: &str = "移動 W A S D · 跳 空白鍵 · 跑 Shift · 看 滑鼠\n\
 挖 左鍵(或 F)· 放、用、說話 右鍵(或 E)· 選格子 1–6 或滾輪 · 丟 Q\n\
 背包 I 或 Tab · 職業頁 J · 寵物 P · 技能 Z V · 創造模式 C(連按兩下空白鍵飛)\n\
-小地圖放大 M · 關閉面板 Esc";
+小地圖放大 M · 選單(設定、成就、連線)或關閉面板 Esc";
 
 pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(12), width: px(640), ..default() }).with_children(|c| {

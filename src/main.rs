@@ -434,6 +434,7 @@ fn main() {
         .init_resource::<bossbar::Seen>()
         .init_resource::<wings::Cam3>()
         .init_resource::<wings::SelfLook>()
+        .add_systems(Update, ui::pause.after(ui::keys))
         .add_systems(PreUpdate, wings::cam_restore)
         .add_systems(PostUpdate, wings::cam_apply.before(bevy::transform::TransformSystems::Propagate))
         .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup, weather::setup))
@@ -2595,7 +2596,7 @@ fn set_open_demo(inv: &mut Inv, cursor: &mut CursorOptions) {
 
 #[allow(clippy::too_many_arguments)]
 fn screenshot_and_quit(
-    time: Res<Time>,
+    time: Res<Time<Real>>, // 真實時間:Esc 選單暫停時也照樣拍照、結束
     mut commands: Commands,
     mut shot: Local<bool>,
     mut exit: MessageWriter<AppExit>,

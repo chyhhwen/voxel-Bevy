@@ -263,6 +263,11 @@ fn ang(a: f32, b: f32, k: f32) -> f32 {
 }
 
 impl Net {
+    /// 一個人玩:沒有開房間、沒有連到別人、也沒有在等對方回覆
+    pub fn alone(&self) -> bool {
+        self.role == Role::Alone && self.links.is_empty() && self.pending.is_none()
+    }
+
     pub fn guest(&self) -> bool {
         self.role == Role::Guest
     }
