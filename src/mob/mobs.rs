@@ -842,18 +842,22 @@ pub fn body_hits(w: &World, x: f32, y: f32, z: f32, r: f32, ht: f32) -> bool {
     false
 }
 
-/// 一軸一軸走,撞牆就停(也停住被打飛);往下撞到就站上去
-fn body_move(w: &World, m: &mut Mob, dx: f32, dy: f32, dz: f32) {
+/// 一軸一軸走,撞牆就停(也停住被打飛);往下撞到就站上去。回傳橫的被牆擋掉多少
+/// (不能拿走了多遠去推算:離原點一千格以外 f32 的誤差就會被當成撞牆,在平地上亂跳)
+fn body_move(w: &World, m: &mut Mob, dx: f32, dy: f32, dz: f32) -> f32 {
     let (r, ht) = (0.3, 1.6);
+    let mut lost = 0.0;
     m.x += dx;
     if body_hits(w, m.x, m.y, m.z, r, ht) {
         m.x -= dx;
         m.kx = 0.0;
+        lost += dx.abs();
     }
     m.z += dz;
     if body_hits(w, m.x, m.y, m.z, r, ht) {
         m.z -= dz;
         m.kz = 0.0;
+        lost += dz.abs();
     }
     m.y += dy;
     if body_hits(w, m.x, m.y, m.z, r, ht) {
@@ -872,6 +876,7 @@ fn body_move(w: &World, m: &mut Mob, dx: f32, dy: f32, dz: f32) {
     } else {
         m.gr = false;
     }
+    lost
 }
 
 fn knock(m: &mut Mob, fx: f32, fz: f32, sp: f32, up: f32) {
@@ -912,15 +917,18 @@ fn ally_move(w: &World, a: &mut Ally, dx: f32, dz: f32, h: f32) {
         }
         a.yaw += d.clamp(-h * 9.0, h * 9.0);
     }
+    let mut lost = 0.0; // 被牆擋掉多少
     a.x += dx;
     if body_hits(w, a.x, a.y, a.z, r, ht) {
         a.x -= dx;
+        lost += dx.abs();
     }
     a.z += dz;
     if body_hits(w, a.x, a.y, a.z, r, ht) {
         a.z -= dz;
+        lost += dz.abs();
     }
-    let blocked = (a.x - px).abs() + (a.z - pz).abs() < dx.abs() + dz.abs() - 1e-4;
+    let blocked = lost > 1e-4;
     if fly > 0.0 {
         let mut gy = a.y.floor();
         let mut n = 0;
@@ -1720,13 +1728,13 @@ impl<'a> Herd<'a> {
                 };
                 let (mx, mz) = (ux * sp * h, uz * sp * h);
                 let knocked = m.kx != 0.0 || m.kz != 0.0;
-                if knocked {
+                let lost = if knocked {
                     let (kx, kz) = (m.kx * h, m.kz * h);
-                    body_move(w, m, kx, m.vy * h, kz);
+                    body_move(w, m, kx, m.vy * h, kz)
                 } else {
-                    body_move(w, m, mx, m.vy * h, mz);
-                }
-                let stuck = !knocked && (m.x - px).abs() + (m.z - pz).abs() < mx.abs() + mz.abs() - 1e-4;
+                    body_move(w, m, mx, m.vy * h, mz)
+                };
+                let stuck = !knocked && lost > 1e-4;
                 if stuck && side != 0.0 {
                     m.sf = -m.sf;
                 } else if m.gr && m.jc == 0.0 && stuck {

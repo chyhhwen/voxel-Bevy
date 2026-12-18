@@ -27,6 +27,14 @@ fn flat_world(radius: i32, ground: i32) -> World {
     w
 }
 
+/// 平地,世界座標 (at, at) 在正中間的區塊
+fn flat_world_at(at: i32, radius: i32, ground: i32) -> World {
+    let c = crate::world::split(at, at).0;
+    let mut w = flat_world(radius, ground);
+    w.chunks = w.chunks.drain().map(|((x, z), ch)| ((x + c.0, z + c.1), ch)).collect();
+    w
+}
+
 fn quads(w: &World, cp: (i32, i32)) -> (usize, usize) {
     let mut p = Pad::copy(w, cp);
     p.light();
@@ -189,9 +197,7 @@ fn player_lands_steps_and_walls_stop_it() {
 #[test]
 fn walking_speed_is_the_same_far_from_the_origin() {
     for at in [8.5f32, 56.5, 70.5, -70.5, 1000.5] {
-        let c = crate::world::split(at.floor() as i32, at.floor() as i32).0;
-        let mut w = flat_world(1, 5);
-        w.chunks = w.chunks.drain().map(|((x, z), ch)| ((x + c.0, z + c.1), ch)).collect();
+        let w = flat_world_at(at.floor() as i32, 1, 5);
         for fps in [60.0f32, 180.0, 360.0] {
             let mut p = Player::new([at, 6.0, at]);
             p.on_ground = true;
@@ -579,6 +585,54 @@ fn mobs_chase_and_hit_you() {
     let mut hp2 = Health::default();
     run(&mut m, &e2, &mut me, &mut hp2, 3.0);
     assert_eq!(hp2.hp, mobs::HP_MAX);
+}
+
+/// 離原點越遠 f32 誤差越大:怪物和召喚的動物走平地不能被當成撞牆、一直亂跳;真的有牆還是要跳過去
+#[test]
+fn mobs_and_allies_only_jump_at_real_walls_far_from_the_origin() {
+    const AT: i32 = 2500;
+    let you = [AT as f32 + 0.5, 11.0, AT as f32 + 0.5];
+    let from = [you[0] + 10.0, 11.0, you[2] + 3.0];
+    for wall in [false, true] {
+        let mut w = flat_world_at(AT, 2, 10);
+        if wall {
+            for z in AT - 30..AT + 30 {
+                w.set(AT + 5, 11, z, STONE); // 一格高,整排擋在中間
+            }
+        }
+        // None 是怪物,Some(k) 是第 k 種召喚的動物(白天測,不會有怪物來打擾)
+        for who in [None, Some(0), Some(1), Some(2)] {
+            for fps in [60.0f32, 180.0] {
+                let e = env(&w, who.is_some(), false, &dark);
+                let mut mm = Mobs::new(3);
+                let mut m = mobs::Herd::alone(&mut mm);
+                match who {
+                    None => _ = m.add(melee_kind(), from),
+                    Some(k) => m.summon(0, k, 1, 99.0, from, 1.0, 1.0, false),
+                }
+                let mut me = Player::new(you);
+                let mut hp = Health::default();
+                hp.wall = 999.0; // 盾牆:不會被打倒
+                let (mut top, mut d) = (0f32, 0f32);
+                for _ in 0..(8.0 * fps) as i32 {
+                    m.tick(&e, &mut me, &mut hp, 1.0 / fps, &mut Out::default());
+                    let p = match who {
+                        None => m.list.iter().find(|x| x.id == 1).map(|x| [x.x, x.y, x.z]),
+                        Some(_) => m.allies.first().map(|a| [a.x, a.y, a.z]),
+                    };
+                    let p = p.expect("還在");
+                    top = top.max(p[1]);
+                    d = (p[0] - me.pos[0]).hypot(p[2] - me.pos[2]);
+                }
+                if !wall {
+                    let fly = who.map_or(0.0, |k| mobs::ALLY_FLY[k]);
+                    let most = 11.0 + if fly > 0.0 { fly + 0.15 } else { 0.001 };
+                    assert!(top <= most, "{who:?}、每秒 {fps} 幀:在平地上跳到 {top}");
+                }
+                assert!(d < 4.5, "{who:?}、每秒 {fps} 幀、有牆 {wall}:沒走過來,離你 {d} 格");
+            }
+        }
+    }
 }
 
 #[test]
