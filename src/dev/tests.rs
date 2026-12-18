@@ -2553,6 +2553,34 @@ fn rain_falls_only_where_the_sky_is_open() {
     assert!(open_above(&w, 5, 11, 5), "樹葉下面還是會淋到");
 }
 
+/// 晴天不送空的網格(Bevy 每收到一次就印一行警告);下雨才有網格、看得到,雨停了就藏起來
+#[test]
+fn ecs_no_empty_precipitation_mesh() {
+    use crate::weather::{self, CLEAR, Falling, RAIN};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::{Assets, Mesh, StandardMaterial, Time, Transform, Visibility, With};
+    let mut w = ecs_world();
+    w.insert_resource(Assets::<Mesh>::default());
+    w.insert_resource(Assets::<StandardMaterial>::default());
+    w.insert_resource(crate::sfx::Sfx::default());
+    let me = crate::Me { body: Player::new([0.5, 11.0, 0.5]), yaw: 0.0, pitch: 0.0, jump_cd: 0.0, ready: true, from_save: false, space_t: -9.0 };
+    w.spawn((me, Transform::from_xyz(0.5, 12.5, 0.5)));
+    w.run_system_once(weather::setup).unwrap();
+    let mut q = w.query_filtered::<&Visibility, With<Falling>>();
+    let mut run = |w: &mut bevy::ecs::world::World, sky: u8, secs: u32| {
+        w.resource_mut::<crate::Clock>().weather = sky;
+        for _ in 0..secs * 10 {
+            w.resource_mut::<Time>().advance_by(std::time::Duration::from_millis(100));
+            w.run_system_once(weather::update).unwrap();
+            assert!(w.resource::<Assets<Mesh>>().iter().all(|(_, m)| m.count_vertices() > 0), "不能有空的網格");
+        }
+        (*q.single(w).unwrap(), w.resource::<Assets<Mesh>>().len())
+    };
+    assert_eq!(run(&mut w, CLEAR, 1), (Visibility::Hidden, 0), "一開始是晴天");
+    assert_eq!(run(&mut w, RAIN, 5), (Visibility::Inherited, 1), "下雨");
+    assert_eq!(run(&mut w, CLEAR, 30), (Visibility::Hidden, 1), "雨停了");
+}
+
 /// weather.txt 存五個地區的天氣、讀回來一樣;壞掉的檔不讀
 #[test]
 fn region_weather_saves_and_loads() {

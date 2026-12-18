@@ -209,13 +209,13 @@ fn ground(w: &World, x: i32, z: i32) -> i32 {
     (0..CH).rev().find(|&y| stops(w.get(x, y, z))).map_or(0, |y| y + 1)
 }
 
-pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
-    let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD);
-    m.insert_attribute(Mesh::ATTRIBUTE_POSITION, Vec::<[f32; 3]>::new());
-    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, Vec::<[f32; 3]>::new());
-    m.insert_attribute(Mesh::ATTRIBUTE_COLOR, Vec::<[f32; 4]>::new());
-    m.insert_indices(Indices::U32(Vec::new()));
-    let mesh = meshes.add(m);
+/// 畫雨、雪、火山灰、閃電的那個實體(沒東西在落就藏起來)
+#[derive(Component)]
+pub struct Falling;
+
+pub fn setup(mut commands: Commands, meshes: Res<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
+    // 先只留一個位子,有東西落下來才放網格進去
+    let mesh = meshes.reserve_handle();
     let mat = mats.add(StandardMaterial {
         base_color: Color::WHITE,
         unlit: true,
@@ -225,7 +225,7 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         fog_enabled: false,
         ..default()
     });
-    commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat), Transform::default(), NoFrustumCulling, NotShadowCaster, NotShadowReceiver));
+    commands.spawn((Falling, Mesh3d(mesh.clone()), MeshMaterial3d(mat), Transform::default(), Visibility::Hidden, NoFrustumCulling, NotShadowCaster, NotShadowReceiver));
     commands.insert_resource(Precip {
         kind: CLEAR,
         amount: 0.0,
@@ -243,7 +243,7 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
     });
 }
 
-/// 每幀:雨雪落下、落地濺起來、打閃電、算在不在屋外,然後重做一次網格
+/// 每幀:雨雪落下、落地濺起來、打閃電、算在不在屋外;有東西在落就重做一次網格
 #[allow(clippy::too_many_arguments)]
 pub fn update(
     time: Res<Time>,
@@ -252,6 +252,7 @@ pub fn update(
     mut pr: ResMut<Precip>,
     mut sfx: ResMut<crate::sfx::Sfx>,
     cam: Single<&Transform, With<crate::Me>>,
+    mut vis: Single<&mut Visibility, With<Falling>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let dt = time.delta_secs().min(0.1);
@@ -394,7 +395,6 @@ pub fn update(
     }
 
     // ---- 網格 ----
-    let Some(mut mesh) = meshes.get_mut(&pr.mesh) else { return };
     let mut pos: Vec<[f32; 3]> = Vec::new();
     let mut col: Vec<[f32; 4]> = Vec::new();
     let mut idx: Vec<u32> = Vec::new();
@@ -459,9 +459,16 @@ pub fn update(
             line(&mut quad, s[0], s[1], 1.6, [0.7, 0.78, 1.0, 0.25]);
         }
     }
-    let n = pos.len();
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; n]);
+    // 沒東西可畫就藏起來,不送網格:空的網格每送一次,Bevy 就印一行警告
+    if pos.is_empty() {
+        vis.set_if_neq(Visibility::Hidden);
+        return;
+    }
+    vis.set_if_neq(Visibility::Inherited);
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; pos.len()]);
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
     mesh.insert_indices(Indices::U32(idx));
+    let _ = meshes.insert(&pr.mesh, mesh);
 }
