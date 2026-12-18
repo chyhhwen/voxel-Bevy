@@ -1,5 +1,5 @@
 //! 地上的東西:從背包丟出來的、打破箱子灑出來的、背包滿了放不下的。走過去就飛進背包。
-//! 照網頁版的 tickDrops / tossFrom / dropAtFeet / chestGone / mergeDrops(連線的部分第 8 段再說)。
+//! 照網頁版的 tickDrops / tossFrom / dropAtFeet / chestGone / mergeDrops(連線時客人那邊只照房主傳來的畫,丟出去的交給房主)。
 //! 地上的每個東西是一個實體(身上是 `Drop`);規則一次要看全部(疊在一起),所以用 `pile()` 借成一排。
 //! 規則不碰畫面,`cargo test` 測得到。
 
@@ -41,6 +41,9 @@ pub struct Drops {
     pub gone: Vec<u32>,
     /// 全部清掉
     pub wipe: bool,
+    /// 連線時當客人:地上的東西是房主的。這裡掉出去的記進 out 給房主,自己不生
+    pub remote: bool,
+    pub out: Vec<(Slot, [f32; 3], [f32; 3], f32)>,
     seq: u32,
     merge_t: f32,
     rng: u32,
@@ -65,6 +68,10 @@ impl Drops {
     /// 多一個東西在地上(超過上限最舊的消失)
     pub fn spawn(&mut self, s: Slot, p: [f32; 3], v: [f32; 3], pick: f32) {
         if s.is_empty() || !items::exists(s.id) {
+            return;
+        }
+        if self.remote {
+            self.out.push((s, p, v, pick));
             return;
         }
         let t = self.rnd() * std::f32::consts::TAU;
@@ -98,6 +105,12 @@ impl Drops {
             let v = [(self.rnd() - 0.5) * 2.4, 2.0 + self.rnd() * 2.0, (self.rnd() - 0.5) * 2.4];
             self.spawn(q, [x + r1 * 0.4, y, z + r2 * 0.4], v, 0.6);
         }
+    }
+
+    /// 房主那邊的一個(客人照房主給的編號放)
+    pub fn mirror(&mut self, id: u32, s: Slot, p: [f32; 3]) {
+        let t = self.rnd() * std::f32::consts::TAU;
+        self.born.push(Drop { id, s, p, v: [0.0; 3], pick: 0.0, rest: true, mt: 0.0, mag: false, t });
     }
 
     /// 全部清掉(sync 時拿掉實體)

@@ -44,9 +44,9 @@ impl Arena {
     }
 }
 
-/// 連線時傳給客人的(網頁版的座標:加 OFF)
+/// 連線時傳給客人的
 pub fn to_json(list: &[Arena]) -> Vec<[i32; 4]> {
-    list.iter().map(|o| [o.r as i32, o.a[0] + OFF, o.a[1], o.a[2] + OFF]).collect()
+    list.iter().map(|o| [o.r as i32, o.a[0], o.a[1], o.a[2]]).collect()
 }
 pub fn from_json(v: &serde_json::Value) -> Vec<Arena> {
     v.as_array()
@@ -54,7 +54,7 @@ pub fn from_json(v: &serde_json::Value) -> Vec<Arena> {
         .flatten()
         .filter_map(|e| {
             let v: Vec<i64> = e.as_array()?.iter().filter_map(|x| x.as_i64()).collect();
-            (v.len() == 4 && (0..5).contains(&v[0])).then(|| Arena { r: v[0] as usize, a: [(v[1] - OFF as i64) as i32, v[2] as i32, (v[3] - OFF as i64) as i32] })
+            (v.len() == 4 && (0..5).contains(&v[0])).then(|| Arena { r: v[0] as usize, a: [v[1] as i32, v[2] as i32, v[3] as i32] })
         })
         .collect()
 }

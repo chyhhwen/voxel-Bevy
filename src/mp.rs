@@ -1,33 +1,35 @@
-//! 連線(第 8 段):跟網頁版一樣的互傳碼、一樣的訊息,所以電腦版、網頁版的人能在同一個世界玩。
+//! 連線(第 9 段):只連電腦版。一起玩的世界跟一個人玩一樣大。
 //!
-//! 一起玩的世界是網頁版的大小:256 × 256(電腦版座標 −128..128,區塊 −8..7)。
-//! 房主的電腦跑整個世界(怪物、作物、時間),每 0.1 秒把改過的方塊和附近會動的東西傳給大家;
-//! 客人只送自己做的事(位置、改的方塊、打到哪隻怪),其他的都照房主傳來的畫。
-//! 訊息的樣子照網頁版 index.html 的 HOST / GUEST(NET_VER 7),座標換成網頁版的(x、z 加 128)。
+//! 房主的電腦跑整個世界(怪物、動物、作物、箱子、地上的東西、時間)。
+//! 每個客人身邊視距內的區塊由房主送去:沒改過的只說「照種子自己生」,改過的送整塊(箱子裡的東西不送,打開才問)。
+//! 之後每 0.1 秒把改過的方塊和附近會動的東西傳給看得到的客人;客人只送自己做的事
+//! (位置、改的方塊、打到哪隻怪、箱子裡動了什麼、丟出去 / 撿起來的東西、點了哪隻動物),其他的都照房主傳來的畫。
+//! 箱子、地上的東西、動物都是房主世界裡的,客人離開後還在,房主存檔時一起存。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
 
-use crate::block::{self, AIR, CROP0};
-use crate::items::{self, Id};
+use crate::block::{self, CROP0};
+use crate::items::{self, CHEST_SLOTS, Id, Slot};
 use crate::rtc::{self, Ev, Peer};
 use crate::ui::Inv;
 use crate::world::{CH, CW, Chunk, ChunkPos, World};
 use crate::{Game, Me};
 
-/// 網頁版的 NET_VER:不一樣就不讓連(訊息的意思可能變了)
-pub const VER: i64 = 7;
+/// 連線的版本:不一樣就不讓連(訊息的意思可能變了)
+pub const VER: i64 = 8;
 /// 一個房間最多幾個人(連房主)
 pub const MAX: usize = 8;
-/// 一起玩的世界:區塊 −R..R
-const R: i32 = 8;
-/// 電腦版座標 + OFF = 網頁版座標
-const OFF: f32 = 128.0;
-const LEN: usize = (CW * CW * CH) as usize;
 /// 一則方塊變更最多幾格(訊息要小於 64 KB)
-const ED_MAX: usize = 3000;
+const ED_MAX: usize = 1500;
+/// 送區塊:一段最多幾個位元組、每一格每個客人最多送幾塊、對方還沒收的超過多少就先等
+const PIECE: usize = 60_000;
+const SEND_PER_FRAME: usize = 4;
+const BUF_MAX: usize = 1 << 20;
+/// 看得到的範圍(怪物、動物、箭、地上的東西、特效):64 格
+const NEAR2: f32 = 64.0 * 64.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Role {
@@ -44,15 +46,23 @@ pub struct Link {
     pub name: String,
     pub col: usize,
     open: bool,
-    /// 房主:打過招呼、世界開始送了 · 客人:房主的世界收到了
+    /// 房主:打過招呼了 · 客人:房主歡迎了
     ready: bool,
     /// 房主:回覆碼貼上之後過了幾秒(25 秒還沒通就放棄)
     t: f32,
-    /// 正在送的世界和送到哪裡
-    world: Option<(Vec<u8>, usize)>,
+    /// 房主:這個客人手上有的區塊
+    seen: HashSet<ChunkPos>,
+    /// 房主:這個客人正打開的箱子
+    chest: Option<[i32; 3]>,
 }
 
-/// 一起玩的另一個人(位置是電腦版座標,面向用網頁版的角度:0 朝 +z)。是實體上的 Component(netui::draw_players 在上面做身體)
+impl Link {
+    fn new(peer: Peer, id: u32, name: String) -> Link {
+        Link { peer, id, name, col: 0, open: false, ready: false, t: 0.0, seen: HashSet::new(), chest: None }
+    }
+}
+
+/// 一起玩的另一個人(位置是世界座標,面向:0 朝 +z)。是實體上的 Component(netui::draw_players 在上面做身體)
 #[derive(Clone, Debug, bevy::prelude::Component)]
 pub struct Other {
     pub id: u32,
@@ -105,11 +115,18 @@ pub enum Typing {
     Name(String),
 }
 
-struct Loading {
+/// 客人:正打開的箱子。base = 房主那邊應該是的樣子(None:房主還沒告訴我們);pre = 打開時自己這邊的樣子
+struct GChest {
+    at: [i32; 3],
+    base: Option<[Slot; CHEST_SLOTS]>,
+    pre: [Slot; CHEST_SLOTS],
+}
+
+/// 客人:收到一半的區塊
+struct Part {
+    cp: ChunkPos,
     n: usize,
     buf: Vec<u8>,
-    f: Value,
-    queue: Vec<Value>,
 }
 
 #[derive(Default)]
@@ -129,11 +146,12 @@ pub struct Net {
     pub players: Vec<Other>,
     /// 下次 mp::system 先拿掉所有一起玩的人(關房間)
     wipe_players: bool,
-    /// 一起玩的世界上次傳出去時的樣子(跟現在比就知道哪幾格改了)
+    /// 區塊上次傳出去(房主)/ 收到(客人)時的方塊(跟現在比就知道哪幾格改了)。房主只留有客人看得到的
     shadow: HashMap<ChunkPos, Vec<u8>>,
     tick: f32,
     env_t: f32,
     farm_t: f32,
+    pets_t: f32,
     me_t: f32,
     next_id: u32,
     pub chat: Vec<Line>,
@@ -144,9 +162,22 @@ pub struct Net {
     pub code: Option<String>,
     pub making: bool,
     pub typing: Option<Typing>,
-    loading: Option<Loading>,
-    /// 客人:房主的怪物要滑到哪裡
+    /// 房主:有人打開的箱子上次送出去的樣子
+    chest_sent: HashMap<[i32; 3], [Slot; CHEST_SLOTS]>,
+    /// 房主:這一格客人送來的特效(誰送的),要轉給其他人
+    fx_in: Vec<(u32, crate::fx::Sent)>,
+    /// 地形的指紋(照種子生出來的一塊):兩邊不一樣就不能「照種子自己生」
+    gh: Option<u32>,
+    /// 客人:正打開的箱子、收到一半的區塊
+    gchest: Option<GChest>,
+    part: Option<Part>,
+    /// 客人:房主的怪物、動物、地上的東西要滑到哪裡
     mob_to: HashMap<u32, [f32; 3]>,
+    pet_to: HashMap<u32, ([f32; 3], f32)>,
+    drop_to: HashMap<u32, [f32; 3]>,
+    /// 客人:撿東西問過房主了(哪一個、幾秒後可以再問)
+    pick_t: f32,
+    asked: HashMap<u32, f32>,
     spawn: [f32; 3],
     was_dead: bool,
     /// 連線頁要重畫
@@ -158,87 +189,13 @@ pub struct Net {
     test: Option<std::path::PathBuf>,
 }
 
-// ---- 世界:網頁版的打包方式(每 16×16 一塊,塊裡照 y、z、x 的順序,(方塊, 連續幾格 − 1)) ----
-
-fn region() -> impl Iterator<Item = ChunkPos> {
-    (-R..R).flat_map(|tz| (-R..R).map(move |tx| (tx, tz)))
-}
-pub fn in_region(cp: ChunkPos) -> bool {
-    (-R..R).contains(&cp.0) && (-R..R).contains(&cp.1)
-}
-
-fn rle(b: &[u8], out: &mut Vec<u8>) {
-    let (mut prev, mut n) = (b[0], 1usize);
-    for &x in &b[1..] {
-        if x == prev && n < 256 {
-            n += 1;
-        } else {
-            out.push(prev);
-            out.push((n - 1) as u8);
-            prev = x;
-            n = 1;
-        }
-    }
-    out.push(prev);
-    out.push((n - 1) as u8);
-}
-
-/// 一起玩的世界打包成網頁版 packWorldBytes 的樣子(電腦版區塊的格子順序剛好一樣)
-pub fn pack_region(w: &World) -> Vec<u8> {
-    let air = vec![AIR; LEN];
-    let mut out = Vec::new();
-    for cp in region() {
-        rle(w.chunks.get(&cp).map_or(&air[..], |c| &c.blocks[..]), &mut out);
-    }
-    out
-}
-
-/// 打包的世界拆回 256 個區塊的方塊
-pub fn unpack_region(u: &[u8]) -> Result<Vec<(ChunkPos, Vec<u8>)>, String> {
-    let mut k = 0;
-    let mut out = Vec::with_capacity(256);
-    for cp in region() {
-        let mut b = vec![AIR; LEN];
-        let mut i = 0;
-        while i < LEN {
-            if k + 1 >= u.len() {
-                return Err("世界資料比應該的短".into());
-            }
-            let (id, n) = (u[k], u[k + 1] as usize + 1);
-            k += 2;
-            if i + n > LEN {
-                return Err("世界資料對不起來".into());
-            }
-            // 電腦版沒有的編號當空氣
-            b[i..i + n].fill(if id > block::LAST && id < CROP0 { AIR } else { id });
-            i += n;
-        }
-        out.push((cp, b));
-    }
-    if k != u.len() {
-        return Err("世界資料比應該的長".into());
-    }
-    Ok(out)
-}
-
-/// 畫面上的字型沒有彩色符號(網頁版的 👋 💀……):拿掉,前後的空白也去掉
+/// 畫面上的字型沒有彩色符號(👋 💀……):拿掉,前後的空白也去掉
 pub fn plain(s: &str) -> String {
     s.chars()
         .filter(|&c| !matches!(c as u32, 0x1F000.. | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0xFE00..=0xFE0F | 0x200D))
         .collect::<String>()
         .trim()
         .to_string()
-}
-
-/// 網頁版的格子編號 ↔ 電腦版座標
-fn widx(x: i32, y: i32, z: i32) -> i64 {
-    ((y as i64) << 16) | (((z + 128) as i64) << 8) | (x + 128) as i64
-}
-fn wcell(i: i64) -> Option<(i32, i32, i32)> {
-    if !(0..(256 * 256 * CH as i64)).contains(&i) {
-        return None;
-    }
-    Some(((i & 255) as i32 - 128, (i >> 16) as i32, ((i >> 8) & 255) as i32 - 128))
 }
 
 fn r2(v: f32) -> f64 {
@@ -253,13 +210,111 @@ fn int(v: &Value) -> i64 {
 fn txt(v: &Value) -> String {
     v.as_str().unwrap_or("").to_string()
 }
-/// 網頁版的點(腳的位置)→ 電腦版
-fn from_web(x: f32, y: f32, z: f32) -> [f32; 3] {
-    [x - OFF, y, z - OFF]
+fn pt(m: &Value) -> Option<[f32; 3]> {
+    let v = [&m["x"], &m["y"], &m["z"]];
+    v.iter().all(|v| v.is_number()).then(|| [num(v[0]), num(v[1]), num(v[2])])
+}
+/// [x, y, z] 的格子
+fn cell(v: &Value) -> Option<[i32; 3]> {
+    let a = v.as_array()?;
+    (a.len() == 3 && a.iter().all(|v| v.is_i64())).then(|| [int(&a[0]) as i32, int(&a[1]) as i32, int(&a[2]) as i32])
+}
+fn row(v: &Value) -> &[Value] {
+    v.as_array().map(|v| &v[..]).unwrap_or(&[])
 }
 fn ang(a: f32, b: f32, k: f32) -> f32 {
     use std::f32::consts::PI;
     a + ((b - a) % (2.0 * PI) + 3.0 * PI).rem_euclid(2.0 * PI) * k - PI * k
+}
+fn d2(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)
+}
+
+// ---- 箱子的格子 ----
+
+fn slots_json(s: &[Slot; CHEST_SLOTS]) -> Value {
+    Value::Array(s.iter().map(|q| json!([q.id, q.n, q.g])).collect())
+}
+/// 收到的箱子內容:不認得的東西當空的、超過一組的數量改小
+fn slots_of(v: &Value) -> Option<[Slot; CHEST_SLOTS]> {
+    let a = v.as_array().filter(|a| a.len() == CHEST_SLOTS)?;
+    let mut out = [Slot::EMPTY; CHEST_SLOTS];
+    for (o, r) in out.iter_mut().zip(a) {
+        let r = row(r);
+        let (id, n, g) = (r.first().map_or(0, int), r.get(1).map_or(0, int), r.get(2).map_or(0, int));
+        if (1..=u16::MAX as i64).contains(&id) && items::exists(id as Id) && n > 0 {
+            *o = Slot { id: id as Id, n: n.min(items::max_stack(id as Id) as i64) as u16, g: g.clamp(0, u32::MAX as i64) as u32 };
+        }
+    }
+    Some(out)
+}
+/// a 比 b 多了什麼(負的是少了):照 (東西, 屬性) 算
+pub fn delta(a: &[Slot], b: &[Slot]) -> Vec<(Id, u32, i32)> {
+    let mut m: HashMap<(Id, u32), i32> = HashMap::new();
+    for s in a.iter().filter(|s| !s.is_empty()) {
+        *m.entry((s.id, s.g)).or_default() += s.n as i32;
+    }
+    for s in b.iter().filter(|s| !s.is_empty()) {
+        *m.entry((s.id, s.g)).or_default() -= s.n as i32;
+    }
+    let mut v: Vec<(Id, u32, i32)> = m.into_iter().filter(|(_, d)| *d != 0).map(|((id, g), d)| (id, g, d)).collect();
+    v.sort_unstable();
+    v
+}
+
+// ---- 區塊:一塊拆成幾段送(第一段 'C' + cx + cz + 總長,之後 '+') ----
+
+pub fn pieces(cp: ChunkPos, data: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut head = vec![b'C'];
+    head.extend_from_slice(&cp.0.to_le_bytes());
+    head.extend_from_slice(&cp.1.to_le_bytes());
+    head.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    let first = data.len().min(PIECE - head.len());
+    head.extend_from_slice(&data[..first]);
+    out.push(head);
+    for c in data[first..].chunks(PIECE - 1) {
+        let mut p = vec![b'+'];
+        p.extend_from_slice(c);
+        out.push(p);
+    }
+    out
+}
+
+/// 收到一段:湊齊了就回傳那一塊(壞掉的回傳 Err)
+fn feed(part: &mut Option<Part>, b: &[u8]) -> Result<Option<(ChunkPos, Vec<u8>)>, &'static str> {
+    match b.first() {
+        Some(b'C') if b.len() >= 13 => {
+            let i = |k: usize| i32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            let n = u32::from_le_bytes([b[9], b[10], b[11], b[12]]) as usize;
+            *part = Some(Part { cp: (i(1), i(5)), n, buf: b[13..].to_vec() });
+        }
+        Some(b'+') => match part {
+            Some(p) => p.buf.extend_from_slice(&b[1..]),
+            None => return Err("區塊資料少了開頭"),
+        },
+        _ => return Err("看不懂的區塊資料"),
+    }
+    let p = part.as_ref().unwrap();
+    if p.buf.len() > p.n {
+        *part = None;
+        return Err("區塊資料比應該的長");
+    }
+    if p.buf.len() == p.n {
+        let p = part.take().unwrap();
+        return Ok(Some((p.cp, p.buf)));
+    }
+    Ok(None)
+}
+
+/// 地形的指紋:照種子生出原點那一塊,算它的方塊
+fn gen_hash(t: &crate::Terrain) -> u32 {
+    let c = t.0.generate((0, 0));
+    let mut h: u32 = 0x811c_9dc5;
+    for &b in c.blocks.iter() {
+        h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+    }
+    h
 }
 
 impl Net {
@@ -276,6 +331,10 @@ impl Net {
     }
     pub fn on(&self) -> bool {
         self.role != Role::Alone
+    }
+    /// 房主:有客人看得到這塊(就算離自己很遠也不能卸下)
+    pub fn holds(&self, cp: ChunkPos) -> bool {
+        self.host() && self.shadow.contains_key(&cp)
     }
     /// 名字:存在 saves/name.txt,第一次是「玩家」
     pub fn load_name(&mut self) {
@@ -336,15 +395,14 @@ impl Net {
 
     // ---- 房主 ----
 
-    /// 開房間:一起玩的 256 × 256 整個載入,記下現在的樣子
+    /// 開房間(區塊等客人來了才照他站的地方送)
     pub fn open_room(&mut self, g: &mut Game) {
         if self.on() {
             return;
         }
-        for cp in region() {
-            crate::load_chunk_now(g, cp);
-        }
-        self.shadow = region().map(|cp| (cp, g.world.chunks[&cp].blocks.clone())).collect();
+        self.shadow.clear();
+        self.chest_sent.clear();
+        self.gh = Some(gen_hash(&g.terrain));
         self.role = Role::Host;
         self.id = 1;
         self.col = 0;
@@ -360,7 +418,7 @@ impl Net {
             self.say("房間滿了(最多 8 個人)", true);
             return;
         }
-        self.pending = Some(Link { peer: Peer::offer(&self.name), id: 0, name: String::new(), col: 0, open: false, ready: false, t: 0.0, world: None });
+        self.pending = Some(Link::new(Peer::offer(&self.name), 0, String::new()));
         self.code = None;
         self.making = true;
         self.say("正在做邀請碼…", false);
@@ -409,6 +467,8 @@ impl Net {
         self.players.clear();
         self.wipe_players = true;
         self.shadow.clear();
+        self.chest_sent.clear();
+        self.fx_in.clear();
         self.role = Role::Alone;
         self.code = None;
         self.sys("房間關了");
@@ -427,7 +487,7 @@ impl Net {
             return self.say("這是回覆碼:要加入別人的房間,請貼房主給你的邀請碼", true);
         }
         let host = if d.name.is_empty() { "房主".to_string() } else { d.name.clone() };
-        self.pending = Some(Link { peer: Peer::answer(d, &self.name), id: 1, name: host, col: 0, open: false, ready: false, t: 0.0, world: None });
+        self.pending = Some(Link::new(Peer::answer(d, &self.name), 1, host));
         self.code = None;
         self.making = true;
         self.say("正在做回覆碼…", false);
@@ -465,10 +525,25 @@ impl Net {
     /// 房主:一起玩的人被怪物打到
     pub fn hurt(&mut self, id: u32, d: i32, fx: f32, fz: f32, by: &str) {
         if let Some(l) = self.links.iter().find(|l| l.id == id && l.ready) {
-            send(l, &json!({"t": "hurt", "d": d, "fx": r2(fx + OFF), "fz": r2(fz + OFF), "by": by}), false);
+            send(l, &json!({"t": "hurt", "d": d, "fx": r2(fx), "fz": r2(fz), "by": by}), false);
         }
         if let Some(q) = self.players.iter_mut().find(|q| q.id == id) {
             q.ht = 0.25;
+        }
+    }
+
+    /// 房主:客人的寵物帶回來的東西、金幣、話(照主人的名字送給那個客人;不在的就算了)
+    pub fn owed(&mut self, items: &[(String, Id, u16)], toasts: &[(String, String)], coins: &[(String, u32)]) {
+        if !self.host() || (items.is_empty() && toasts.is_empty() && coins.is_empty()) {
+            return;
+        }
+        for l in self.links.iter().filter(|l| l.ready) {
+            let got: Vec<Value> = items.iter().filter(|(o, _, _)| *o == l.name).map(|(_, id, n)| json!([id, n, 0])).collect();
+            let ts: Vec<Value> = toasts.iter().filter(|(o, _)| *o == l.name).map(|(_, s)| json!([s])).collect();
+            let c: u32 = coins.iter().filter(|(o, _)| *o == l.name).map(|(_, c)| *c).sum();
+            if !got.is_empty() || !ts.is_empty() || c > 0 {
+                send(l, &json!({"t": "give", "l": got, "c": c, "ts": ts}), false);
+            }
         }
     }
 
@@ -498,7 +573,7 @@ impl Net {
 
     /// 客人用召喚石:請房主叫 Boss(房主說好了才拿掉召喚石)
     pub fn ask_boss(&self, r: usize, p: [f32; 3], yaw: f32, pitch: f32) {
-        self.to_host(&json!({"t": "boss", "r": r, "px": r2(p[0] + OFF), "py": r2(p[1]), "pz": r2(p[2] + OFF), "pa": r2(yaw + std::f32::consts::PI), "pb": r2(pitch)}));
+        self.to_host(&json!({"t": "boss", "r": r, "px": r2(p[0]), "py": r2(p[1]), "pz": r2(p[2]), "pa": r2(yaw + std::f32::consts::PI), "pb": r2(pitch)}));
     }
 
     fn all(&self, m: &Value, except: Option<u32>, fast: bool) {
@@ -519,7 +594,7 @@ fn clean_name(s: &str) -> String {
 
 // ---- 每一格 ----
 
-/// 每一格跑一次:收訊息、送位置和改過的方塊、送世界
+/// 每一格跑一次:收訊息、送位置和改過的方塊、送區塊
 #[allow(clippy::too_many_arguments)]
 pub fn run(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, wipe: &mut Vec<bevy::prelude::Entity>) {
     for l in &mut net.chat {
@@ -527,6 +602,11 @@ pub fn run(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, wip
     }
     if net.chat.len() > 60 {
         net.chat.drain(..net.chat.len() - 60);
+    }
+    // 連線時自己這邊的特效也記下來給別人
+    g.fx.relay = net.on();
+    if !net.on() {
+        g.fx.sent.clear();
     }
     // 自己這邊的碼做好了:複製
     if net.making
@@ -569,7 +649,7 @@ pub fn run(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, wip
         }
     }
 
-    // 客人還沒被歡迎的那條也要收(開了、歡迎、世界)
+    // 客人還沒被歡迎的那條也要收(開了、歡迎、區塊)
     let host = net.host();
     if let Some(p) = net.pending.as_mut().filter(|_| !host) {
         let mut evs = p.peer.poll().into_iter();
@@ -589,7 +669,7 @@ pub fn run(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, wip
                     {
                         net.links = vec![l];
                         guest_msg(net, g, inv, me, &m, wipe);
-                        // 同一批收到的(世界開始傳了)接著照客人的方式收
+                        // 同一批收到的(區塊開始傳了)接著照客人的方式收
                         for e in evs.by_ref() {
                             guest_ev(net, g, inv, me, e, wipe);
                         }
@@ -638,37 +718,41 @@ pub fn run(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, wip
 /// 房主那邊自己的樣子('pl' 的一筆)
 fn me_row(g: &Game, inv: &Inv, me: &Me) -> Value {
     let p = me.body.pos;
-    json!([1, r2(p[0] + OFF), r2(p[1]), r2(p[2] + OFF), r2(me.yaw + std::f32::consts::PI), r2(me.pitch), me.body.flying as u8, g.health.dead as u8,
+    json!([1, r2(p[0]), r2(p[1]), r2(p[2]), r2(me.yaw + std::f32::consts::PI), r2(me.pitch), me.body.flying as u8, g.health.dead as u8,
            inv.held(), (g.health.hurt_t > 0.0) as u8, inv.creative as u8, g.rpg.job.map_or(-1, |j| j as i64), g.rpg.lv, crate::wings::look(&g.worn)])
 }
 
-/// 一起玩的世界跟上次傳出去的比:改了的格子([編號, 方塊, …]),順便更新影子
-fn scan(net: &mut Net, w: &World) -> Vec<i64> {
+/// 跟上次傳出去的比:每塊改了的格子([x, y, z, 方塊, …]),順便更新影子
+fn scan(net: &mut Net, w: &World) -> Vec<(ChunkPos, Vec<i32>)> {
     let mut out = Vec::new();
     for (cp, sh) in net.shadow.iter_mut() {
         let Some(c) = w.chunks.get(cp) else { continue };
         if c.blocks[..] == sh[..] {
             continue;
         }
+        let mut e = Vec::new();
         for (i, (a, b)) in c.blocks.iter().zip(sh.iter_mut()).enumerate() {
             if a != b {
                 *b = *a;
                 let (x, y, z) = (i as i32 % CW, i as i32 / (CW * CW), (i as i32 / CW) % CW);
-                out.push(widx(cp.0 * CW + x, y, cp.1 * CW + z));
-                out.push(*a as i64);
+                e.extend_from_slice(&[cp.0 * CW + x, y, cp.1 * CW + z, *a as i32]);
             }
         }
+        out.push((*cp, e));
     }
     out
 }
 
-/// 別人改的格子放進世界(from_guest:房主收到客人的,濕的耕地從這時開始算一天)
-fn apply_edits(net: &mut Net, w: &mut World, e: &[Value], gr: Option<&[Value]>, from_guest: bool) {
+/// 別人改的格子放進世界([x, y, z, 方塊, …])。
+/// from_guest:房主收到客人的(濕的耕地從這時開始算一天;箱子被打掉,裡面的東西灑在房主的地上)
+fn apply_edits(net: &mut Net, w: &mut World, mut drops: Option<&mut crate::drops::Drops>, e: &[Value], gr: Option<&[Value]>, from_guest: bool) {
     let guest = net.guest();
-    for p in e.chunks(2) {
-        let (Some(i), Some(id)) = (p.first().map(int), p.get(1).map(int)) else { continue };
-        let Some((x, y, z)) = wcell(i) else { continue };
-        if !(0..256).contains(&id) {
+    for p in e.chunks(4) {
+        if p.len() < 4 || !p.iter().all(Value::is_i64) {
+            continue;
+        }
+        let (x, y, z, id) = (int(&p[0]) as i32, int(&p[1]) as i32, int(&p[2]) as i32, int(&p[3]));
+        if !(0..CH).contains(&y) || !(0..256).contains(&id) {
             continue;
         }
         let id = id as u8;
@@ -683,6 +767,13 @@ fn apply_edits(net: &mut Net, w: &mut World, e: &[Value], gr: Option<&[Value]>, 
         if old == id {
             continue;
         }
+        if block::is_chest(old)
+            && !block::is_chest(id)
+            && let Some(s) = w.take_chest(x, y, z)
+            && let Some(d) = drops.as_deref_mut()
+        {
+            d.spill([x, y, z], &s);
+        }
         let keep = (old >= CROP0 && id >= CROP0 && block::crop_of(old) == block::crop_of(id)).then(|| w.farm_v(x, y, z));
         w.set(x, y, z, id);
         if let Some(v) = keep {
@@ -693,29 +784,34 @@ fn apply_edits(net: &mut Net, w: &mut World, e: &[Value], gr: Option<&[Value]>, 
         }
     }
     if let Some(gr) = gr {
-        for p in gr.chunks(2) {
-            let (Some(i), Some(v)) = (p.first().map(int), p.get(1).map(int)) else { continue };
-            if let Some((x, y, z)) = wcell(i) {
-                let b = w.get(x, y, z);
-                if b >= CROP0 || (22..=24).contains(&b) {
-                    w.set_farm_v(x, y, z, v as f32 / 1000.0);
-                }
+        for p in gr.chunks(4) {
+            if p.len() < 4 {
+                continue;
+            }
+            let (x, y, z, v) = (int(&p[0]) as i32, int(&p[1]) as i32, int(&p[2]) as i32, int(&p[3]));
+            if !(0..CH).contains(&y) {
+                continue;
+            }
+            let b = w.get(x, y, z);
+            if b >= CROP0 || (22..=24).contains(&b) {
+                w.set_farm_v(x, y, z, v as f32 / 1000.0);
             }
         }
     }
 }
 
-/// 作物、蛋長了多少([編號, 千分比, …])
-fn farm_g(w: &World) -> Vec<i64> {
+/// 作物、蛋長了多少([x, y, z, 千分比, …]):只看這些區塊
+fn farm_g<'a>(w: &World, cps: impl Iterator<Item = &'a ChunkPos>) -> Vec<i32> {
     let mut g = Vec::new();
-    for cp in region() {
-        let Some(c) = w.chunks.get(&cp) else { continue };
+    let mut cps: Vec<&ChunkPos> = cps.collect();
+    cps.sort_unstable();
+    for cp in cps {
+        let Some(c) = w.chunks.get(cp) else { continue };
         let mut ks: Vec<_> = c.farm.iter().filter(|(k, v)| **v > 0.0 && { let b = c.blocks[**k as usize]; b >= CROP0 || (22..=24).contains(&b) }).collect();
         ks.sort_by_key(|(k, _)| **k);
         for (&k, &v) in ks {
             let k = k as i32;
-            g.push(widx(cp.0 * CW + k % CW, k / (CW * CW), cp.1 * CW + (k / CW) % CW));
-            g.push((v.min(1.0) * 1000.0).round() as i64);
+            g.extend_from_slice(&[cp.0 * CW + k % CW, k / (CW * CW), cp.1 * CW + (k / CW) % CW, (v.min(1.0) * 1000.0).round() as i32]);
         }
     }
     g
@@ -724,6 +820,62 @@ fn farm_g(w: &World) -> Vec<i64> {
 fn disc_list(g: &Game) -> Vec<usize> {
     (0..32).filter(|c| g.farm.discovered >> c & 1 != 0).collect()
 }
+
+/// 特效 → 訊息:團 [x, y, z, 顏色, 幾顆, 散開, 往上, 符號] · 光圈 [第幾種, x, y, z]
+fn fx_rows(list: &[&crate::fx::Sent]) -> (Vec<Value>, Vec<Value>) {
+    use crate::fx::{RINGS, Sent};
+    let (mut pu, mut ri) = (Vec::new(), Vec::new());
+    for s in list {
+        match s {
+            Sent::Puff(f) if pu.len() < 40 => pu.push(json!([r2(f.p[0]), r2(f.p[1]), r2(f.p[2]), f.col, f.n.min(60), r2(f.spread), r2(f.up), f.glyph as u8])),
+            Sent::Ring(n, p) if ri.len() < 12 => {
+                if let Some(k) = RINGS.iter().position(|r| r == n) {
+                    ri.push(json!([k, r2(p[0]), r2(p[1]), r2(p[2])]));
+                }
+            }
+            _ => {}
+        }
+    }
+    (pu, ri)
+}
+/// 收到的特效
+fn fx_of(m: &Value) -> Vec<crate::fx::Sent> {
+    use crate::fx::{RINGS, Sent};
+    let mut out = Vec::new();
+    for r in row(&m["pu"]).iter().take(40) {
+        let r = row(r);
+        if r.len() < 8 {
+            continue;
+        }
+        let mut f = crate::mobs::Puff::new([num(&r[0]), num(&r[1]), num(&r[2])], int(&r[3]).clamp(0, 0xff_ffff) as u32, int(&r[4]).clamp(0, 60) as u32, num(&r[5]).clamp(0.0, 8.0), num(&r[6]).clamp(-8.0, 8.0));
+        f.glyph = int(&r[7]) != 0;
+        out.push(Sent::Puff(f));
+    }
+    for r in row(&m["ri"]).iter().take(12) {
+        let r = row(r);
+        if r.len() < 4 {
+            continue;
+        }
+        if let Some(n) = RINGS.get(int(&r[0]).clamp(0, 99) as usize) {
+            out.push(Sent::Ring(n, [num(&r[1]), num(&r[2]), num(&r[3])]));
+        }
+    }
+    out
+}
+fn sent_at(s: &crate::fx::Sent) -> [f32; 3] {
+    match s {
+        crate::fx::Sent::Puff(f) => f.p,
+        crate::fx::Sent::Ring(_, p) => *p,
+    }
+}
+fn play(fx: &mut crate::fx::Fx, s: &crate::fx::Sent) {
+    match s {
+        crate::fx::Sent::Puff(f) => fx.play_puff(f),
+        crate::fx::Sent::Ring(n, p) => fx.play_ring(n, *p),
+    }
+}
+
+// ---- 房主 ----
 
 fn host_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32) {
     // 連線的事件
@@ -761,62 +913,166 @@ fn host_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32) {
     for (id, why) in gone {
         drop_link(net, id, &why);
     }
-    // 送世界(一次一點,等對方收完再送)
-    for l in &mut net.links {
-        if let Some((b, o)) = &mut l.world {
-            while *o < b.len() && l.peer.buffered() < 1 << 20 {
-                let e = (*o + 16384).min(b.len());
-                l.peer.send_bin(b[*o..e].to_vec());
-                *o = e;
-            }
-            if *o >= b.len() {
-                l.world = None;
-                send(l, &json!({"t": "wend"}), false);
-            }
-        }
-    }
     if !net.links.iter().any(|l| l.ready) {
+        g.fx.sent.clear();
+        net.fx_in.clear();
+        let links = &net.links;
+        net.shadow.retain(|cp, _| links.iter().any(|l| l.seen.contains(cp)));
         return;
     }
+    stream(net, g);
     net.tick += dt;
     if net.tick >= 0.1 {
         net.tick = 0.0;
+        // 改過的方塊:只送給手上有那塊的人
         let e = scan(net, &g.world);
-        for part in e.chunks(ED_MAX * 2) {
-            net.all(&json!({"t": "ed", "e": part}), None, false);
+        if !e.is_empty() {
+            for l in net.links.iter().filter(|l| l.ready) {
+                let mine: Vec<i32> = e.iter().filter(|(cp, _)| l.seen.contains(cp)).flat_map(|(_, v)| v.iter().copied()).collect();
+                for part in mine.chunks(ED_MAX * 4) {
+                    send(l, &json!({"t": "ed", "e": part}), false);
+                }
+            }
         }
+        chests(net, g);
+        // 特效:自己這邊的、客人送來的(不送回給送的人),只給附近的人
+        let mine = std::mem::take(&mut g.fx.sent);
+        let from = std::mem::take(&mut net.fx_in);
         let me_row = me_row(g, inv, me);
-        for l in net.links.iter().filter(|l| l.ready && l.world.is_none()) {
+        for l in net.links.iter().filter(|l| l.ready) {
             let at = net.players.iter().find(|q| q.id == l.id).map_or(me.body.pos, |q| q.p);
-            send(l, &entities(net, g, l.id, at, &me_row), true);
+            send(l, &entities(net, g, l, at, &me_row), true);
+            let list: Vec<&crate::fx::Sent> = mine.iter().chain(from.iter().filter(|(w, _)| *w != l.id).map(|(_, s)| s)).filter(|s| d2(sent_at(s), at) < NEAR2).collect();
+            if !list.is_empty() {
+                let (pu, ri) = fx_rows(&list);
+                send(l, &json!({"t": "fx", "pu": pu, "ri": ri}), true);
+            }
         }
     }
     net.env_t += dt;
     if net.env_t >= 1.0 {
         net.env_t = 0.0;
-        net.all(&json!({"t": "env", "tod": g.clock.tod, "day": g.clock.day, "wx": crate::weather::to_web(g.clock.weather), "wxr": g.clock.wx}), None, false);
+        net.all(&json!({"t": "env", "tod": g.clock.tod, "day": g.clock.day, "wxr": g.clock.wx}), None, false);
+    }
+    net.pets_t += dt;
+    if net.pets_t >= 1.0 {
+        net.pets_t = 0.0;
+        let all = g.pets.view();
+        for l in net.links.iter().filter(|l| l.ready) {
+            let at = net.players.iter().find(|q| q.id == l.id).map_or(me.body.pos, |q| q.p);
+            let rows: Vec<Value> = all.0.iter().filter(|p| !p.wild && (p.o == l.name || d2([p.x, p.y, p.z], at) < NEAR2))
+                .map(|p| json!([p.id, p.name, p.aff, p.fed, p.pat, p.mode, p.o])).collect();
+            send(l, &json!({"t": "pets", "l": rows}), false);
+        }
     }
     net.farm_t += dt;
     if net.farm_t >= 2.0 {
         net.farm_t = 0.0;
-        net.all(&json!({"t": "farm", "g": farm_g(&g.world), "disc": disc_list(g)}), None, false);
+        let disc = disc_list(g);
+        for l in net.links.iter().filter(|l| l.ready) {
+            send(l, &json!({"t": "farm", "g": farm_g(&g.world, l.seen.iter()), "disc": disc}), false);
+        }
     }
 }
 
-/// 一個客人看到的(64 格內):怪物、動物、其他玩家
-fn entities(net: &Net, g: &Game, who: u32, at: [f32; 3], me_row: &Value) -> Value {
-    let near = |x: f32, z: f32| (x - at[0]).powi(2) + (z - at[2]).powi(2) < 4096.0;
-    let m: Vec<Value> = g.mobs.all(&g.mob_q).filter(|o| near(o.x, o.z))
-        .map(|o| json!([o.id, r2(o.x + OFF), r2(o.y), r2(o.z + OFF), (o.ht > 0.0) as u8, o.hp, o.k, o.mx])).collect();
-    let p: Vec<Value> = g.pets.view().0.into_iter().filter(|o| near(o.x, o.z))
-        .map(|o| json!([o.id, o.s, r2(o.x + OFF), r2(o.y), r2(o.z + OFF), r2(o.a), r2(o.amp), r2(o.grown), o.wild as u8, 0])).collect();
-    let ar: Vec<Value> = g.mobs.all_arrows(&g.arrow_q).filter(|a| near(a.x, a.z))
-        .map(|a| json!([r2(a.x + OFF), r2(a.y), r2(a.z + OFF), r2(a.vx), r2(a.vy), r2(a.vz), matches!(a.k, 1 | 2 | 4) as u8])).collect();
-    let mut pl = vec![me_row.clone()];
-    for q in net.players.iter().filter(|q| q.id != who) {
-        pl.push(json!([q.id, r2(q.p[0] + OFF), r2(q.p[1]), r2(q.p[2] + OFF), r2(q.a), r2(q.b), q.fly as u8, q.dead as u8, q.held, (q.ht > 0.0) as u8, q.cr as u8, q.j, q.lv, q.lk]));
+/// 送區塊:每個客人身邊視距內缺的(近的先),太遠的叫他拿掉
+fn stream(net: &mut Net, g: &mut Game) {
+    let view = crate::VIEW;
+    let keep = (view + 2) * (view + 2);
+    for k in 0..net.links.len() {
+        if !net.links[k].ready {
+            continue;
+        }
+        let id = net.links[k].id;
+        let Some(at) = net.players.iter().find(|q| q.id == id).map(|q| q.to) else { continue };
+        let c = crate::chunks::chunk_of(at);
+        let l = &mut net.links[k];
+        let far: Vec<ChunkPos> = l.seen.iter().filter(|cp| (cp.0 - c.0).pow(2) + (cp.1 - c.1).pow(2) > keep).copied().collect();
+        if !far.is_empty() {
+            for cp in &far {
+                l.seen.remove(cp);
+            }
+            let flat: Vec<i32> = far.iter().flat_map(|cp| [cp.0, cp.1]).collect();
+            send(l, &json!({"t": "drop", "c": flat}), false);
+        }
+        if l.peer.buffered() >= BUF_MAX {
+            continue;
+        }
+        let mut miss: Vec<(i32, ChunkPos)> = Vec::new();
+        for dz in -view..=view {
+            for dx in -view..=view {
+                let cp = (c.0 + dx, c.1 + dz);
+                if dx * dx + dz * dz <= view * view && !l.seen.contains(&cp) {
+                    miss.push((dx * dx + dz * dz, cp));
+                }
+            }
+        }
+        miss.sort_unstable();
+        for &(_, cp) in miss.iter().take(SEND_PER_FRAME) {
+            crate::load_chunk_now(g, cp);
+            let Some(ch) = g.world.chunks.get(&cp) else { continue };
+            let l = &mut net.links[k];
+            // 改過的(這次改了,或之前存過檔):整塊送(箱子裡的不送);沒改過的照種子自己生
+            if ch.dirty || crate::save::chunk_path(&g.saves.dir, cp).exists() {
+                let mut c2 = ch.clone();
+                c2.chests.clear();
+                for p in pieces(cp, &crate::save::encode(&c2)) {
+                    l.peer.send_bin(p);
+                }
+            } else {
+                send(l, &json!({"t": "gen", "c": [cp.0, cp.1]}), false);
+            }
+            l.seen.insert(cp);
+            net.shadow.entry(cp).or_insert_with(|| ch.blocks.clone());
+        }
     }
-    json!({"t": "ent", "m": m, "p": p, "ar": ar, "pl": pl, "dr": []})
+    // 沒有人看得到的區塊不留影子(房主那邊可以卸下了)
+    let links = &net.links;
+    net.shadow.retain(|cp, _| links.iter().any(|l| l.seen.contains(cp)));
+}
+
+/// 有人打開的箱子:變了就告訴看著它的人;箱子不見了也說
+fn chests(net: &mut Net, g: &mut Game) {
+    let viewed: HashSet<[i32; 3]> = net.links.iter().filter_map(|l| l.chest).collect();
+    net.chest_sent.retain(|p, _| viewed.contains(p));
+    for p in viewed {
+        let now = g.world.chest_mut(p[0], p[1], p[2]).map(|c| *c);
+        match now {
+            None => {
+                net.chest_sent.remove(&p);
+                for l in net.links.iter_mut().filter(|l| l.chest == Some(p)) {
+                    l.chest = None;
+                    send(l, &json!({"t": "chest", "a": "gone", "p": p}), false);
+                }
+            }
+            Some(s) if net.chest_sent.get(&p) != Some(&s) => {
+                net.chest_sent.insert(p, s);
+                let m = json!({"t": "chest", "a": "data", "p": p, "s": slots_json(&s)});
+                for l in net.links.iter().filter(|l| l.chest == Some(p)) {
+                    send(l, &m, false);
+                }
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+/// 一個客人看到的(64 格內):怪物、動物(他自己的寵物不管多遠)、箭、地上的東西、其他玩家
+fn entities(net: &Net, g: &Game, l: &Link, at: [f32; 3], me_row: &Value) -> Value {
+    let near = |x: f32, z: f32| (x - at[0]).powi(2) + (z - at[2]).powi(2) < NEAR2;
+    let m: Vec<Value> = g.mobs.all(&g.mob_q).filter(|o| near(o.x, o.z)).take(100)
+        .map(|o| json!([o.id, r2(o.x), r2(o.y), r2(o.z), (o.ht > 0.0) as u8, o.hp, o.k, o.mx])).collect();
+    let p: Vec<Value> = g.pets.view().0.into_iter().filter(|o| near(o.x, o.z) || (!o.wild && o.o == l.name))
+        .map(|o| json!([o.id, o.s, r2(o.x), r2(o.y), r2(o.z), r2(o.a), r2(o.amp), r2(o.grown), o.wild as u8, r2(o.hit), r2(o.rest)])).collect();
+    let ar: Vec<Value> = g.mobs.all_arrows(&g.arrow_q).filter(|a| a.id > 0 && a.ghost != Some(l.id) && near(a.x, a.z)).take(60)
+        .map(|a| json!([a.id, r2(a.x), r2(a.y), r2(a.z), r2(a.vx), r2(a.vy), r2(a.vz), a.k])).collect();
+    let dr: Vec<Value> = g.drops.all(&g.drop_q).filter(|d| near(d.p[0], d.p[2])).take(120)
+        .map(|d| json!([d.id, d.s.id, d.s.n, d.s.g, r2(d.p[0]), r2(d.p[1]), r2(d.p[2])])).collect();
+    let mut pl = vec![me_row.clone()];
+    for q in net.players.iter().filter(|q| q.id != l.id) {
+        pl.push(json!([q.id, r2(q.p[0]), r2(q.p[1]), r2(q.p[2]), r2(q.a), r2(q.b), q.fly as u8, q.dead as u8, q.held, (q.ht > 0.0) as u8, q.cr as u8, q.j, q.lv, q.lk]));
+    }
+    json!({"t": "ent", "m": m, "p": p, "ar": ar, "pl": pl, "dr": dr})
 }
 
 fn drop_link(net: &mut Net, id: u32, why: &str) {
@@ -854,6 +1110,7 @@ fn spawn_near(g: &Game, me: &Me) -> [f32; 3] {
 fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m: &Value) {
     let (id, name, col) = (net.links[k].id, net.links[k].name.clone(), net.links[k].col);
     let q = net.players.iter().position(|q| q.id == id);
+    let qp = q.map(|q| net.players[q].p);
     match m["t"].as_str().unwrap_or("") {
         "hi" => {
             if int(&m["v"]) != VER {
@@ -865,18 +1122,18 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
                 return;
             }
             let s = spawn_near(g, me);
-            let mut roster = vec![json!({"id": 1, "n": net.name, "c": 0, "x": r2(me.body.pos[0] + OFF), "y": r2(me.body.pos[1]), "z": r2(me.body.pos[2] + OFF)})];
+            let mut roster = vec![json!({"id": 1, "n": net.name, "c": 0, "x": r2(me.body.pos[0]), "y": r2(me.body.pos[1]), "z": r2(me.body.pos[2])})];
             for q in &net.players {
-                roster.push(json!({"id": q.id, "n": q.name, "c": q.col, "x": r2(q.p[0] + OFF), "y": r2(q.p[1]), "z": r2(q.p[2] + OFF)}));
+                roster.push(json!({"id": q.id, "n": q.name, "c": q.col, "x": r2(q.p[0]), "y": r2(q.p[1]), "z": r2(q.p[2])}));
             }
-            let (wx, wy, wz) = (r2(s[0] + OFF), r2(s[1]), r2(s[2] + OFF));
-            send(&net.links[k], &json!({"t": "wel", "id": id, "col": col, "name": name, "host": net.name, "pvp": net.pvp, "players": roster, "x": wx, "y": wy, "z": wz}), false);
+            let (wx, wy, wz) = (r2(s[0]), r2(s[1]), r2(s[2]));
+            let gh = *net.gh.get_or_insert_with(|| gen_hash(&g.terrain));
+            let npc: Vec<Value> = crate::people::spots(&g.story, &g.npc_q).iter().map(|s| json!([r2(s.x), r2(s.y), r2(s.z), r2(s.a)])).collect();
+            let f = json!({"disc": disc_list(g), "day": g.clock.day, "tod": g.clock.tod, "wxr": g.clock.wx, "npc": npc,
+                           "dun": crate::dungeon::to_text(&g.story.dungeons), "alt": crate::arena::to_json(&g.story.arenas)});
+            send(&net.links[k], &json!({"t": "wel", "id": id, "col": col, "name": name, "host": net.name, "pvp": net.pvp, "players": roster,
+                                        "x": wx, "y": wy, "z": wz, "gh": gh, "f": f}), false);
             net.players.push(Other::new(id, &name, col, s));
-            // 世界:先把影子對齊(之前改的會在世界後面以 ed 送到,一樣的就沒事)
-            let bytes = pack_region(&g.world);
-            let f = json!({"g": farm_g(&g.world), "disc": disc_list(g), "h": g.farm.harvested.to_vec(), "day": g.clock.day, "tod": g.clock.tod, "wx": crate::weather::to_web(g.clock.weather), "wxr": g.clock.wx, "npc": [], "dun": [], "alt": crate::arena::to_json(&g.story.arenas)});
-            send(&net.links[k], &json!({"t": "wbeg", "n": bytes.len(), "f": f}), false);
-            net.links[k].world = Some((bytes, 0));
             net.links[k].ready = true;
             net.all(&json!({"t": "join", "id": id, "n": name, "c": col, "x": wx, "y": wy, "z": wz}), Some(id), false);
             net.sys(format!("👋 {name} 加入了"));
@@ -886,11 +1143,8 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
         "me" => {
             let Some(q) = q else { return };
             let q = &mut net.players[q];
-            let v = [&m["x"], &m["y"], &m["z"], &m["a"], &m["b"]];
-            if v.iter().any(|v| !v.is_number()) {
-                return;
-            }
-            q.to = from_web(num(&m["x"]), num(&m["y"]), num(&m["z"]));
+            let (Some(p), true) = (pt(m), m["a"].is_number() && m["b"].is_number()) else { return };
+            q.to = p;
             q.ta = num(&m["a"]);
             q.tb = num(&m["b"]);
             q.fly = int(&m["f"]) != 0;
@@ -905,38 +1159,34 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             }
         }
         "ed" => {
-            if let Some(e) = m["e"].as_array() {
-                // 客人挖祭壇:不收(影子記成客人那邊的樣子,下次 scan 就把原本的方塊送回去)
-                let ars = g.story.arenas.clone();
-                let e: Vec<Value> = e
-                    .chunks(2)
-                    .filter(|p| {
-                        let Some((x, y, z)) = p.first().map(int).and_then(wcell) else { return true };
-                        if !crate::arena::locked(&ars, [x, y, z]) {
-                            return true;
-                        }
-                        let (cp, lx, lz) = crate::world::split(x, z);
-                        if let (Some(sh), Some(id)) = (net.shadow.get_mut(&cp), p.get(1).map(int)) {
-                            sh[Chunk::idx(lx, y, lz)] = id as u8;
-                        }
-                        false
-                    })
-                    .flatten()
-                    .cloned()
-                    .collect();
-                apply_edits(net, &mut g.world, &e, m["g"].as_array().map(|v| &v[..]), true);
+            let Some(e) = m["e"].as_array() else { return };
+            // 客人挖祭壇:不收(影子記成客人那邊的樣子,下次 scan 就把原本的方塊送回去)
+            let ars = g.story.arenas.clone();
+            let mut keep: Vec<Value> = Vec::new();
+            for p in e.chunks(4).filter(|p| p.len() == 4) {
+                let c = [int(&p[0]) as i32, int(&p[1]) as i32, int(&p[2]) as i32];
+                if crate::arena::locked(&ars, c) {
+                    let (cp, lx, lz) = crate::world::split(c[0], c[2]);
+                    if let Some(sh) = net.shadow.get_mut(&cp)
+                        && (0..CH).contains(&c[1])
+                    {
+                        sh[Chunk::idx(lx, c[1], lz)] = int(&p[3]) as u8;
+                    }
+                } else {
+                    keep.extend_from_slice(p);
+                }
             }
+            apply_edits(net, &mut g.world, Some(&mut g.drops), &keep, m["g"].as_array().map(|v| &v[..]), true);
         }
         "hit" => {
-            let Some(qi) = q else { return };
-            let (qx, qz) = (net.players[qi].p[0], net.players[qi].p[2]);
+            let Some(qp) = qp else { return };
             let mid = int(&m["m"]) as u32;
             let d = (int(&m["d"]) as i32).clamp(1, 160);
             let mut out = crate::mobs::Out::default();
             let mut herd = g.herd();
             let Some(i) = herd.list.iter().position(|o| o.id == mid) else { return };
             let kind = herd.list[i].k;
-            let killed = herd.hurt(i, d, qx, qz, &mut out);
+            let killed = herd.hurt(i, d, qp[0], qp[2], &mut out);
             drop(herd);
             if killed {
                 let l = &net.links[k];
@@ -958,18 +1208,17 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             crate::give_loot(g, inv, feet, out);
         }
         "pvp" => {
-            let Some(qi) = q else { return };
+            let Some(qp) = qp else { return };
             if !net.pvp {
                 return;
             }
-            let (qx, qz) = (net.players[qi].p[0], net.players[qi].p[2]);
             let to = int(&m["to"]) as u32;
             let d = (int(&m["d"]) as i32).clamp(1, 20);
             if to == 1 {
                 let c = inv.creative;
-                g.health.hurt(d, Some((qx, qz)), &mut me.body, c);
+                g.health.hurt(d, Some((qp[0], qp[2])), &mut me.body, c);
             } else {
-                net.hurt(to, d, qx, qz, &name);
+                net.hurt(to, d, qp[0], qp[2], &name);
             }
         }
         "sleep" => {
@@ -1005,7 +1254,7 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
                 Some("創造模式叫不出 Boss".to_string())
             } else {
                 // 站的地方:客人說的(比較準),離我們看到的不遠才算
-                let said = from_web(num(&m["px"]), num(&m["py"]), num(&m["pz"]));
+                let said = [num(&m["px"]), num(&m["py"]), num(&m["pz"])];
                 let ok = [&m["px"], &m["py"], &m["pz"]].iter().all(|v| v.is_number()) && (0..3).map(|i| (said[i] - q.p[i]).powi(2)).sum::<f32>() < 16.0;
                 let p = if ok { said } else { q.p };
                 let a = if m["pa"].is_number() { num(&m["pa"]) } else { q.a };
@@ -1035,41 +1284,161 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
                 send(&net.links[k], &json!({"t": "boss", "no": no}), false);
             }
         }
-        // 箱子還不同步:打開就說沒有箱子;放進去的東西退回去(跟網頁版找不到箱子時一樣)
-        "chest" if m["a"] != "close" => {
-            let (it, n) = (int(&m["it"]) as Id, int(&m["n"]));
-            if (m["a"] == "put" || m["a"] == "swap") && m["cr"] != true && items::exists(it) && n > 0 {
-                let n = n.min(items::max_stack(it) as i64);
-                let to = if m["to"].is_i64() { m["to"].clone() } else { json!(-1) };
-                send(&net.links[k], &json!({"t": "chest", "a": "got", "it": it, "n": n, "to": to, "g": m["g"]}), false);
+        // 箱子:房主的世界裡的才算。客人改了送「從什麼變成什麼」,房主那邊還是「從」的樣子才改,不然說不行
+        "chest" => {
+            let Some(p) = cell(&m["p"]) else { return };
+            let l = &mut net.links[k];
+            match m["a"].as_str().unwrap_or("") {
+                "open" => {
+                    let close = qp.is_some_and(|qp| d2(qp, [p[0] as f32 + 0.5, 0.0, p[2] as f32 + 0.5]) < 100.0);
+                    match g.world.chest_mut(p[0], p[1], p[2]).filter(|_| close) {
+                        Some(c) => {
+                            let s = *c;
+                            l.chest = Some(p);
+                            send(l, &json!({"t": "chest", "a": "data", "p": p, "s": slots_json(&s)}), false);
+                            net.chest_sent.insert(p, s);
+                        }
+                        None => send(l, &json!({"t": "chest", "a": "gone", "p": p}), false),
+                    }
+                }
+                "close" => {
+                    if l.chest == Some(p) {
+                        l.chest = None;
+                    }
+                }
+                "set" => {
+                    let (Some(from), Some(to)) = (slots_of(&m["from"]), slots_of(&m["to"])) else { return };
+                    let Some(c) = g.world.chest_mut(p[0], p[1], p[2]) else {
+                        l.chest = None;
+                        send(l, &json!({"t": "chest", "a": "gone", "p": p}), false);
+                        return;
+                    };
+                    if l.chest == Some(p) && *c == from {
+                        *c = to;
+                        g.world.chest_changed(p[0], p[1], p[2]);
+                    } else {
+                        let s = *c;
+                        send(l, &json!({"t": "chest", "a": "no", "p": p, "s": slots_json(&s), "from": m["from"], "to": m["to"]}), false);
+                    }
+                }
+                _ => {}
             }
-            send(&net.links[k], &json!({"t": "chest", "a": "data", "i": m["i"], "s": Value::Null}), false);
         }
-        // 網頁版客人射的箭、火球:放進房主的世界(打倒的怪經驗算房主的)
+        // 客人射的箭、火球:房主這邊放一支只給人看的(打中什麼由客人那邊算)
         "arrow" => {
-            let v: Vec<f32> = ["x", "y", "z", "vx", "vy", "vz"].iter().map(|f| num(&m[*f])).collect();
-            if ["x", "y", "z", "vx", "vy", "vz"].iter().all(|f| m[*f].is_number()) && g.mobs.all_arrows(&g.arrow_q).count() < 60 {
-                let p = from_web(v[0], v[1], v[2]);
-                let kind = match txt(&m["k"]).as_str() {
-                    "f" => 1,
-                    "m" => 2,
-                    _ => 0,
-                };
-                let d = if m["d"].is_number() { (int(&m["d"]) as i32).clamp(1, 280) } else { 7 };
-                let br = if kind > 0 { (num(&m["br"]).max(1.0)).min(if kind == 2 { 4.6 } else { 3.4 }) } else { 0.0 };
-                g.herd().fly(p, [v[3], v[4], v[5]], d, kind, br, m["pc"] == true && kind == 0);
+            let mut herd = g.herd();
+            for r in row(&m["l"]).iter().take(20) {
+                let r = row(r);
+                if r.len() < 7 || !r.iter().all(Value::is_number) || herd.arrows.len() > 200 {
+                    continue;
+                }
+                let v: Vec<f32> = r.iter().map(num).collect();
+                let kind = int(&r[6]).clamp(0, 4) as u8;
+                let mut a = crate::mobs::Arrow::new([v[0], v[1], v[2]], [v[3], v[4], v[5]], if kind > 0 { 2.5 } else { 4.0 }, 0);
+                a.k = kind;
+                a.ghost = Some(id);
+                herd.arrows.push(crate::mobs::Held::New(a));
             }
         }
-        // 網頁版客人丟出去的東西:掉在房主的世界
+        // 客人丟出去的東西(背包丟的、箱子丟的、背包滿了掉的):掉在房主的世界
         "toss" => {
-            let Some(qi) = q else { return };
-            let (it, n) = (int(&m["it"]) as Id, int(&m["n"]));
-            if !items::exists(it) || n < 1 || n > items::max_stack(it) as i64 {
+            let Some(qp) = qp else { return };
+            for r in row(&m["l"]).iter().take(40) {
+                let r = row(r);
+                if r.len() < 10 || !r.iter().all(Value::is_number) {
+                    continue;
+                }
+                let (it, n) = (int(&r[0]), int(&r[1]));
+                if !(1..=u16::MAX as i64).contains(&it) || !items::exists(it as Id) || n < 1 || n > items::max_stack(it as Id) as i64 {
+                    continue;
+                }
+                let s = Slot { id: it as Id, n: n as u16, g: int(&r[2]).clamp(0, u32::MAX as i64) as u32 };
+                let mut p = [num(&r[3]), num(&r[4]), num(&r[5])];
+                if d2(p, qp) > 100.0 {
+                    p = [qp[0], qp[1] + 1.0, qp[2]];
+                }
+                let v = [num(&r[6]).clamp(-20.0, 20.0), num(&r[7]).clamp(-20.0, 20.0), num(&r[8]).clamp(-20.0, 20.0)];
+                g.drops.spawn(s, p, v, num(&r[9]).clamp(0.0, 5.0));
+            }
+        }
+        // 客人走到地上的東西旁邊:房主看還在、真的在旁邊,就給他(他背包放得下幾個就給幾個)
+        "pick" => {
+            let Some(qp) = qp else { return };
+            let (did, room) = (int(&m["id"]) as u32, int(&m["n"]).clamp(0, u16::MAX as i64) as u16);
+            let mut pile = crate::drops::pile(&mut g.drops, &mut g.drop_q);
+            let Some(i) = pile.list.iter().position(|d| d.id == did) else { return };
+            let d = &mut pile.list[i];
+            let (dx, dy, dz) = (d.p[0] - qp[0], d.p[1] - (qp[1] + 0.5), d.p[2] - qp[2]);
+            if d.pick > 0.0 || dx * dx + dy * dy + dz * dz > 9.0 || room == 0 {
                 return;
             }
-            let q = &net.players[qi];
-            let s = items::Slot { id: it, n: n as u16, g: int(&m["g"]) as u32 };
-            g.drops.toss(&g.world, q.p, q.a, q.b, s);
+            let s = d.s;
+            let n = room.min(s.n);
+            if n >= s.n {
+                pile.kill(i);
+            } else {
+                d.s.n -= n;
+            }
+            drop(pile);
+            send(&net.links[k], &json!({"t": "give", "l": [[s.id, n, s.g]], "c": 0, "ts": [], "pk": 1}), false);
+        }
+        // 客人點了動物、按了寵物頁
+        "pet" => {
+            let pid = int(&m["id"]) as u32;
+            let day = g.clock.day;
+            let a = m["a"].as_str().unwrap_or("");
+            let mut pen = g.pets.pen();
+            if a == "use" {
+                let Some(qp) = qp else { return };
+                let Some(i) = pen.list.iter().position(|p| p.id == pid) else { return };
+                if d2([pen.list[i].x, 0.0, pen.list[i].z], qp) > 64.0 {
+                    return;
+                }
+                let held = int(&m["h"]).clamp(0, u16::MAX as i64) as Id;
+                let u = pen.use_by(i, held, day, m["cr"] == true, &name);
+                drop(pen);
+                for f in &u.puffs {
+                    g.fx.puff(f);
+                }
+                if u.used {
+                    let hint = u.hint.map(|(s, t)| json!([s, t]));
+                    send(&net.links[k], &json!({"t": "pet", "a": "used", "take": u.take, "tame": u.tame, "fed": u.fed, "hint": hint, "toast": u.toast}), false);
+                }
+                return;
+            }
+            // 寵物頁的事:只有主人能做
+            let mine = |pen: &crate::pets::Pen, pid: u32| pen.list.iter().any(|p| p.id == pid && p.mine(&name));
+            match a {
+                "mode" if mine(&pen, pid) => pen.toggle_mode(pid),
+                "call" if mine(&pen, pid) => {
+                    if let Some(p) = pen.list.iter_mut().find(|p| p.id == pid) {
+                        p.mode = 0;
+                    }
+                    pen.calls.push(pid);
+                }
+                "callall" => {
+                    let ids: Vec<u32> = pen.list.iter().filter(|p| p.mine(&name)).map(|p| p.id).collect();
+                    for p in pen.list.iter_mut().filter(|p| p.mine(&name)) {
+                        p.mode = 0;
+                    }
+                    pen.calls.extend(ids);
+                }
+                "name" if mine(&pen, pid) => pen.rename(pid, &txt(&m["v"])),
+                "free" if mine(&pen, pid) => {
+                    if let Some(s) = pen.free(pid) {
+                        drop(pen);
+                        send(&net.links[k], &json!({"t": "toast", "m": s}), false);
+                    }
+                }
+                _ => {}
+            }
+        }
+        // 客人那邊的特效:房主這邊也放,再轉給其他人
+        "fx" => {
+            for s in fx_of(m) {
+                play(&mut g.fx, &s);
+                net.fx_in.push((id, s));
+            }
         }
         _ => {}
     }
@@ -1085,12 +1454,14 @@ fn guest_ev(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, e: Ev, wipe
                 guest_msg(net, g, inv, me, &m, wipe);
             }
         }
-        Ev::Bin(b) => {
-            if let Some(l) = &mut net.loading {
-                l.buf.extend_from_slice(&b);
-                net.dirty = true;
-            }
-        }
+        Ev::Bin(b) => match feed(&mut net.part, &b) {
+            Ok(Some((cp, data))) => match crate::save::decode(&data) {
+                Some(c) => put(net, g, cp, c),
+                None => net.leave = Some("收到壞掉的區塊,請重新連一次".into()),
+            },
+            Ok(None) => {}
+            Err(e) => net.leave = Some(format!("{e},請重新連一次")),
+        },
         Ev::Closed(why) => {
             if net.leave.is_none() {
                 net.leave = Some(format!("跟房主的連線斷了({why}),回到自己的世界"));
@@ -1098,6 +1469,12 @@ fn guest_ev(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, e: Ev, wipe
         }
         Ev::Open => {}
     }
+}
+
+/// 客人:房主送來(或叫我們照種子生)的一塊放進世界
+fn put(net: &mut Net, g: &mut Game, cp: ChunkPos, c: Chunk) {
+    net.shadow.insert(cp, c.blocks.clone());
+    crate::chunks::put_chunk(&mut g.world, &mut g.chunks, cp, c);
 }
 
 fn guest_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, wipe: &mut Vec<bevy::prelude::Entity>) {
@@ -1121,7 +1498,7 @@ fn guest_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, 
     if net.me_t >= 0.066 {
         net.me_t = 0.0;
         let p = me.body.pos;
-        send(h, &json!({"t": "me", "x": r2(p[0] + OFF), "y": r2(p[1]), "z": r2(p[2] + OFF), "a": r2(me.yaw + std::f32::consts::PI), "b": r2(me.pitch),
+        send(h, &json!({"t": "me", "x": r2(p[0]), "y": r2(p[1]), "z": r2(p[2]), "a": r2(me.yaw + std::f32::consts::PI), "b": r2(me.pitch),
                         "f": me.body.flying as u8, "d": g.health.dead as u8, "h": inv.held(), "cr": inv.creative as u8, "hu": (g.health.hurt_t > 0.0) as u8,
                         "j": g.rpg.job.map_or(-1, |j| j as i64), "l": g.rpg.lv, "lk": crate::wings::look(&g.worn)}), true);
     }
@@ -1129,26 +1506,125 @@ fn guest_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, 
     for (id, d) in std::mem::take(&mut g.mobs.hits) {
         send(h, &json!({"t": "hit", "m": id, "d": d.clamp(1, 160)}), false);
     }
+    // 自己射的箭:房主那邊也放一支給大家看
+    let shot = std::mem::take(&mut g.mobs.shot);
+    if !shot.is_empty() {
+        let l: Vec<Value> = shot.iter().map(|(p, v, k)| json!([r2(p[0]), r2(p[1]), r2(p[2]), r2(v[0]), r2(v[1]), r2(v[2]), k])).collect();
+        send(h, &json!({"t": "arrow", "l": l}), false);
+    }
+    // 自己丟出去的東西:掉在房主的世界
+    let out = std::mem::take(&mut g.drops.out);
+    if !out.is_empty() {
+        let l: Vec<Value> = out.iter().map(|(s, p, v, pk)| json!([s.id, s.n, s.g, r2(p[0]), r2(p[1]), r2(p[2]), r2(v[0]), r2(v[1]), r2(v[2]), r2(*pk)])).collect();
+        send(h, &json!({"t": "toss", "l": l}), false);
+    }
+    // 寵物頁按的
+    g.pets.st.calls.clear();
+    for (id, a, v) in std::mem::take(&mut g.pets.st.asks) {
+        send(h, &json!({"t": "pet", "a": a, "id": id, "v": v}), false);
+    }
+    guest_chest(net, g, inv);
+    guest_pick(net, g, inv, me, dt);
     net.tick += dt;
     if net.tick >= 0.1 {
         net.tick = 0.0;
-        let e = scan(net, &g.world);
-        if !e.is_empty() {
-            let h = net.links.first().unwrap();
-            for part in e.chunks(ED_MAX * 2) {
-                let mut gr = Vec::new();
-                for p in part.chunks(2) {
-                    let b = p[1] as u8;
-                    if (b >= CROP0 || (22..=24).contains(&b))
-                        && let Some((x, y, z)) = wcell(p[0])
-                    {
-                        gr.push(p[0]);
-                        gr.push((g.world.farm_v(x, y, z) * 1000.0).round() as i64);
-                    }
+        let sent = std::mem::take(&mut g.fx.sent);
+        if !sent.is_empty()
+            && let Some(h) = net.links.first()
+        {
+            let (pu, ri) = fx_rows(&sent.iter().collect::<Vec<_>>());
+            send(h, &json!({"t": "fx", "pu": pu, "ri": ri}), true);
+        }
+        let e: Vec<i32> = scan(net, &g.world).into_iter().flat_map(|(_, v)| v).collect();
+        let Some(h) = net.links.first() else { return };
+        for part in e.chunks(ED_MAX * 4) {
+            let mut gr = Vec::new();
+            for p in part.chunks(4) {
+                let b = p[3] as u8;
+                if b >= CROP0 || (22..=24).contains(&b) {
+                    gr.extend_from_slice(&[p[0], p[1], p[2], (g.world.farm_v(p[0], p[1], p[2]) * 1000.0).round() as i32]);
                 }
-                send(h, &json!({"t": "ed", "e": part, "g": gr}), false);
+            }
+            send(h, &json!({"t": "ed", "e": part, "g": gr}), false);
+        }
+    }
+}
+
+/// 客人的箱子:打開、關上告訴房主;裡面跟房主說的不一樣了(自己拿了、放了),送「從什麼變成什麼」
+fn guest_chest(net: &mut Net, g: &mut Game, inv: &mut Inv) {
+    let Some(h) = net.links.first() else { return };
+    let want = inv.chest;
+    if let Some(gc) = &net.gchest
+        && Some(gc.at) != want
+    {
+        let p = gc.at;
+        if let Some(base) = gc.base
+            && let Some(c) = g.world.chest_mut(p[0], p[1], p[2])
+            && *c != base
+        {
+            send(h, &json!({"t": "chest", "a": "set", "p": p, "from": slots_json(&base), "to": slots_json(c)}), false);
+        }
+        send(h, &json!({"t": "chest", "a": "close", "p": p}), false);
+        // 箱子裡的東西是房主的:關上就不留(之後打破這個箱子時才不會灑兩次)
+        g.world.take_chest(p[0], p[1], p[2]);
+        net.gchest = None;
+    }
+    if let Some(p) = want
+        && net.gchest.is_none()
+    {
+        let Some(c) = g.world.chest_mut(p[0], p[1], p[2]) else { return };
+        net.gchest = Some(GChest { at: p, base: None, pre: *c });
+        send(h, &json!({"t": "chest", "a": "open", "p": p}), false);
+    }
+    if let Some(gc) = &mut net.gchest
+        && let Some(base) = gc.base
+        && let Some(c) = g.world.chest_mut(gc.at[0], gc.at[1], gc.at[2])
+        && *c != base
+    {
+        send(h, &json!({"t": "chest", "a": "set", "p": gc.at, "from": slots_json(&base), "to": slots_json(c)}), false);
+        gc.base = Some(*c);
+    }
+}
+
+/// 客人:箱子動過的東西退回背包(plus 比 minus 多的:箱子多了 → 還給背包;少了 → 從背包拿走)
+fn undo(g: &mut Game, inv: &mut Inv, feet: [f32; 3], plus: &[Slot], minus: &[Slot]) {
+    for (id, gg, d) in delta(plus, minus) {
+        if d > 0 {
+            let left = inv.give(id, d.min(u16::MAX as i32) as u16, gg);
+            if left > 0 {
+                g.drops.at_feet(feet, Slot { id, n: left, g: gg });
+            }
+        } else {
+            let n = ((-d) as u32).min(inv.bag.count(id)).min(u16::MAX as u32) as u16;
+            if n > 0 {
+                inv.bag.take(id, n);
             }
         }
+    }
+    inv.dirty = true;
+}
+
+/// 客人:走到地上的東西旁邊,問房主能不能撿
+fn guest_pick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &Me, dt: f32) {
+    net.pick_t -= dt;
+    net.asked.retain(|_, t| {
+        *t -= dt;
+        *t > 0.0
+    });
+    if net.pick_t > 0.0 || g.health.dead || inv.creative || !me.ready {
+        return;
+    }
+    let f = me.body.pos;
+    let hit = g.drops.all(&g.drop_q).find(|d| {
+        let (dx, dy, dz) = (d.p[0] - f[0], d.p[1] - (f[1] + 0.5), d.p[2] - f[2]);
+        dx * dx + dy * dy + dz * dz < 2.25 && !net.asked.contains_key(&d.id) && inv.bag.room_for(d.s.id, d.s.n) > 0
+    });
+    if let Some(d) = hit
+        && let Some(h) = net.links.first()
+    {
+        send(h, &json!({"t": "pick", "id": d.id, "n": inv.bag.room_for(d.s.id, d.s.n)}), false);
+        net.asked.insert(d.id, 1.0);
+        net.pick_t = 0.1;
     }
 }
 
@@ -1171,45 +1647,45 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
             }
             net.players.clear();
             for q in m["players"].as_array().into_iter().flatten() {
-                let p = from_web(num(&q["x"]), num(&q["y"]), num(&q["z"]));
+                let p = pt(q).unwrap_or_default();
                 net.players.push(Other::new(int(&q["id"]) as u32, &txt(&q["n"]), int(&q["c"]) as usize % MAX, p));
             }
-            net.spawn = from_web(num(&m["x"]), num(&m["y"]), num(&m["z"]));
+            net.spawn = pt(m).unwrap_or_default();
             net.code = None;
-            let host = net.links.first().map(|h| h.name.clone()).unwrap_or_default();
-            net.say(format!("正在載入 {host} 的世界…"), false);
-        }
-        "wbeg" => {
-            net.loading = Some(Loading { n: int(&m["n"]) as usize, buf: Vec::new(), f: m["f"].clone(), queue: Vec::new() });
-        }
-        "wend" => {
-            let Some(l) = net.loading.take() else { return };
-            if l.buf.len() != l.n {
-                net.leave = Some("世界資料傳到一半壞掉了,請重新連一次".into());
-                return;
-            }
-            match unpack_region(&l.buf) {
-                Ok(chunks) => {
-                    arrive(net, g, inv, me, chunks, &l.f, wipe);
-                    for q in &l.queue {
-                        guest_msg(net, g, inv, me, q, wipe);
-                    }
+            if m["gh"].as_u64() != Some(gen_hash(&g.terrain) as u64) {
+                if let Some(h) = net.links.first() {
+                    send(h, &json!({"t": "bye"}), false);
                 }
-                Err(e) => net.leave = Some(format!("{e},請重新連一次")),
-            }
-        }
-        "ed" => {
-            if let Some(l) = &mut net.loading {
-                l.queue.push(m.clone());
+                net.leave = Some("兩邊的地形不一樣(遊戲版本不同),連不起來".into());
                 return;
             }
-            if let Some(e) = m["e"].as_array() {
-                apply_edits(net, &mut g.world, e, None, false);
-            }
+            arrive(net, g, inv, me, &m["f"], wipe);
         }
         _ if !ready => {
             if m["t"] == "bye" {
                 net.leave = Some("房主關了房間".into());
+            }
+        }
+        "gen" => {
+            let c = row(&m["c"]);
+            if c.len() == 2 && c.iter().all(Value::is_i64) {
+                let cp = (int(&c[0]) as i32, int(&c[1]) as i32);
+                let ch = g.terrain.0.generate(cp);
+                put(net, g, cp, ch);
+            }
+        }
+        "drop" => {
+            for c in row(&m["c"]).chunks(2) {
+                if c.len() == 2 {
+                    let cp = (int(&c[0]) as i32, int(&c[1]) as i32);
+                    net.shadow.remove(&cp);
+                    wipe.extend(crate::chunks::drop_chunk(&mut g.world, &mut g.chunks, cp));
+                }
+            }
+        }
+        "ed" => {
+            if let Some(e) = m["e"].as_array() {
+                apply_edits(net, &mut g.world, None, e, None, false);
             }
         }
         "env" => {
@@ -1219,15 +1695,12 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
         }
         "farm" => {
             let mut map: HashMap<(i32, i32, i32), f32> = HashMap::new();
-            for p in m["g"].as_array().map(|v| &v[..]).unwrap_or(&[]).chunks(2) {
-                if let (Some(i), Some(v)) = (p.first().map(int), p.get(1).map(int))
-                    && let Some(c) = wcell(i)
-                {
-                    map.insert(c, v as f32 / 1000.0);
+            for p in row(&m["g"]).chunks(4) {
+                if p.len() == 4 {
+                    map.insert((int(&p[0]) as i32, int(&p[1]) as i32, int(&p[2]) as i32), int(&p[3]) as f32 / 1000.0);
                 }
             }
-            for cp in region() {
-                let Some(c) = g.world.chunks.get_mut(&cp) else { continue };
+            for (cp, c) in g.world.chunks.iter_mut() {
                 for (&k, v) in c.farm.iter_mut() {
                     let b = c.blocks[k as usize];
                     if b >= CROP0 || (22..=24).contains(&b) {
@@ -1243,69 +1716,51 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
                 }
             }
         }
-        "ent" => {
-            // 房主傳來的怪物:有的照 id 更新,沒傳來的拿掉,新的生出來
-            let mut herd = g.herd();
-            let mut seen: HashSet<u32> = HashSet::new();
-            net.mob_to.clear();
-            for r in m["m"].as_array().into_iter().flatten() {
-                let r = r.as_array().map(|v| &v[..]).unwrap_or(&[]);
-                if r.len() < 8 {
+        "ent" => ent(net, g, m),
+        "pets" => {
+            let mut pen = g.pets.pen();
+            for r in row(&m["l"]) {
+                let r = row(r);
+                if r.len() < 7 {
                     continue;
                 }
-                let id = int(&r[0]) as u32;
-                let k = (int(&r[6]) as usize).min(crate::mobs::KINDS.len() - 1);
-                let p = from_web(num(&r[1]), num(&r[2]), num(&r[3]));
-                seen.insert(id);
-                let i = match herd.list.iter().position(|o| o.id == id && o.k == k) {
-                    Some(i) => i,
-                    None => {
-                        if let Some(j) = herd.list.iter().position(|o| o.id == id) {
-                            herd.kill(j);
-                        }
-                        herd.list.push(crate::mobs::Held::New(crate::mobs::Mob::new(id, k, p[0], p[1], p[2])));
-                        herd.list.len() - 1
-                    }
-                };
-                let o = &mut herd.list[i];
-                o.hp = int(&r[5]) as i32;
-                if int(&r[4]) != 0 {
-                    o.ht = o.ht.max(0.2);
-                }
-                if int(&r[7]) > 0 {
-                    o.mx = int(&r[7]) as i32;
-                }
-                net.mob_to.insert(id, p);
+                let Some(p) = pen.list.iter_mut().find(|p| p.id == int(&r[0]) as u32) else { continue };
+                p.name = txt(&r[1]).chars().take(8).collect();
+                p.aff = int(&r[2]).clamp(0, 100) as i32;
+                p.fed = int(&r[3]).max(0) as u32;
+                p.pat = int(&r[4]).max(0) as u32;
+                p.mode = int(&r[5]).clamp(0, 1) as u8;
+                p.o = clean_name(&txt(&r[6]));
+                p.wild = false;
             }
-            for i in (0..herd.list.len()).rev() {
-                if !seen.contains(&herd.list[i].id) {
-                    herd.kill(i);
+        }
+        "pet" => {
+            if m["a"] == "used" {
+                if m["take"] == true && !inv.creative {
+                    inv.take_held();
+                }
+                if m["tame"] == true {
+                    inv.notes.push(crate::prog::Ev::Tame);
+                }
+                if m["fed"] == true {
+                    inv.notes.push(crate::prog::Ev::Feed);
+                }
+                if let Some(h) = m["hint"].as_array().filter(|h| h.len() == 2) {
+                    inv.show_hint(&plain(&txt(&h[0])), num(&h[1]).clamp(0.5, 5.0));
+                }
+                if let Some(t) = m["toast"].as_str() {
+                    inv.toast(plain(t));
                 }
             }
-            drop(herd);
-            for r in m["pl"].as_array().into_iter().flatten() {
-                let r = r.as_array().map(|v| &v[..]).unwrap_or(&[]);
-                if r.len() < 13 {
-                    continue;
-                }
-                let Some(q) = net.players.iter_mut().find(|q| q.id == int(&r[0]) as u32) else { continue };
-                q.to = from_web(num(&r[1]), num(&r[2]), num(&r[3]));
-                q.ta = num(&r[4]);
-                q.tb = num(&r[5]);
-                q.fly = int(&r[6]) != 0;
-                q.dead = int(&r[7]) != 0;
-                q.held = int(&r[8]).clamp(0, u16::MAX as i64) as Id;
-                if int(&r[9]) != 0 {
-                    q.ht = 0.25;
-                }
-                q.cr = int(&r[10]) != 0;
-                q.j = int(&r[11]) as i32;
-                q.lv = int(&r[12]) as i32;
-                q.lk = r.get(13).map_or(0, |v| int(v).clamp(0, u16::MAX as i64) as u16);
+        }
+        "chest" => guest_chest_msg(net, g, inv, me, m),
+        "fx" => {
+            for s in fx_of(m) {
+                play(&mut g.fx, &s);
             }
         }
         "join" => {
-            let p = from_web(num(&m["x"]), num(&m["y"]), num(&m["z"]));
+            let p = pt(m).unwrap_or_default();
             let n = txt(&m["n"]);
             net.players.push(Other::new(int(&m["id"]) as u32, &n, int(&m["c"]) as usize % MAX, p));
             net.sys(format!("👋 {n} 加入了"));
@@ -1326,7 +1781,7 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
         "sys" => net.sys(txt(&m["m"])),
         "hurt" => {
             let d = (int(&m["d"]) as i32).clamp(1, 20);
-            let from = (m["fx"].is_number() && m["fz"].is_number()).then(|| (num(&m["fx"]) - OFF, num(&m["fz"]) - OFF));
+            let from = (m["fx"].is_number() && m["fz"].is_number()).then(|| (num(&m["fx"]), num(&m["fz"])));
             let c = inv.creative;
             g.health.hurt(d, from, &mut me.body, c);
         }
@@ -1337,17 +1792,25 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
         }
         "give" => {
             let feet = me.body.pos;
+            let picked = m["pk"] == 1;
             for r in m["l"].as_array().into_iter().flatten() {
-                let r = r.as_array().map(|v| &v[..]).unwrap_or(&[]);
+                let r = row(r);
                 let (Some(id), Some(n)) = (r.first().map(int), r.get(1).map(int)) else { continue };
                 let gg = r.get(2).map(int).unwrap_or(0).clamp(0, u32::MAX as i64) as u32;
                 if !(1..=u16::MAX as i64).contains(&id) || !items::exists(id as Id) {
                     continue;
                 }
-                let left = inv.give(id as Id, n.clamp(1, 64) as u16, gg);
+                let n = n.clamp(1, 999) as u16;
+                let left = inv.give(id as Id, n, gg);
                 if left > 0 {
-                    g.drops.at_feet(feet, items::Slot { id: id as Id, n: left, g: gg });
+                    g.drops.at_feet(feet, Slot { id: id as Id, n: left, g: gg });
                 }
+                if picked {
+                    inv.picked(id as Id, n);
+                }
+            }
+            if picked {
+                g.sfx.play(crate::sound::Snd::Pickup);
             }
             g.wallet.coins += int(&m["c"]).clamp(0, 1_000_000) as u32;
             for t in m["ts"].as_array().into_iter().flatten() {
@@ -1402,8 +1865,219 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
     }
 }
 
-/// 房主的世界到了:換掉畫面上的世界(只在記憶體裡,自己的存檔不動),站到房主旁邊
-fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, chunks: Vec<(ChunkPos, Vec<u8>)>, f: &Value, wipe: &mut Vec<bevy::prelude::Entity>) {
+/// 客人:房主說箱子裡是什麼、說不行、說箱子不見了
+fn guest_chest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &Me, m: &Value) {
+    let Some(p) = cell(&m["p"]) else { return };
+    let Some(gc) = net.gchest.as_mut().filter(|c| c.at == p) else { return };
+    let feet = me.body.pos;
+    let Some(local) = g.world.chest_mut(p[0], p[1], p[2]).map(|c| *c) else { return };
+    let s = match m["a"].as_str().unwrap_or("") {
+        "data" => {
+            let Some(s) = slots_of(&m["s"]) else { return };
+            match gc.base {
+                // 房主的還沒到就先動了:動的不算,退回背包
+                None => {
+                    let pre = gc.pre;
+                    gc.base = Some(s);
+                    undo(g, inv, feet, &local, &pre);
+                }
+                Some(base) if local == base => gc.base = Some(s),
+                // 自己這邊還有沒送的:先送(房主那邊變了的話會說不行)
+                Some(base) => {
+                    if let Some(h) = net.links.first() {
+                        send(h, &json!({"t": "chest", "a": "set", "p": p, "from": slots_json(&base), "to": slots_json(&local)}), false);
+                    }
+                    gc.base = Some(local);
+                    return;
+                }
+            }
+            s
+        }
+        // 房主那邊已經變了(有人同時在動):這次動的退回背包,換成房主那邊的樣子
+        "no" => {
+            let (Some(s), Some(from), Some(to)) = (slots_of(&m["s"]), slots_of(&m["from"]), slots_of(&m["to"])) else { return };
+            let base = gc.base.unwrap_or(local);
+            gc.base = Some(s);
+            undo(g, inv, feet, &to, &from);
+            undo(g, inv, feet, &local, &base);
+            inv.show_hint("箱子剛被別人動過了", 1.5);
+            s
+        }
+        "gone" => {
+            g.world.take_chest(p[0], p[1], p[2]);
+            net.gchest = None;
+            inv.chest = None;
+            inv.dirty = true;
+            return;
+        }
+        _ => return,
+    };
+    if let Some(c) = g.world.chest_mut(p[0], p[1], p[2]) {
+        *c = s;
+    }
+    inv.dirty = true;
+}
+
+/// 客人:房主傳來的怪物、動物、箭、地上的東西、其他玩家。有的照 id 更新,沒傳來的拿掉,新的生出來
+fn ent(net: &mut Net, g: &mut Game, m: &Value) {
+    use crate::mobs::Held;
+    let mut herd = g.herd();
+    let mut seen: HashSet<u32> = HashSet::new();
+    net.mob_to.clear();
+    for r in row(&m["m"]) {
+        let r = row(r);
+        if r.len() < 8 {
+            continue;
+        }
+        let id = int(&r[0]) as u32;
+        let k = (int(&r[6]) as usize).min(crate::mobs::KINDS.len() - 1);
+        let p = [num(&r[1]), num(&r[2]), num(&r[3])];
+        seen.insert(id);
+        let i = match herd.list.iter().position(|o| o.id == id && o.k == k) {
+            Some(i) => i,
+            None => {
+                if let Some(j) = herd.list.iter().position(|o| o.id == id) {
+                    herd.kill(j);
+                }
+                herd.list.push(Held::New(crate::mobs::Mob::new(id, k, p[0], p[1], p[2])));
+                herd.list.len() - 1
+            }
+        };
+        let o = &mut herd.list[i];
+        o.hp = int(&r[5]) as i32;
+        if int(&r[4]) != 0 {
+            o.ht = o.ht.max(0.2);
+        }
+        if int(&r[7]) > 0 {
+            o.mx = int(&r[7]) as i32;
+        }
+        net.mob_to.insert(id, p);
+    }
+    for i in (0..herd.list.len()).rev() {
+        if !seen.contains(&herd.list[i].id) {
+            herd.kill(i);
+        }
+    }
+    // 別人的箭:只給人看(ghost = 房主那邊的編號)
+    seen.clear();
+    for r in row(&m["ar"]) {
+        let r = row(r);
+        if r.len() < 8 {
+            continue;
+        }
+        let hid = int(&r[0]) as u32;
+        seen.insert(hid);
+        let (p, v) = ([num(&r[1]), num(&r[2]), num(&r[3])], [num(&r[4]), num(&r[5]), num(&r[6])]);
+        match herd.arrows.iter_mut().find(|a| a.ghost == Some(hid)) {
+            Some(a) => {
+                (a.x, a.y, a.z, a.vx, a.vy, a.vz) = (p[0], p[1], p[2], v[0], v[1], v[2]);
+                a.life = 4.0;
+            }
+            None => {
+                let mut a = crate::mobs::Arrow::new(p, v, 4.0, 0);
+                a.k = int(&r[7]).clamp(0, 4) as u8;
+                a.ghost = Some(hid);
+                herd.arrows.push(Held::New(a));
+            }
+        }
+    }
+    for i in (0..herd.arrows.len()).rev() {
+        if herd.arrows[i].ghost.is_some_and(|h| !seen.contains(&h)) {
+            herd.kill_arrow(i);
+        }
+    }
+    drop(herd);
+    // 動物
+    seen.clear();
+    net.pet_to.clear();
+    let mut pen = g.pets.pen();
+    for r in row(&m["p"]) {
+        let r = row(r);
+        if r.len() < 11 {
+            continue;
+        }
+        let id = int(&r[0]) as u32;
+        let s = (int(&r[1]).max(0) as usize).min(crate::pets::PETS.len() - 1);
+        let p = [num(&r[2]), num(&r[3]), num(&r[4])];
+        let wild = int(&r[8]) != 0;
+        seen.insert(id);
+        let i = match pen.list.iter().position(|q| q.id == id && q.s == s) {
+            Some(i) => i,
+            None => {
+                if let Some(j) = pen.list.iter().position(|q| q.id == id) {
+                    pen.kill(j);
+                }
+                let mut rng = crate::pets::Rng(id.max(1));
+                pen.list.push(Held::New(crate::pets::Pet::new(id, s, p, wild, &mut rng)));
+                pen.list.len() - 1
+            }
+        };
+        let q = &mut pen.list[i];
+        q.amp = num(&r[6]);
+        q.grown = num(&r[7]).clamp(0.3, 1.0);
+        q.wild = wild;
+        q.hit = num(&r[9]);
+        q.rest = num(&r[10]);
+        net.pet_to.insert(id, (p, num(&r[5])));
+    }
+    for i in (0..pen.list.len()).rev() {
+        if !seen.contains(&pen.list[i].id) {
+            pen.kill(i);
+        }
+    }
+    drop(pen);
+    // 地上的東西
+    seen.clear();
+    net.drop_to.clear();
+    let mut pile = crate::drops::pile(&mut g.drops, &mut g.drop_q);
+    for r in row(&m["dr"]) {
+        let r = row(r);
+        if r.len() < 7 {
+            continue;
+        }
+        let (id, it, n) = (int(&r[0]) as u32, int(&r[1]), int(&r[2]));
+        if !(1..=u16::MAX as i64).contains(&it) || !items::exists(it as Id) || n < 1 {
+            continue;
+        }
+        let s = Slot { id: it as Id, n: n.min(u16::MAX as i64) as u16, g: int(&r[3]).clamp(0, u32::MAX as i64) as u32 };
+        let p = [num(&r[4]), num(&r[5]), num(&r[6])];
+        seen.insert(id);
+        match pile.list.iter_mut().find(|d| d.id == id) {
+            Some(d) => d.s = s,
+            None => pile.mirror(id, s, p),
+        }
+        net.drop_to.insert(id, p);
+    }
+    for i in (0..pile.list.len()).rev() {
+        if !seen.contains(&pile.list[i].id) {
+            pile.kill(i);
+        }
+    }
+    drop(pile);
+    for r in row(&m["pl"]) {
+        let r = row(r);
+        if r.len() < 13 {
+            continue;
+        }
+        let Some(q) = net.players.iter_mut().find(|q| q.id == int(&r[0]) as u32) else { continue };
+        q.to = [num(&r[1]), num(&r[2]), num(&r[3])];
+        q.ta = num(&r[4]);
+        q.tb = num(&r[5]);
+        q.fly = int(&r[6]) != 0;
+        q.dead = int(&r[7]) != 0;
+        q.held = int(&r[8]).clamp(0, u16::MAX as i64) as Id;
+        if int(&r[9]) != 0 {
+            q.ht = 0.25;
+        }
+        q.cr = int(&r[10]) != 0;
+        q.j = int(&r[11]) as i32;
+        q.lv = int(&r[12]) as i32;
+        q.lk = r.get(13).map_or(0, |v| int(v).clamp(0, u16::MAX as i64) as u16);
+    }
+}
+
+/// 房主歡迎了:換掉畫面上的世界(只在記憶體裡,自己的存檔不動),站到房主旁邊。區塊接著照站的地方送來
+fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, f: &Value, wipe: &mut Vec<bevy::prelude::Entity>) {
     for (_, es) in g.chunks.entities.drain() {
         wipe.extend(es.into_iter().flatten());
     }
@@ -1416,20 +2090,9 @@ fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, chunks: Vec<(
     g.chunks.torch.clear();
     g.chunks.tasks.clear();
     g.chunks.pending.clear();
-    for (cp, blocks) in chunks {
-        let mut c = Chunk::empty();
-        for (i, &b) in blocks.iter().enumerate() {
-            if block::is_farm_cell(b) {
-                c.farm.insert(i as u16, if b == block::FARM_W || b == block::FARM_FW { 24.0 } else { 0.0 });
-            }
-        }
-        c.blocks = blocks;
-        self_shadow(net, cp, &c.blocks);
-        g.world.chunks.insert(cp, c);
-        g.chunks.pending.insert(cp);
-    }
-    let gr: Vec<Value> = f["g"].as_array().cloned().unwrap_or_default();
-    apply_edits(net, &mut g.world, &[], Some(&gr), false);
+    net.shadow.clear();
+    net.part = None;
+    net.gchest = None;
     g.farm.discovered = 0;
     for c in f["disc"].as_array().into_iter().flatten() {
         let c = int(c);
@@ -1440,14 +2103,27 @@ fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, chunks: Vec<(
     g.clock.day = int(&f["day"]).max(1) as u32;
     g.clock.tod = num(&f["tod"]).rem_euclid(1.0);
     set_weather(&mut g.clock, f);
+    // 怪物、動物、地上的東西都是房主的:這裡只照著畫,自己做的事告訴房主
     g.mobs.clear();
     g.mobs.remote = true;
     g.pets.clear();
+    g.pets.st.remote = true;
+    g.pets.st.me = net.name.clone();
     g.drops.clear();
+    g.drops.remote = true;
+    g.fx.relay = true;
+    // 村民、地城、Boss 的祭壇:房主世界的
     g.story.clear_npcs();
-    g.story.dungeons.clear();
+    for s in row(&f["npc"]) {
+        let s = row(s);
+        if s.len() == 4 {
+            g.story.born_npcs.push(crate::village::Spot { x: num(&s[0]), y: num(&s[1]), z: num(&s[2]), a: num(&s[3]) });
+        }
+    }
+    g.story.dungeons = crate::dungeon::from_text(f["dun"].as_str().unwrap_or(""));
     g.story.arenas = crate::arena::from_json(&f["alt"]);
     g.mining.at = None;
+    inv.chest = None;
     me.body = crate::physics::Player::new(net.spawn);
     me.ready = false;
     me.from_save = true;
@@ -1461,11 +2137,7 @@ fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, chunks: Vec<(
     inv.toast(format!("來到了 {host} 的世界"));
 }
 
-fn self_shadow(net: &mut Net, cp: ChunkPos, b: &[u8]) {
-    net.shadow.insert(cp, b.to_vec());
-}
-
-/// 其他人、客人那邊的怪物:滑到最後看到的地方(太遠就直接過去)
+/// 其他人、客人那邊的怪物、動物、地上的東西:滑到最後看到的地方(太遠就直接過去)
 fn smooth(net: &mut Net, g: &mut Game, dt: f32) {
     let k = (dt * 12.0).min(1.0);
     for q in &mut net.players {
@@ -1498,30 +2170,32 @@ fn smooth(net: &mut Net, g: &mut Game, dt: f32) {
         o.ws += mv * 5.0;
         o.moving = mv > 1e-4;
     }
+    for mut p in g.pets.q.iter_mut() {
+        let Some(&(t, a)) = net.pet_to.get(&p.id) else { continue };
+        let (ox, oz) = (p.x, p.z);
+        if (t[0] - p.x).hypot(t[2] - p.z) > 8.0 {
+            (p.x, p.y, p.z) = (t[0], t[1], t[2]);
+        } else {
+            p.x += (t[0] - p.x) * k;
+            p.y += (t[1] - p.y) * k;
+            p.z += (t[2] - p.z) * k;
+        }
+        p.a = ang(p.a, a, k);
+        let mv = (p.x - ox).hypot(p.z - oz);
+        p.t += dt * 1.2 + mv * 4.5;
+        p.hit = (p.hit - dt).max(0.0);
+    }
+    for mut d in g.drop_q.iter_mut() {
+        let Some(t) = net.drop_to.get(&d.id) else { continue };
+        for i in 0..3 {
+            d.p[i] += (t[i] - d.p[i]) * k;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn region_pack_roundtrip() {
-        let mut w = World::default();
-        for cp in region() {
-            let mut c = Chunk::empty();
-            for i in 0..LEN {
-                c.blocks[i] = if i < 256 * 10 { 7 } else if (i + (cp.0 + 8) as usize * 3) % 97 == 0 { 3 } else { AIR };
-            }
-            w.chunks.insert(cp, c);
-        }
-        let b = pack_region(&w);
-        let back = unpack_region(&b).unwrap();
-        assert_eq!(back.len(), 256);
-        for (cp, bl) in back {
-            assert_eq!(bl, w.chunks[&cp].blocks, "{cp:?}");
-        }
-        assert!(unpack_region(&b[..b.len() - 2]).is_err());
-    }
 
     #[test]
     fn emoji_out() {
@@ -1530,12 +2204,80 @@ mod tests {
         assert_eq!(plain("⚔ 房主打開了玩家互打"), "房主打開了玩家互打");
     }
 
+    /// 一塊拆成幾段再湊回來:一樣;少了開頭、多了資料都算壞掉
     #[test]
-    fn web_cell_index() {
-        assert_eq!(widx(-128, 0, -128), 0);
-        assert_eq!(widx(127, 63, 127), (63 << 16) | (255 << 8) | 255);
-        assert_eq!(wcell(widx(5, 20, -7)), Some((5, 20, -7)));
-        assert_eq!(wcell(-1), None);
+    fn chunk_pieces_roundtrip() {
+        for n in [0usize, 10, PIECE - 13, PIECE - 12, PIECE * 3 + 7] {
+            let data: Vec<u8> = (0..n).map(|i| (i * 7 % 251) as u8).collect();
+            let ps = pieces((-3, 12), &data);
+            assert!(ps.iter().all(|p| p.len() <= PIECE));
+            let mut part = None;
+            let mut got = None;
+            for (i, p) in ps.iter().enumerate() {
+                let r = feed(&mut part, p).unwrap();
+                if i + 1 < ps.len() {
+                    assert!(r.is_none());
+                } else {
+                    got = r;
+                }
+            }
+            assert_eq!(got, Some(((-3, 12), data)));
+        }
+        let mut part = None;
+        assert!(feed(&mut part, b"+abc").is_err());
+        let ps = pieces((0, 0), &[1, 2, 3]);
+        let mut long = ps[0].clone();
+        long.push(9);
+        assert!(feed(&mut part, &long).is_err());
+    }
+
+    /// 改過的區塊照存檔的格式送(箱子拿掉):收回來方塊、作物都一樣
+    #[test]
+    fn chunk_send_keeps_blocks() {
+        let mut c = Chunk::empty();
+        for i in 0..c.blocks.len() {
+            c.blocks[i] = if i < 256 * 12 { 3 } else if i % 97 == 0 { 7 } else { block::AIR };
+        }
+        c.blocks[256 * 12 + 5] = CROP0;
+        c.farm.insert(256 * 12 + 5, 0.5);
+        c.chests.insert(9, Box::new([Slot::new(1, 3); CHEST_SLOTS]));
+        let mut s = c.clone();
+        s.chests.clear();
+        let data = crate::save::encode(&s);
+        let mut part = None;
+        let mut out = None;
+        for p in pieces((1, 1), &data) {
+            out = feed(&mut part, &p).unwrap();
+        }
+        let back = crate::save::decode(&out.unwrap().1).unwrap();
+        assert_eq!(back.blocks, c.blocks);
+        assert_eq!(back.farm.get(&(256 * 12 + 5)), Some(&0.5));
+        assert!(back.chests.is_empty(), "箱子裡的東西不送");
+    }
+
+    /// 箱子的內容送過去再讀回來一樣;不認得的東西當空的、太多的改成一組
+    #[test]
+    fn chest_slots_json() {
+        let mut s = [Slot::EMPTY; CHEST_SLOTS];
+        s[0] = Slot::new(items::DARK_CORE, 5);
+        s[3] = Slot { id: items::DARK_CORE, n: 1, g: 77 };
+        assert_eq!(slots_of(&slots_json(&s)), Some(s));
+        let mut v = slots_json(&s);
+        v[1] = json!([60000, 3, 0]);
+        v[2] = json!([items::DARK_CORE, 50000, 0]);
+        let got = slots_of(&v).unwrap();
+        assert!(got[1].is_empty());
+        assert_eq!(got[2].n, items::max_stack(items::DARK_CORE));
+        assert_eq!(slots_of(&json!([])), None);
+    }
+
+    /// 箱子動了什麼:照東西和屬性算多了、少了幾個
+    #[test]
+    fn chest_delta() {
+        let a = [Slot::new(5, 10), Slot::new(5, 3), Slot { id: 9, n: 1, g: 4 }, Slot::EMPTY];
+        let b = [Slot::new(5, 20), Slot::new(8, 2), Slot::EMPTY, Slot::EMPTY];
+        assert_eq!(delta(&a, &b), vec![(5, 0, -7), (8, 0, -2), (9, 4, 1)]);
+        assert!(delta(&a, &a).is_empty());
     }
 }
 
@@ -1604,15 +2346,12 @@ pub fn system(
     }
 }
 
-/// 房主傳來的天氣:桌面版房主會給五個地區各自的(wxr);網頁版房主只有一種(wx 0..2),五個地區都用它
+/// 房主傳來的天氣:五個地區各自的(wxr)
 fn set_weather(c: &mut crate::Clock, m: &Value) {
     let top = crate::weather::KINDS as i64 - 1;
-    match m["wxr"].as_array().filter(|a| a.len() == 5) {
-        Some(a) => {
-            for (i, v) in a.iter().enumerate() {
-                c.wx[i] = int(v).clamp(0, top) as u8;
-            }
+    if let Some(a) = m["wxr"].as_array().filter(|a| a.len() == 5) {
+        for (i, v) in a.iter().enumerate() {
+            c.wx[i] = int(v).clamp(0, top) as u8;
         }
-        None => c.wx = [int(&m["wx"]).clamp(0, 2) as u8; 5],
     }
 }

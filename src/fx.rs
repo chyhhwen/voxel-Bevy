@@ -32,7 +32,20 @@ pub struct Fx {
     parts: Vec<Part>,
     rings: Vec<Ring>,
     rng: u32,
+    /// 連線時:自己這邊做出來的特效也記一份,mp 送給一起玩的人(他們收到的用 play_* 放,不會再傳回來)
+    pub relay: bool,
+    pub sent: Vec<Sent>,
 }
+
+/// 要送給一起玩的人的特效
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sent {
+    Puff(Puff),
+    Ring(&'static str, [f32; 3]),
+}
+
+/// 光圈的名字(連線收到的字串換回這裡的)
+pub const RINGS: [&str; 11] = ["whirl", "roar", "boom", "eagle", "rain", "meteor", "charge", "wall", "ward", "heal", "summon"];
 
 /// 每種光圈留多久(網頁版 FX_DUR)
 fn dur(name: &str) -> f32 {
@@ -56,7 +69,14 @@ impl Fx {
         (self.rng >> 8) as f32 / 16_777_216.0
     }
     pub fn puff(&mut self, f: &Puff) {
-        for _ in 0..f.n {
+        if self.relay {
+            self.sent.push(Sent::Puff(f.clone()));
+        }
+        self.play_puff(f);
+    }
+    /// 放一團粒子(別人那邊來的:不再送出去)
+    pub fn play_puff(&mut self, f: &Puff) {
+        for _ in 0..f.n.min(60) {
             if self.parts.len() >= MAX {
                 self.parts.remove(0);
             }
@@ -70,6 +90,12 @@ impl Fx {
         }
     }
     pub fn ring(&mut self, name: &'static str, p: [f32; 3]) {
+        if self.relay {
+            self.sent.push(Sent::Ring(name, p));
+        }
+        self.play_ring(name, p);
+    }
+    pub fn play_ring(&mut self, name: &'static str, p: [f32; 3]) {
         self.rings.push(Ring { name, p: Vec3::from_array(p), t: 0.0 });
     }
     pub fn tick(&mut self, h: f32) {

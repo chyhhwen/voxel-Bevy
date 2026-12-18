@@ -235,7 +235,7 @@ pub fn draw(time: Res<Time>, world: Res<crate::world::World>, clock: Res<crate::
             }
         }
     }
-    for pt in pets.view().0.into_iter().filter(|q| !q.wild) {
+    for pt in pets.view().mine() {
         disc(data, pt.x, pt.z, 2.0, [255, 255, 255], None);
     }
     for m in &mobs {

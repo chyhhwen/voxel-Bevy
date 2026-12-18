@@ -19,7 +19,7 @@ pub(crate) fn mark_around(world: &World, ch: &mut Chunks, cp: ChunkPos) {
 }
 
 /// 載入視距內缺的區塊(近的先),卸下太遠的(改過的先存檔)
-/// 馬上載入(或生成)一個區塊(開房間時一次載入一起玩的整個世界)
+/// 馬上載入(或生成)一個區塊(房主要送區塊給客人時用)
 pub(crate) fn load_chunk_now(g: &mut Game, cp: ChunkPos) {
     if !g.world.chunks.contains_key(&cp) {
         load_chunk(&mut g.world, &mut g.chunks, &g.saves, &g.terrain, cp);
@@ -34,10 +34,31 @@ pub(crate) fn load_chunk(world: &mut World, ch: &mut Chunks, saves: &Saves, terr
     mark_around(world, ch, cp);
 }
 
+/// 客人:房主送來(或照種子自己生)的一塊放進世界
+pub(crate) fn put_chunk(world: &mut World, ch: &mut Chunks, cp: ChunkPos, chunk: world::Chunk) {
+    if world.chunks.contains_key(&cp) {
+        world.forget_chunk(cp);
+    }
+    world.chunks.insert(cp, chunk);
+    mark_around(world, ch, cp);
+}
+
+/// 客人:房主說這塊太遠了,拿掉(不存檔;畫面上的實體交給呼叫的人拿掉)
+pub(crate) fn drop_chunk(world: &mut World, ch: &mut Chunks, cp: ChunkPos) -> Vec<Entity> {
+    if world.chunks.remove(&cp).is_none() {
+        return Vec::new();
+    }
+    world.forget_chunk(cp);
+    ch.torch.remove(&cp);
+    ch.pending.remove(&cp);
+    ch.tasks.remove(&cp);
+    ch.entities.remove(&cp).map(|es| es.into_iter().flatten().collect()).unwrap_or_default()
+}
+
 pub(crate) fn stream_chunks(mut commands: Commands, mut world: ResMut<World>, mut ch: ResMut<Chunks>, saves: Res<Saves>, terrain: Res<Terrain>, net: Res<mp::Net>, mut me: Single<&mut Me>) {
     let center = chunk_of(me.body.pos);
     let mut missing: Vec<(i32, ChunkPos)> = Vec::new();
-    // 在朋友的世界:只有房主傳來的那一塊,不載入、不生成、不存
+    // 在朋友的世界:區塊是房主送來的(房主叫拿掉才拿掉),這裡不載入、不卸下、不存
     let guest = net.guest();
     let host = net.host();
     for dz in -VIEW..=VIEW {
@@ -60,8 +81,8 @@ pub(crate) fn stream_chunks(mut commands: Commands, mut world: ResMut<World>, mu
         .copied()
         .filter(|cp| {
             let (dx, dz) = (cp.0 - center.0, cp.1 - center.1);
-            // 開房間時一起玩的世界一直載著(客人在那裡走動)
-            !guest && !(host && mp::in_region(*cp)) && dx * dx + dz * dz > (VIEW + 2) * (VIEW + 2)
+            // 客人不自己載區塊(房主送來的才有);房主那邊有客人看得到的區塊一直載著
+            !guest && !(host && net.holds(*cp)) && dx * dx + dz * dz > (VIEW + 2) * (VIEW + 2)
         })
         .collect();
     for cp in far {

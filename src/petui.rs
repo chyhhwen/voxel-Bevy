@@ -55,7 +55,7 @@ fn btn(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, h: PetHit, warn
 
 pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, pets: &pets::PetsMut, day: u32, eggs: &[EggRow], icons: &Icons, font: &UiFont) {
     let all = pets.view();
-    let mine: Vec<&pets::Pet> = all.0.into_iter().filter(|q| !q.wild).collect();
+    let mine: Vec<&pets::Pet> = all.mine().copied().collect();
     p.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
         text(
             r,
@@ -201,19 +201,25 @@ pub fn press(h: PetHit, inv: &mut Inv, pets: &mut pets::Pen, window: &mut Window
         finish_rename(inv, pets, window, true);
     }
     match h {
-        PetHit::Mode(id) => pets.toggle_mode(id),
+        PetHit::Mode(id) => {
+            pets.toggle_mode(id);
+            pets.ask(id, "mode", "");
+        }
         PetHit::Call(id) => {
             if let Some(q) = pets.list.iter_mut().find(|q| q.id == id) {
                 q.mode = 0;
             }
             pets.calls.push(id);
+            pets.ask(id, "call", "");
         }
         PetHit::CallAll => {
-            let ids: Vec<u32> = pets.list.iter().filter(|q| !q.wild).map(|q| q.id).collect();
-            for q in pets.list.iter_mut().filter(|q| !q.wild) {
+            let me = pets.me.clone();
+            let ids: Vec<u32> = pets.list.iter().filter(|q| q.mine(&me)).map(|q| q.id).collect();
+            for q in pets.list.iter_mut().filter(|q| q.mine(&me)) {
                 q.mode = 0;
             }
             pets.calls.extend(ids);
+            pets.ask(0, "callall", "");
         }
         PetHit::Free(id) => {
             let now = inv.clock_now();
@@ -222,6 +228,7 @@ pub fn press(h: PetHit, inv: &mut Inv, pets: &mut pets::Pen, window: &mut Window
                 if let Some(msg) = pets.free(id) {
                     inv.toast(msg);
                 }
+                pets.ask(id, "free", "");
             } else {
                 inv.free_arm = (id, now); // 放生要按兩下
             }
@@ -244,6 +251,7 @@ pub fn finish_rename(inv: &mut Inv, pets: &mut pets::Pen, window: &mut Window, k
     if let Some((id, s)) = inv.rename.take() {
         if keep {
             pets.rename(id, &s);
+            pets.ask(id, "name", &s);
         }
         window.ime_enabled = false;
         inv.dirty = true;

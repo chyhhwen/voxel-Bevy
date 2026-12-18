@@ -1,7 +1,5 @@
 //! 天氣:每個地區各自的天氣,一陣一陣地換(一陣 2–6 個遊戲小時),清晨可能起霧;
 //! 雨、雪、火山灰是真的在身邊落下的小東西(屋簷下、地底、地城裡不會有);雷雨會打閃電。
-//!
-//! 網頁版只有晴、雨、雪三種:連線、讀網頁版存檔時用 `to_web` 換回那三種。
 
 use bevy::asset::RenderAssetUsages;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
@@ -30,15 +28,6 @@ pub const FOG_SIGHT: f32 = 8.0;
 pub const RAIN_MOBS: f32 = 1.5;
 /// 閃電打在你身邊 12 格內的機率(其他的打在 15–70 格外)
 pub const BOLT_NEAR: f32 = 1.0 / 6.0;
-
-/// 給網頁版看的天氣(它只有 0 晴、1 雨、2 雪)
-pub fn to_web(k: u8) -> u8 {
-    match k {
-        RAIN | STORM => 1,
-        SNOW => 2,
-        _ => 0,
-    }
-}
 
 /// 會把田澆濕的天氣
 pub fn wet(k: u8) -> bool {

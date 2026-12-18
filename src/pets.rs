@@ -399,6 +399,8 @@ pub struct Pet {
     gr: bool,
     pub wild: bool,
     pub name: String,
+    /// 主人的名字(連線時客人馴服的);空的 = 這個世界的主人
+    pub o: String,
     /// 好感 0–100
     pub aff: i32,
     /// 哪一天餵過、摸過
@@ -443,12 +445,16 @@ pub struct Pet {
 }
 
 impl Pet {
+    /// 是 me 的寵物(馴服了、主人是 me)
+    pub fn mine(&self, me: &str) -> bool {
+        !self.wild && self.o == me
+    }
     /// 截圖用:馬上開始做某件事(1 蹭你、2 追著玩,ph 是繞圈的起點),做久一點
     pub fn act(&mut self, mood: u8, ph: f32) {
         (self.mood, self.ph, self.fun) = (mood, ph, 99.0);
         self.mt = if mood == 2 { 99.0 } else { 5.0 };
     }
-    fn new(id: u32, s: usize, [x, y, z]: [f32; 3], wild: bool, rng: &mut Rng) -> Pet {
+    pub(crate) fn new(id: u32, s: usize, [x, y, z]: [f32; 3], wild: bool, rng: &mut Rng) -> Pet {
         Pet {
             id,
             s,
@@ -460,6 +466,7 @@ impl Pet {
             gr: false,
             wild,
             name: String::new(),
+            o: String::new(),
             aff: 0,
             fed: 0,
             pat: 0,
@@ -540,6 +547,22 @@ pub struct Out {
     pub gives: Vec<(Id, u16)>,
     /// 改了地形(鴨子吃掉雜草):要重畫
     pub edits: Vec<[i32; 3]>,
+    /// 別人(連線的客人)的寵物找到的:給誰、什麼、幾個 · 給誰看的通知
+    pub owed: Vec<(String, Id, u16)>,
+    pub owed_toasts: Vec<(String, String)>,
+}
+
+impl Out {
+    /// 寵物找到東西:給牠的主人
+    fn give(&mut self, p: &Pet, id: Id, n: u16, toast: String) {
+        if p.o.is_empty() {
+            self.gives.push((id, n));
+            self.toasts.push(toast);
+        } else {
+            self.owed.push((p.o.clone(), id, n));
+            self.owed_toasts.push((p.o.clone(), toast));
+        }
+    }
 }
 
 /// 右鍵點動物的結果
@@ -563,6 +586,9 @@ pub struct Morning {
     pub gives: Vec<(Id, u16)>,
     pub coins: u32,
     pub toasts: Vec<String>,
+    /// 客人的寵物帶回來的(給誰、什麼、幾個)、撿的金幣
+    pub owed: Vec<(String, Id, u16)>,
+    pub owed_coins: Vec<(String, u32)>,
 }
 
 #[derive(bevy::prelude::Resource)]
@@ -585,11 +611,22 @@ pub struct Pets {
     /// 你站著不動幾秒了、上一步在哪
     still: f32,
     last: [f32; 2],
+    /// 自己的名字(寵物的 o 跟它一樣才是「你的」);自己的世界是空的,在朋友的世界是連線的名字
+    pub me: String,
+    /// 在朋友的世界:動物是房主的,寵物頁按的(哪隻、做什麼、字)記在這裡給房主
+    pub remote: bool,
+    pub asks: Vec<(u32, &'static str, String)>,
 }
 
 impl Pets {
     pub fn new(seed: u32) -> Pets {
-        Pets { born: Vec::new(), gone: Vec::new(), wipe: false, seen: 0, tamed: 0, coins: 0, seq: 0, spawn_t: 2.0, think_t: 0.0, rng: Rng(seed.max(1)), calls: Vec::new(), still: 0.0, last: [0.0, 0.0] }
+        Pets { born: Vec::new(), gone: Vec::new(), wipe: false, seen: 0, tamed: 0, coins: 0, seq: 0, spawn_t: 2.0, think_t: 0.0, rng: Rng(seed.max(1)), calls: Vec::new(), still: 0.0, last: [0.0, 0.0], me: String::new(), remote: false, asks: Vec::new() }
+    }
+    /// 在朋友的世界:寵物頁按的事也告訴房主
+    pub fn ask(&mut self, id: u32, a: &'static str, v: &str) {
+        if self.remote {
+            self.asks.push((id, a, v.to_string()));
+        }
     }
     pub fn seen_n(&self) -> u32 {
         self.seen.count_ones()
@@ -608,21 +645,25 @@ impl Pets {
         let mut v: Vec<&Pet> = q.into_iter().filter(|p| !self.wipe && !self.gone.contains(&p.id)).collect();
         v.sort_by_key(|p| p.id);
         v.extend(self.born.iter());
-        View(v)
+        View(v, &self.me)
     }
 }
 
 /// 全部的動物排成一排,只看不改(照 id 排,第幾隻跟 `Pen` 一樣)
-pub struct View<'a>(pub Vec<&'a Pet>);
+pub struct View<'a>(pub Vec<&'a Pet>, pub &'a str);
 
 impl View<'_> {
     pub fn tamed_count(&self) -> usize {
-        self.0.iter().filter(|p| !p.wild).count()
+        self.0.iter().filter(|p| p.mine(self.1)).count()
+    }
+    /// 你的寵物
+    pub fn mine(&self) -> impl Iterator<Item = &&Pet> {
+        self.0.iter().filter(|p| p.mine(self.1))
     }
     /// 你的寵物裡有沒有這種能力的,在 (x, z) 的 r 格內(上下 dy 格)
     pub fn near(&self, abil: Abil, [x, y, z]: [f32; 3], r: f32, dy: f32) -> bool {
         self.0.iter().any(|p| {
-            !p.wild && PETS[p.s].abil == abil && (p.y - y).abs() <= dy && (p.x - x).powi(2) + (p.z - z).powi(2) <= r * r
+            p.mine(self.1) && PETS[p.s].abil == abil && (p.y - y).abs() <= dy && (p.x - x).powi(2) + (p.z - z).powi(2) <= r * r
         })
     }
     /// 準心(4 格內)指著的動物;block:準心指的方塊距離(動物在方塊後面就不算)
@@ -764,7 +805,7 @@ impl<'a> Pen<'a> {
     }
     /// 只看不改的一排
     pub fn view(&self) -> View<'_> {
-        View(self.list.iter().map(|p| &**p).collect())
+        View(self.list.iter().map(|p| &**p).collect(), &self.st.me)
     }
     pub fn tamed_count(&self) -> usize {
         self.view().tamed_count()
@@ -1143,12 +1184,27 @@ impl Pen<'_> {
 
     /// 跟物理同樣的小步:出現、走路、跟著你、看家、咬怪物、幫忙做事
     #[allow(clippy::too_many_arguments)]
-    pub fn tick(&mut self, w: &mut World, l: &Lead, mobs: &mut mobs::Herd, sky: &Sky, h: f32, out: &mut Out, mob_out: &mut mobs::Out) {
+    /// others:連線時一起玩的人(名字、位置):他們身邊也會有動物,他們的寵物跟著他們
+    pub fn tick(&mut self, w: &mut World, l: &Lead, others: &[(String, Lead)], mobs: &mut mobs::Herd, sky: &Sky, h: f32, out: &mut Out, mob_out: &mut mobs::Out) {
         self.st.spawn_t -= h;
         if self.st.spawn_t <= 0.0 {
-            self.st.spawn_t = 4.0 + self.st.rng.f() * 3.0;
-            self.spawn_animal(w, l, sky);
+            self.st.spawn_t = (4.0 + self.st.rng.f() * 3.0) / (1 + others.len()) as f32;
+            let k = self.st.rng.pick(others.len() + 1);
+            let at = others.get(k).map_or(*l, |o| o.1);
+            self.spawn_animal(w, &at, sky);
         }
+        let host = *l;
+        // 每隻要看的人:野生的看最近的那個,寵物看主人(主人不在就待著不動)
+        let lead_of = |p: &Pet| -> Option<Lead> {
+            if p.wild {
+                let d = |q: &Lead| (q.x - p.x).powi(2) + (q.z - p.z).powi(2);
+                Some(others.iter().map(|o| o.1).fold(host, |a, b| if d(&b) < d(&a) { b } else { a }))
+            } else if p.o.is_empty() {
+                Some(host)
+            } else {
+                others.iter().find(|o| o.0 == p.o).map(|o| o.1)
+            }
+        };
         // 你站著不動多久了(寵物會坐下、跑來蹭你、找人玩)
         let mv = (l.x - self.st.last[0]).hypot(l.z - self.st.last[1]);
         self.st.still = if mv < 0.02 && !l.dead { self.st.still + h } else { 0.0 };
@@ -1162,9 +1218,11 @@ impl Pen<'_> {
         let mut list = std::mem::take(&mut self.list);
         // 寵物頁按了「叫過來」
         for id in std::mem::take(&mut self.st.calls) {
-            if let Some(p) = list.iter_mut().find(|p| p.id == id && !p.wild) {
+            if let Some(p) = list.iter_mut().find(|p| p.id == id && !p.wild)
+                && let Some(l) = lead_of(p)
+            {
                 p.mode = 0;
-                teleport(w, p, l, &mut mob_out.puffs);
+                teleport(w, p, &l, &mut mob_out.puffs);
             }
         }
         let fans = list.iter().filter(|p| !p.wild && p.mode == 0).count();
@@ -1196,6 +1254,14 @@ impl Pen<'_> {
             k -= 1;
             let p: &mut Pet = &mut list[k];
             let d = &PETS[p.s];
+            let Some(lead) = lead_of(p) else {
+                // 主人(客人)不在:原地待著
+                p.cd = (p.cd - h).max(0.0);
+                p.hit = (p.hit - h).max(0.0);
+                step(w, p, h, 0.0, 0.0, 0.0, None, rng);
+                continue;
+            };
+            let l = &lead;
             if pet_hits(w, p) {
                 // 有方塊放在牠站的地方:爬上去,不然離開那裡
                 let y0 = p.y;
@@ -1228,9 +1294,10 @@ impl Pen<'_> {
                     bury(&mut self.st.gone, list.remove(k));
                     continue;
                 }
-                if think && dist < 12.0 && self.st.seen >> p.s & 1 == 0 {
+                let hd = (host.x - p.x).hypot(host.z - p.z);
+                if think && hd < 12.0 && self.st.seen >> p.s & 1 == 0 {
                     let a = [p.x, p.y + p.h() / 2.0, p.z];
-                    if !line_blocked(w, a, [l.x, l.y + physics::EYE, l.z]) {
+                    if !line_blocked(w, a, [host.x, host.y + physics::EYE, host.z]) {
                         self.st.seen |= 1 << p.s;
                         out.toasts.push(format!("發現野生的{}!最愛吃{}(P 看圖鑑)", d.n, crate::items::name(d.food)));
                     }
@@ -1460,26 +1527,30 @@ impl Pen<'_> {
                 continue;
             }
             let name = self.list[k].name.clone();
+            // 客人的寵物帶回來的給客人(房主這邊記在 owed)
+            let owner = self.list[k].o.clone();
+            let mut pg: Vec<(Id, u16)> = Vec::new();
+            let mut pc = 0u32;
             let (px, py, pz) = (self.list[k].x, self.list[k].y, self.list[k].z);
             let rng = &mut self.st.rng;
             match PETS[s].abil {
                 Abil::Egg => {
-                    add(&mut got, ITEM_EGG, 1 + (aff >= 60) as u16 + (aff >= 100) as u16);
+                    add(&mut pg, ITEM_EGG, 1 + (aff >= 60) as u16 + (aff >= 100) as u16);
                     if rng.f() < 0.04 {
-                        add(&mut got, EGG as Id, 1);
+                        add(&mut pg, EGG as Id, 1);
                         news.push(format!("{name} 下了一顆寵物蛋!"));
                     }
                 }
-                Abil::Milk => add(&mut got, ITEM_MILK, 1 + (aff >= 70) as u16),
+                Abil::Milk => add(&mut pg, ITEM_MILK, 1 + (aff >= 70) as u16),
                 Abil::Pollen => {
                     if flowers_near(w, [px, py, pz], 8) {
-                        add(&mut got, ITEM_HONEY, 1 + (aff >= 80) as u16);
+                        add(&mut pg, ITEM_HONEY, 1 + (aff >= 80) as u16);
                     }
                 }
                 Abil::Coin => {
-                    m.coins += 5 + (aff / 4) as u32 + (rng.f() * 6.0) as u32;
+                    pc += 5 + (aff / 4) as u32 + (rng.f() * 6.0) as u32;
                     if rng.f() < 0.03 {
-                        add(&mut got, EGG as Id + 1, 1);
+                        add(&mut pg, EGG as Id + 1, 1);
                         news.push(format!("{name} 撿回一顆稀有寵物蛋!"));
                     }
                 }
@@ -1487,14 +1558,14 @@ impl Pen<'_> {
                     let known: Vec<usize> = (0..CROPS.len()).filter(|&c| farm.known(c) && farm::tier(c) <= 3).collect();
                     if !known.is_empty() {
                         let c = known[rng.pick(known.len())];
-                        add(&mut got, CROP_ITEM0 + c as Id, 1 + (aff >= 60) as u16);
+                        add(&mut pg, CROP_ITEM0 + c as Id, 1 + (aff >= 60) as u16);
                     }
                 }
                 Abil::Gift => {
                     let known: Vec<usize> = (0..CROPS.len()).filter(|&c| farm.known(c)).collect();
                     if !known.is_empty() {
                         let c = known[rng.pick(known.len())];
-                        add(&mut got, SEED0 + c as Id, 2);
+                        add(&mut pg, SEED0 + c as Id, 2);
                     }
                     if rng.f() < 0.2 {
                         // 偶爾:還沒人發現過、親代都知道的作物
@@ -1503,17 +1574,28 @@ impl Pen<'_> {
                             .collect();
                         if !next.is_empty() {
                             let c = next[rng.pick(next.len())];
-                            add(&mut got, SEED0 + c as Id, 1);
+                            add(&mut pg, SEED0 + c as Id, 1);
                             farm.discovered |= 1 << c;
                             news.push(format!("{name} 叼回了沒見過的種子:{}!", CROPS[c].n));
                         }
                     }
                     if rng.f() < 0.03 {
-                        add(&mut got, EGG as Id, 1);
+                        add(&mut pg, EGG as Id, 1);
                         news.push(format!("{name} 叼回一顆寵物蛋!"));
                     }
                 }
                 _ => {}
+            }
+            if owner.is_empty() {
+                for (id, n) in pg {
+                    add(&mut got, id, n);
+                }
+                m.coins += pc;
+            } else {
+                m.owed.extend(pg.into_iter().map(|(id, n)| (owner.clone(), id, n)));
+                if pc > 0 {
+                    m.owed_coins.push((owner.clone(), pc));
+                }
             }
         }
         let mut parts: Vec<String> = got.iter().map(|&(id, n)| format!("{}×{n}", crate::items::name(id))).collect();
@@ -1566,8 +1648,13 @@ impl Pen<'_> {
 
     /// 右鍵點動物:野生的餵最愛的食物試著馴服;自己的餵東西(一天一次)、空手摸摸(一天一次)
     pub fn use_on(&mut self, i: usize, held: Id, day: u32, creative: bool) -> Used {
+        let me = self.st.me.clone();
+        self.use_by(i, held, day, creative, &me)
+    }
+    /// 同上,who 是誰點的(連線:房主替客人算,馴服了主人就是 who)
+    pub fn use_by(&mut self, i: usize, held: Id, day: u32, creative: bool, who: &str) -> Used {
         let mut u = Used { used: true, ..Default::default() };
-        let tamed = self.tamed_count();
+        let tamed = self.list.iter().filter(|p| p.mine(who)).count();
         let p = &self.list[i];
         let d = &PETS[p.s];
         let food = held == d.food;
@@ -1590,16 +1677,20 @@ impl Pen<'_> {
             let chance = d.tame * (1.0 + p.tries as f32 * 0.35);
             if creative || self.st.rng.f() < chance {
                 let name = self.free_name();
+                let mine = who == self.st.me;
                 let p = &mut self.list[i];
                 p.wild = false;
                 p.name = name;
+                p.o = who.to_string();
                 p.aff = 20;
                 p.mode = 0;
                 p.fed = day;
                 p.life = 0.0;
                 p.goal = None;
-                self.st.tamed |= 1 << p.s;
-                self.st.seen |= 1 << p.s;
+                if mine {
+                    self.st.tamed |= 1 << p.s;
+                    self.st.seen |= 1 << p.s;
+                }
                 u.tame = true;
                 u.puffs.push(Puff::glyph([p.x, p.y + p.h() + 0.1, p.z], 0xff5d86, 10, 0.8, 1.6));
                 u.toast = Some(format!("{}願意跟著你了!取名叫「{}」(按 P 看寵物)", d.n, p.name));
@@ -1655,6 +1746,7 @@ impl Pen<'_> {
         let msg = format!("{} 回到野外去了", p.name);
         p.wild = true;
         p.name.clear();
+        p.o.clear();
         p.life = 0.0;
         p.aff = 0;
         p.tries = 0;
@@ -1676,8 +1768,9 @@ impl Pen<'_> {
         let mut s = format!("{} {} {} {}\n", self.st.seq, self.st.seen, self.st.tamed, self.st.coins);
         for p in self.list.iter().filter(|p| !p.wild) {
             s += &format!(
-                "{} {:.2} {:.2} {:.2} {} {} {} {} {:.2} {:.2} {:.2} {:.3} {} {}\n",
-                p.s, p.x, p.y, p.z, p.aff, p.fed, p.pat, p.mode, p.hx, p.hy, p.hz, p.grown, p.tr, p.name
+                "{} {:.2} {:.2} {:.2} {} {} {} {} {:.2} {:.2} {:.2} {:.3} {} {}{}\n",
+                p.s, p.x, p.y, p.z, p.aff, p.fed, p.pat, p.mode, p.hx, p.hy, p.hz, p.grown, p.tr, p.name,
+                if p.o.is_empty() { String::new() } else { format!("\t{}", p.o) }
             );
         }
         s
@@ -1716,12 +1809,17 @@ impl Pets {
             p.hz = f(10).unwrap_or(z);
             p.grown = f(11).unwrap_or(1.0).clamp(0.55, 1.0);
             p.tr = u(12).unwrap_or(0).min(3) as u8;
-            p.name = v[13].chars().take(8).collect();
+            // 名字後面有 tab 的話,後面是主人(連線的客人)的名字
+            let (name, owner) = v[13].split_once('\t').unwrap_or((v[13], ""));
+            p.name = name.chars().take(8).collect();
+            p.o = owner.chars().filter(|c| !c.is_control()).take(10).collect();
             if p.name.is_empty() {
                 p.name = NAMES[0].into();
             }
-            ps.seen |= 1 << s;
-            ps.tamed |= 1 << s;
+            if p.o.is_empty() {
+                ps.seen |= 1 << s;
+                ps.tamed |= 1 << s;
+            }
             ps.born.push(p);
             if ps.born.len() >= PET_MAX {
                 break;
@@ -1741,8 +1839,7 @@ fn chores(w: &mut World, p: &mut Pet, rng: &mut Rng, out: &mut Out, puffs: &mut 
             puffs.push(Puff::new([c[0] as f32 + 0.5, c[1] as f32 + 0.3, c[2] as f32 + 0.5], 0x5f9f3c, 6, 0.5, 1.5));
             if rng.f() < 0.25 {
                 let c = rng.pick(8);
-                out.gives.push((SEED0 + c as Id, 1));
-                out.toasts.push(format!("{} 從草裡翻出了{}種子", p.name, CROPS[c].n));
+                out.give(p, SEED0 + c as Id, 1, format!("{} 從草裡翻出了{}種子", p.name, CROPS[c].n));
             }
         }
         Abil::Truffle
@@ -1754,8 +1851,7 @@ fn chores(w: &mut World, p: &mut Pet, rng: &mut Rng, out: &mut Out, puffs: &mut 
         {
             if rng.f() < 0.015 {
                 p.tr += 1;
-                out.gives.push((ITEM_TRUFFLE, 1));
-                out.toasts.push(format!("{} 拱出了一顆松露!", p.name));
+                out.give(p, ITEM_TRUFFLE, 1, format!("{} 拱出了一顆松露!", p.name));
                 puffs.push(Puff::new([p.x, p.y + 0.2, p.z], 0x6b4a32, 8, 0.4, 1.8));
             }
         }

@@ -93,6 +93,15 @@ pub(crate) fn interact(
         return;
     }
     if let Some(i) = g.pets.view().pick(eye, look, block_d) {
+        // 在朋友的世界:動物是房主的,點了請房主算(結果房主回給我們)
+        if g.net.guest() {
+            if once {
+                let id = g.pets.view().0[i].id;
+                g.net.to_host(&serde_json::json!({"t": "pet", "a": "use", "id": id, "h": held, "cr": inv.creative}));
+                inv.swing = 0.18;
+            }
+            return;
+        }
         let day = g.clock.day;
         let u = g.pets.pen().use_on(i, held, day, inv.creative);
         if u.used {
@@ -569,6 +578,13 @@ pub(crate) fn break_plant(g: &mut Game, inv: &mut Inv, me: &Me, c: [i32; 3]) {
 
 /// 地上的東西:跟著物理走(同樣的小步數),走過去就撿起來
 pub(crate) fn tick_drops(time: Res<Time>, world: Res<World>, mut drops: ResMut<drops::Drops>, mut drop_q: Query<&'static mut drops::Drop>, mut inv: ResMut<Inv>, me: Single<&Me>, mut sfx: ResMut<sfx::Sfx>) {
+    // 在朋友的世界:地上的東西是房主算的,這裡只讓它上下浮動(撿東西在 mp 問房主)
+    if drops.remote {
+        for mut d in &mut drop_q {
+            d.t += time.delta_secs();
+        }
+        return;
+    }
     let mut pile = drops::pile(&mut drops, &mut drop_q);
     if !me.ready || pile.list.is_empty() {
         return;

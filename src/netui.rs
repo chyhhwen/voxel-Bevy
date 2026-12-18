@@ -1,5 +1,5 @@
 //! 連線頁(第 8 段)、聊天、畫出一起玩的人。
-//! 連線頁在背包的「連線」分頁:開房間 → 產生邀請碼(自動複製)→ 貼上朋友的回覆碼;
+//! 連線頁在 Esc 選單的「連線」:開房間 → 產生邀請碼(自動複製)→ 貼上朋友的回覆碼;
 //! 或貼上朋友的邀請碼加入 → 回覆碼自動複製,傳回給房主。Enter 聊天。
 
 use std::collections::HashMap;
@@ -114,7 +114,7 @@ pub fn panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
                     }
                     btn(r, font, "關房間", NetHit::Close, false);
                 });
-                text(c, font, "一個邀請碼只能給一個人;每多邀一個人,按一次「產生邀請碼」。一起玩的地方是網頁版大小的 256 × 256(出生點周圍)。", 13.0, theme::DIM);
+                text(c, font, "一個邀請碼只能給一個人;每多邀一個人,按一次「產生邀請碼」。一起玩的世界跟一個人玩一樣大。", 13.0, theme::DIM);
             }
             Role::Guest => {
                 let host = n.links.first().map(|h| h.name.clone()).unwrap_or_default();

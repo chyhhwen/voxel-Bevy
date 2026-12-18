@@ -2345,7 +2345,7 @@ fn pet_run(ps: &mut crate::pets::Pen, w: &mut World, l: &crate::pets::Lead, sky:
     while t < secs {
         let mut out = crate::pets::Out::default();
         let mut mo = Out::default();
-        ps.tick(w, l, &mut herd, sky, 0.02, &mut out, &mut mo);
+        ps.tick(w, l, &[], &mut herd, sky, 0.02, &mut out, &mut mo);
         cols.extend(mo.puffs.iter().filter(|p| p.glyph).map(|p| p.col));
         t += 0.02;
     }
@@ -2521,10 +2521,6 @@ fn region_weather_over_a_year() {
     assert!(pct(3, ASH) > 25.0, "火山常落灰");
     assert!(pct(0, FOG) > 2.0 && pct(2, FOG) == 0.0, "霧只在草原、森林");
     assert!(pct(0, STORM) > 1.0, "草原有雷雨");
-    // 給網頁版的天氣只有 0..2
-    for k in 0..KINDS as u8 {
-        assert!(to_web(k) <= 2);
-    }
 }
 
 /// 雨雪只落在頭上看得到天的地方:屋頂、玻璃、水擋得住,樹葉擋不住;地底當然也落不到

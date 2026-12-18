@@ -416,11 +416,13 @@ pub struct Arrow {
     pub br: f32,
     /// 貫穿箭:已經打過的怪物(不會停)
     pub pc: Option<Vec<u32>>,
+    /// 只給人看的(連線:別人射的,打不到東西)。值是那支箭在對方那邊的編號
+    pub ghost: Option<u32>,
 }
 
 impl Arrow {
     pub fn new(p: [f32; 3], v: [f32; 3], life: f32, d: i32) -> Arrow {
-        Arrow { id: 0, x: p[0], y: p[1], z: p[2], vx: v[0], vy: v[1], vz: v[2], life, d, mob: false, k: 0, br: 0.0, pc: None }
+        Arrow { id: 0, x: p[0], y: p[1], z: p[2], vx: v[0], vy: v[1], vz: v[2], life, d, mob: false, k: 0, br: 0.0, pc: None, ghost: None }
     }
 }
 
@@ -800,6 +802,8 @@ pub struct Mobs {
     /// 連線時當客人:怪物是房主的(位置房主傳來),這裡不動牠們、不生新的,打到了記在 hits 給房主算
     pub remote: bool,
     pub hits: Vec<(u32, i32)>,
+    /// 客人自己射出去的箭、火球(位置、速度、種類),mp 送給房主
+    pub shot: Vec<([f32; 3], [f32; 3], u8)>,
     seq: u32,
     spawn_t: f32,
     rng: u32,
@@ -1301,6 +1305,10 @@ impl<'a> Herd<'a> {
         a.k = k;
         a.br = br;
         a.pc = pierce.then(Vec::new);
+        if self.st.remote {
+            // 客人射的:也讓房主和其他人看到
+            self.st.shot.push((p, v, k));
+        }
         self.arrows.push(Held::New(a));
     }
 
@@ -1833,6 +1841,19 @@ impl<'a> Herd<'a> {
             a.life -= h;
             if a.life <= 0.0 {
                 self.kill_arrow(i);
+                continue;
+            }
+            if a.ghost.is_some() {
+                // 別人的箭:照速度飛,碰到東西就不見(打中什麼由射的那邊算)
+                if a.k == 0 {
+                    a.vy -= 16.0 * h;
+                }
+                let (nx, ny, nz) = (a.x + a.vx * h, a.y + a.vy * h, a.z + a.vz * h);
+                if ny < 0.0 || solid_at(w, nx, ny, nz) {
+                    self.kill_arrow(i);
+                } else {
+                    (a.x, a.y, a.z) = (nx, ny, nz);
+                }
                 continue;
             }
             match a.k {

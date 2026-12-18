@@ -151,6 +151,12 @@ pub(crate) fn movement(
         // 連線時一起玩的人(房主這邊的怪物也會追他們)
         let (others, other_ids) = g.net.targets(&g.player_q);
         let guest = g.net.guest();
+        // 連線時一起玩的人:他們身邊也有動物,他們的寵物跟著他們
+        let pet_others: Vec<(String, pets::Lead)> = if g.net.host() {
+            g.player_q.iter().map(|(_, o)| (o.name.clone(), pets::Lead { x: o.p[0], y: o.p[1], z: o.p[2], a: o.a, fly: o.fly, held: o.held, dead: o.dead })).collect()
+        } else {
+            Vec::new()
+        };
         // 天氣:起霧怪物要 8 格內才發現你、下雨的晚上怪物多一半;閃電只在第一小步算一次
         let here = g.clock.weather;
         let sight = if here == weather::FOG { weather::FOG_SIGHT } else { mobs::SIGHT };
@@ -183,7 +189,7 @@ pub(crate) fn movement(
             rpg.tick(h, creative, health.dead);
             let lead = pets::Lead { x: body.pos[0], y: body.pos[1], z: body.pos[2], a, fly: creative, held: inv.held(), dead: health.dead };
             if !guest {
-                pen.tick(world, &lead, &mut herd, &sky, h, &mut pet_out, &mut out);
+                pen.tick(world, &lead, &pet_others, &mut herd, &sky, h, &mut pet_out, &mut out);
             }
         }
         drop(pen);
@@ -207,11 +213,13 @@ pub(crate) fn movement(
             inv.toast(t);
         }
         give_all(&mut g, &mut inv, feet, &pet_out.gives);
+        g.net.owed(&pet_out.owed, &pet_out.owed_toasts, &[]);
         if std::mem::take(&mut g.clock.morning) && !guest {
             let Game { world, pets, farm, .. } = &mut g;
             let m = pets.pen().morning(world, farm);
             give_all(&mut g, &mut inv, feet, &m.gives);
             g.wallet.coins += std::mem::take(&mut g.pets.coins);
+            g.net.owed(&m.owed, &[], &m.owed_coins);
             for t in m.toasts {
                 inv.toast(t);
             }
