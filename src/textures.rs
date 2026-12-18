@@ -1,10 +1,13 @@
 //! 16×16 像素材質,照網頁版 makeTextures / pxTextures 一筆一筆搬過來(同樣的亂數種子,同樣的圖)。
-//! 256 層:第 L 層在 data[L*1024 ..],每格 RGBA。哪個方塊哪一面用哪一層見 `layer()`。
+//! 264 層:第 L 層在 data[L*1024 ..],每格 RGBA。哪個方塊哪一面用哪一層見 `layer()`。
 
 use crate::block::*;
 
 pub const TEX: usize = 16;
-pub const LAYERS: usize = 256;
+pub const LAYERS: usize = 264;
+/// 竹子(上下、側)、杉葉:256 層之後新加的
+pub const BAMBOO_L: usize = 256;
+pub const SUGI_L: usize = 258;
 pub const CRACK0: usize = 96;
 pub const TALL_L: usize = 240;
 pub const EGG_L: usize = 241;
@@ -43,7 +46,7 @@ pub fn base(b: u8) -> usize {
         _ if b < 32 => b as usize * 3,
         _ if b < SLAB_ROOF => 244 + (b as usize - 32) * 3,
         ICE => REG_L[1] + 2,
-        CACTUS..=LAVA => REG_L[(b.min(MAGMA) - CACTUS) as usize],
+        SUSUKI..=LAVA => REG_L[(b.min(MAGMA) - SUSUKI) as usize],
         _ if is_chest(b) => CHEST_L,
         SLAB_WOOD | SLAB_WOOD_T => PLANK as usize * 3,
         _ => ROOF as usize * 3,
@@ -56,6 +59,12 @@ pub fn layer(b: u8, f: usize) -> usize {
     }
     if b == TALL {
         return TALL_L;
+    }
+    if b == BAMBOO {
+        return BAMBOO_L + (f == 1) as usize;
+    }
+    if b == SUGI {
+        return SUGI_L;
     }
     if b >= CROP0 {
         return PLANT0 + (b - CROP0) as usize;
@@ -300,6 +309,7 @@ pub fn make() -> Vec<u8> {
     make_japan(&mut t);
     make_chest(&mut t);
     make_region(&mut t);
+    make_forest(&mut t);
     pixel_look(&mut t);
     apply_art(&mut t);
     t.data
@@ -313,6 +323,10 @@ fn apply_art(t: &mut Tex) {
     let mut done = [false; LAYERS];
     for r in ART.chunks_exact(rec) {
         let (b, px) = (r[0], &r[1..]);
+        // 80 畫的是以前的仙人掌,這格改成芒草了,先不用
+        if b == SUSUKI {
+            continue;
+        }
         for f in 0..3 {
             let l = layer(b, f);
             if done[l] {
@@ -731,23 +745,53 @@ fn make_chest(t: &mut Tex) {
 }
 
 fn make_region(t: &mut Tex) {
-    // 仙人掌:有稜的綠色側面加淡色刺、圓頂
-    let mut r = Rng::new(501);
-    let mut spine = Vec::new();
-    for _ in 0..14 {
-        let a = (r.next() * 16.0) as usize;
-        let b = (r.next() * 4.0) as usize;
-        spine.push(a * 16 + (b * 4 + 3));
+    // 芒草:細長的葉子從底下散開,三四根穗彎向一邊,穗是銀白帶一點金的羽毛(三層都一樣,畫成交叉兩片)
+    {
+        let mut r = Rng::new(501);
+        let mut px = [[0f32; 4]; 256];
+        let mut put = |x: f32, y: f32, c: Px| {
+            let (xx, yy) = (x.round(), y.round());
+            if (0.0..16.0).contains(&xx) && (0.0..16.0).contains(&yy) {
+                px[yy as usize * 16 + xx as usize] = c;
+            }
+        };
+        for _ in 0..8 {
+            let x = 2.0 + r.next() * 12.0;
+            let lean = (r.next() - 0.5) * 0.9;
+            let h = 5.0 + r.next() * 6.0;
+            let mut q = 0.0;
+            while q < h {
+                let c = if q > h - 2.0 { rgb(150., 150., 84.) } else if r.next() < 0.3 { rgb(88., 112., 48.) } else { rgb(112., 136., 60.) };
+                put(x + lean * q + lean * q * q * 0.04, 15.0 - q, c);
+                q += 1.0;
+            }
+        }
+        for k in 0..4 {
+            let x = 3.5 + k as f32 * 3.0 + r.next();
+            let h = 11.0 + r.next() * 3.5;
+            let mut q = 0.0;
+            while q < h {
+                let bend = (q / h).powi(2) * 3.0;
+                let (sx, sy) = (x + bend, 15.0 - q);
+                if q > h - 5.0 {
+                    let c = if r.next() < 0.35 { rgb(214., 196., 150.) } else if r.next() < 0.5 { rgb(240., 234., 214.) } else { rgb(228., 218., 186.) };
+                    put(sx, sy, c);
+                    if r.next() < 0.7 {
+                        put(sx + 1.0, sy + 1.0, rgb(236., 228., 204.));
+                    }
+                    if r.next() < 0.4 {
+                        put(sx - 1.0, sy + 1.0, rgb(206., 190., 146.));
+                    }
+                } else {
+                    put(sx, sy, rgb(128., 132., 70.));
+                }
+                q += 1.0;
+            }
+        }
+        for k in 0..3 {
+            t.paint(REG_L[0] + k, |x, y| px[y * 16 + x]);
+        }
     }
-    let ribs = |x: usize| if x % 4 == 1 { 0.78 } else if x % 4 == 3 { 1.12 } else { 1.0 };
-    t.paint(REG_L[0], |x, y| {
-        let d = (x as f32 - 7.5).hypot(y as f32 - 7.5);
-        if d > 7.4 { rgb(70., 120., 50.) } else { shade(rgb(94., 156., 66.), (1.05 - d * 0.03) * (0.94 + r.next() * 0.12)) }
-    });
-    t.paint(REG_L[0] + 1, |x, y| {
-        if spine.contains(&(y * 16 + x)) { rgb(236., 232., 196.) } else { shade(rgb(84., 146., 58.), ribs(x) * (0.94 + r.next() * 0.12)) }
-    });
-    t.paint(REG_L[0] + 2, |_, _| shade(rgb(150., 126., 84.), 0.9 + r.next() * 0.2));
     // 雪塊:頂上雪、側面泥土上一條平的雪邊
     let mut r = Rng::new(511);
     let mut snow = speckled(rgb(236., 242., 248.), 0.06, vec![(0.1, rgb(214., 224., 236.)), (0.16, rgb(250., 252., 255.))]);
@@ -848,4 +892,55 @@ fn pixel_look(t: &mut Tex) {
             &[bark, ring],
         );
     }
+}
+
+/// 竹子、杉葉(電腦版新加的方塊)
+fn make_forest(t: &mut Tex) {
+    // 竹子側面:三根竹竿(粗細不同)直直上去,每根在不同高度一圈竹節;竹竿之間透明
+    let mut r = Rng::new(861);
+    let poles: [(usize, usize, usize); 3] = [(1, 4, 3), (7, 3, 11), (12, 3, 6)];
+    t.paint(BAMBOO_L + 1, |x, y| {
+        for &(x0, w, node) in &poles {
+            if x >= x0 && x < x0 + w {
+                let k = x - x0;
+                let base = if k == 0 { rgb(150., 196., 84.) } else if k + 1 == w { rgb(78., 124., 46.) } else { rgb(112., 162., 62.) };
+                if y == node || y == (node + 8) % 16 {
+                    return shade(rgb(196., 200., 120.), if k + 1 == w { 0.8 } else { 1.0 });
+                }
+                if y == (node + 1) % 16 || y == (node + 9) % 16 {
+                    return shade(base, 0.8);
+                }
+                return shade(base, 0.95 + r.next() * 0.1);
+            }
+        }
+        [0., 0., 0., 0.]
+    });
+    // 竹子上下:三個竹竿的切口(淡黃的圈、中間空心)
+    t.paint(BAMBOO_L, |x, y| {
+        for &(cx, cy, rr) in &[(2.5f32, 3.5f32, 2.0f32), (8.5, 9.5, 1.7), (13.0, 4.5, 1.7)] {
+            let d = (x as f32 - cx).hypot(y as f32 - cy);
+            if d < rr - 0.9 {
+                return rgb(214., 210., 150.);
+            }
+            if d < rr + 0.2 {
+                return rgb(104., 152., 58.);
+            }
+        }
+        [0., 0., 0., 0.]
+    });
+    // 杉葉:深綠,一層層往下垂的針葉,洞少一點
+    let mut r = Rng::new(871);
+    t.paint(SUGI_L, |x, y| {
+        let row = (y + (x % 3 == 0) as usize) % 4;
+        let c = match row {
+            0 => rgb(52., 98., 58.),
+            1 => rgb(40., 84., 50.),
+            2 => rgb(32., 70., 44.),
+            _ => rgb(24., 56., 38.),
+        };
+        if r.next() < 0.1 {
+            return [32., 70., 44., 0.];
+        }
+        shade(c, 0.9 + r.next() * 0.2)
+    });
 }

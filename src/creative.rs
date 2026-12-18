@@ -16,7 +16,7 @@ use crate::theme;
 pub fn catalog() -> Vec<(&'static str, Vec<Id>)> {
     let b = |v: &[u8]| v.iter().map(|&x| x as Id).collect::<Vec<Id>>();
     vec![
-        ("方塊", b(&[GRASS, DIRT, SAND, STONE, WOOD, PLANK, LEAF, GLASS, TORCH, COAL, IRON, DIAMOND, CACTUS, SNOWB, ICE, BASALT, MAGMA])),
+        ("方塊", b(&[GRASS, DIRT, SAND, STONE, WOOD, PLANK, LEAF, GLASS, TORCH, COAL, IRON, DIAMOND, SUSUKI, SNOWB, ICE, BASALT, MAGMA, BAMBOO, SUGI])),
         ("建築", {
             let mut v = b(&[ROOF]);
             v.extend([STEEP, GENTLE]);

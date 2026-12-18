@@ -236,7 +236,7 @@ pub struct Mining {
     pub cd: f32,
 }
 
-/// 金幣(市集買賣、鸚鵡撿回來的)
+/// 金幣(市集買賣、綠繡眼撿回來的)
 #[derive(Resource, Default)]
 pub struct Wallet {
     pub coins: u32,
@@ -2963,7 +2963,9 @@ fn screenshot_and_quit(
                 let p = me.body.pos;
                 let mut pen = g.pets.pen();
                 pen.clear();
-                for s in 0..pets::PETS.len() {
+                // VOXEL_PET_ONLY=11,12:只放這幾種,近一點(看模型用)
+                let only: Option<Vec<usize>> = std::env::var("VOXEL_PET_ONLY").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse().ok()).collect());
+                for s in (0..pets::PETS.len()).filter(|s| only.as_ref().is_none_or(|o| o.contains(s))) {
                     let i = pen.add(s, p, false);
                     if s % 4 == 3 {
                         pen.list[i].grown = 0.6;
@@ -3175,7 +3177,7 @@ fn screenshot_and_quit(
                 let (x, z) = (p[0] + a.sin() * d, p[2] + a.cos() * d);
                 let (cx, cz) = (x.floor() as i32, z.floor() as i32);
                 let mut y = world::CH - 1;
-                while y > 0 && (!block::solid(world.get(cx, y, cz)) || world.get(cx, y, cz) == block::LEAF || world.get(cx, y, cz) == block::WOOD) {
+                while y > 0 && (!block::solid(world.get(cx, y, cz)) || block::leafy(world.get(cx, y, cz)) || block::trunk(world.get(cx, y, cz))) {
                     y -= 1;
                 }
                 (m.x, m.y, m.z, m.vy, m.bn) = (x, y as f32 + 1.0, z, 0.0, 0.0);
@@ -3318,7 +3320,7 @@ fn screenshot_and_quit(
             let (x, z) = (p[0] + a.sin() * d, p[2] + a.cos() * d);
             let (cx, cz) = (x.floor() as i32, z.floor() as i32);
             let mut y = world::CH - 1;
-            while y > 0 && (!block::solid(world.get(cx, y, cz)) || world.get(cx, y, cz) == block::LEAF || world.get(cx, y, cz) == block::WOOD) {
+            while y > 0 && (!block::solid(world.get(cx, y, cz)) || block::leafy(world.get(cx, y, cz)) || block::trunk(world.get(cx, y, cz))) {
                 y -= 1;
             }
             mobs.add(k, [x, y as f32 + 1.0, z]);
@@ -3350,10 +3352,12 @@ fn screenshot_and_quit(
             let p = me.body.pos;
             let Game { pets, world, .. } = &mut g;
             let mut pen = pets.pen();
+            let few = std::env::var("VOXEL_PET_ONLY").is_ok();
+            let list_n = pen.list.len();
             for (k, q) in pen.list.iter_mut().enumerate() {
-                let (row, col, n) = if k < 7 { (0, k, 7) } else { (1, k - 7, 6) };
-                let a = base + (col as f32 - (n - 1) as f32 / 2.0) * if row == 0 { 0.3 } else { 0.26 };
-                let d = if row == 0 { 4.5 } else { 7.5 };
+                let (row, col, n) = if few { (0, k, list_n) } else if k < 7 { (0, k, 7) } else { (1, k - 7, 6) };
+                let a = base + (col as f32 - (n - 1) as f32 / 2.0) * if few { 0.45 } else if row == 0 { 0.3 } else { 0.26 };
+                let d = if few { 3.6 } else if row == 0 { 4.5 } else { 7.5 };
                 let (x, z) = (p[0] + a.sin() * d, p[2] + a.cos() * d);
                 let y = (p[1].floor() as i32..world::CH).find(|&y| !block::solid(world.get(x.floor() as i32, y, z.floor() as i32))).unwrap_or(0);
                 (q.x, q.y, q.z) = (x, y as f32 + pets::PETS[q.s].fly * 0.6, z);

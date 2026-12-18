@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use base64::Engine;
 use serde_json::Value;
 
-use crate::block::{AIR, CROP0, ICE, is_chest, is_farm_cell};
+use crate::block::{AIR, CROP0, LAST, is_chest, is_farm_cell};
 use crate::items::{self, BAG, CHEST_SLOTS, Id, Slot};
 use crate::world::{CH, CW, Chunk, ChunkPos};
 
@@ -98,9 +98,9 @@ fn unpack_world(b64: &str) -> Result<Vec<u8>, String> {
     if k != u.len() {
         return Err("世界的資料比應該的長".into());
     }
-    // 電腦版沒有的編號(86–127 網頁版也沒用)當空氣
+    // 電腦版沒有的編號當空氣
     for b in w.iter_mut() {
-        if *b > ICE && *b < CROP0 {
+        if *b > LAST && *b < CROP0 {
             *b = AIR;
         }
     }

@@ -15,9 +15,9 @@ pub struct Part {
     pub m: Option<Stat>,
 }
 pub static PARTS: [Part; 5] = [
-    Part { n: "頭盔", s: "頭", m: Some(Stat::Def) },
-    Part { n: "胸甲", s: "身體", m: Some(Stat::Def) },
-    Part { n: "靴子", s: "腳", m: Some(Stat::Spd) },
+    Part { n: "兜", s: "頭", m: Some(Stat::Def) },
+    Part { n: "胴", s: "身體", m: Some(Stat::Def) },
+    Part { n: "脛當", s: "腳", m: Some(Stat::Spd) },
     Part { n: "戰刃", s: "武器", m: Some(Stat::Atk) },
     Part { n: "戒指", s: "飾品", m: None },
 ];

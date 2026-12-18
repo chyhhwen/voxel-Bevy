@@ -81,7 +81,7 @@ pub struct World {
 
 const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 fn open(b: u8) -> bool {
-    b == AIR || b == TALL
+    b == AIR || b == TALL || b == SUSUKI
 }
 fn falls(b: u8) -> bool {
     b == SAND || b == GRAVEL
@@ -464,7 +464,7 @@ impl World {
             }
             let top = y == CH - 1;
             let above = if top { AIR } else { self.get(x, y + 1, z) };
-            let opened = !solid(above) || above == GLASS || above == LEAF;
+            let opened = !solid(above) || above == GLASS || leafy(above);
             if if b == GRASS { !opened } else { opened && self.grass_near(x, y, z) } {
                 self.set(x, y, z, if b == GRASS { DIRT } else { GRASS });
             } else if b == GRASS && above == AIR && !top && !winter && self.rnd() < 0.0015 {

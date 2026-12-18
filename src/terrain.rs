@@ -1,11 +1,11 @@
-//! 地形生成,照網頁版 generateWorld 搬過來:起伏的地面、湖、五個地區、礦石、樹、仙人掌、岩漿池、冰湖、雜草。
+//! 地形生成,照網頁版 generateWorld 搬過來:起伏的地面、湖、五個地區、礦石、樹、芒草、岩漿池、冰湖、雜草。
 //!
 //! 網頁版世界是 256×256,出生點在中間 (128, 128)。電腦版地圖沒有邊界,出生點在 (0, 0),
 //! 所以這裡的計算都先換成網頁版座標(gx = 世界 x + 128),中間 256×256 那塊的地區、山和火山跟網頁版同一個位置;
-//! 再往外,地區照方位角一直延伸下去(森林東、沙漠南、火山西、雪山北)。
+//! 再往外,地區照方位角一直延伸下去(森林東、砂丘南、火山西、雪山北)。
 //!
 //! 只看種子和座標:同一個種子永遠生出同一塊地,所以沒改過的區塊不用存檔。
-//! 網頁版用 Math.random 放的東西(礦、樹、仙人掌、池子)這裡改用座標雜湊,結果固定但跟網頁版不會一模一樣。
+//! 網頁版用 Math.random 放的東西(礦、樹、芒草、池子)這裡改用座標雜湊,結果固定但跟網頁版不會一模一樣。
 
 use crate::block::*;
 use crate::world::{CH, CW, Chunk, ChunkPos};
@@ -18,7 +18,7 @@ const SPZ: f32 = 128.0;
 const VOLC: (f32, f32) = (SPX - 92.0, SPZ);
 const SY: i32 = CH;
 
-pub const REGION_NAMES: [&str; 5] = ["草原", "森林", "沙漠", "火山", "雪山"];
+pub const REGION_NAMES: [&str; 5] = ["草原", "森林", "砂丘", "火山", "雪山"];
 
 /// 網頁版 valueNoise:0..1 的平滑 2D 雜訊
 #[derive(Clone, Copy)]
@@ -137,7 +137,7 @@ impl Gen {
             + (self.nm.fbm(x / 52.0 + 9.0, z / 52.0 + 3.0, 3) - 0.5).max(0.0) * 64.0
     }
 
-    /// 地區(0 草原、1 森林、2 沙漠、3 火山、4 雪山)、超過草原邊界多深(0–1)、方位角
+    /// 地區(0 草原、1 森林、2 砂丘、3 火山、4 雪山)、超過草原邊界多深(0–1)、方位角
     pub fn region_info(&self, gx: i32, gz: i32) -> (u8, f32, f32) {
         let (x, z) = (gx as f32, gz as f32);
         let d = (x - SPX).abs().max((z - SPZ).abs());
@@ -177,7 +177,7 @@ impl Gen {
             h += w[0] * (rn.fbm(x / 18.0 + 7.0, z / 18.0, 2) - 0.5) * 8.0; // 森林:凹凸不平
         }
         if w[1] > 0.0 {
-            // 沙漠:水面上方的低沙丘
+            // 砂丘:水面上方的低沙丘
             h += w[1] * (WATER_LVL as f32 + 3.0 + (rn.fbm(x / 14.0, z / 9.0 + 50.0, 2) - 0.5) * 10.0 - h) * 0.75;
         }
         if w[2] > 0.0 {
@@ -341,7 +341,7 @@ impl Gen {
                 }
             }
         }
-        // 每一欄:草(水邊是沙)、泥土、沙、石頭和礦;沙漠全是沙、雪山頂上雪、火山是岩石
+        // 每一欄:草(水邊是沙)、泥土、沙、石頭和礦;砂丘全是沙、雪山頂上雪、火山是岩石
         let mut hs = [[0i32; 16]; 16];
         let mut rs = [[0u8; 16]; 16];
         for lz in 0..CW {
@@ -373,13 +373,11 @@ impl Gen {
                 for y in h + 1..=WATER_LVL {
                     c.set(lx, y, lz, if y == WATER_LVL && r == 4 { ICE } else { WATER });
                 }
-                // 沙漠的仙人掌
-                if r == 2 && h > WATER_LVL + 1 && rand(gx, 0, gz, 3, self.seed) < 0.008 {
-                    let n = 1 + (rand(gx, 0, gz, 4, self.seed) * 3.0) as i32;
-                    for k in 1..=n {
-                        if h + k < CH {
-                            c.set(lx, h + k, lz, CACTUS);
-                        }
+                // 砂丘的芒草:一片一片(8×8 一格的雜湊決定這片有沒有),片裡疏疏落落
+                if r == 2 && h > WATER_LVL + 1 && h + 1 < CH {
+                    let patch = rand(gx.div_euclid(8), 0, gz.div_euclid(8), 3, self.seed) < 0.35;
+                    if patch && rand(gx, 0, gz, 4, self.seed) < 0.3 {
+                        c.set(lx, h + 1, lz, SUSUKI);
                     }
                 }
             }
@@ -402,10 +400,11 @@ impl Gen {
                 }
             }
         }
-        // 樹:森林很密、草原一叢一叢、雪山零星幾棵。範圍多看一圈,隔壁區塊的樹冠才會長過來
+        // 樹:草原一叢一叢圓樹冠(春天一部分開櫻花)、森林是高高的杉木,中間一片片竹林、雪山零星幾棵雪松。
+        // 範圍多看兩圈,隔壁區塊的樹冠才會長過來
         let near_pool = |gx: i32, gz: i32| pools.iter().any(|p| gx >= p.x0 - 1 && gx <= p.x1 + 1 && gz >= p.z0 - 1 && gz <= p.z1 + 1);
-        for gz in gz0 - 1..gz0 + CW + 1 {
-            for gx in gx0 - 1..gx0 + CW + 1 {
+        for gz in gz0 - 2..gz0 + CW + 2 {
+            for gx in gx0 - 2..gx0 + CW + 2 {
                 if (gx - OFF).abs() < 3 && (gz - OFF).abs() < 3 {
                     continue;
                 }
@@ -414,37 +413,78 @@ impl Gen {
                 } else {
                     (self.height_g(gx, gz), self.region_info(gx, gz).0)
                 };
-                if !(r == 0 || r == 1 || r == 4) || h + 7 >= CH {
+                if !(r == 0 || r == 1 || r == 4) || h + 13 >= CH {
                     continue;
                 }
                 if self.top_block(gx, gz, h, r) != if r == 4 { SNOWB } else { GRASS } {
                     continue;
                 }
                 let grove = ((self.nf.fbm(gx as f32 / 30.0, gz as f32 / 30.0, 2) - 0.47) * 4.0).clamp(0.0, 1.0);
+                // 森林裡 14×14 一格,大約四格有一格是竹林
+                let bamboo = r == 1 && rand(gx.div_euclid(14), 0, gz.div_euclid(14), 21, self.seed) < 0.27;
                 let p = match r {
                     0 => 0.012 + 0.09 * grove,
-                    1 => 0.1 + 0.08 * grove,
-                    _ => 0.015,
+                    1 if bamboo => 0.3,
+                    1 => 0.05 + 0.05 * grove,
+                    _ => 0.02,
                 };
                 if rand(gx, 0, gz, 5, self.seed) >= p || near_pool(gx, gz) {
                     continue;
                 }
-                let top = h + 5 + (rand(gx, 0, gz, 6, self.seed) < 0.5) as i32;
+                let roll = rand(gx, 0, gz, 6, self.seed);
+                if bamboo {
+                    // 竹子:一根竹竿,高高低低
+                    if inside(gx, gz) {
+                        let (lx, lz) = (gx - gx0, gz - gz0);
+                        c.set(lx, h, lz, DIRT);
+                        for y in h + 1..h + 6 + (roll * 5.0) as i32 {
+                            c.set(lx, y, lz, BAMBOO);
+                        }
+                    }
+                    continue;
+                }
+                let (trunk, leaf, top, tiers): (u8, u8, i32, &[i32]) = match r {
+                    // 圓樹冠:3×3×3 一團
+                    0 => (WOOD, LEAF, h + 5 + (roll < 0.5) as i32, &[]),
+                    // 杉木:樹頂往下一層層變寬再收,半徑 0、1、1、2、2、1
+                    1 => (WOOD, SUGI, h + 7 + (roll * 4.0) as i32, &[0, 1, 1, 2, 2, 1, 2, 1]),
+                    // 雪松:矮一點
+                    _ => (WOOD, SUGI, h + 5 + (roll * 3.0) as i32, &[0, 1, 1, 2, 1]),
+                };
                 if inside(gx, gz) {
                     let (lx, lz) = (gx - gx0, gz - gz0);
                     c.set(lx, h, lz, DIRT);
+                    // 樹幹到樹冠中間(杉木的葉子從樹頂上一格往下長,樹幹停在樹頂下面,從葉縫看不到切口)
                     for y in h + 1..top {
-                        c.set(lx, y, lz, WOOD);
+                        c.set(lx, y, lz, trunk);
                     }
                 }
-                for k in 0..27 {
-                    let (x, y, z) = (gx - 1 + k % 3, top - 2 + k / 9, gz - 1 + (k / 3) % 3);
-                    if !inside(x, z) {
-                        continue;
+                let mut put = |x: i32, y: i32, z: i32, k: i32| {
+                    if inside(x, z) && y < CH {
+                        let (lx, lz) = (x - gx0, z - gz0);
+                        if c.get(lx, y, lz) == AIR && (k == 0 || rand(x, y, z, 11, self.seed) < 0.88) {
+                            c.set(lx, y, lz, leaf);
+                        }
                     }
-                    let (lx, lz) = (x - gx0, z - gz0);
-                    if c.get(lx, y, lz) == AIR && (k == 22 || rand(gx, k, gz, 11, self.seed) < 0.85) {
-                        c.set(lx, y, lz, LEAF);
+                };
+                if tiers.is_empty() {
+                    for k in 0..27 {
+                        let (x, y, z) = (gx - 1 + k % 3, top - 2 + k / 9, gz - 1 + (k / 3) % 3);
+                        put(x, y, z, (k == 22) as i32 ^ 1);
+                    }
+                    continue;
+                }
+                for (d, &rad) in tiers.iter().enumerate() {
+                    let y = top + 1 - d as i32;
+                    for dz in -rad..=rad {
+                        for dx in -rad..=rad {
+                            // 半徑 2 那層切掉四個角,看起來比較圓
+                            if rad == 2 && dx.abs() == 2 && dz.abs() == 2 {
+                                continue;
+                            }
+                            let edge = dx.abs().max(dz.abs()) == rad && rad > 0;
+                            put(gx + dx, y, gz + dz, edge as i32);
+                        }
                     }
                 }
             }

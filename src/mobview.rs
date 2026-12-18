@@ -292,12 +292,12 @@ fn pet_skin(pat: u8, slot: usize, base: [f32; 3], lp: Vec3, n: Vec3, a: Vec3, b:
             1 => (nose(fur(base), [0.12, 0.09, 0.08]), false, 1.0, 1),
             _ => (fur(base), false, 1.0, 1),
         },
-        // 龍:一片片鱗、淡色肚子、半透明的翅膀
+        // 東方的龍:一片片鱗、金色肚子、背上一排火焰一樣的紅鬃毛
         27 | 40 => match slot {
             3 => {
-                let vein = fract(fz * 4.0) < 0.1 || fract((fx + fz) * 3.0) < 0.06;
-                let c = if vein { [0.98, 0.78, 1.0] } else { [0.86, 0.52, 0.96] };
-                (c, false, if vein { 0.8 } else { 0.55 }, 2)
+                let flick = hash3(Vec3::new((lp.z * 30.0).floor(), 0.0, pf));
+                let c = mix([0.78, 0.16, 0.12], [1.0, 0.62, 0.2], (fy * 0.8 + flick * 0.4).min(1.0));
+                (c, false, 1.0, 2)
             }
             2 => (mul(base, 0.95 + 0.1 * fy), false, 1.0, 1),
             1 => {
@@ -464,19 +464,26 @@ fn pet_skin(pat: u8, slot: usize, base: [f32; 3], lp: Vec3, n: Vec3, a: Vec3, b:
             }
             _ => (base, false, 1.0, 1),
         },
-        // 鸚鵡:紅身體,翅膀一段紅一段黃一段藍,長尾巴尖端藍色,嘴上半淡
+        // 綠繡眼:橄欖綠,翅膀和尾巴深一點、羽尖帶褐;眼睛一圈白
         39 => match slot {
             0 => {
                 if side && size.x < 0.04 {
-                    let c = if fy > 0.62 { base } else if fy > 0.42 { [0.98, 0.82, 0.2] } else { [0.16, 0.36, 0.86] };
+                    let c = if fy < 0.3 { [0.36, 0.4, 0.22] } else { mul(base, 0.8) };
                     return (fur(c), false, 1.0, 1);
                 }
-                if size.z > 0.2 && size.y < 0.16 {
-                    return (fur(if fz < 0.4 { [0.16, 0.36, 0.86] } else { base }), false, 1.0, 1);
+                if size.z > 0.15 && size.y < 0.1 {
+                    return (fur(mul(base, if fz < 0.4 { 0.62 } else { 0.8 })), false, 1.0, 1);
+                }
+                if front && size.y < 0.16 && size.z < 0.16 {
+                    for sx in [0.23f32, 0.77] {
+                        if (fx - sx).powi(2) + (fy - 0.62).powi(2) < 0.045 {
+                            return ([0.97, 0.97, 0.94], false, 1.0, 2);
+                        }
+                    }
                 }
                 (fur(base), false, 1.0, 1)
             }
-            3 => (if fy > 0.5 { [0.88, 0.86, 0.82] } else { [0.22, 0.22, 0.24] }, false, 1.0, 1),
+            3 => ([0.22, 0.22, 0.24], false, 1.0, 1),
             _ => (base, false, 1.0, 1),
         },
         _ => (base, false, 1.0, 1),

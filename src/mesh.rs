@@ -46,7 +46,7 @@ pub struct MeshData {
 
 /// 遮住角落光線的方塊(網頁版 solidB:不透明整格,樹葉也算)
 fn occ(b: u8) -> bool {
-    opaque_cube(b) || b == LEAF
+    opaque_cube(b) || leafy(b)
 }
 
 struct Ctx<'a> {
@@ -441,9 +441,10 @@ fn cross(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
     if b >= CROP0 {
         return crop_hash(cx, b, x, y, z);
     }
-    if b != TALL {
+    if b != TALL && b != SUSUKI {
         return;
     }
+    let lay = if b == TALL { TALL_L } else { layer(b, 0) };
     let flags = F_PLANT | F_GRASS;
     let planes = [[[0.0, 0.0], [1.0, 1.0]], [[1.0, 0.0], [0.0, 1.0]]];
     for [a, c] in planes {
@@ -459,9 +460,9 @@ fn cross(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
                 V { p: [e[0], 1.0, e[1]], uv: [1.0 - u0, 0.0] },
                 V { p: [e[0], 0.0, e[1]], uv: [1.0 - u0, 1.0] },
             ];
-            // 雜草的 AO:底下暗、上面亮(網頁版 .45 + .55 × 高度),每個頂點另外算
+            // 雜草、芒草的 AO:底下暗、上面亮(網頁版 .45 + .55 × 高度),每個頂點另外算
             let base = cx.out.solid.pos.len();
-            cx.face(false, [x, y, z], &vs, n, TALL_L, flags, [x, y, z], Some(1.0), 0.0);
+            cx.face(false, [x, y, z], &vs, n, lay, flags, [x, y, z], Some(1.0), 0.0);
             for (i, v) in vs.iter().enumerate() {
                 cx.out.solid.col[base + i][2] = 0.45 + 0.55 * v.p[1];
             }

@@ -30,7 +30,6 @@ pub enum Arch {
     Cane,
     Gourd,
     Flower,
-    Pine,
 }
 
 /// 一種作物。s:哪些季節長得好(1 春 2 夏 4 秋 8 冬)· g:幾個遊戲小時成熟 · r:收成後從多少重新長(0 = 重種)
@@ -115,13 +114,13 @@ pub const CROPS: [Crop; 32] = [
     Crop { n: "藍莓", arch: Arch::Bush, ic: "berries", s: 2, g: 9.0, r: 0.6, w: false, p: 50, sd: 25, a: 10, b: 13, f: [72.0, 92.0, 204.0], l: [70.0, 138.0, 50.0], x: None, glow: false, tall: false, big: false },
     Crop { n: "芋頭", arch: Arch::Root, ic: "taro", s: 6, g: 9.0, r: 0.0, w: true, p: 55, sd: 27, a: 11, b: 6, f: [152.0, 112.0, 162.0], l: [70.0, 140.0, 80.0], x: None, glow: false, tall: false, big: true },
     Crop { n: "花椰菜", arch: Arch::Leafy, ic: "cauli", s: 9, g: 9.0, r: 0.0, w: false, p: 60, sd: 30, a: 15, b: 5, f: [246.0, 240.0, 218.0], l: [70.0, 138.0, 50.0], x: None, glow: false, tall: false, big: false },
-    Crop { n: "鬱金香", arch: Arch::Flower, ic: "tulip", s: 1, g: 6.0, r: 0.0, w: false, p: 40, sd: 20, a: 9, b: 16, f: [242.0, 96.0, 160.0], l: [70.0, 138.0, 50.0], x: None, glow: false, tall: false, big: false },
+    Crop { n: "菊", arch: Arch::Flower, ic: "kiku", s: 1, g: 6.0, r: 0.0, w: false, p: 40, sd: 20, a: 9, b: 16, f: [250.0, 196.0, 40.0], l: [70.0, 138.0, 50.0], x: None, glow: false, tall: false, big: false },
     Crop { n: "茶", arch: Arch::Bush, ic: "leaf", s: 3, g: 8.0, r: 0.6, w: false, p: 42, sd: 21, a: 14, b: 5, f: [130.0, 200.0, 96.0], l: [44.0, 110.0, 44.0], x: None, glow: false, tall: false, big: false },
-    Crop { n: "薰衣草", arch: Arch::Flower, ic: "lavender", s: 2, g: 7.0, r: 0.0, w: false, p: 48, sd: 24, a: 16, b: 13, f: [158.0, 108.0, 222.0], l: [70.0, 138.0, 50.0], x: None, glow: false, tall: false, big: false },
-    Crop { n: "咖啡", arch: Arch::Bush, ic: "beans", s: 6, g: 10.0, r: 0.6, w: false, p: 85, sd: 42, a: 23, b: 17, f: [186.0, 38.0, 40.0], l: [70.0, 138.0, 50.0], x: Some([96.0, 56.0, 30.0]), glow: false, tall: false, big: false },
-    Crop { n: "鳳梨", arch: Arch::Pine, ic: "pineapple", s: 2, g: 13.0, r: 0.0, w: false, p: 150, sd: 75, a: 18, b: 17, f: [238.0, 196.0, 60.0], l: [70.0, 140.0, 70.0], x: None, glow: false, tall: false, big: false },
+    Crop { n: "紫蘇", arch: Arch::Flower, ic: "shiso", s: 2, g: 7.0, r: 0.0, w: false, p: 48, sd: 24, a: 16, b: 13, f: [150.0, 52.0, 100.0], l: [70.0, 138.0, 50.0], x: None, glow: false, tall: false, big: false },
+    Crop { n: "梅", arch: Arch::Bush, ic: "ume", s: 6, g: 10.0, r: 0.6, w: false, p: 85, sd: 42, a: 23, b: 17, f: [206.0, 214.0, 90.0], l: [70.0, 138.0, 50.0], x: None, glow: false, tall: false, big: false },
+    Crop { n: "柚子", arch: Arch::Bush, ic: "yuzu", s: 2, g: 13.0, r: 0.0, w: false, p: 150, sd: 75, a: 18, b: 17, f: [246.0, 200.0, 40.0], l: [70.0, 140.0, 70.0], x: None, glow: false, tall: false, big: false },
     Crop { n: "葡萄", arch: Arch::Bush, ic: "grape", s: 4, g: 11.0, r: 0.6, w: false, p: 110, sd: 55, a: 19, b: 7, f: [112.0, 58.0, 150.0], l: [70.0, 138.0, 50.0], x: None, glow: false, tall: false, big: false },
-    Crop { n: "玫瑰", arch: Arch::Flower, ic: "rose", s: 3, g: 10.0, r: 0.0, w: false, p: 120, sd: 60, a: 22, b: 10, f: [212.0, 28.0, 50.0], l: [70.0, 138.0, 50.0], x: None, glow: false, tall: false, big: false },
+    Crop { n: "山葵", arch: Arch::Root, ic: "wasabi", s: 3, g: 10.0, r: 0.0, w: false, p: 120, sd: 60, a: 22, b: 10, f: [130.0, 190.0, 100.0], l: [56.0, 120.0, 56.0], x: None, glow: false, tall: false, big: false },
     Crop { n: "金南瓜", arch: Arch::Gourd, ic: "pumpkin", s: 4, g: 14.0, r: 0.0, w: false, p: 220, sd: 110, a: 18, b: 11, f: [250.0, 204.0, 56.0], l: [70.0, 138.0, 50.0], x: None, glow: true, tall: false, big: false },
     Crop { n: "星光果", arch: Arch::Star, ic: "star", s: 2, g: 16.0, r: 0.0, w: false, p: 400, sd: 200, a: 26, b: 27, f: [255.0, 228.0, 90.0], l: [70.0, 138.0, 50.0], x: None, glow: true, tall: false, big: false },
     Crop { n: "月光花", arch: Arch::Flower, ic: "moon", s: 12, g: 14.0, r: 0.0, w: false, p: 350, sd: 175, a: 28, b: 24, f: [140.0, 204.0, 255.0], l: [70.0, 138.0, 50.0], x: None, glow: true, tall: false, big: false },
@@ -130,26 +129,26 @@ pub const DISHES: [Dish; 33] = [
     Dish { n: "麵包", i: &[(0, 3)], heal: 4, p: 30, fx: &[], ic: "bread", col: [214.0, 160.0, 90.0] },
     Dish { n: "烤馬鈴薯", i: &[(2, 2)], heal: 5, p: 28, fx: &[], ic: "plate", col: [206.0, 160.0, 90.0] },
     Dish { n: "白飯", i: &[(6, 2)], heal: 5, p: 30, fx: &[], ic: "bowl", col: [246.0, 244.0, 236.0] },
-    Dish { n: "玉米濃湯", i: &[(4, 2), (2, 1)], heal: 8, p: 55, fx: &[], ic: "bowl", col: [248.0, 214.0, 110.0] },
+    Dish { n: "醬烤玉米", i: &[(4, 2), (14, 1)], heal: 8, p: 55, fx: &[], ic: "plate", col: [222.0, 168.0, 70.0] },
     Dish { n: "蔬菜沙拉", i: &[(5, 1), (3, 1), (1, 1)], heal: 6, p: 50, fx: &[(Fx::Run, 60.0)], ic: "salad", col: [120.0, 190.0, 80.0] },
     Dish { n: "胡蘿蔔湯", i: &[(1, 2), (9, 1)], heal: 4, p: 60, fx: &[(Fx::Night, 180.0)], ic: "bowl", col: [240.0, 140.0, 50.0] },
-    Dish { n: "番茄義大利麵", i: &[(0, 2), (3, 2)], heal: 7, p: 65, fx: &[(Fx::Dig, 120.0)], ic: "pasta", col: [220.0, 70.0, 50.0] },
+    Dish { n: "醬油烏龍麵", i: &[(0, 2), (14, 1)], heal: 7, p: 65, fx: &[(Fx::Dig, 120.0)], ic: "noodle", col: [196.0, 150.0, 90.0] },
     Dish { n: "飯糰", i: &[(6, 2), (14, 1)], heal: 7, p: 60, fx: &[], ic: "onigiri", col: [246.0, 244.0, 236.0] },
     Dish { n: "味噌湯", i: &[(14, 2), (9, 1)], heal: 6, p: 70, fx: &[(Fx::Hp, 300.0)], ic: "bowl", col: [190.0, 140.0, 80.0] },
     Dish { n: "炒甜椒", i: &[(8, 2), (9, 1)], heal: 6, p: 80, fx: &[(Fx::Jump, 90.0)], ic: "plate", col: [250.0, 190.0, 40.0] },
     Dish { n: "辣炒茄子", i: &[(13, 1), (17, 1)], heal: 6, p: 110, fx: &[(Fx::Run, 120.0)], ic: "plate", col: [130.0, 50.0, 120.0] },
     Dish { n: "草莓蛋糕", i: &[(0, 2), (10, 2), (7, 1)], heal: 10, p: 150, fx: &[(Fx::Jump, 120.0)], ic: "cake", col: [236.0, 60.0, 80.0] },
     Dish { n: "地瓜球", i: &[(11, 2), (7, 1)], heal: 8, p: 90, fx: &[], ic: "balls", col: [230.0, 150.0, 70.0] },
-    Dish { n: "南瓜派", i: &[(12, 1), (0, 1), (7, 1)], heal: 10, p: 120, fx: &[(Fx::Yield, 300.0)], ic: "pie", col: [230.0, 130.0, 40.0] },
+    Dish { n: "南瓜煮物", i: &[(12, 1), (14, 1), (7, 1)], heal: 10, p: 120, fx: &[(Fx::Yield, 300.0)], ic: "bowl", col: [230.0, 150.0, 50.0] },
     Dish { n: "關東煮", i: &[(15, 1), (20, 1), (14, 1)], heal: 12, p: 170, fx: &[], ic: "bowl", col: [220.0, 190.0, 150.0] },
-    Dish { n: "花椰菜焗烤", i: &[(21, 1), (2, 1), (0, 1)], heal: 10, p: 160, fx: &[(Fx::Dig, 180.0)], ic: "plate", col: [246.0, 222.0, 150.0] },
+    Dish { n: "蔬菜天婦羅", i: &[(21, 1), (2, 1), (0, 1)], heal: 10, p: 160, fx: &[(Fx::Dig, 180.0)], ic: "tempura", col: [240.0, 200.0, 110.0] },
     Dish { n: "西瓜汁", i: &[(18, 1)], heal: 4, p: 110, fx: &[(Fx::Run, 90.0), (Fx::Jump, 90.0)], ic: "cup", col: [236.0, 70.0, 80.0] },
     Dish { n: "藍莓果醬", i: &[(19, 2), (7, 1)], heal: 3, p: 140, fx: &[(Fx::Breed, 300.0)], ic: "jar", col: [80.0, 90.0, 200.0] },
     Dish { n: "綠茶", i: &[(23, 2)], heal: 3, p: 110, fx: &[(Fx::Dig, 150.0), (Fx::Run, 60.0)], ic: "cup", col: [140.0, 200.0, 100.0] },
-    Dish { n: "咖啡", i: &[(25, 2), (7, 1)], heal: 2, p: 230, fx: &[(Fx::Run, 180.0)], ic: "cup", col: [90.0, 56.0, 36.0] },
-    Dish { n: "鳳梨酥", i: &[(26, 1), (0, 2), (7, 1)], heal: 20, p: 360, fx: &[(Fx::Yield, 300.0)], ic: "cake", col: [236.0, 190.0, 70.0] },
+    Dish { n: "梅干", i: &[(25, 2), (7, 1)], heal: 2, p: 230, fx: &[(Fx::Run, 180.0)], ic: "jar", col: [196.0, 52.0, 60.0] },
+    Dish { n: "柚子大福", i: &[(26, 1), (6, 2), (7, 1)], heal: 20, p: 360, fx: &[(Fx::Yield, 300.0)], ic: "daifuku", col: [250.0, 236.0, 170.0] },
     Dish { n: "葡萄汁", i: &[(27, 2)], heal: 8, p: 260, fx: &[(Fx::Night, 240.0)], ic: "cup", col: [120.0, 60.0, 150.0] },
-    Dish { n: "玫瑰花茶", i: &[(28, 1), (23, 1)], heal: 6, p: 250, fx: &[(Fx::Breed, 300.0), (Fx::Night, 120.0)], ic: "cup", col: [220.0, 90.0, 120.0] },
+    Dish { n: "山葵茶泡飯", i: &[(28, 1), (23, 1), (6, 1)], heal: 6, p: 250, fx: &[(Fx::Breed, 300.0), (Fx::Night, 120.0)], ic: "bowl", col: [180.0, 210.0, 140.0] },
     Dish { n: "星光甜點", i: &[(30, 1), (10, 1), (7, 1)], heal: 20, p: 800, fx: &[(Fx::Run, 300.0), (Fx::Jump, 300.0), (Fx::Night, 300.0), (Fx::Yield, 300.0), (Fx::Breed, 300.0)], ic: "starcake", col: [255.0, 226.0, 110.0] },
     Dish { n: "月光花茶", i: &[(31, 1), (23, 1)], heal: 10, p: 700, fx: &[(Fx::Night, 300.0), (Fx::Breed, 400.0)], ic: "cup", col: [150.0, 200.0, 255.0] },
     // 寵物帶回來的材料(編號 500 以上 = 物品編號)
@@ -160,7 +159,7 @@ pub const DISHES: [Dish; 33] = [
     Dish { n: "奶茶", i: &[(23, 1), (501, 1)], heal: 5, p: 95, fx: &[(Fx::Run, 120.0), (Fx::Night, 120.0)], ic: "cup", col: [206.0, 164.0, 116.0] },
     Dish { n: "蜂蜜水", i: &[(502, 1)], heal: 4, p: 45, fx: &[(Fx::Breed, 180.0)], ic: "cup", col: [242.0, 186.0, 60.0] },
     Dish { n: "蜂蜜蛋糕", i: &[(0, 2), (500, 1), (502, 1)], heal: 12, p: 170, fx: &[(Fx::Yield, 300.0)], ic: "cake", col: [236.0, 172.0, 60.0] },
-    Dish { n: "松露燉飯", i: &[(6, 2), (503, 1)], heal: 14, p: 280, fx: &[(Fx::Dig, 300.0), (Fx::Yield, 300.0)], ic: "bowl", col: [214.0, 190.0, 150.0] },
+    Dish { n: "松茸飯", i: &[(6, 2), (503, 1)], heal: 14, p: 280, fx: &[(Fx::Dig, 300.0), (Fx::Yield, 300.0)], ic: "bowl", col: [214.0, 190.0, 150.0] },
 ];
 
 pub fn seed_crop(id: Id) -> Option<usize> {
@@ -305,7 +304,7 @@ fn wet_farm(b: u8) -> bool {
 pub fn sky_open(w: &World, x: i32, y: i32, z: i32) -> bool {
     for yy in y + 1..CH {
         let b = w.get(x, yy, z);
-        if solid(b) && b != GLASS && b != LEAF {
+        if solid(b) && b != GLASS && !leafy(b) {
             return false;
         }
     }

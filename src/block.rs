@@ -43,12 +43,20 @@ pub const SLAB_WOOD_T: u8 = 39;
 pub const SLOPE0: u8 = 40;
 pub const SLOPE_END: u8 = 76;
 pub const CHEST0: u8 = 76;
-pub const CACTUS: u8 = 80;
+/// 芒草(秋天的芒花,砂丘上一叢一叢):網頁版這格是仙人掌,網頁版的人看到的還是仙人掌
+pub const SUSUKI: u8 = 80;
 pub const SNOWB: u8 = 81;
 pub const BASALT: u8 = 82;
 pub const MAGMA: u8 = 83;
 pub const LAVA: u8 = 84;
 pub const ICE: u8 = 85;
+// ---- 以下是電腦版新加的(網頁版沒有這些編號,網頁版的人看不到) ----
+/// 竹子:竹林的竹竿,一格一格疊上去,竹竿之間看得穿
+pub const BAMBOO: u8 = 86;
+/// 杉葉:杉木、雪松的深綠針葉(四季不變色、不開花)
+pub const SUGI: u8 = 87;
+/// 最後一個方塊編號(之後到作物之前的編號都當空氣)
+pub const LAST: u8 = SUGI;
 /// 作物格:128 + 作物*4 + 階段(第 5 段才會用到)
 pub const CROP0: u8 = 128;
 
@@ -99,12 +107,12 @@ pub fn is_liquid(b: u8) -> bool {
     b == WATER || b == LAVA
 }
 
-/// 擋住身體的方塊(網頁版的 SOLID)。作物、火把、水、雜草、床、蛋、燈籠、灑水器、岩漿不擋。
+/// 擋住身體的方塊(網頁版的 SOLID)。作物、火把、水、雜草、芒草、床、蛋、燈籠、灑水器、岩漿不擋。
 pub fn solid(b: u8) -> bool {
     if b == AIR || b >= CROP0 {
         return false;
     }
-    !matches!(b, TORCH | WATER | TALL | SPRINK | SPRINK2 | BED | 22..=24 | LANTERN | LAVA)
+    !matches!(b, TORCH | WATER | TALL | SUSUKI | SPRINK | SPRINK2 | BED | 22..=24 | LANTERN | LAVA)
 }
 
 /// 方塊只佔一部分:1 斜坡、2 下半磚、3 上半磚、0 整格(或沒有)
@@ -139,9 +147,18 @@ pub fn emit(b: u8) -> u8 {
     }
 }
 
+/// 樹葉(闊葉和杉葉):看得穿、天光穿過會暗一點、砍樹時一起清掉
+pub fn leafy(b: u8) -> bool {
+    b == LEAF || b == SUGI
+}
+/// 樹幹(木頭和竹子)
+pub fn trunk(b: u8) -> bool {
+    b == WOOD || b == BAMBOO
+}
+
 /// 天光能不能穿過(樹葉也讓天光過,只是會暗一點,見 light.rs)
 pub fn sky_pass(b: u8) -> bool {
-    pass(b) != 0 || b == LEAF
+    pass(b) != 0 || leafy(b) || b == BAMBOO
 }
 
 /// 怎麼畫
@@ -167,15 +184,15 @@ pub enum Draw {
 pub fn draw(b: u8) -> Draw {
     match b {
         AIR => Draw::None,
-        LEAF => Draw::Holey,
+        LEAF | SUGI | BAMBOO => Draw::Holey,
         GLASS | SHOJI => Draw::Glass,
         WATER | LAVA => Draw::Liquid,
-        TALL => Draw::Cross,
+        TALL | SUSUKI => Draw::Cross,
         _ if b >= CROP0 => Draw::Cross,
         TORCH | LANTERN | TOURO | BED | SPRINK | SPRINK2 | 22..=24 => Draw::Model,
         _ if is_chest(b) => Draw::Model,
         _ if shape(b) != 0 => Draw::Shape,
-        _ if b > ICE => Draw::None,
+        _ if b > LAST => Draw::None,
         _ => Draw::Cube,
     }
 }
@@ -228,12 +245,14 @@ pub fn name(b: u8) -> &'static str {
             if slope_fam(b) == 0 { "屋瓦斜坡(陡)" } else { "屋瓦斜坡(緩)" }
         }
         _ if is_chest(b) => "箱子",
-        CACTUS => "仙人掌",
+        SUSUKI => "芒草",
         SNOWB => "雪塊",
         BASALT => "火山岩",
         MAGMA => "岩漿石",
         LAVA => "岩漿",
         ICE => "冰塊",
+        BAMBOO => "竹子",
+        SUGI => "杉葉",
         _ => "空氣",
     }
 }

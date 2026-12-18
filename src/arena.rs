@@ -1,4 +1,4 @@
-//! Boss 的場地:每個地區一座圓形石台,正中間一座祭壇。拿那一區的召喚石站在祭壇旁邊右鍵,
+//! Boss 的場地:每個地區一座圓形石台,正中間一座祭壇,朝村子那道門上一座鳥居。拿那一區的召喚石站在祭壇旁邊右鍵,
 //! Boss 才會出來(在石台上)。跟地城一樣每個世界蓋一次(舊世界第一次開時補上),存在 arenas.txt。
 //! 只蓋在沒動過的地上;都是普通方塊,所以網頁版和連線的人看到的一樣。
 
@@ -86,7 +86,7 @@ fn ground(w: &World, x: i32, z: i32) -> i32 {
     let mut y = CH - 1;
     while y > 0 {
         let b = w.get(x, y, z);
-        if matches!(b, AIR | TALL | LEAF | WOOD | CACTUS) {
+        if matches!(b, AIR | TALL | LEAF | WOOD | SUSUKI | SUGI | BAMBOO) {
             y -= 1;
             continue;
         }
@@ -223,6 +223,41 @@ pub fn build(w: &mut World, tg: &Gen, seed: u32, avoid: &[(i32, i32)]) -> Vec<Ar
         }
         w.set(cx, f + 2, cz, LACQUER);
         w.set(cx, f + 3, cz, LACQUER);
+        // 鳥居:蓋在朝出生點(村子)那道門上。兩根朱紅柱、上面一根橫的貫、最上面黑色的笠木(兩頭多出一格)
+        let (ux, uz) = if cx.abs() > cz.abs() { (-cx.signum(), 0) } else { (0, -cz.signum()) };
+        let (vx, vz) = (uz, ux);
+        let at = |k: i32| (cx + ux * R + vx * k, cz + uz * R + vz * k);
+        // 鳥居外面一小片的樹清掉,從村子那邊走來看得到
+        for s in 1..=5 {
+            for k in -3..=3 {
+                let (x, z) = (cx + ux * (R + s) + vx * k, cz + uz * (R + s) + vz * k);
+                for y in f + 1..(f + 14).min(CH) {
+                    let b = w.get(x, y, z);
+                    if leafy(b) || trunk(b) || b == SUSUKI {
+                        w.set(x, y, z, AIR);
+                    }
+                }
+            }
+        }
+        for k in [-2, 2] {
+            let (x, z) = at(k);
+            for y in f + 1..=f + 5 {
+                w.set(x, y, z, LACQUER);
+            }
+        }
+        for k in -2..=2 {
+            let (x, z) = at(k);
+            if k.abs() < 2 {
+                w.set(x, f + 4, z, LACQUER);
+            }
+            w.set(x, f + 6, z, LACQUER);
+        }
+        let (x, z) = at(0);
+        w.set(x, f + 5, z, LACQUER);
+        for k in -3..=3 {
+            let (x, z) = at(k);
+            w.set(x, f + 7, z, SLAB_ROOF);
+        }
         out.push(Arena { r, a: [cx, f + 2, cz] });
     }
     out

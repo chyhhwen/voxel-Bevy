@@ -117,6 +117,10 @@ fn colour(world: &crate::world::World, sea: usize, cols: &[[u8; 3]], x: i32, z: 
         ([255, 112, 32], false)
     } else if b == GRASS || b == TALL {
         (MAP_GRASS[sea], true)
+    } else if b == SUGI {
+        (if sea == 3 { [196, 210, 212] } else { [34, 82, 52] }, true)
+    } else if b == BAMBOO {
+        ([118, 168, 72], true)
     } else if b == LEAF {
         (
             match sea {

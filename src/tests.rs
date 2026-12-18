@@ -751,7 +751,7 @@ fn levels_xp_mana_and_job_change() {
     r.kill(0);
     assert!(r.xp > 0);
     assert!(r.read(rpg::SCROLL).is_ok());
-    assert!(r.read(items::BOOK0).is_err(), "弓手讀不了劍士的書");
+    assert!(r.read(items::BOOK0).is_err(), "弓手讀不了武士的卷");
 }
 
 #[test]
@@ -948,7 +948,7 @@ fn wall_ward_toughness_and_undying() {
     h.hurt(100, None, &mut me, false);
     assert!(h.dead, "冷卻中就倒了");
     let r = job(0, 10);
-    assert_eq!(r.max_hp(), mobs::HP_MAX + 4 + 4, "劍士 +2 心、Lv 10 +2 心");
+    assert_eq!(r.max_hp(), mobs::HP_MAX + 4 + 4, "武士 +2 心、Lv 10 +2 心");
 }
 
 #[test]
@@ -2512,11 +2512,11 @@ fn region_weather_over_a_year() {
     }
     let total = days as f32 * 24.0;
     let pct = |r: usize, k: u8| hours[r][k as usize] / total * 100.0;
-    for (r, name) in ["草原", "森林", "沙漠", "火山", "雪山"].iter().enumerate() {
+    for (r, name) in ["草原", "森林", "砂丘", "火山", "雪山"].iter().enumerate() {
         let row: Vec<String> = (0..KINDS).map(|k| format!("{} {:.1}%", NAMES[k], pct(r, k as u8))).collect();
         println!("{name}: {}", row.join("  "));
     }
-    assert!(pct(2, RAIN) < 7.0 && pct(2, SNOW) == 0.0, "沙漠幾乎不下雨");
+    assert!(pct(2, RAIN) < 7.0 && pct(2, SNOW) == 0.0, "砂丘幾乎不下雨");
     assert!(pct(4, SNOW) > 40.0, "雪山常下雪");
     assert!(pct(3, ASH) > 25.0, "火山常落灰");
     assert!(pct(0, FOG) > 2.0 && pct(2, FOG) == 0.0, "霧只在草原、森林");
@@ -2899,7 +2899,7 @@ fn job_tools_only_help_their_own_job() {
     bag.s[0] = Slot::new(tools::id(0, 4), 1);
     bag.s[1] = Slot::new(tools::id(2, 0), 1);
     let mut w = Worn::default();
-    assert_eq!(w.equip(&mut bag, 1, None, Some(0)), None, "劍士戴不上魔導書");
+    assert_eq!(w.equip(&mut bag, 1, None, Some(0)), None, "武士戴不上符卷");
     assert!(tools::wrong_job(bag.s[1].id, Some(0)).is_some());
     assert_eq!(w.equip(&mut bag, 0, None, Some(0)), Some(TOOL));
     let mut r = Rpg::default();
@@ -2909,7 +2909,7 @@ fn job_tools_only_help_their_own_job() {
     assert_eq!(r.tool, Some((0, 4)));
     assert!((r.power(WHIRL) / p0 - (1.0 + TIERS[4].dmg / 100.0)).abs() < 1e-4, "旋風威力 +30%");
     assert!((r.sk_cd(WHIRL) / c0 - (1.0 - TIERS[4].cd / 100.0)).abs() < 1e-4, "冷卻 −17%");
-    // 別的職業的技能不受影響;換成魔法師,劍士的護手沒效果
+    // 別的職業的技能不受影響;換成陰陽師,武士的籠手沒效果
     let mut m = Rpg::default();
     m.pick_job(2);
     let (f0, fc) = (m.power(FIRE), m.sk_cd(FIRE));
@@ -2934,7 +2934,7 @@ fn job_tools_only_help_their_own_job() {
     let back = Worn::from_text(&w.to_text());
     assert_eq!(back.s, w.s);
     assert_eq!(back.tool(), Some((0, 4)));
-    // 換成弓手:護手脫回背包、送見習箭袋;再換回劍士:背包有護手,不再送
+    // 換成弓手:籠手脫回背包、送見習矢筒;再換回武士:背包有籠手,不再送
     let mut b = Bag::new_kit();
     for q in b.s.iter_mut() {
         *q = Slot::EMPTY;
@@ -2945,7 +2945,7 @@ fn job_tools_only_help_their_own_job() {
     assert_eq!(b.count(tools::id(0, 4)), 1);
     assert_eq!(b.count(tools::id(1, 0)), 1);
     assert!(tools::on_pick(&mut w, &mut b, 0).is_empty());
-    assert_eq!(b.count(tools::id(0, 0)), 0, "已經有護手就不送");
+    assert_eq!(b.count(tools::id(0, 0)), 0, "已經有籠手就不送");
     // 背包滿了:送的掉在腳邊
     let mut full = Bag::new_kit();
     for q in full.s.iter_mut() {

@@ -209,8 +209,8 @@ pub fn unpack_region(u: &[u8]) -> Result<Vec<(ChunkPos, Vec<u8>)>, String> {
             if i + n > LEN {
                 return Err("世界資料對不起來".into());
             }
-            // 電腦版沒有的編號(86–127)當空氣
-            b[i..i + n].fill(if id > block::ICE && id < CROP0 { AIR } else { id });
+            // 電腦版沒有的編號當空氣
+            b[i..i + n].fill(if id > block::LAST && id < CROP0 { AIR } else { id });
             i += n;
         }
         out.push((cp, b));
@@ -672,7 +672,7 @@ fn apply_edits(net: &mut Net, w: &mut World, e: &[Value], gr: Option<&[Value]>, 
             continue;
         }
         let id = id as u8;
-        if id > block::ICE && id < CROP0 {
+        if id > block::LAST && id < CROP0 {
             continue;
         }
         let (cp, lx, lz) = crate::world::split(x, z);

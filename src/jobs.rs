@@ -438,7 +438,7 @@ fn skill_line(r: &Rpg, k: usize) -> String {
             .find(|x| x.out.0 == s.book)
             .map(|x| x.ins.iter().map(|&(id, n)| format!("{}×{}", items::name(id), n)).collect::<Vec<_>>().join("+"))
             .unwrap_or_else(|| "要用小麥做,第 5 段種田才有".into());
-        return format!("還沒學會:讀「{}之書」({how})", s.n);
+        return format!("還沒學會:讀「{}之卷」({how})", s.n);
     }
     let rank = r.rank(k);
     let next = if rank < 5 { format!(",再用 {} 次升級", rpg::RANK_AT[rank as usize] - r.u[k]) } else { String::new() };

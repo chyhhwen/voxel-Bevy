@@ -24,9 +24,9 @@ pub const BUCKET: Id = 161;
 pub const WATER_BUCKET: Id = 162;
 pub const FERT: Id = 163;
 pub const LAVA_BUCKET: Id = 164;
-/// 各區域怪物掉的素材(850 + 區域):破傘紙、天狗羽、沙漠琥珀、熔岩核心、寒冰結晶
+/// 各區域怪物掉的素材(850 + 區域):破傘紙、天狗羽、砂丘琥珀、熔岩核心、寒冰結晶
 pub const MAT0: Id = 850;
-/// 法杖(魔法師)、技能書(四本,順序:劍士、弓手、魔法師、召喚師)、修練卷軸
+/// 錫杖(陰陽師)、技能書(四本,順序:武士、弓手、陰陽師、式神使)、修練卷軸
 pub const STAFF: Id = 800;
 pub const BOOK0: Id = 810;
 pub const SCROLL: Id = 820;
@@ -41,7 +41,7 @@ pub fn bp_index(id: Id) -> Option<usize> {
     (BP0..BP0 + BP_LIST.len() as Id).contains(&id).then(|| (id - BP0) as usize)
 }
 pub const BP_LIST: [(&str, u32); 5] = [("鳥居", 250), ("枯山水庭園", 400), ("民家", 900), ("神社", 1600), ("五重塔", 4200)];
-pub const MATS: [(&str, u32); 5] = [("破傘紙", 8), ("天狗羽", 20), ("沙漠琥珀", 20), ("熔岩核心", 30), ("寒冰結晶", 30)];
+pub const MATS: [(&str, u32); 5] = [("破傘紙", 8), ("天狗羽", 20), ("砂丘琥珀", 20), ("熔岩核心", 30), ("寒冰結晶", 30)];
 /// 兩種斜坡物品:放下去才決定是哪一塊(方向、轉角)
 pub const STEEP: Id = slope_id(0, 0, 0) as Id;
 pub const GENTLE: Id = slope_id(1, 0, 0) as Id;
@@ -81,7 +81,7 @@ pub const TMAT: [(&str, Id); 5] = [("", 0), ("竹", WOOD as Id), ("石", STONE a
 /// 工具種類:種類、名字、第一個編號、要幾個材料、基本傷害、有幾級
 const TKIND: [(Tool, &str, Id, u16, i32, u8); 5] = [
     (Tool::Pick, "鎬", 110, 3, 2, 4),
-    (Tool::Sword, "劍", 120, 2, 4, 4),
+    (Tool::Sword, "刀", 120, 2, 4, 4),
     (Tool::Axe, "斧", 130, 3, 3, 3),
     (Tool::Shovel, "鏟", 140, 1, 1, 3),
     (Tool::Hoe, "鋤", 150, 2, 1, 4),
@@ -124,12 +124,14 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     put(22, Info { st: 16, ..b("寵物蛋", 0.3, None, 0, 0, 60) });
     put(23, Info { st: 16, ..b("稀有寵物蛋", 0.3, None, 0, 0, 200) });
     put(24, Info { st: 16, ..b("龍蛋", 0.3, None, 0, 0, 800) });
-    put(CACTUS, b("仙人掌", 0.5, None, 0, 0, 2));
+    put(SUSUKI, b("芒草", 0.05, None, 0, 0, 2));
     put(SNOWB, b("雪塊", 0.5, Some(Shovel), 0, 0, 1));
     put(BASALT, b("火山岩", 2.0, Some(Pick), 1, 0, 1));
     put(MAGMA, b("岩漿石", 2.4, Some(Pick), 2, 0, 6));
     put(LAVA, b("岩漿", 0.0, None, 0, 0, 0));
     put(ICE, b("冰塊", 0.8, Some(Pick), 0, 0, 1));
+    put(BAMBOO, b("竹子", 1.0, Some(Axe), 0, 0, 1));
+    put(SUGI, b("杉葉", 0.3, None, 0, 0, 0));
     put(ROOF, b("屋瓦", 1.0, Some(Pick), 0, 0, 2));
     put(PLASTER, b("白灰牆", 1.0, Some(Pick), 0, 0, 2));
     put(TIMBER, b("木柱", 1.2, Some(Axe), 0, 0, 2));
@@ -183,9 +185,9 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
         let (j, t) = crate::tools::of(id).unwrap();
         it.insert(id, m(&crate::tools::name(j, t), 1, crate::tools::TIERS[t].sell));
     }
-    it.insert(STAFF, Info { dmg: 3, ..m("法杖", 1, 0) });
+    it.insert(STAFF, Info { dmg: 3, ..m("錫杖", 1, 0) });
     for (i, sk) in ["戰吼", "鷹眼", "治療術", "召喚狐狸"].iter().enumerate() {
-        it.insert(BOOK0 + i as Id, m(&format!("{sk}之書"), 16, 0));
+        it.insert(BOOK0 + i as Id, m(&format!("{sk}之卷"), 16, 0));
     }
     it.insert(SCROLL, m("修練卷軸", 16, 0));
     it.insert(SCROLL2, m("高級修練卷軸", 16, 0));
@@ -198,7 +200,7 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
         it.insert(farm::DISH0 + j as Id, m(d.n, 16, 0));
     }
     // 寵物帶回來的料理材料(第 6 段)
-    for (k, (n, st, sell)) in [("雞蛋", 0, 8), ("牛奶", 16, 12), ("蜂蜜", 16, 25), ("松露", 0, 80)].into_iter().enumerate() {
+    for (k, (n, st, sell)) in [("雞蛋", 0, 8), ("牛奶", 16, 12), ("蜂蜜", 16, 25), ("松茸", 0, 80)].into_iter().enumerate() {
         it.insert(crate::pets::ITEM_EGG + k as Id, m(n, st, sell));
     }
     // 第 7 段:裝備、召喚石、藍圖
@@ -726,7 +728,7 @@ fn how0(id: Id) -> String {
                 "鎬:挖石頭和礦石,{}",
                 ["", "能挖石頭、煤礦", "也能挖銅礦", "也能挖翠玉礦", "什麼礦都能挖,最快"][t as usize]
             ),
-            Tool::Sword => format!("劍:打怪物,每下 {} 點傷害", it.dmg),
+            Tool::Sword => format!("刀:打怪物,每下 {} 點傷害", it.dmg),
             Tool::Axe => "斧頭:砍木頭、木板很快".into(),
             Tool::Shovel => "鏟子:挖泥土、沙土、草地很快".into(),
             Tool::Hoe => format!("鋤頭:對草地或泥土右鍵,翻成可以種菜的耕地{}", if t >= 3 { "(一次 3×3)" } else { "" }),
@@ -745,7 +747,7 @@ fn how0(id: Id) -> String {
         COAL_ITEM => "做竹燈籠的材料",
         IRON_INGOT => "做銅工具、竹筒、澆水壺、灑水器",
         DIAMOND_ITEM => "做翠玉工具和高級灑水器,也很值錢",
-        STAFF => "魔法師的法杖:近戰每下 3 點傷害",
+        STAFF => "陰陽師的錫杖:近戰每下 3 點傷害",
         SCROLL => "右鍵讀:經驗 +40",
         SCROLL2 => "右鍵讀:經驗 +200",
         _ => "",
@@ -757,8 +759,8 @@ fn how0(id: Id) -> String {
         return crate::tools::how(j, t);
     }
     if (BOOK0..BOOK0 + 4).contains(&id) {
-        let job = ["劍士", "弓手", "魔法師", "召喚師"][(id - BOOK0) as usize];
-        return format!("右鍵讀:{job}學會「{}」", it.name.trim_end_matches("之書"));
+        let job = ["武士", "弓手", "陰陽師", "式神使"][(id - BOOK0) as usize];
+        return format!("右鍵讀:{job}學會「{}」", it.name.trim_end_matches("之卷"));
     }
     if !s.is_empty() {
         return s.into();

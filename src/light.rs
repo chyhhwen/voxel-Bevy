@@ -136,7 +136,7 @@ impl Pad {
                 }
                 if !sky_pass(b) {
                     s = 0.0;
-                } else if b == LEAF {
+                } else if leafy(b) {
                     s *= 0.55;
                 }
                 sky[i] = s as u8;

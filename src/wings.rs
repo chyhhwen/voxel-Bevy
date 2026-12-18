@@ -102,7 +102,7 @@ pub fn in_dungeon(d: &crate::dungeon::Dun, p: [f32; 3]) -> bool {
 
 // ---- 樣子:翅膀 + 盔甲,一個數字就能傳給一起玩的人 ----
 
-/// 樣子:位元 0–3 翅膀(0 沒有、1 = 雛翼…),4–7 頭盔、8–11 胸甲、12–15 靴子的套裝(0 沒穿、套裝 + 1)
+/// 樣子:位元 0–3 翅膀(0 沒有、1 = 雛翼…),4–7 兜、8–11 胴、12–15 脛當的套裝(0 沒穿、套裝 + 1)
 pub fn look(w: &Worn) -> u16 {
     let wing = worn_tier(w).map_or(0, |t| t + 1) as u16;
     let mut v = wing;
@@ -117,7 +117,7 @@ pub fn look_wing(v: u16) -> Option<usize> {
     let t = (v & 15) as usize;
     (t >= 1 && t <= TIERS.len()).then(|| t - 1)
 }
-/// 頭盔、胸甲、靴子各是哪一套
+/// 兜、胴、脛當各是哪一套
 pub fn look_armor(v: u16) -> [Option<usize>; 3] {
     [0, 1, 2].map(|k| {
         let s = (v >> (4 + k * 4) & 15) as usize;
@@ -171,7 +171,7 @@ pub fn wing_boxes(t: usize) -> Vec<[f32; 8]> {
     out
 }
 
-/// 盔甲的方塊(顏色欄 10 + 套裝):頭盔蓋住頭頂和後腦、胸甲加兩邊護肩、兩隻靴子
+/// 盔甲的方塊(顏色欄 10 + 套裝):兜蓋住頭頂和後腦、胴加兩邊護肩、兩隻脛當
 pub fn armor_boxes(a: [Option<usize>; 3]) -> Vec<[f32; 8]> {
     let mut out = Vec::new();
     if let Some(s) = a[0] {
@@ -225,7 +225,7 @@ pub fn wing_paint(t: usize, p: Vec3, n: Vec3, a: Vec3, b: Vec3) -> [f32; 3] {
     c
 }
 
-/// 盔甲的顏色:套裝的顏色,邊上一圈深色鑲邊、胸甲中間一條亮線
+/// 盔甲的顏色:套裝的顏色,邊上一圈深色鑲邊、胴中間一條亮線
 pub fn armor_paint(s: usize, p: Vec3, n: Vec3, a: Vec3, b: Vec3) -> [f32; 3] {
     let col = gear::SETS[s.min(gear::SETS.len() - 1)].col.map(|v| v / 255.0);
     let size = b - a;
@@ -235,7 +235,7 @@ pub fn armor_paint(s: usize, p: Vec3, n: Vec3, a: Vec3, b: Vec3) -> [f32; 3] {
     if f.y < 0.1 && size.y > 0.12 && n.y.abs() < 0.5 {
         return mul(0.62);
     }
-    // 胸甲前面中間的亮線、頭盔正面的護額
+    // 胴前面中間的亮線、兜正面的護額
     if n.z > 0.5 && size.x > 0.4 && p.x.abs() < 0.02 && size.y > 0.3 {
         return mul(1.25);
     }

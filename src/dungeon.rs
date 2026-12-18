@@ -1,4 +1,4 @@
-//! 地城:每個地區地底下一座,從地面挖一道樓梯下去。每個世界蓋一次(舊世界第一次開時才蓋,
+//! 地城:每個地區地底下一座古墳的石室,從地面挖一道樓梯下去(入口兩根大石柱)。每個世界蓋一次(舊世界第一次開時才蓋,
 //! 只挖沒動過的地:那裡有蓋過、挖過東西就換地方)。都是普通方塊:房間是暗的,所以那個地區的怪物
 //! 會像在地道裡一樣跑來;最後一間有燈,一個裝了地區寶物的箱子(只裝一次)。走進那間算數(成就)。
 //! 照網頁版 dunPlan / dunBuild / dunTick 移過來。座標是世界座標(出生點 0, 0)。
@@ -11,14 +11,19 @@ use crate::terrain::{Gen, OFF, REGION_NAMES, WATER_LVL};
 use crate::world::{CH, World};
 use std::collections::{HashMap, HashSet};
 
-/// 牆 · 地板 · 天花板 · 地板上點綴的,照地區
-const PAL: [[u8; 4]; 5] = [
-    [STONE, PAVING, STONE, GRAVEL],
-    [CEDAR, DIRT, STONE, PLANK],
-    [PLASTER, SAND, PLASTER, PAVING],
-    [BASALT, BASALT, BASALT, GRAVEL],
-    [SNOWB, ICE, STONE, STONE],
+/// 古墳的石室:牆是兩種大石頭疊起來(兩格一顆)· 地板 · 天花板(大石板)· 地板上點綴的,照地區
+const PAL: [[u8; 5]; 5] = [
+    [STONE, PAVING, GRAVEL, PAVING, DIRT],
+    [STONE, DIRT, DIRT, STONE, GRAVEL],
+    [STONE, PLASTER, SAND, PAVING, GRAVEL],
+    [BASALT, STONE, BASALT, BASALT, GRAVEL],
+    [STONE, SNOWB, ICE, STONE, STONE],
 ];
+/// 牆上這格用第二種石頭嗎:兩格一顆,看起來像大石頭疊的
+fn boulder(x: i32, y: i32, z: i32) -> bool {
+    let h = (x.div_euclid(2) as u32).wrapping_mul(73_856_093) ^ (y.div_euclid(2) as u32).wrapping_mul(19_349_663) ^ (z.div_euclid(2) as u32).wrapping_mul(83_492_791);
+    h.wrapping_mul(2_654_435_761) >> 30 == 0
+}
 /// 樓梯往下幾階到房間
 const DEEP: i32 = 14;
 /// 網頁版整個世界 256 × 256,出生點在中間;地城只蓋在這一塊(世界座標 −128..127)
@@ -81,7 +86,7 @@ fn ground(w: &World, x: i32, z: i32) -> i32 {
     let mut y = CH - 1;
     while y > 0 {
         let b = w.get(x, y, z);
-        if matches!(b, AIR | TALL | LEAF | WOOD) {
+        if matches!(b, AIR | TALL | LEAF | WOOD | SUSUKI | SUGI | BAMBOO) {
             y -= 1;
             continue;
         }
@@ -167,7 +172,7 @@ fn plan(w: &World, tg: &Gen, r: usize, ex: i32, ez: i32, d: usize, rnd: &mut dyn
                     let h = g_at(x, z);
                     let bl = w.get(x, y, z);
                     // 只挖沒動過的地(和葉子)
-                    if h < 0 || if y <= h { !ok(bl) } else { !matches!(bl, AIR | TALL | LEAF) } {
+                    if h < 0 || if y <= h { !ok(bl) } else { !matches!(bl, AIR | TALL | LEAF | SUGI | SUSUKI) } {
                         return None;
                     }
                     // 房間在地底深處:怪物只會從那裡來
@@ -239,7 +244,7 @@ pub fn build(w: &mut World, tg: &Gen, seed: u32) -> Vec<Dun> {
             }
         }
         let Some((p, ex, ez, d)) = found else { continue };
-        let [wall, floor, ceil, accent] = PAL[r];
+        let [wall, wall2, floor, ceil, accent] = PAL[r];
         let mut put = Vec::new();
         for o in &p.b {
             for y in o.y0 - 1..=o.y1 + 1 {
@@ -250,10 +255,19 @@ pub fn build(w: &mut World, tg: &Gen, seed: u32) -> Vec<Dun> {
                         if p.air.contains(&(x, y, z)) || y > h || !ok(w.get(x, y, z)) {
                             continue;
                         }
+                        // 寶箱房(放棺的那間)地板和天花板都是整齊的石板
                         let b = if y < o.y0 {
-                            if o.k != b's' && rnd() < 0.15 { accent } else { floor }
+                            if o.k == b't' {
+                                PAVING
+                            } else if o.k != b's' && rnd() < 0.15 {
+                                accent
+                            } else {
+                                floor
+                            }
                         } else if y > o.y1 {
-                            ceil
+                            if o.k == b't' { PAVING } else { ceil }
+                        } else if boulder(x, y, z) {
+                            wall2
                         } else {
                             wall
                         };
@@ -292,10 +306,22 @@ pub fn build(w: &mut World, tg: &Gen, seed: u32) -> Vec<Dun> {
             }
         }
         w.chest_changed(tx, ty, tz);
-        // 入口兩邊各一座石燈籠
+        // 入口:兩根大石柱、上面一塊橫的石板(古墳石室的入口),外面兩邊各一座石燈籠
         let (bx, bz) = (ex - DX[d], ez - DZ[d]);
         let (qx, qz) = (DX[(d + 1) & 3], DZ[(d + 1) & 3]);
-        for k in [-2, 2] {
+        let g = p.g;
+        let free = |w: &World, x: i32, y: i32, z: i32| matches!(w.get(x, y, z), AIR | TALL | SUSUKI) || ok(w.get(x, y, z));
+        if (-2..=2).all(|k| (g + 1..=g + 4).all(|y| free(w, bx + qx * k, y, bz + qz * k))) {
+            for k in [-2, 2] {
+                for y in g + 1..=g + 3 {
+                    w.set(bx + qx * k, y, bz + qz * k, wall);
+                }
+            }
+            for k in -2..=2 {
+                w.set(bx + qx * k, g + 4, bz + qz * k, PAVING);
+            }
+        }
+        for k in [-3, 3] {
             let (x, z) = (bx + qx * k, bz + qz * k);
             let y = ground(w, x, z) + 1;
             if y > 0 && w.get(x, y, z) == AIR && solid(w.get(x, y - 1, z)) {

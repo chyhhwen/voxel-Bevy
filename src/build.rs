@@ -293,21 +293,21 @@ pub fn build_plan(k: usize, ax: i32, ay: i32, az: i32, r: u8) -> Plan {
 /// 其他東西(別人蓋的、農田、蛋…)擋住藍圖,不會拆掉蓋好的東西
 fn natural(w: &World, x: i32, y: i32, z: i32) -> bool {
     let b = w.get(x, y, z);
-    if matches!(b, AIR | GRASS | DIRT | SAND | STONE | COAL | IRON | DIAMOND | LEAF | TALL | WATER) {
+    if matches!(b, AIR | GRASS | DIRT | SAND | STONE | COAL | IRON | DIAMOND | LEAF | SUGI | TALL | SUSUKI | WATER) {
         return true;
     }
-    if b != WOOD {
+    if !trunk(b) {
         return false;
     }
     let mut t = y;
-    while t < CH - 1 && w.get(x, t + 1, z) == WOOD {
+    while t < CH - 1 && trunk(w.get(x, t + 1, z)) {
         t += 1;
     }
-    w.get(x, t + 1, z) == LEAF
+    leafy(w.get(x, t + 1, z))
 }
 /// 地面下面可以填的
 fn fillable(b: u8) -> bool {
-    matches!(b, AIR | WATER | TALL | LEAF)
+    matches!(b, AIR | WATER | TALL | SUSUKI) || leafy(b)
 }
 
 /// 能蓋就回空字串,不能就說為什麼
@@ -392,7 +392,7 @@ pub fn blueprint_plan(w: &World, o: Option<&RayHit>, k: usize, face: u8, me: [f3
         return (None, "對著地面(方塊的頂面)右鍵蓋下去".into());
     };
     let on = w.get(o.block[0], o.block[1], o.block[2]);
-    if on == LEAF || on == WOOD {
+    if leafy(on) || trunk(on) {
         return (None, "對著地面蓋,不要對著樹".into());
     }
     // 往你看的方向伸出去,正面朝你
@@ -412,7 +412,7 @@ pub fn village(w: &mut World) -> usize {
     for z in -VILLAGE_R..=VILLAGE_R {
         for x in -VILLAGE_R..=VILLAGE_R {
             let mut y = CH - 1;
-            while y > 0 && matches!(w.get(x, y, z), AIR | WOOD | LEAF | TALL) {
+            while y > 0 && matches!(w.get(x, y, z), AIR | WOOD | LEAF | TALL | SUSUKI | SUGI | BAMBOO) {
                 y -= 1;
             }
             gh[((z + VILLAGE_R) * s + x + VILLAGE_R) as usize] = (y, w.get(x, y, z) == WATER);
@@ -525,7 +525,7 @@ fn level_site(w: &mut World, p: (i32, i32, i32, i32), l: i32) {
 fn fell_trees(w: &mut World, x0: i32, z0: i32, x1: i32, z1: i32) {
     let ground_y = |w: &World, x: i32, z: i32| {
         let mut y = CH - 1;
-        while y > 0 && matches!(w.get(x, y, z), AIR | WOOD | LEAF) {
+        while y > 0 && matches!(w.get(x, y, z), AIR | WOOD | LEAF | SUGI | BAMBOO) {
             y -= 1;
         }
         y
@@ -533,18 +533,18 @@ fn fell_trees(w: &mut World, x0: i32, z0: i32, x1: i32, z1: i32) {
     for z in z0..=z1 {
         for x in x0..=x1 {
             let g = ground_y(w, x, z);
-            if w.get(x, g + 1, z) != WOOD {
+            if !trunk(w.get(x, g + 1, z)) {
                 continue;
             }
             for y in g + 1..CH {
-                if w.get(x, y, z) == WOOD {
+                if trunk(w.get(x, y, z)) {
                     w.set(x, y, z, AIR);
                 }
             }
             for k in 0..9 {
                 let (xx, zz) = (x - 1 + k % 3, z - 1 + k / 3);
                 for y in g + 1..CH {
-                    if w.get(xx, y, zz) == LEAF {
+                    if leafy(w.get(xx, y, zz)) {
                         w.set(xx, y, zz, AIR);
                     }
                 }

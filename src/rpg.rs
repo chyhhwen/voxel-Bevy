@@ -1,4 +1,4 @@
-//! 職業:劍士、弓手、魔法師、召喚師。等級、魔力、每職業兩招技能(一招一開始就會,一招讀技能書),
+//! 職業:武士、弓手、陰陽師、式神使。等級、魔力、每職業兩招技能(一招一開始就會,一招讀技能書),
 //! 熟練度(越用越強、冷卻越短),Lv 5 起選派系、點技能樹。照網頁版 JOBS / SKILLS / FACTIONS / doSkill / rpgTick。
 //! 不依賴 Bevy,`cargo test` 測得到。
 //! 裝備加成在 `gear`(第 7 段,gear.rs 算好放進來)。
@@ -49,10 +49,10 @@ pub struct Job {
 }
 
 pub static JOBS: [Job; 4] = [
-    Job { key: "sword", n: "劍士", hp: 4, mp: 0, mpr: 1.0, kit: &[(120, 1)], sk: [WHIRL, ROAR], d: "近身打怪,血比較多。拿劍攻擊傷害 +2" },
+    Job { key: "sword", n: "武士", hp: 4, mp: 0, mpr: 1.0, kit: &[(120, 1)], sk: [WHIRL, ROAR], d: "近身打怪,血比較多。拿刀攻擊傷害 +2" },
     Job { key: "bow", n: "弓手", hp: 0, mp: 0, mpr: 1.0, kit: &[(items::BOW, 1), (items::ARROW, 16)], sk: [TRI, EAGLE], d: "遠距離射箭。箭的傷害 +2" },
-    Job { key: "mage", n: "魔法師", hp: 0, mp: 20, mpr: 0.6, kit: &[(STAFF, 1)], sk: [FIRE, HEAL], d: "魔力多、回得快,丟火球、幫自己補血" },
-    Job { key: "summ", n: "召喚師", hp: 0, mp: 10, mpr: 1.0, kit: &[], sk: [DOG, FOX], d: "叫出動物幫你打,打倒的怪也算你的經驗" },
+    Job { key: "mage", n: "陰陽師", hp: 0, mp: 20, mpr: 0.6, kit: &[(STAFF, 1)], sk: [FIRE, HEAL], d: "魔力多、回得快,丟火球、幫自己補血" },
+    Job { key: "summ", n: "式神使", hp: 0, mp: 10, mpr: 1.0, kit: &[], sk: [DOG, FOX], d: "叫出動物幫你打,打倒的怪也算你的經驗" },
 ];
 
 pub const WHIRL: usize = 0;
@@ -111,7 +111,7 @@ pub static SKILLS: [Skill; 16] = [
 /// 技能樹節點的效果(每點一級加多少)
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ef {
-    /// 劍士:近戰 ×(1+) · 旋風斬範圍 + · 戰吼時間 ×(1+) · 戰吼 ×2 · 受傷 − · 血量上限 + · 盾牆秒數 + · 留一口氣
+    /// 武士:近戰 ×(1+) · 旋風斬範圍 + · 戰吼時間 ×(1+) · 戰吼 ×2 · 受傷 − · 血量上限 + · 盾牆秒數 + · 留一口氣
     Atk,
     Wr,
     Rl,
@@ -128,7 +128,7 @@ pub enum Ef {
     Ms,
     Rn,
     Five,
-    /// 魔法師:火球 ×(1+) · 爆炸範圍 + · 流星 ×(1+) · 治療 ×(1+) · 魔力回復 ×(1+) · 光盾多擋 · 治療朋友
+    /// 陰陽師:火球 ×(1+) · 爆炸範圍 + · 流星 ×(1+) · 治療 ×(1+) · 魔力回復 ×(1+) · 光盾多擋 · 治療朋友
     Fd,
     Br,
     Md,
@@ -136,7 +136,7 @@ pub enum Ef {
     Mr,
     Wa,
     Hf,
-    /// 召喚師:動物攻擊 ×(1+) · 召喚時間 ×(1+) · 召喚冷卻 − · 魔力上限 + · 召喚魔力 − · 小龍火球 ×(1+) · 狗群多一隻 · 小龍留兩倍久
+    /// 式神使:動物攻擊 ×(1+) · 召喚時間 ×(1+) · 召喚冷卻 − · 魔力上限 + · 召喚魔力 − · 小龍火球 ×(1+) · 狗群多一隻 · 小龍留兩倍久
     Dm,
     Lm,
     Cd,
@@ -205,14 +205,14 @@ const fn nd(
 use Ef::*;
 pub static FACTIONS: [[Faction; 2]; 4] = [
     [
-        Faction { id: "berserk", n: "狂戰士", d: "打得更痛、旋風斬更大,學得會「衝鋒」", sk: CHARGE, nodes: [
+        Faction { id: "berserk", n: "修羅", d: "打得更痛、旋風斬更大,學得會「衝鋒」", sk: CHARGE, nodes: [
             nd("rage", "怒氣", 5, 0, None, 0, None, "近戰攻擊 +{}%", 8.0, 0, &[(Atk, 0.08)]),
             nd("spin", "大旋風", 5, 0, None, 0, None, "旋風斬範圍 +{} 格", 0.3, 1, &[(Wr, 0.3)]),
             nd("charge", "衝鋒", 1, 2, None, 0, Some(CHARGE), "新招:往前衝,撞到路上的怪", 0.0, 0, &[]),
             nd("fury", "怒吼", 5, 0, Some(2), 0, None, "戰吼時間 +{}%", 10.0, 0, &[(Rl, 0.1)]),
             nd("frenzy", "狂暴", 1, 0, Some(3), 20, None, "戰吼時攻擊力 ×2(原本 ×1.5)", 0.0, 0, &[(Rx, 1.0)]),
         ] },
-        Faction { id: "guard", n: "守護者", d: "受傷更少、血更多,學得會「盾牆」", sk: WALL, nodes: [
+        Faction { id: "guard", n: "金剛", d: "受傷更少、血更多,學得會「盾牆」", sk: WALL, nodes: [
             nd("hide", "厚皮", 5, 0, None, 0, None, "受到的傷害 −{}%", 6.0, 0, &[(Dr, 0.06)]),
             nd("body", "體魄", 5, 0, None, 0, None, "血量上限 +{} 顆心", 1.0, 0, &[(Hp, 2.0)]),
             nd("wall", "盾牆", 1, 2, None, 0, Some(WALL), "新招:幾秒內完全不受傷", 0.0, 0, &[]),
@@ -221,14 +221,14 @@ pub static FACTIONS: [[Faction; 2]; 4] = [
         ] },
     ],
     [
-        Faction { id: "sniper", n: "狙擊手", d: "箭更痛、鷹眼更久,學得會「貫穿箭」", sk: PIERCE, nodes: [
+        Faction { id: "sniper", n: "弓聖", d: "箭更痛、鷹眼更久,學得會「貫穿箭」", sk: PIERCE, nodes: [
             nd("aim", "準心", 5, 0, None, 0, None, "箭的傷害 +{}%", 8.0, 0, &[(Ad, 0.08)]),
             nd("far", "遠望", 5, 0, None, 0, None, "鷹眼時間 +{}%", 10.0, 0, &[(Eg, 0.1)]),
             nd("pierce", "貫穿箭", 1, 2, None, 0, Some(PIERCE), "新招:穿過一路上所有怪的箭", 0.0, 0, &[]),
             nd("lethal", "致命", 5, 0, Some(2), 0, None, "貫穿箭傷害 +{}%", 12.0, 0, &[(Pd, 0.12)]),
             nd("head", "爆頭", 1, 0, Some(3), 20, None, "每支箭有 15% 機會兩倍傷害", 0.0, 0, &[(Crit, 0.15)]),
         ] },
-        Faction { id: "ranger", n: "遊俠", d: "跑得更快、射得更多,學得會「箭雨」", sk: RAIN, nodes: [
+        Faction { id: "ranger", n: "忍", d: "跑得更快、射得更多,學得會「箭雨」", sk: RAIN, nodes: [
             nd("light", "輕盈", 5, 0, None, 0, None, "移動速度 +{}%", 4.0, 0, &[(Ms, 0.04)]),
             nd("rapid", "連射", 5, 0, None, 0, None, "三連箭冷卻 −{}%", 6.0, 0, &[(CdTri, 0.06)]),
             nd("rain", "箭雨", 1, 2, None, 0, Some(RAIN), "新招:準心指的地方落下一陣箭", 0.0, 0, &[]),
@@ -237,14 +237,14 @@ pub static FACTIONS: [[Faction; 2]; 4] = [
         ] },
     ],
     [
-        Faction { id: "pyro", n: "火系", d: "火球更痛、炸得更大,學得會「流星」", sk: METEOR, nodes: [
+        Faction { id: "pyro", n: "火行", d: "火球更痛、炸得更大,學得會「流星」", sk: METEOR, nodes: [
             nd("flame", "烈焰", 5, 0, None, 0, None, "火球傷害 +{}%", 10.0, 0, &[(Fd, 0.1)]),
             nd("blast", "爆炸", 5, 0, None, 0, None, "爆炸範圍 +{} 格", 0.2, 1, &[(Br, 0.2)]),
             nd("meteor", "流星", 1, 2, None, 0, Some(METEOR), "新招:從天上砸下一顆大火球", 0.0, 0, &[]),
             nd("magma", "熔岩", 5, 0, Some(2), 0, None, "流星傷害 +{}%", 12.0, 0, &[(Md, 0.12)]),
             nd("ifrit", "炎魔", 1, 0, Some(3), 20, None, "火球冷卻減半", 0.0, 0, &[(CdFire, 0.5)]),
         ] },
-        Faction { id: "light", n: "光系", d: "補得更多、魔力回得更快,學得會「光盾」", sk: WARD, nodes: [
+        Faction { id: "light", n: "結界", d: "補得更多、魔力回得更快,學得會「光盾」", sk: WARD, nodes: [
             nd("bless", "祝福", 5, 0, None, 0, None, "治療量 +{}%", 10.0, 0, &[(Hl, 0.1)]),
             nd("medit", "冥想", 5, 0, None, 0, None, "魔力回復 +{}%", 10.0, 0, &[(Mr, 0.1)]),
             nd("ward", "光盾", 1, 2, None, 0, Some(WARD), "新招:一層替你擋傷害的光", 0.0, 0, &[]),
@@ -253,14 +253,14 @@ pub static FACTIONS: [[Faction; 2]; 4] = [
         ] },
     ],
     [
-        Faction { id: "beast", n: "野獸", d: "狗和狐狸咬得更痛、留得更久,學得會「召喚狗群」", sk: PACK, nodes: [
+        Faction { id: "beast", n: "百獸", d: "狗和狐狸咬得更痛、留得更久,學得會「召喚狗群」", sk: PACK, nodes: [
             nd("fang", "利牙", 5, 0, None, 0, None, "召喚出來的動物攻擊 +{}%", 10.0, 0, &[(Dm, 0.1)]),
             nd("stam", "耐力", 5, 0, None, 0, None, "召喚的時間 +{}%", 10.0, 0, &[(Lm, 0.1)]),
             nd("pack", "召喚狗群", 1, 2, None, 0, Some(PACK), "新招:一次叫出三隻狗", 0.0, 0, &[]),
             nd("quick", "快速召喚", 5, 0, Some(2), 0, None, "召喚技能冷卻 −{}%", 6.0, 0, &[(Cd, 0.06)]),
             nd("alpha", "狗王", 1, 0, Some(3), 20, None, "狗群多一隻,召喚出來的動物攻擊再 +25%", 0.0, 0, &[(Dm, 0.25), (Ex, 1.0)]),
         ] },
-        Faction { id: "drake", n: "龍語者", d: "魔力更多、召喚更省,學得會「召喚小龍」", sk: DRAKE, nodes: [
+        Faction { id: "drake", n: "龍神", d: "魔力更多、召喚更省,學得會「召喚小龍」", sk: DRAKE, nodes: [
             nd("blood", "龍血", 5, 0, None, 0, None, "魔力上限 +{}", 4.0, 0, &[(Mp, 4.0)]),
             nd("thrift", "省力", 5, 0, None, 0, None, "召喚技能少花 {}% 魔力", 6.0, 0, &[(Mpm, 0.06)]),
             nd("drake", "召喚小龍", 1, 2, None, 0, Some(DRAKE), "新招:叫出會飛、會吐火球的小龍", 0.0, 0, &[]),
@@ -651,7 +651,7 @@ impl Rpg {
         let r = if self.roar > 0.0 { if self.eff(Rx) > 0.0 { 2.0 } else { 1.5 } } else { 1.0 };
         r * (1.0 + self.eff(Atk)) * self.g_atk()
     }
-    /// 近戰一下的傷害:劍士拿劍 +2,每 5 級 +1,戰吼和怒氣、裝備的攻擊;裝備的爆擊兩倍(r 是 0..1 的亂數)
+    /// 近戰一下的傷害:武士拿刀 +2,每 5 級 +1,戰吼和怒氣、裝備的攻擊;裝備的爆擊兩倍(r 是 0..1 的亂數)
     pub fn melee(&self, d: i32, sword: bool, r: f32) -> i32 {
         let d = match self.job {
             Some(j) => {
@@ -1001,11 +1001,11 @@ pub fn boom_blocks(w: &mut World, p: [f32; 3], big_r: f32, rnd: &mut dyn FnMut()
                     continue;
                 }
                 let b = w.get(cx, cy, cz);
-                if !matches!(b, DIRT | GRASS | STONE | SAND | LEAF | COAL | IRON | DIAMOND | TALL) {
+                if !matches!(b, DIRT | GRASS | STONE | SAND | LEAF | SUGI | COAL | IRON | DIAMOND | TALL | SUSUKI) {
                     continue;
                 }
                 w.set(cx, cy, cz, AIR);
-                if b != LEAF && b != TALL && drops.len() < 6 && rnd() < 0.25 {
+                if !matches!(b, LEAF | SUGI | TALL | SUSUKI) && drops.len() < 6 && rnd() < 0.25 {
                     drops.push((items::drop_of(b), [cx as f32 + 0.5, cy as f32 + 0.5, cz as f32 + 0.5]));
                 }
             }

@@ -9,7 +9,7 @@ use bevy::camera::visibility::NoFrustumCulling;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
-use crate::block::{GLASS, LEAF, is_liquid, solid};
+use crate::block::{GLASS, is_liquid, leafy, solid};
 use crate::world::{CH, World};
 
 pub const CLEAR: u8 = 0;
@@ -46,7 +46,7 @@ pub fn wet(k: u8) -> bool {
 }
 
 /// 這個地區、這個季節,下一陣天氣:(哪種, 機率),剩下的機率是晴。
-/// 地區 0 草原、1 森林、2 沙漠、3 火山、4 雪山;季節 0 春、1 夏、2 秋、3 冬
+/// 地區 0 草原、1 森林、2 砂丘、3 火山、4 雪山;季節 0 春、1 夏、2 秋、3 冬
 pub fn table(region: usize, season: usize) -> &'static [(u8, f32)] {
     match (region, season) {
         (0, 0) => &[(RAIN, 0.30), (STORM, 0.05)],
@@ -207,7 +207,7 @@ fn max_drops(k: u8) -> usize {
 
 /// 擋得住雨的方塊(樹葉讓雨漏下去,跟田一樣)
 fn stops(b: u8) -> bool {
-    (solid(b) && b != LEAF) || is_liquid(b) || b == GLASS
+    (solid(b) && !leafy(b)) || is_liquid(b) || b == GLASS
 }
 
 /// 頭上 y 以上這一欄是空的(雨落得到)

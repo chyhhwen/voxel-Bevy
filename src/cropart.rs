@@ -287,26 +287,22 @@ pub fn sprite(c: usize, st: usize) -> Vec<Px> {
             }
             let ty = 16.0 - h;
             if st == 2 {
-                let bud = if cr.ic == "lavender" { shade(f, 0.7) } else { lh };
+                let bud = if cr.ic == "shiso" { shade(f, 0.7) } else { lh };
                 s.blob(7.0, ty, 1.0, 1.3, |_, _, _, _, _| bud);
             }
             if ripe {
                 match cr.ic {
                     "sunflower" => s.blob(7.5, ty + 1.0, 3.4, 3.0, |_, _, _, dx, dy| if dx * dx + dy * dy < 0.3 { xc } else { f }),
-                    "lavender" => {
-                        for q in 0..5 {
-                            let y = ty + q as f32;
-                            s.set(7.0, y, f);
-                            if q % 2 == 1 {
-                                s.set(6.0, y, shade(f, 0.85));
-                                s.set(8.0, y, shade(f, 0.85));
-                            }
+                    "shiso" => s.blob(7.0, ty + 1.5, 3.0, 2.6, |_, x, y, _, _| if (x + y) as i32 % 3 == 0 { shade(f, 0.8) } else { f }),
+                    "kiku" => s.blob(7.0, ty + 1.0, 2.6, 2.3, |_, x, y, dx, dy| {
+                        if dx * dx + dy * dy < 0.15 {
+                            shade(f, 0.75)
+                        } else if (x + y) as i32 % 2 == 0 {
+                            f
+                        } else {
+                            shade(f, 1.12)
                         }
-                    }
-                    "tulip" => {
-                        let top = jround(ty - 1.0);
-                        s.blob(7.0, ty + 1.0, 2.0, 2.2, |_, x, y, _, _| if y == top && x == 7.0 { shade(f, 0.8) } else { f });
-                    }
+                    }),
                     "moon" => {
                         for a in 0..5 {
                             let a = a as f32 * 1.257;
@@ -318,18 +314,6 @@ pub fn sprite(c: usize, st: usize) -> Vec<Px> {
                         s.set(7.0, ty + 1.0, glow([255.0, 255.0, 220.0, 255.0]));
                     }
                     _ => s.blob(7.0, ty + 1.0, 2.3, 2.0, |_, x, y, _, _| glow(if (x + y) as i32 % 2 != 0 { f } else { shade(f, 0.8) })),
-                }
-            }
-        }
-        Arch::Pine => {
-            for k in 0..6 + st {
-                let a = -PI / 2.0 + (k as f32 - (5.0 + stf) / 2.0) * 0.38;
-                s.leaf_line(7.5, 15.0, a.cos(), a.sin() * 0.8, 2.0 + stf * 1.6);
-            }
-            if ripe {
-                s.blob(7.5, 10.5, 2.5, 3.0, |_, x, y, _, _| if (x + y) as i32 % 2 != 0 { f } else { shade(f, 0.7) });
-                for q in 0..4 {
-                    s.set(6.5 + q as f32 * 0.7, 6.0 - (q % 2) as f32, l);
                 }
             }
         }

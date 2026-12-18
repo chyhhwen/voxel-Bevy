@@ -43,7 +43,7 @@ pub fn break_block(w: &mut World, [x, y, z]: [i32; 3]) -> u8 {
 
 /// 手上拿著 sel,對著 o 按右鍵
 pub fn place(w: &mut World, p: &Player, o: &RayHit, sel: u8, look: [f32; 3]) -> bool {
-    if sel == AIR || sel > ICE {
+    if sel == AIR || sel > LAST {
         return false;
     }
     if sel == SLAB_ROOF || sel == SLAB_WOOD {

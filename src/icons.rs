@@ -19,7 +19,7 @@ type C = [f32; 3];
 const PX_OUTLINE: C = [38.0, 37.0, 48.0];
 const STICK_D: C = [98.0, 70.0, 38.0];
 const STICK_L: C = [150.0, 112.0, 64.0];
-/// 召喚師的杖(不是物品,只有小圖:放技能時拿在手上)
+/// 式神使的杖(不是物品,只有小圖:放技能時拿在手上)
 pub const ROD_ICON: Id = 899;
 
 fn shade_c(c: C, k: f32) -> C {
@@ -294,18 +294,19 @@ fn tool_sprite(kind: items::Tool, col: C) -> Icon {
     let (hi, lo) = (shade_c(col, 1.25), shade_c(col, 0.7));
     sprite(|s| {
         if kind == Sword {
+            // 刀:刀身斜著,圓的刀鍔;刀柄纏深色的線、露出白色的菱形
             for i in 0..10 {
                 let f = i as f32;
                 s.set(5.0 + f, 10.0 - f, if i > 7 { hi } else { col });
                 s.set(6.0 + f, 10.0 - f, hi);
                 s.set(5.0 + f, 9.0 - f, lo);
             }
-            for i in -2..=2 {
-                s.set(4.0 + i as f32, 11.0 + i as f32, [90.0, 70.0, 50.0]);
+            for (x, y) in [(4.0, 10.0), (3.0, 11.0), (4.0, 11.0), (5.0, 11.0), (4.0, 12.0)] {
+                s.set(x, y, [96.0, 80.0, 52.0]);
             }
-            s.set(3.0, 12.0, STICK_L);
-            s.set(2.0, 13.0, STICK_D);
-            s.set(1.0, 14.0, [90.0, 70.0, 50.0]);
+            s.set(3.0, 12.0, [58.0, 56.0, 82.0]);
+            s.set(2.0, 13.0, [226.0, 220.0, 200.0]);
+            s.set(1.0, 14.0, [58.0, 56.0, 82.0]);
             return;
         }
         handle(s, if kind == Pick { 9 } else { 8 });
@@ -403,7 +404,7 @@ fn sprinkler(col: C) -> Icon {
 /// 所有物品的小圖。tex 是 `textures::make()` 的材質。
 pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
     let mut m: HashMap<Id, Icon> = HashMap::new();
-    for id in [SAND, DIRT, WOOD, LEAF, GLASS, STONE, COAL, IRON, DIAMOND, GRASS, CACTUS, SNOWB, ICE, BASALT, MAGMA] {
+    for id in [SAND, DIRT, WOOD, LEAF, GLASS, STONE, COAL, IRON, DIAMOND, GRASS, SNOWB, ICE, BASALT, MAGMA, BAMBOO, SUGI] {
         m.insert(id as Id, cube_icon(tex, id));
     }
     for id in [ROOF, PLASTER, TIMBER, CEDAR, SHOJI, TATAMI, LACQUER, GRAVEL, PAVING, PLANK] {
@@ -656,53 +657,79 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
     );
     // 網頁版沒畫的(耕地、水、岩漿、蛋,一般拿不到):用方塊的材質頂著
     m.insert(TALL as Id, flat(tex, textures::TALL_L));
+    m.insert(SUSUKI as Id, flat(tex, textures::layer(SUSUKI, 0)));
     for id in items::all() {
         if !m.contains_key(&id) && id < 100 {
             m.insert(id, cube_icon(tex, id as u8));
         }
     }
-    // 法杖(魔法師)和召喚師的杖(不是物品,放技能時拿在手上):木棒斜著,頂上一顆發光的寶石
-    let staff = |gem: C, glow: C| {
+    // 錫杖(陰陽師)和式神使的御幣(不是物品,放技能時拿在手上):木棒斜著
+    let pole = |s: &mut Sprite| {
+        for i in 0..10 {
+            let i = i as f32;
+            s.set(2.0 + i, 13.0 - i, STICK_D);
+            s.set(3.0 + i, 13.0 - i, STICK_L);
+        }
+    };
+    // 錫杖:頂上一個金屬圈,圈上掛兩個小環
+    m.insert(
+        items::STAFF,
         sprite(|s| {
-            for i in 0..10 {
-                let i = i as f32;
-                s.set(2.0 + i, 13.0 - i, STICK_D);
-                s.set(3.0 + i, 13.0 - i, STICK_L);
-            }
+            pole(s);
             for y in 0..16 {
                 for x in 0..16 {
                     let (dx, dy) = (x as f32 - 12.0, y as f32 - 3.0);
-                    if dx * dx + dy * dy < 4.5 {
-                        s.set(x as f32, y as f32, if dx + dy < -0.5 { glow } else { gem });
+                    let d = dx.hypot(dy);
+                    if (1.4..2.6).contains(&d) {
+                        s.set(x as f32, y as f32, if dx + dy < 0.0 { [236.0, 226.0, 190.0] } else { [176.0, 160.0, 120.0] });
                     }
                 }
             }
-        })
-    };
-    m.insert(items::STAFF, staff([255.0, 140.0, 40.0], [255.0, 236.0, 170.0]));
-    m.insert(ROD_ICON, staff([170.0, 100.0, 240.0], [236.0, 210.0, 255.0]));
-    // 技能書:書皮是職業的顏色,右邊白白的書頁
+            for (x, y) in [(9.0, 4.0), (9.0, 5.0), (14.0, 6.0), (14.0, 7.0)] {
+                s.set(x, y, [210.0, 196.0, 150.0]);
+            }
+        }),
+    );
+    // 御幣:頂上兩條白紙,一折一折往下垂
+    m.insert(
+        ROD_ICON,
+        sprite(|s| {
+            pole(s);
+            for (x0, y0) in [(9.0, 2.0), (13.0, 4.0)] {
+                for k in 0..5 {
+                    let k = k as f32;
+                    let x = x0 + if (k as i32) % 2 == 0 { 0.0 } else { 1.0 };
+                    s.set(x, y0 + k, [246.0, 244.0, 236.0]);
+                    s.set(x + 1.0, y0 + k, if (k as i32) % 2 == 0 { [222.0, 218.0, 206.0] } else { [246.0, 244.0, 236.0] });
+                }
+            }
+        }),
+    );
+    // 技能卷:捲好的卷軸,外面包職業顏色的布,上下兩根木軸,中間貼一張白色的題簽、綁金色的繩子
     for (i, c) in [[196.0, 60.0, 52.0], [64.0, 150.0, 80.0], [60.0, 110.0, 200.0], [132.0, 80.0, 190.0]].into_iter().enumerate() {
         m.insert(
             items::BOOK0 + i as Id,
             sprite(|s| {
-                for y in 2..15 {
-                    for x in 3..14 {
-                        let (xf, yf) = (x as f32, y as f32);
-                        let col = if x == 13 {
-                            [236.0, 230.0, 214.0]
-                        } else if x == 3 {
-                            shade_c(c, 0.7)
-                        } else if (x + y) % 2 == 0 && y < 5 && x > 4 {
+                for y in 3..13 {
+                    for x in 4..12 {
+                        let col = if x == 9 && (4..10).contains(&y) {
+                            [240.0, 234.0, 214.0]
+                        } else if x == 4 {
                             shade_c(c, 1.25)
+                        } else if x == 11 {
+                            shade_c(c, 0.7)
                         } else {
                             c
                         };
-                        s.set(xf, yf, col);
+                        s.set(x as f32, y as f32, col);
                     }
                 }
-                for x in 6..11 {
-                    s.set(x as f32, 7.0, [242.0, 201.0, 76.0]);
+                for x in 3..13 {
+                    s.set(x as f32, 2.0, [126.0, 88.0, 50.0]);
+                    s.set(x as f32, 13.0, [126.0, 88.0, 50.0]);
+                }
+                for x in 4..12 {
+                    s.set(x as f32, 10.0, [242.0, 201.0, 76.0]);
                 }
             }),
         );
@@ -745,6 +772,10 @@ fn art_icons(m: &mut HashMap<Id, Icon>) {
     let n = (ART_SIZE * ART_SIZE * 4) as usize;
     for r in ART.chunks_exact(1 + n) {
         let id = r[0] as Id;
+        // 80 畫的是以前的仙人掌,這格改成芒草了,先不用
+        if id == SUSUKI as Id {
+            continue;
+        }
         if let Some(ic) = m.get_mut(&id) {
             *ic = Icon { size: ART_SIZE, rgba: r[1..].to_vec() };
         }
@@ -923,7 +954,7 @@ fn produce_icon(cr: &crate::farm::Crop) -> Icon {
             s.set(8.0, 3.0, l);
             s.set(7.0, 5.0, shade_c(f, 0.8));
         }
-        "round" | "bell" => {
+        "round" | "bell" | "ume" | "yuzu" => {
             disk(s, 7.5, 9.0, 5.0, if ic == "bell" { 5.2 } else { 4.5 }, |dx, dy, _, _| shade3(dx, dy));
             leaf_top(s, 7.0, 5.0);
         }
@@ -1021,32 +1052,28 @@ fn produce_icon(cr: &crate::farm::Crop) -> Icon {
         }
         "melon" => disk(s, 7.5, 8.5, 6.0, 5.0, |_, _, x, _| if x as i32 % 3 == 0 { xc } else { f }),
         "sunflower" => disk(s, 7.5, 7.5, 6.0, 6.0, |dx, dy, _, _| if dx * dx + dy * dy < 0.35 { xc } else { f }),
-        "tulip" => {
-            disk(s, 7.5, 6.0, 3.4, 3.4, |_, _, x, y| if y < 4.0 && x as i32 % 2 == 1 { shade_c(f, 0.8) } else { f });
-            for q in 0..6 {
-                s.set(7.5, 9.0 + q as f32, l);
-            }
-            s.set(6.0, 12.0, l);
-            s.set(9.0, 11.0, l);
-        }
-        "rose" => {
-            disk(s, 7.5, 6.5, 4.0, 3.6, |_, _, x, y| if (x + y) as i32 % 3 == 0 { fd } else { f });
-            for q in 0..5 {
-                s.set(7.5, 10.0 + q as f32, l);
-            }
-            s.set(9.0, 12.0, l);
-        }
-        "lavender" => {
-            for q in 0..7 {
-                s.set(7.5, 3.0 + q as f32, f);
-                if q % 2 == 1 {
-                    s.set(6.5, 3.0 + q as f32, fd);
-                    s.set(8.5, 3.0 + q as f32, fd);
+        "kiku" => {
+            // 菊:很多細花瓣圍成一圈,中間深一點
+            disk(s, 7.5, 6.5, 4.6, 4.6, |dx, dy, _, _| {
+                if dx * dx + dy * dy < 0.12 {
+                    fd
+                } else if ((dy.atan2(dx) + 3.2) * 3.8) as i32 % 2 == 0 {
+                    f
+                } else {
+                    fh
                 }
+            });
+            for q in 0..4 {
+                s.set(7.5, 11.0 + q as f32, l);
             }
-            for q in 0..5 {
-                s.set(7.5, 10.0 + q as f32, l);
-            }
+            s.set(9.0, 13.0, l);
+        }
+        "wasabi" => {
+            // 山葵:一截粗粗的綠色根莖,一節一節,頂上冒出葉柄
+            disk(s, 7.5, 10.0, 3.0, 4.4, |dx, dy, _, y| if y as i32 % 2 == 0 { fd } else { shade3(dx, dy) });
+            leaf_top(s, 7.0, 5.0);
+            s.set(9.0, 4.0, l);
+            s.set(10.0, 3.0, shade_c(l, 1.2));
         }
         "moon" => {
             for a in 0..5 {
@@ -1057,7 +1084,7 @@ fn produce_icon(cr: &crate::farm::Crop) -> Icon {
             }
             s.set(7.5, 7.5, [255.0, 255.0, 220.0]);
         }
-        "leaf" => {
+        "leaf" | "shiso" => {
             for q in 0..11 {
                 let qf = q as f32;
                 let mut w = 0.0f32;
@@ -1066,19 +1093,6 @@ fn produce_icon(cr: &crate::farm::Crop) -> Icon {
                     s.set(4.0 + qf * 0.7 - w * 0.6, 12.0 - qf * 0.7 - w * 0.6, fh);
                     w += 1.0;
                 }
-            }
-        }
-        "beans" => {
-            for (x, y) in [(6.0, 6.0), (10.0, 8.0), (6.0, 11.0)] {
-                disk(s, x, y, 2.4, 1.8, |dx, _, _, _| if dx.abs() < 0.18 { shade_c(xc, 0.6) } else { xc });
-            }
-        }
-        "pineapple" => {
-            disk(s, 7.5, 10.0, 4.0, 4.8, |_, _, x, y| if (x + y) as i32 % 2 != 0 { f } else { fd });
-            for q in 0..5 {
-                let qf = q as f32;
-                s.set(5.5 + qf, 4.0 - (q % 2) as f32, l);
-                s.set(6.5 + qf * 0.5, 5.0, shade_c(l, 0.8));
             }
         }
         "star" => {
@@ -1141,10 +1155,13 @@ fn dish_icon(d: &crate::farm::Dish) -> Icon {
                 c
             }
         }),
-        "bowl" | "salad" => {
+        "bowl" | "salad" | "noodle" => {
             disk(s, 7.5, 8.0, 6.0, 2.0, |dx, _, x, y| {
                 let (x, y) = (x as i32, y as i32);
-                if ic == "salad" {
+                if ic == "noodle" {
+                    // 烏龍麵:湯裡一條一條白色的粗麵
+                    if x % 3 != 0 { [246.0, 240.0, 222.0] } else { c }
+                } else if ic == "salad" {
                     if (x + y) % 3 != 0 {
                         [110.0, 180.0, 70.0]
                     } else if x % 4 != 0 {
@@ -1167,13 +1184,32 @@ fn dish_icon(d: &crate::farm::Dish) -> Icon {
                 }
             }
         }
-        "plate" | "pasta" => {
+        "plate" => {
             disk(s, 7.5, 10.0, 7.0, 3.2, |dx, dy, _, _| if dx * dx + dy * dy > 0.6 { wd } else { w });
-            disk(s, 7.5, 9.0, 4.2, 2.2, |dx, _, x, y| {
-                if ic == "pasta" {
-                    if (x + y) as i32 % 2 != 0 { [236.0, 206.0, 120.0] } else { c }
-                } else if dx < -0.3 {
-                    ch
+            disk(s, 7.5, 9.0, 4.2, 2.2, |dx, _, _, _| if dx < -0.3 { ch } else { c });
+        }
+        "tempura" => {
+            // 天婦羅:盤子上斜放兩塊金黃的炸物,麵衣一粒一粒
+            disk(s, 7.5, 11.0, 7.0, 2.6, |dx, dy, _, _| if dx * dx + dy * dy > 0.6 { wd } else { w });
+            for (x0, y0) in [(5.0, 8.0), (9.5, 7.0)] {
+                for k in 0..6 {
+                    let kf = k as f32;
+                    for w in [-1.0, 0.0, 1.0] {
+                        let (x, y) = (x0 - 2.0 + kf * 0.8 + w * 0.5, y0 + 2.0 - kf * 0.6 + w * 0.6);
+                        s.set(x, y, if (k + w as i32) % 2 == 0 { ch } else if w > 0.0 { cd } else { c });
+                    }
+                }
+            }
+        }
+        "daifuku" => {
+            // 大福:白白圓圓的麻糬,上面撒粉,透出一點柚子的黃
+            disk(s, 7.5, 9.0, 5.6, 4.6, |dx, dy, x, y| {
+                if dx + dy < -0.7 {
+                    [255.0, 254.0, 248.0]
+                } else if dx + dy > 0.8 {
+                    cd
+                } else if (x as i32 * 7 + y as i32 * 3) % 9 == 0 {
+                    [255.0, 255.0, 250.0]
                 } else {
                     c
                 }
@@ -1213,16 +1249,6 @@ fn dish_icon(d: &crate::farm::Dish) -> Icon {
                 disk(s, x, y, 2.8, 2.8, |dx, dy, _, _| if dx + dy < -0.5 { ch } else if dx + dy > 0.6 { cd } else { c });
             }
         }
-        "pie" => disk(s, 7.5, 9.0, 6.5, 4.0, |dx, dy, x, y| {
-            let (xi, yi) = (x as i32, y as i32);
-            if dx * dx + dy * dy > 0.7 {
-                [214.0, 170.0, 110.0]
-            } else if (xi + yi) % 4 == 0 || (xi - yi + 16) % 4 == 0 {
-                [230.0, 196.0, 130.0]
-            } else {
-                c
-            }
-        }),
         "cup" => {
             for y in 3..14 {
                 for x in 4..12 {
@@ -1297,7 +1323,7 @@ fn farm_icons(m: &mut HashMap<Id, Icon>) {
     }
 }
 
-// ---- 寵物(第 6 段):蛋、雞蛋牛奶蜂蜜松露、每種動物的側面小圖 ----
+// ---- 寵物(第 6 段):蛋、雞蛋牛奶蜂蜜松茸、每種動物的側面小圖 ----
 
 /// 站著的蛋,給 s1 就有斑點
 fn egg_icon(base: C, s1: Option<C>, s2: Option<C>, seed: u32, w0: f32) -> Icon {
@@ -1453,19 +1479,19 @@ fn pet_icons(m: &mut HashMap<Id, Icon>) {
     );
     m.insert(
         ITEM_TRUFFLE,
+        // 松茸:白色粗柄,上面一頂還沒張開的褐色菌傘
         sprite(|s| {
-            let mut r = crate::textures::Rng::new(97);
-            for y in 4..14 {
-                for x in 3..13 {
-                    let (dx, dy) = ((x as f32 - 7.5) / 5.0, (y as f32 - 9.0) / 4.6);
-                    if dx * dx + dy * dy < 1.0 - r.next() * 0.18 {
-                        let c = if r.next() < 0.25 {
-                            [120.0, 92.0, 70.0]
-                        } else if dx + dy < -0.4 {
-                            [100.0, 74.0, 56.0]
-                        } else {
-                            [74.0, 52.0, 40.0]
-                        };
+            for y in 7..15 {
+                for x in 5..10 {
+                    let c = if x == 5 { [250.0, 246.0, 234.0] } else if (x + y) % 4 == 0 { [196.0, 176.0, 150.0] } else { [232.0, 222.0, 204.0] };
+                    s.set(x as f32, y as f32, c);
+                }
+            }
+            for y in 2..8 {
+                for x in 3..12 {
+                    let (dx, dy) = ((x as f32 - 7.0) / 4.6, (y as f32 - 7.0) / 5.0);
+                    if dx * dx + dy * dy < 1.0 {
+                        let c = if dx + dy < -0.6 { [166.0, 112.0, 70.0] } else if (x * 3 + y) % 5 == 0 { [96.0, 62.0, 40.0] } else { [128.0, 84.0, 52.0] };
                         s.set(x as f32, y as f32, c);
                     }
                 }
@@ -1539,13 +1565,13 @@ fn wing_icon(t: usize) -> Icon {
     })
 }
 
-/// 職業道具:護手、箭袋、魔導書、召喚鈴,那一級的顏色
+/// 職業道具:籠手、矢筒、符卷、召喚鈴,那一級的顏色
 fn tool_icon(job: usize, col: C) -> Icon {
     let inside = |x: f32, y: f32| -> u8 {
         // 0 = 空;1 = 本色;2 = 深色細節;3 = 亮點
         match job {
             0 => {
-                // 護手:下面一圈袖口,上面四根手指和大拇指
+                // 籠手:下面一圈袖口,上面四根手指和大拇指
                 if (11.0..=14.0).contains(&y) && (4.0..=11.0).contains(&x) {
                     return if y == 11.0 { 2 } else { 1 };
                 }
@@ -1561,7 +1587,7 @@ fn tool_icon(job: usize, col: C) -> Icon {
                 0
             }
             1 => {
-                // 箭袋:斜放的筒,上面露出三支箭的羽毛
+                // 矢筒:斜放的筒,上面露出三支箭的羽毛
                 let u = x - y * 0.5;
                 if (5.0..=14.0).contains(&y) && (1.5..=6.5).contains(&u) {
                     return if (u - 1.5).abs() < 1.0 { 2 } else if y == 9.0 { 2 } else { 1 };
@@ -1572,15 +1598,15 @@ fn tool_icon(job: usize, col: C) -> Icon {
                 0
             }
             2 => {
-                // 魔導書:書本,中間一顆寶石
-                if (2.0..=13.0).contains(&y) && (3.0..=12.0).contains(&x) {
-                    if x == 3.0 || y == 13.0 {
+                // 符卷:一疊長條的符紙,外框是那一級的顏色,中間白紙上一行字
+                if (1.0..=14.0).contains(&y) && (5.0..=10.0).contains(&x) {
+                    if x == 5.0 || x == 10.0 || y == 1.0 || y == 14.0 {
+                        return 1;
+                    }
+                    if (7.0..=8.0).contains(&x) && (3.0..=12.0).contains(&y) && (y as i32) % 3 != 2 {
                         return 2;
                     }
-                    if (x - 7.5).hypot(y - 7.5) < 2.0 {
-                        return 3;
-                    }
-                    return 1;
+                    return 4;
                 }
                 0
             }
@@ -1612,6 +1638,7 @@ fn tool_icon(job: usize, col: C) -> Icon {
                 let c = match k {
                     2 => col.map(|v| v * 0.6),
                     3 => [255.0, 236.0, 150.0],
+                    4 => [242.0, 236.0, 220.0],
                     _ => col.map(|v| (v * l).min(255.0)),
                 };
                 s.set(xf, yf, c);
@@ -1620,7 +1647,7 @@ fn tool_icon(job: usize, col: C) -> Icon {
     })
 }
 
-/// 頭盔 · 胸甲 · 靴子 · 戰刃 · 戒指,套裝的顏色
+/// 兜 · 胴 · 脛當 · 戰刃 · 戒指,套裝的顏色
 fn gear_icon(p: usize, col: C) -> Icon {
     let inside = |x: f32, y: f32| -> bool {
         match p {
@@ -1665,6 +1692,14 @@ fn gear_icon(p: usize, col: C) -> Icon {
             for x in 4..=11 {
                 s.set(x as f32, 10.0, col.map(|v| v * if x < 8 { 0.8 } else { 0.62 }));
             }
+        }
+        if p == 0 {
+            // 兜:頂上金色的鍬形(兩根往外張的角,中間一顆圓飾)
+            for (x, y) in [(4.0, 0.0), (5.0, 1.0), (6.0, 2.0), (11.0, 0.0), (10.0, 1.0), (9.0, 2.0)] {
+                s.set(x, y, [242.0, 201.0, 76.0]);
+            }
+            s.set(7.0, 2.0, [255.0, 226.0, 120.0]);
+            s.set(8.0, 2.0, [214.0, 168.0, 56.0]);
         }
         if p != 4 {
             s.set(4.0, 5.0, [255.0, 255.0, 255.0]);
