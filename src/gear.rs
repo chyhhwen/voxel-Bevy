@@ -1,4 +1,4 @@
-//! 裝備(第 7 段):頭 · 身體 · 腳 · 武器 · 飾品 ×2 · 背(翅膀)。
+//! 裝備(第 7 段):頭 · 身體 · 腳 · 武器 · 飾品 ×2 · 背(翅膀)· 職業道具。
 //! 一件裝備是普通的物品(一組 1 個,可以放背包、箱子、地上),格子的 g 記著稀有度 × 2^24 + 自己的亂數種子,
 //! 屬性每次從編號和 g 算出來。g = 0(創造模式拿的):普通,只有主屬性。照網頁版的 GSETS、GPART、gearStats。
 
@@ -194,25 +194,36 @@ pub fn set_value(set: usize, n: usize) -> i32 {
 pub const BACK_PART: usize = 5;
 /// 背那一格是身上的第幾格
 pub const BACK: usize = 6;
+/// 職業道具穿的部位(也不在 PARTS 裡)
+pub const TOOL_PART: usize = 6;
+/// 職業道具那一格是身上的第幾格
+pub const TOOL: usize = 7;
 /// 部位的名字(格子空的時候寫的)
 pub fn part_name(p: usize) -> &'static str {
-    PARTS.get(p).map_or("背", |x| x.s)
+    match p {
+        BACK_PART => "背",
+        TOOL_PART => "職業",
+        _ => PARTS[p].s,
+    }
 }
 /// 能穿在哪個部位(裝備照套裝;翅膀穿在背)
 pub fn part_of(id: Id) -> Option<usize> {
     if crate::wings::tier_of(id).is_some() {
         return Some(BACK_PART);
     }
+    if crate::tools::of(id).is_some() {
+        return Some(TOOL_PART);
+    }
     of(id).map(|(_, p)| p)
 }
 
-/// 穿在身上的 7 格:頭、身體、腳、武器、飾品、飾品、背
-pub const EQ_PART: [usize; 7] = [0, 1, 2, 3, 4, 4, BACK_PART];
+/// 穿在身上的 8 格:頭、身體、腳、武器、飾品、飾品、背、職業道具
+pub const EQ_PART: [usize; 8] = [0, 1, 2, 3, 4, 4, BACK_PART, TOOL_PART];
 
 #[derive(Default, Clone)]
 #[derive(bevy::prelude::Resource)]
 pub struct Worn {
-    pub s: [crate::items::Slot; 7],
+    pub s: [crate::items::Slot; 8],
     /// 全部加起來
     pub sum: [i32; 7],
 }
@@ -253,10 +264,23 @@ impl Worn {
     pub fn effs(&self) -> [f32; 7] {
         STATS.map(|k| self.eff(k))
     }
-    /// 背包第 i 格穿上去(原本那格的換回背包)· want:想穿在哪一格(合的話)。回傳穿在第幾格
-    pub fn equip(&mut self, bag: &mut crate::items::Bag, i: usize, want: Option<usize>) -> Option<usize> {
+    /// 戴著的職業道具(職業, 第幾級)
+    pub fn tool(&self) -> Option<(usize, usize)> {
+        crate::tools::of(self.s[TOOL].id)
+    }
+    /// 換了裝備:把屬性和職業道具告訴職業那邊
+    pub fn apply(&self, r: &mut crate::rpg::Rpg) {
+        r.gear = self.effs();
+        r.tool = self.tool();
+    }
+    /// 背包第 i 格穿上去(原本那格的換回背包)· want:想穿在哪一格(合的話)· job:現在的職業(職業道具要同職業)。
+    /// 回傳穿在第幾格
+    pub fn equip(&mut self, bag: &mut crate::items::Bag, i: usize, want: Option<usize>, job: Option<usize>) -> Option<usize> {
         let q = bag.s[i];
         let p = part_of(q.id)?;
+        if crate::tools::wrong_job(q.id, job).is_some() {
+            return None;
+        }
         let mut k = match want {
             Some(w) if EQ_PART[w] == p => w,
             _ => EQ_PART.iter().position(|&x| x == p).unwrap(),

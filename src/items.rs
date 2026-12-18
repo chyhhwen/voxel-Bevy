@@ -179,6 +179,10 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     for (t, k) in crate::wings::TIERS.iter().enumerate() {
         it.insert(crate::wings::WING0 + t as Id, m(k.n, 1, k.sell));
     }
+    for id in crate::tools::all() {
+        let (j, t) = crate::tools::of(id).unwrap();
+        it.insert(id, m(&crate::tools::name(j, t), 1, crate::tools::TIERS[t].sell));
+    }
     it.insert(STAFF, Info { dmg: 3, ..m("法杖", 1, 0) });
     for (i, sk) in ["戰吼", "鷹眼", "治療術", "召喚狐狸"].iter().enumerate() {
         it.insert(BOOK0 + i as Id, m(&format!("{sk}之書"), 16, 0));
@@ -539,6 +543,12 @@ pub static RECIPES: LazyLock<Vec<Recipe>> = LazyLock::new(|| {
     for t in 1..crate::wings::TIERS.len() {
         v.push(r(&crate::wings::recipe(t), (crate::wings::WING0 + t as Id, 1)));
     }
+    // 職業道具:前一級 + 那區 Boss 的素材 ×4 + 暗核 ×2
+    for j in 0..crate::tools::KIND.len() {
+        for t in 1..crate::tools::TIERS.len() {
+            v.push(r(&crate::tools::recipe(j, t), (crate::tools::id(j, t), 1)));
+        }
+    }
     v
 });
 
@@ -737,6 +747,9 @@ fn how0(id: Id) -> String {
     };
     if let Some(t) = crate::wings::tier_of(id) {
         return crate::wings::how(t);
+    }
+    if let Some((j, t)) = crate::tools::of(id) {
+        return crate::tools::how(j, t);
     }
     if (BOOK0..BOOK0 + 4).contains(&id) {
         let job = ["劍士", "弓手", "魔法師", "召喚師"][(id - BOOK0) as usize];

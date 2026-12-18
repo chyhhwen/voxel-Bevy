@@ -2729,16 +2729,16 @@ fn wings_equip_and_look() {
     bag.s[1] = Slot::new(WING0 + 3, 1);
     bag.s[2] = Slot::new(id(2, 4), 1);
     bag.s[3] = Slot::new(id(5, 4), 1);
-    assert_eq!(w.equip(&mut bag, 0, None), Some(BACK));
+    assert_eq!(w.equip(&mut bag, 0, None, None), Some(BACK));
     assert_eq!(worn_tier(&w), Some(0));
-    assert_eq!(w.equip(&mut bag, 2, None), Some(4), "戒指放飾品格");
-    assert_eq!(w.equip(&mut bag, 3, None), Some(5), "兩個戒指加翅膀都戴得上");
-    assert_eq!(w.equip(&mut bag, 1, None), Some(BACK), "第二對換掉第一對");
+    assert_eq!(w.equip(&mut bag, 2, None, None), Some(4), "戒指放飾品格");
+    assert_eq!(w.equip(&mut bag, 3, None, None), Some(5), "兩個戒指加翅膀都戴得上");
+    assert_eq!(w.equip(&mut bag, 1, None, None), Some(BACK), "第二對換掉第一對");
     assert_eq!(bag.s[1].id, WING0, "雛翼回到背包");
     assert_eq!(worn_tier(&w), Some(3));
-    assert_eq!(w.equip(&mut bag, 1, Some(4)), Some(BACK), "翅膀拖到戒指格也是戴在背");
+    assert_eq!(w.equip(&mut bag, 1, Some(4), None), Some(BACK), "翅膀拖到戒指格也是戴在背");
     assert_eq!(w.s[4].id, id(2, 4), "戒指沒被換掉");
-    w.equip(&mut bag, 1, None);
+    w.equip(&mut bag, 1, None, None);
     w.s[1] = Slot::new(id(5, 1), 1);
     w.changed();
     let v = look(&w);
@@ -2884,4 +2884,73 @@ fn wheel_steps_through_tabs_and_stops_at_ends() {
     assert_eq!(tab_step(Page::Net, true, 1), None);
     assert_eq!(tab_step(Page::Menu, true, -1), None);
     assert_eq!(tab_step(Page::Talk(0), true, 1), None, "村民對話沒有分頁");
+}
+
+/// 職業道具:同職業才戴得上、才有效果(技能威力變高、冷卻變短);合得出來;存檔讀回來一樣
+#[test]
+fn job_tools_only_help_their_own_job() {
+    use crate::gear::{TOOL, Worn};
+    use crate::rpg::{FIRE, JOBS, Rpg, WHIRL};
+    use crate::tools::{self, TIERS};
+    let mut bag = Bag::new_kit();
+    for q in bag.s.iter_mut() {
+        *q = Slot::EMPTY;
+    }
+    bag.s[0] = Slot::new(tools::id(0, 4), 1);
+    bag.s[1] = Slot::new(tools::id(2, 0), 1);
+    let mut w = Worn::default();
+    assert_eq!(w.equip(&mut bag, 1, None, Some(0)), None, "劍士戴不上魔導書");
+    assert!(tools::wrong_job(bag.s[1].id, Some(0)).is_some());
+    assert_eq!(w.equip(&mut bag, 0, None, Some(0)), Some(TOOL));
+    let mut r = Rpg::default();
+    r.pick_job(0);
+    let (p0, c0) = (r.power(WHIRL), r.sk_cd(WHIRL));
+    w.apply(&mut r);
+    assert_eq!(r.tool, Some((0, 4)));
+    assert!((r.power(WHIRL) / p0 - (1.0 + TIERS[4].dmg / 100.0)).abs() < 1e-4, "旋風威力 +30%");
+    assert!((r.sk_cd(WHIRL) / c0 - (1.0 - TIERS[4].cd / 100.0)).abs() < 1e-4, "冷卻 −17%");
+    // 別的職業的技能不受影響;換成魔法師,劍士的護手沒效果
+    let mut m = Rpg::default();
+    m.pick_job(2);
+    let (f0, fc) = (m.power(FIRE), m.sk_cd(FIRE));
+    w.apply(&mut m);
+    assert_eq!((m.power(FIRE), m.sk_cd(FIRE)), (f0, fc));
+    // 每一級都比上一級強,配方是上一級 + 那區素材 ×4 + 暗核 ×2
+    for t in 1..TIERS.len() {
+        assert!(TIERS[t].dmg > TIERS[t - 1].dmg && TIERS[t].cd > TIERS[t - 1].cd);
+        for j in 0..JOBS.len() {
+            let id = tools::id(j, t);
+            let rc = items::RECIPES.iter().find(|rc| rc.out.0 == id).expect("職業道具配方");
+            assert!(rc.ins.contains(&(tools::id(j, t - 1), 1)));
+            assert!(rc.ins.contains(&(items::MAT0 + t as Id - 1, tools::NEED_MAT)));
+            assert!(rc.ins.contains(&(items::DARK_CORE, tools::NEED_CORE)));
+        }
+    }
+    // 編號不跟裝備、翅膀重疊;每個都有名字
+    for id in tools::all() {
+        assert!(crate::gear::of(id).is_none() && crate::wings::tier_of(id).is_none());
+        assert!(!items::name(id).is_empty());
+    }
+    let back = Worn::from_text(&w.to_text());
+    assert_eq!(back.s, w.s);
+    assert_eq!(back.tool(), Some((0, 4)));
+    // 換成弓手:護手脫回背包、送見習箭袋;再換回劍士:背包有護手,不再送
+    let mut b = Bag::new_kit();
+    for q in b.s.iter_mut() {
+        *q = Slot::EMPTY;
+    }
+    let mut w = back;
+    assert!(tools::on_pick(&mut w, &mut b, 1).is_empty());
+    assert_eq!(w.tool(), None);
+    assert_eq!(b.count(tools::id(0, 4)), 1);
+    assert_eq!(b.count(tools::id(1, 0)), 1);
+    assert!(tools::on_pick(&mut w, &mut b, 0).is_empty());
+    assert_eq!(b.count(tools::id(0, 0)), 0, "已經有護手就不送");
+    // 背包滿了:送的掉在腳邊
+    let mut full = Bag::new_kit();
+    for q in full.s.iter_mut() {
+        *q = Slot::new(items::STICK, 1);
+    }
+    let out = tools::on_pick(&mut Worn::default(), &mut full, 3);
+    assert_eq!(out, vec![Slot::new(tools::id(3, 0), 1)]);
 }

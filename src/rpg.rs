@@ -324,6 +324,8 @@ pub struct Rpg {
     pub news: Vec<News>,
     /// 穿的裝備加起來(有上限的已經取上限),順序照 gear::STATS;main.rs 換裝備時設
     pub gear: [f32; 7],
+    /// 戴著的職業道具(職業, 第幾級);main.rs 換裝備時設
+    pub tool: Option<(usize, usize)>,
 }
 
 impl Default for Rpg {
@@ -345,6 +347,7 @@ impl Default for Rpg {
             cast_t: 0.0,
             news: Vec::new(),
             gear: [0.0; 7],
+            tool: None,
         }
     }
 }
@@ -489,9 +492,9 @@ impl Rpg {
         }
         r
     }
-    /// 威力:每級熟練度 +15%
+    /// 威力:每級熟練度 +15%,再乘同職業的職業道具
     pub fn power(&self, k: usize) -> f32 {
-        1.0 + (self.rank(k) - 1) as f32 * 0.15
+        (1.0 + (self.rank(k) - 1) as f32 * 0.15) * crate::tools::bonus(self.job, self.tool, SKILLS[k].job).0
     }
     fn summ(k: usize) -> bool {
         SKILLS[k].job == 3
@@ -508,7 +511,8 @@ impl Rpg {
             FIRE => 1.0 - self.eff(CdFire),
             _ => 1.0,
         };
-        SKILLS[k].cd * rank * summ * own * (1.0 - self.g(gear::Stat::Cdr) / 100.0)
+        let tool = crate::tools::bonus(self.job, self.tool, SKILLS[k].job).1;
+        SKILLS[k].cd * rank * summ * own * tool * (1.0 - self.g(gear::Stat::Cdr) / 100.0)
     }
     /// 可以放到按鈕上的技能
     pub fn all_skills(&self) -> Vec<usize> {

@@ -459,8 +459,12 @@ fn pick_job(p: &mut ChildSpawnerCommands, r: &Rpg, font: &UiFont) {
                 text(c, font, format!("Z「{}」:{}", SKILLS[jb.sk[0]].n, SKILLS[jb.sk[0]].d), 12.0, theme::INK);
                 text(c, font, format!("讀書學「{}」:{}", SKILLS[jb.sk[1]].n, SKILLS[jb.sk[1]].d), 12.0, theme::DIM);
                 let kit: Vec<String> = jb.kit.iter().map(|&(id, n)| if n > 1 { format!("{}×{n}", items::name(id)) } else { items::name(id).to_string() }).collect();
-                if !change && !kit.is_empty() {
-                    text(c, font, format!("起始裝備:{}", kit.join("、")), 12.0, theme::GOLD);
+                let tool = crate::tools::name(j, 0);
+                if !change {
+                    let all: Vec<String> = kit.into_iter().chain([tool]).collect();
+                    text(c, font, format!("起始裝備:{}", all.join("、")), 12.0, theme::GOLD);
+                } else if r.job != Some(j) {
+                    text(c, font, format!("還沒有{}的話,送你一個{tool}", crate::tools::KIND[j]), 12.0, theme::GOLD);
                 }
                 if r.job == Some(j) {
                     text(c, font, "(現在的職業)", 12.0, theme::GOLD);
@@ -606,6 +610,14 @@ pub fn press(h: JobHit, inv: &mut Inv, g: &mut Game, me: &Me, cursor: &mut Curso
                 if left > 0 {
                     g.drops.at_feet(me.body.pos, Slot::new(id, left));
                 }
+            }
+            // 職業道具:戴著別的職業的就脫回背包(滿了掉在腳邊);身上和背包都沒有這個職業的,送第一級
+            if !inv.creative {
+                let Game { worn, rpg, drops, .. } = &mut *g;
+                for q in crate::tools::on_pick(worn, &mut inv.bag, j) {
+                    drops.at_feet(me.body.pos, q);
+                }
+                worn.apply(rpg);
             }
             g.health.set_max(g.rpg.max_hp());
             if first {

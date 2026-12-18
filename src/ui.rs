@@ -400,7 +400,7 @@ pub fn spawn(commands: &mut Commands, font: &UiFont) {
             height: percent(100),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::FlexStart,
-            padding: UiRect::top(px(20)),
+            padding: UiRect::top(px(6)),
             display: Display::None,
             ..default()
         },
@@ -489,15 +489,16 @@ fn grid(p: &mut ChildSpawnerCommands, f: impl FnOnce(&mut ChildSpawnerCommands))
     .with_children(f);
 }
 
-/// 人物框裡 7 格的位置(左上角)和細線連到身上哪裡:頭、身體、腳在左邊,背(翅膀)、武器、兩個戒指在右邊
-const EQ_AT: [(f32, f32, f32, f32); 7] = [
-    (0.0, 41.0, 160.0, 88.0),
-    (0.0, 112.0, 158.0, 136.0),
-    (0.0, 192.0, 163.0, 220.0),
+/// 人物框裡 8 格的位置(左上角)和細線連到身上哪裡:頭、身體、職業道具(另一隻手)、腳在左邊,背(翅膀)、武器、兩個戒指在右邊
+const EQ_AT: [(f32, f32, f32, f32); 8] = [
+    (0.0, 10.0, 160.0, 84.0),
+    (0.0, 72.0, 158.0, 132.0),
+    (0.0, 196.0, 163.0, 220.0),
     (314.0, 72.0, 212.0, 160.0),
     (314.0, 134.0, 214.0, 170.0),
     (314.0, 196.0, 216.0, 178.0),
     (314.0, 10.0, 215.0, 108.0),
+    (0.0, 134.0, 148.0, 162.0),
 ];
 const FIG_W: f32 = 360.0;
 const FIG_H: f32 = 250.0;
@@ -587,7 +588,7 @@ fn pop_row(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, b: Option<B
     });
 }
 
-/// 背包左邊:名字、職業,自己的樣子(正面,跟著穿的盔甲和翅膀變)和 7 格裝備、細線連到身上,下面是 7 項屬性和套裝效果
+/// 背包左邊:名字、職業,自己的樣子(正面,跟著穿的盔甲和翅膀變)和 8 格裝備、細線連到身上,下面是 7 項屬性和套裝效果
 fn body_pane(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, icons: &Icons, font: &UiFont) {
     let worn = &*g.worn;
     let rpg = &*g.rpg;
@@ -600,7 +601,7 @@ fn body_pane(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, icons: &Icons, f
         });
         h.spawn((Text::new(format!("生命 {} 顆心 · 魔力 {}", rpg.max_hp(), rpg.max_mp())), font.tf(12.0), TextColor(theme::DIM)));
     });
-    // 人物框:淡淡的圓台、腳下的影子、自己,兩邊 7 格和連到身上的細線
+    // 人物框:淡淡的圓台、腳下的影子、自己,兩邊 8 格和連到身上的細線
     p.spawn((
         Node { width: px(FIG_W), height: px(FIG_H), flex_shrink: 0.0, ..default() },
         BackgroundColor(Color::NONE),
@@ -675,6 +676,16 @@ fn body_pane(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, icons: &Icons, f
         let up = if w.up > 0.0 { format!("最高離地 {} 格", w.up) } else { "能飛到最高處".into() };
         p.spawn((Text::new(format!("{}:連按兩下空白鍵起飛 · 速度 {} · {up}", w.n, w.speed)), font.tf(12.0), TextColor(theme::BLUE), Node { max_width: px(FIG_W), ..default() }));
     }
+    if let Some((j, t)) = worn.tool() {
+        let k = &crate::tools::TIERS[t];
+        let jn = crate::rpg::JOBS[j].n;
+        let (line, col) = if rpg.job == Some(j) {
+            (format!("{}:{jn}的技能威力 +{}% · 冷卻 −{}%", crate::tools::name(j, t), k.dmg, k.cd), crate::jobs::job_color(j))
+        } else {
+            (format!("{}:現在不是{jn},沒有效果", crate::tools::name(j, t)), theme::FAINT)
+        };
+        p.spawn((Text::new(line), font.tf(12.0), TextColor(col), Node { max_width: px(FIG_W), ..default() }));
+    }
 }
 
 /// 套裝:穿了 2 件以上的每一套一行(有效果的亮)
@@ -696,6 +707,12 @@ fn set_lines(worn: &gear::Worn) -> Vec<(String, bool)> {
 
 /// 裝備的稀有度、部位和屬性(網頁版 gearHTML)
 fn gear_lines(c: &mut ChildSpawnerCommands, font: &UiFont, id: Id, g: u32) {
+    if let Some((j, t)) = crate::tools::of(id) {
+        let k = &crate::tools::TIERS[t];
+        c.spawn((Text::new(format!("職業道具 · {} · 第 {} 級", crate::rpg::JOBS[j].n, t + 1)), font.tf(13.0), TextColor(crate::jobs::job_color(j))));
+        c.spawn((Text::new(format!("{}的技能威力 +{}% · 冷卻 −{}%", crate::rpg::JOBS[j].n, k.dmg, k.cd)), font.tf(12.0), TextColor(theme::INK)));
+        return;
+    }
     if let Some(t) = crate::wings::tier_of(id) {
         let w = &crate::wings::TIERS[t];
         let up = if w.up > 0.0 { format!("最高離地 {} 格", w.up) } else { "能飛到最高處".into() };
@@ -751,7 +768,8 @@ fn info_pane(p: &mut ChildSpawnerCommands, inv: &Inv, worn: &gear::Worn, season:
                     c.spawn((Text::new("穿在身上"), font.tf(12.0), TextColor(theme::DIM)));
                     return;
                 }
-                let how = items::how(s.id);
+                // 職業道具的效果上面寫過了,這裡只寫怎麼拿到
+                let how = crate::tools::of(s.id).map_or_else(|| items::how(s.id), |(j, t)| crate::tools::source(j, t));
                 if !how.is_empty() {
                     c.spawn((Text::new(how), font.tf(12.0), TextColor(theme::DIM), Node { max_width: px(290), ..default() }));
                 }
@@ -1341,8 +1359,10 @@ pub fn panel_mouse(
                 Btn::Equip => {
                     if let Some(i) = inv.info {
                         let Game { worn, rpg, .. } = &mut g;
-                        if let Some(k) = worn.equip(&mut inv.bag, i, None) {
-                            rpg.gear = worn.effs();
+                        if let Some(why) = crate::tools::wrong_job(inv.bag.s[i].id, rpg.job) {
+                            inv.toast(why);
+                        } else if let Some(k) = worn.equip(&mut inv.bag, i, None, rpg.job) {
+                            worn.apply(rpg);
                             let q = worn.s[k];
                             inv.toast(format!("穿上了 {}", gear::slot_name(q.id, q.g)));
                         }
@@ -1354,7 +1374,7 @@ pub fn panel_mouse(
                         let q = worn.s[k];
                         match worn.unequip(&mut inv.bag, k) {
                             Some(j) => {
-                                rpg.gear = worn.effs();
+                                worn.apply(rpg);
                                 inv.eq_sel = None;
                                 inv.info = Some(j);
                                 inv.toast(format!("脫下了 {}", gear::slot_name(q.id, q.g)));

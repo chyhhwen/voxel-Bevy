@@ -45,6 +45,7 @@ mod ui;
 mod village;
 mod weather;
 mod theme;
+mod tools;
 mod websave;
 mod world;
 #[cfg(test)]
@@ -647,7 +648,7 @@ fn setup(
     let (cre_on, cinv) = save::load_text(&dir, "creative.txt").map_or((false, creative::CINV0), |t| creative::from_text(&t));
     let worn = save::load_text(&dir, "eq.txt").map(|t| gear::Worn::from_text(&t)).unwrap_or_default();
     let mut rpg = rpg;
-    rpg.gear = worn.effs();
+    worn.apply(&mut rpg);
     // 第 6 段的金幣記在寵物檔,搬過來
     let coins = save::load_text(&dir, "coins.txt").and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0) + std::mem::take(&mut pets.coins);
     let (day, tod, weather) = match saved {
@@ -1444,8 +1445,10 @@ fn interact(
         if once {
             let sel = inv.sel;
             let Game { worn, rpg, .. } = &mut g;
-            if let Some(k) = worn.equip(&mut inv.bag, sel, None) {
-                rpg.gear = worn.effs();
+            if let Some(why) = tools::wrong_job(held, rpg.job) {
+                inv.toast(why);
+            } else if let Some(k) = worn.equip(&mut inv.bag, sel, None, rpg.job) {
+                worn.apply(rpg);
                 let q = worn.s[k];
                 inv.toast(format!("穿上了 {}", gear::slot_name(q.id, q.g)));
                 inv.dirty = true;
@@ -2881,7 +2884,13 @@ fn screenshot_and_quit(
                 g.worn.s[3] = mk(5, 3, 3, 1234);
                 g.worn.s[4] = mk(2, 4, 1, 9);
                 g.worn.changed();
-                g.rpg.gear = g.worn.effs();
+                g.worn.apply(&mut g.rpg);
+                // tools:背包後面 12 格放四種職業道具的第 1、3、6 級(看圖示)
+                if want.split(',').any(|x| x == "tools") {
+                    for (i, (j, t)) in (0..4).flat_map(|j| [0, 2, 5].map(|t| (j, t))).enumerate() {
+                        inv.bag.s[12 + i] = Slot::new(tools::id(j, t), 1);
+                    }
+                }
                 inv.bag.s[7] = mk(0, 1, 0, 5);
                 inv.bag.s[8] = mk(6, 2, 4, 4242);
                 inv.bag.s[9] = mk(3, 4, 2, 31);
@@ -2923,7 +2932,19 @@ fn screenshot_and_quit(
                     g.worn.s[4] = Slot::new(gear::id(set, 4), 1);
                     g.worn.s[5] = Slot::new(gear::id(set, 4), 1);
                 }
+                // 職業道具:現在職業的第 VOXEL_TOOL 級(預設 4 熔岩)
+                if let Some(j) = g.rpg.job {
+                    let t: usize = std::env::var("VOXEL_TOOL").ok().and_then(|s| s.parse().ok()).unwrap_or(4);
+                    g.worn.s[gear::TOOL] = Slot::new(tools::id(j, t.min(tools::TIERS.len() - 1)), 1);
+                }
                 g.worn.changed();
+                g.worn.apply(&mut g.rpg);
+                // tools:背包後面 12 格放四種職業道具的第 1、3、6 級(看圖示)
+                if want.split(',').any(|x| x == "tools") {
+                    for (i, (j, t)) in (0..4).flat_map(|j| [0, 2, 5].map(|t| (j, t))).enumerate() {
+                        inv.bag.s[12 + i] = Slot::new(tools::id(j, t), 1);
+                    }
+                }
             }
             // VOXEL_MENU=i:點開背包第 i 格的選單;VOXEL_EQ=k:點開身上第 k 格(拍彈出來的選單)
             if let Some(i) = std::env::var("VOXEL_MENU").ok().and_then(|s| s.parse::<usize>().ok()) {

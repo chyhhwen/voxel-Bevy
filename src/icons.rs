@@ -1468,6 +1468,87 @@ fn wing_icon(t: usize) -> Icon {
     })
 }
 
+/// 職業道具:護手、箭袋、魔導書、召喚鈴,那一級的顏色
+fn tool_icon(job: usize, col: C) -> Icon {
+    let inside = |x: f32, y: f32| -> u8 {
+        // 0 = 空;1 = 本色;2 = 深色細節;3 = 亮點
+        match job {
+            0 => {
+                // 護手:下面一圈袖口,上面四根手指和大拇指
+                if (11.0..=14.0).contains(&y) && (4.0..=11.0).contains(&x) {
+                    return if y == 11.0 { 2 } else { 1 };
+                }
+                if (5.0..=10.0).contains(&y) && (4.0..=11.0).contains(&x) {
+                    return 1;
+                }
+                if (2.0..=4.0).contains(&y) && [4.0, 6.0, 8.0, 10.0].contains(&x) {
+                    return if y == 2.0 { 3 } else { 1 };
+                }
+                if (7.0..=9.0).contains(&y) && (12.0..=13.0).contains(&x) {
+                    return 1;
+                }
+                0
+            }
+            1 => {
+                // 箭袋:斜放的筒,上面露出三支箭的羽毛
+                let u = x - y * 0.5;
+                if (5.0..=14.0).contains(&y) && (1.5..=6.5).contains(&u) {
+                    return if (u - 1.5).abs() < 1.0 { 2 } else if y == 9.0 { 2 } else { 1 };
+                }
+                if (1.0..=4.0).contains(&y) && [4.0, 6.0, 8.0].iter().any(|&c| (x - (c + (4.0 - y) * 0.3)).abs() < 0.8) {
+                    return 3;
+                }
+                0
+            }
+            2 => {
+                // 魔導書:書本,中間一顆寶石
+                if (2.0..=13.0).contains(&y) && (3.0..=12.0).contains(&x) {
+                    if x == 3.0 || y == 13.0 {
+                        return 2;
+                    }
+                    if (x - 7.5).hypot(y - 7.5) < 2.0 {
+                        return 3;
+                    }
+                    return 1;
+                }
+                0
+            }
+            _ => {
+                // 召喚鈴:鈴身、上面的把手、下面的鈴舌
+                if (1.0..=3.0).contains(&y) && (x - 7.5).abs() < 1.6 {
+                    return 2;
+                }
+                let half = 2.0 + (y - 4.0) * 0.45;
+                if (4.0..=11.0).contains(&y) && (x - 7.5).abs() <= half {
+                    return if y == 11.0 { 2 } else { 1 };
+                }
+                if (12.0..=13.0).contains(&y) && (x - 7.5).abs() < 1.0 {
+                    return 3;
+                }
+                0
+            }
+        }
+    };
+    sprite(|s| {
+        for y in 0..16 {
+            for x in 0..16 {
+                let (xf, yf) = (x as f32, y as f32);
+                let k = inside(xf, yf);
+                if k == 0 {
+                    continue;
+                }
+                let l = 1.2 - (xf + yf) * 0.025;
+                let c = match k {
+                    2 => col.map(|v| v * 0.6),
+                    3 => [255.0, 236.0, 150.0],
+                    _ => col.map(|v| (v * l).min(255.0)),
+                };
+                s.set(xf, yf, c);
+            }
+        }
+    })
+}
+
 /// 頭盔 · 胸甲 · 靴子 · 戰刃 · 戒指,套裝的顏色
 fn gear_icon(p: usize, col: C) -> Icon {
     let inside = |x: f32, y: f32| -> bool {
@@ -1598,6 +1679,10 @@ fn stage7_icons(m: &mut HashMap<Id, Icon>) {
     }
     for t in 0..crate::wings::TIERS.len() {
         m.insert(crate::wings::WING0 + t as Id, wing_icon(t));
+    }
+    for id in crate::tools::all() {
+        let (j, t) = crate::tools::of(id).unwrap();
+        m.insert(id, tool_icon(j, crate::tools::TIERS[t].col));
     }
     for k in 0..5 {
         m.insert(items::BOSS0 + k as Id, summon_icon(k));
