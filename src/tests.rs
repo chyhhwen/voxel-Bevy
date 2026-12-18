@@ -2852,3 +2852,24 @@ fn theme_grays_in_bright_places_and_glyphs_are_drawn() {
         assert!(n > 20, "第 {k} 個小圖只畫了 {n} 點");
     }
 }
+
+/// 滾輪在那排上換頁:背包那組往下一頁一頁走到職業、到頭就停;Esc 選單那組不會跑到背包那組
+#[test]
+fn wheel_steps_through_tabs_and_stops_at_ends() {
+    use crate::farmui::tab_step;
+    use crate::jobs::Page;
+    let mut p = Page::Bag;
+    let mut seen = vec![p];
+    while let Some(n) = tab_step(p, true, 1) {
+        p = n;
+        seen.push(p);
+    }
+    assert_eq!(seen, [Page::Bag, Page::Craft, Page::Cook, Page::Tree, Page::Pets, Page::Shop, Page::Job]);
+    assert_eq!(tab_step(Page::Bag, true, -1), None, "最上面再往上不動");
+    assert_eq!(tab_step(Page::Shop, false, 1), Some(Page::PickJob), "還沒選職業就去選職業");
+    assert_eq!(tab_step(Page::PickFac, true, -1), Some(Page::Shop), "選派系也算職業那顆");
+    assert_eq!(tab_step(Page::Menu, true, 1), Some(Page::Prog));
+    assert_eq!(tab_step(Page::Net, true, 1), None);
+    assert_eq!(tab_step(Page::Menu, true, -1), None);
+    assert_eq!(tab_step(Page::Talk(0), true, 1), None, "村民對話沒有分頁");
+}

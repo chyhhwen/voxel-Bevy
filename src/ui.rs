@@ -272,6 +272,9 @@ pub struct ToastText;
 pub struct ToastRow;
 #[derive(Component)]
 pub struct Hand;
+/// 面板旁邊那排圓形按鈕(滑鼠在上面滾輪換頁)
+#[derive(Component)]
+pub struct TabCol;
 
 pub const SLOT_BG: Color = Color::srgba(0.0, 0.0, 0.0, 0.45);
 const SLOT_EDGE: Color = Color::srgba(1.0, 1.0, 1.0, 0.18);
@@ -991,7 +994,23 @@ fn draw_panel(
             }
         });
         // 旁邊一排圓形按鈕:分頁和回去
-        row.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(10), padding: UiRect::top(px(10)), ..default() }, Hit::Panel)).with_children(|c| {
+        // 視窗太矮放不下時這排可以捲,捲到選到的那顆看得到(放得下時會被夾回 0)
+        let at = crate::farmui::tab_index(inv.page).filter(|_| inv.chest.is_none()).unwrap_or(0) as f32;
+        row.spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: px(10),
+                padding: UiRect::new(px(6), px(6), px(10), px(8)),
+                max_height: vh(92),
+                overflow: Overflow::scroll_y(),
+                ..default()
+            },
+            ScrollPosition(Vec2::new(0.0, (at * 73.0 - 220.0).max(0.0))),
+            Hit::Panel,
+            TabCol,
+        ))
+        .with_children(|c| {
             if inv.chest.is_none() && !matches!(inv.page, Page::Talk(_)) {
                 crate::farmui::tabs(c, inv, icons, font, rpg.job.is_some());
                 c.spawn((Node { width: px(30), height: px(1), margin: UiRect::axes(px(8), px(2)), ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.6))));
@@ -1156,6 +1175,8 @@ pub fn panel_mouse(
     mut g: Game,
     me: Single<&Me>,
     mut exit: MessageWriter<AppExit>,
+    tab_col: Query<(&ComputedNode, &UiGlobalTransform), With<TabCol>>,
+    mut last_tab: Local<f32>,
 ) {
     if !inv.open {
         return;
@@ -1164,8 +1185,18 @@ pub fn panel_mouse(
     let (hit, on_panel) = hit_at(&hits, p);
     let chest_at = inv.chest;
 
-    // 捲動合成列表
-    if scroll.delta.y.abs() > 0.0 {
+    // 滑鼠在旁邊那排圓形按鈕上:滾輪換頁(往上滾到上一頁),到頭就停;一下滾很多格也只換一頁
+    let on_tabs = tab_col.iter().any(|(node, tf)| node.contains_point(*tf, p));
+    if on_tabs && scroll.delta.y.abs() > 0.0 {
+        if (inv.clock - *last_tab).abs() > 0.12
+            && chest_at.is_none()
+            && let Some(page) = crate::farmui::tab_step(inv.page, g.rpg.job.is_some(), if scroll.delta.y > 0.0 { -1 } else { 1 })
+        {
+            crate::farmui::press(crate::farmui::FarmHit::Tab(page), &mut inv);
+            *last_tab = inv.clock;
+        }
+    } else if scroll.delta.y.abs() > 0.0 {
+        // 捲動合成列表
         let n = list.iter().count();
         for (mut sp, node, tf, two) in &mut list {
             // 兩個列表(市集):捲滑鼠底下那個

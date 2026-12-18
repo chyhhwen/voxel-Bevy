@@ -57,6 +57,20 @@ pub fn tabs(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFon
     }
 }
 
+/// 這頁在旁邊那排的第幾顆(職業頁、選職業、選派系都算「職業」)
+pub fn tab_index(page: Page) -> Option<usize> {
+    let list: &[(Page, &str)] = if esc_page(page) { &ESC_TABS } else { &BAG_TABS };
+    list.iter().position(|t| t.0 == page || (t.0 == Page::Job && job_page(page)))
+}
+
+/// 滑鼠在那排上滾輪:往上(dir = -1)或往下(+1)換一頁,到頭就停(回傳 None)。job:選過職業了沒
+pub fn tab_step(page: Page, job: bool, dir: i32) -> Option<Page> {
+    let list: &[(Page, &str)] = if esc_page(page) { &ESC_TABS } else { &BAG_TABS };
+    let j = tab_index(page)? as i32 + dir;
+    let p = list.get(usize::try_from(j).ok()?)?.0;
+    Some(if p == Page::Job && !job { Page::PickJob } else { p })
+}
+
 pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, icons: &Icons, font: &UiFont) {
     match inv.page {
         Page::Cook => cook_page(p, inv, f, icons, font),
