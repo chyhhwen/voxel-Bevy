@@ -2915,11 +2915,12 @@ fn screenshot_and_quit(
             if want.split(',').any(|x| x == "gear" || x == "fly") {
                 let t: Id = std::env::var("VOXEL_WING").ok().and_then(|s| s.parse().ok()).unwrap_or(4);
                 let set: usize = std::env::var("VOXEL_SET").ok().and_then(|s| s.parse().ok()).unwrap_or(5);
-                g.worn.s[4] = Slot::new(wings::WING0 + t, 1);
+                g.worn.s[gear::BACK] = Slot::new(wings::WING0 + t, 1);
                 if set < gear::SETS.len() {
                     for k in 0..4 {
                         g.worn.s[k] = Slot::new(gear::id(set, k), 1);
                     }
+                    g.worn.s[4] = Slot::new(gear::id(set, 4), 1);
                     g.worn.s[5] = Slot::new(gear::id(set, 4), 1);
                 }
                 g.worn.changed();

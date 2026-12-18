@@ -489,14 +489,15 @@ fn grid(p: &mut ChildSpawnerCommands, f: impl FnOnce(&mut ChildSpawnerCommands))
     .with_children(f);
 }
 
-/// 人物框裡 6 格的位置(左上角)和細線連到身上哪裡:頭、身體、腳在左邊,武器、翅膀(飾品)、戒指在右邊
-const EQ_AT: [(f32, f32, f32, f32); 6] = [
+/// 人物框裡 7 格的位置(左上角)和細線連到身上哪裡:頭、身體、腳在左邊,背(翅膀)、武器、兩個戒指在右邊
+const EQ_AT: [(f32, f32, f32, f32); 7] = [
     (0.0, 41.0, 160.0, 88.0),
     (0.0, 112.0, 158.0, 136.0),
     (0.0, 192.0, 163.0, 220.0),
-    (314.0, 112.0, 212.0, 160.0),
-    (314.0, 41.0, 215.0, 112.0),
-    (314.0, 192.0, 214.0, 170.0),
+    (314.0, 72.0, 212.0, 160.0),
+    (314.0, 134.0, 214.0, 170.0),
+    (314.0, 196.0, 216.0, 178.0),
+    (314.0, 10.0, 215.0, 108.0),
 ];
 const FIG_W: f32 = 360.0;
 const FIG_H: f32 = 250.0;
@@ -537,7 +538,7 @@ fn eq_slot(p: &mut ChildSpawnerCommands, inv: &Inv, worn: &gear::Worn, icons: &I
         if q.id != 0 {
             c.spawn((icon(icons, q.id), Node { width: px(32), height: px(32), ..default() }));
         } else {
-            c.spawn((Text::new(gear::PARTS[gear::EQ_PART[k]].s), font.tf(12.0), TextColor(theme::FAINT)));
+            c.spawn((Text::new(gear::part_name(gear::EQ_PART[k])), font.tf(12.0), TextColor(theme::FAINT)));
         }
     });
 }
@@ -586,7 +587,7 @@ fn pop_row(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, b: Option<B
     });
 }
 
-/// 背包左邊:名字、職業,自己的樣子(正面,跟著穿的盔甲和翅膀變)和 6 格裝備、細線連到身上,下面是 7 項屬性和套裝效果
+/// 背包左邊:名字、職業,自己的樣子(正面,跟著穿的盔甲和翅膀變)和 7 格裝備、細線連到身上,下面是 7 項屬性和套裝效果
 fn body_pane(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, icons: &Icons, font: &UiFont) {
     let worn = &*g.worn;
     let rpg = &*g.rpg;
@@ -599,7 +600,7 @@ fn body_pane(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, icons: &Icons, f
         });
         h.spawn((Text::new(format!("生命 {} 顆心 · 魔力 {}", rpg.max_hp(), rpg.max_mp())), font.tf(12.0), TextColor(theme::DIM)));
     });
-    // 人物框:淡淡的圓台、腳下的影子、自己,兩邊 6 格和連到身上的細線
+    // 人物框:淡淡的圓台、腳下的影子、自己,兩邊 7 格和連到身上的細線
     p.spawn((
         Node { width: px(FIG_W), height: px(FIG_H), flex_shrink: 0.0, ..default() },
         BackgroundColor(Color::NONE),
@@ -629,7 +630,7 @@ fn body_pane(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, icons: &Icons, f
                 });
             }
         }
-        for k in 0..6 {
+        for k in 0..EQ_AT.len() {
             eq_slot(f, inv, worn, icons, font, k);
         }
         // 點了身上的一格:旁邊彈出「脫下」
@@ -698,7 +699,7 @@ fn gear_lines(c: &mut ChildSpawnerCommands, font: &UiFont, id: Id, g: u32) {
     if let Some(t) = crate::wings::tier_of(id) {
         let w = &crate::wings::TIERS[t];
         let up = if w.up > 0.0 { format!("最高離地 {} 格", w.up) } else { "能飛到最高處".into() };
-        c.spawn((Text::new(format!("翅膀 · 飾品 · 第 {} 級", t + 1)), font.tf(13.0), TextColor(theme::BLUE)));
+        c.spawn((Text::new(format!("翅膀 · 背 · 第 {} 級", t + 1)), font.tf(13.0), TextColor(theme::BLUE)));
         c.spawn((Text::new(format!("飛行速度 {} · {up}", w.speed)), font.tf(12.0), TextColor(theme::INK)));
         return;
     }

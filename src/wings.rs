@@ -52,9 +52,9 @@ pub fn tier_of(id: Id) -> Option<usize> {
     (t < TIERS.len()).then_some(t)
 }
 
-/// 身上戴的翅膀(兩格飾品裡的)
+/// 身上戴的翅膀(背那一格)
 pub fn worn_tier(w: &Worn) -> Option<usize> {
-    w.s[4..].iter().filter_map(|q| tier_of(q.id)).max()
+    tier_of(w.s[crate::gear::BACK].id)
 }
 
 /// 物品說明

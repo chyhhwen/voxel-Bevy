@@ -2715,10 +2715,10 @@ fn set_bonus_counts_distinct_parts() {
     assert_eq!(five.sum[Stat::Def as usize] - bare.sum[Stat::Def as usize], 27);
 }
 
-/// 翅膀:戴在配件格,只能戴一對(第二對換掉第一對),樣子編號傳得回來
+/// 翅膀:戴在背那一格,不占戒指的格子(第二對換掉第一對),樣子編號傳得回來;舊存檔戴在飾品格的會搬到背
 #[test]
 fn wings_equip_and_look() {
-    use crate::gear::{Worn, id};
+    use crate::gear::{BACK, Worn, id};
     use crate::wings::{WING0, look, look_armor, look_wing, worn_tier};
     let mut w = Worn::default();
     let mut bag = Bag::new_kit();
@@ -2728,12 +2728,17 @@ fn wings_equip_and_look() {
     bag.s[0] = Slot::new(WING0, 1);
     bag.s[1] = Slot::new(WING0 + 3, 1);
     bag.s[2] = Slot::new(id(2, 4), 1);
-    assert_eq!(w.equip(&mut bag, 0, None), Some(4));
+    bag.s[3] = Slot::new(id(5, 4), 1);
+    assert_eq!(w.equip(&mut bag, 0, None), Some(BACK));
     assert_eq!(worn_tier(&w), Some(0));
-    assert_eq!(w.equip(&mut bag, 2, None), Some(5), "戒指放另一格");
-    assert_eq!(w.equip(&mut bag, 1, None), Some(4), "第二對換掉第一對");
+    assert_eq!(w.equip(&mut bag, 2, None), Some(4), "戒指放飾品格");
+    assert_eq!(w.equip(&mut bag, 3, None), Some(5), "兩個戒指加翅膀都戴得上");
+    assert_eq!(w.equip(&mut bag, 1, None), Some(BACK), "第二對換掉第一對");
     assert_eq!(bag.s[1].id, WING0, "雛翼回到背包");
     assert_eq!(worn_tier(&w), Some(3));
+    assert_eq!(w.equip(&mut bag, 1, Some(4)), Some(BACK), "翅膀拖到戒指格也是戴在背");
+    assert_eq!(w.s[4].id, id(2, 4), "戒指沒被換掉");
+    w.equip(&mut bag, 1, None);
     w.s[1] = Slot::new(id(5, 1), 1);
     w.changed();
     let v = look(&w);
@@ -2742,7 +2747,14 @@ fn wings_equip_and_look() {
     assert_eq!(look_wing(0), None);
     // 存檔讀回來翅膀還在
     let back = Worn::from_text(&w.to_text());
+    assert_eq!(back.s, w.s);
     assert_eq!(worn_tier(&back), Some(3));
+    // 舊存檔(6 行,翅膀在第 5 格、戒指在第 6 格):翅膀搬到背,戒指不動
+    let old = format!("0 0\n0 0\n0 0\n0 0\n{} 0\n{} 0\n", WING0 + 2, id(2, 4));
+    let o = Worn::from_text(&old);
+    assert_eq!(worn_tier(&o), Some(2));
+    assert_eq!(o.s[4].id, 0);
+    assert_eq!(o.s[5].id, id(2, 4));
     // 五種都合得出來:上一對 + 那區素材 ×6 + 暗核 ×4
     for t in 1..6 {
         let r = items::RECIPES.iter().find(|r| r.out.0 == WING0 + t as Id).expect("翅膀配方");

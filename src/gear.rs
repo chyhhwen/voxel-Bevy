@@ -1,4 +1,4 @@
-//! 裝備(第 7 段):頭 · 身體 · 腳 · 武器 · 飾品 ×2。
+//! 裝備(第 7 段):頭 · 身體 · 腳 · 武器 · 飾品 ×2 · 背(翅膀)。
 //! 一件裝備是普通的物品(一組 1 個,可以放背包、箱子、地上),格子的 g 記著稀有度 × 2^24 + 自己的亂數種子,
 //! 屬性每次從編號和 g 算出來。g = 0(創造模式拿的):普通,只有主屬性。照網頁版的 GSETS、GPART、gearStats。
 
@@ -190,21 +190,29 @@ pub fn set_value(set: usize, n: usize) -> i32 {
         0
     }
 }
-/// 能穿在哪個部位(裝備照套裝;翅膀是飾品)
+/// 翅膀穿的部位「背」(不在 PARTS 裡,套裝沒有這個部位)
+pub const BACK_PART: usize = 5;
+/// 背那一格是身上的第幾格
+pub const BACK: usize = 6;
+/// 部位的名字(格子空的時候寫的)
+pub fn part_name(p: usize) -> &'static str {
+    PARTS.get(p).map_or("背", |x| x.s)
+}
+/// 能穿在哪個部位(裝備照套裝;翅膀穿在背)
 pub fn part_of(id: Id) -> Option<usize> {
     if crate::wings::tier_of(id).is_some() {
-        return Some(4);
+        return Some(BACK_PART);
     }
     of(id).map(|(_, p)| p)
 }
 
-/// 穿在身上的 6 格:頭、身體、腳、武器、飾品、飾品
-pub const EQ_PART: [usize; 6] = [0, 1, 2, 3, 4, 4];
+/// 穿在身上的 7 格:頭、身體、腳、武器、飾品、飾品、背
+pub const EQ_PART: [usize; 7] = [0, 1, 2, 3, 4, 4, BACK_PART];
 
 #[derive(Default, Clone)]
 #[derive(bevy::prelude::Resource)]
 pub struct Worn {
-    pub s: [crate::items::Slot; 6],
+    pub s: [crate::items::Slot; 7],
     /// 全部加起來
     pub sum: [i32; 7],
 }
@@ -256,12 +264,6 @@ impl Worn {
         if want.is_none() && p == 4 && self.s[4].id != 0 && self.s[5].id == 0 {
             k = 5;
         }
-        // 翅膀只能戴一對:已經戴著翅膀就換掉那一格
-        if crate::wings::tier_of(q.id).is_some()
-            && let Some(w) = [4, 5].into_iter().find(|&j| crate::wings::tier_of(self.s[j].id).is_some())
-        {
-            k = w;
-        }
         bag.s[i] = self.s[k];
         self.s[k] = q;
         self.changed();
@@ -283,12 +285,16 @@ impl Worn {
     }
     pub fn from_text(t: &str) -> Worn {
         let mut w = Worn::default();
-        for (k, line) in t.lines().take(6).enumerate() {
+        for (k, line) in t.lines().take(EQ_PART.len()).enumerate() {
             let v: Vec<u32> = line.split_whitespace().filter_map(|x| x.parse().ok()).collect();
             let (Some(&id), g) = (v.first(), v.get(1).copied().unwrap_or(0)) else { continue };
             let id = id as Id;
+            let q = crate::items::Slot { id, n: 1, g: clean(id, g) };
             if part_of(id) == Some(EQ_PART[k]) {
-                w.s[k] = crate::items::Slot { id, n: 1, g: clean(id, g) };
+                w.s[k] = q;
+            } else if k < BACK && part_of(id) == Some(BACK_PART) && w.s[BACK].id == 0 {
+                // 舊存檔(6 格)把翅膀戴在飾品格:搬到背
+                w.s[BACK] = q;
             }
         }
         w.changed();
