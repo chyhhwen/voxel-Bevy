@@ -1,6 +1,6 @@
 //! 右上角的圓形小地圖(外面一圈黃銅羅盤,標 N E S W):你身邊 64 × 64 格(按 M 放大成 128 × 128),北邊朝上,一格 3 個像素。
 //! 地面顏色是那一格最上面方塊的材質平均色(草和葉子照季節、水越深越暗、耕地和作物看得出來),高的地方亮一點。
-//! 地面走到另一格或每半秒重算;怪物(Boss 大一點、金色)、村民(❗ 黃、✓ 綠)、地城入口(紫)、你的寵物(白)和你
+//! 地面走一格只算新露出來的那一排,其他的每一幀輪流重算幾排(半秒一輪,看得到改過的地方);怪物(Boss 大一點、金色)、村民(❗ 黃、✓ 綠)、地城入口(紫)、你的寵物(白)和你
 //! 每 0.1 秒畫上去。照網頁版 drawMini / mapColour / mapNpcs 移過來。
 
 use bevy::asset::RenderAssetUsages;
@@ -13,7 +13,7 @@ use crate::terrain::WATER_LVL;
 use crate::textures::{TEX, layer};
 use crate::ui::Inv;
 use crate::village::{NPCS, Now};
-use crate::world::CH;
+use crate::world::{CH, Chunk, OUTSIDE, World, split};
 use crate::Me;
 
 const PX: usize = 3;
@@ -25,14 +25,55 @@ pub struct MiniNode;
 #[derive(Resource)]
 pub struct Mini {
     img: Handle<Image>,
-    /// 每種方塊上面那一面的平均色
-    cols: Vec<[u8; 3]>,
-    /// 地面(一格一個顏色)和它從哪一格開始
-    ground: Vec<[u8; 3]>,
-    at: (i32, i32, usize),
-    t: f32,
+    ground: Ground,
     dots_t: f32,
     pub big: bool,
+}
+
+/// 地面:一格一個顏色
+pub struct Ground {
+    /// 每種方塊上面那一面的平均色
+    cols: Vec<[u8; 3]>,
+    /// n × n 格,從北到南一排一排
+    pub px: Vec<[u8; 3]>,
+    /// 從哪一格開始、一邊幾格
+    at: (i32, i32, usize),
+    /// 輪到重算第幾排
+    row: usize,
+}
+
+impl Ground {
+    pub fn new(cols: Vec<[u8; 3]>) -> Ground {
+        Ground { cols, px: Vec::new(), at: (0, 0, 0), row: 0 }
+    }
+
+    /// 換成從 (x0, z0) 開始的 n × n 格,回傳有沒有動。走路時重疊的搬過來,只算新露出來的;
+    /// 其他的每一幀輪流重算幾排,半秒一輪(看得到改過的地方)
+    pub fn follow(&mut self, world: &World, sea: usize, at: (i32, i32, usize), dt: f32) -> bool {
+        let (x0, z0, n) = at;
+        let moved = self.at != at;
+        if moved {
+            let (ox, oz, on) = std::mem::replace(&mut self.at, at);
+            let old = std::mem::take(&mut self.px);
+            // 放大縮小(n 變了)就整張重算
+            let kept = |x: i32, z: i32| {
+                let (i, j) = (x - ox, z - oz);
+                (on == n && i >= 0 && j >= 0 && i < n as i32 && j < n as i32).then(|| old[j as usize * n + i as usize])
+            };
+            let cell = |k: usize| {
+                let (x, z) = (x0 + (k % n) as i32, z0 + (k / n) as i32);
+                kept(x, z).unwrap_or_else(|| colour(world, sea, &self.cols, x, z))
+            };
+            self.px = (0..n * n).map(cell).collect();
+        }
+        for _ in 0..((n as f32 * dt / 0.5).ceil() as usize).min(n) {
+            self.row = (self.row + 1) % n;
+            for k in 0..n {
+                self.px[self.row * n + k] = colour(world, sea, &self.cols, x0 + k as i32, z0 + self.row as i32);
+            }
+        }
+        moved
+    }
 }
 
 /// 每種方塊的平均色(從材質算)
@@ -82,34 +123,29 @@ pub fn setup(commands: &mut Commands, images: &mut Assets<Image>, pix: &[u8]) {
         },
         MiniNode,
     ));
-    commands.insert_resource(Mini { img, cols: colours(pix), ground: Vec::new(), at: (i32::MIN, 0, 0), t: 0.0, dots_t: 0.0, big: false });
+    commands.insert_resource(Mini { img, ground: Ground::new(colours(pix)), dots_t: 0.0, big: false });
 }
 
 /// 一格最上面的方塊(玻璃看穿過去)
-fn column_top(world: &crate::world::World, x: i32, z: i32) -> Option<(i32, u8)> {
-    if !world.chunks.contains_key(&crate::world::split(x, z).0) {
-        return None;
-    }
-    for y in (0..CH).rev() {
-        let b = world.get(x, y, z);
-        if b == AIR || b == TORCH || b == GLASS {
-            continue;
-        }
-        return Some((y, b));
-    }
-    Some((0, AIR))
+fn column_top(at: impl Fn(i32) -> u8) -> (i32, u8) {
+    (0..CH).rev().map(|y| (y, at(y))).find(|&(_, b)| !matches!(b, AIR | TORCH | GLASS)).unwrap_or((0, AIR))
 }
 
-fn colour(world: &crate::world::World, sea: usize, cols: &[[u8; 3]], x: i32, z: i32) -> [u8; 3] {
-    let Some((y, b)) = column_top(world, x, z) else { return [26, 20, 16] };
+/// 地圖上一格的顏色。整直排都在同一個區塊,所以區塊只查一次:往下每看一格都問世界「這是哪個區塊」的話,
+/// 一張地圖要 5 毫秒,走路時每跨一格就掉一格畫面
+fn colour(world: &World, sea: usize, cols: &[[u8; 3]], x: i32, z: i32) -> [u8; 3] {
+    let (cp, lx, lz) = split(x, z);
+    let Some(chunk) = world.chunks.get(&cp) else { return [26, 20, 16] };
+    let at = |y: i32| if y < 0 { OUTSIDE } else { chunk.blocks[Chunk::idx(lx, y, lz)] };
+    let (y, b) = column_top(at);
     let (c, relief) = if b >= CROP0 || is_farm(b) {
-        let under = if b >= CROP0 { world.get(x, y - 1, z) } else { b };
+        let under = if b >= CROP0 { at(y - 1) } else { b };
         let wet = under == FARM_W || under == FARM_FW;
         let soil = if wet { [74, 50, 32] } else { [122, 86, 54] };
         if b >= CROP0 && stage_of(b) == 3 { (cols[b as usize], false) } else { (soil, false) }
     } else if b == WATER {
         let mut d = 0;
-        while d < 8 && y - d > 0 && world.get(x, y - d - 1, z) == WATER {
+        while d < 8 && y - d > 0 && at(y - d - 1) == WATER {
             d += 1;
         }
         ([58 - d as u8 * 4, 120 - d as u8 * 7, 216 - d as u8 * 8], false)
@@ -146,7 +182,6 @@ pub fn toggle(keys: Res<ButtonInput<KeyCode>>, inv: Res<Inv>, mut mini: ResMut<M
         let n = if mini.big { 128 } else { 64 };
         node.width = px(n * PX);
         node.height = px(n * PX);
-        mini.at = (i32::MIN, 0, 0);
     }
     // 面板開著時收起來(很寬的頁面,旁邊那排圓形按鈕會蓋到小地圖)
     let d = if inv.open { Display::None } else { Display::Flex };
@@ -155,21 +190,13 @@ pub fn toggle(keys: Res<ButtonInput<KeyCode>>, inv: Res<Inv>, mut mini: ResMut<M
     }
 }
 
-pub fn draw(time: Res<Time>, world: Res<crate::world::World>, clock: Res<crate::Clock>, mobs: Query<&crate::mobs::Mob>, farm: Res<crate::farm::Farm>, pets: crate::pets::PetsRef, story: Res<crate::Story>, folk: crate::people::Folk, prog: Res<crate::prog::Prog>, quests: Res<crate::village::Quests>, inv: Res<Inv>, me: Single<&Me>, mut mini: ResMut<Mini>, mut images: ResMut<Assets<Image>>) {
+pub fn draw(time: Res<Time>, world: Res<World>, clock: Res<crate::Clock>, mobs: Query<&crate::mobs::Mob>, farm: Res<crate::farm::Farm>, pets: crate::pets::PetsRef, story: Res<crate::Story>, folk: crate::people::Folk, prog: Res<crate::prog::Prog>, quests: Res<crate::village::Quests>, inv: Res<Inv>, me: Single<&Me>, mut mini: ResMut<Mini>, mut images: ResMut<Assets<Image>>) {
     let dt = time.delta_secs();
     let n = if mini.big { 128 } else { 64 };
     let p = me.body.pos;
     let (x0, z0) = (p[0].floor() as i32 - n as i32 / 2, p[2].floor() as i32 - n as i32 / 2);
-    mini.t -= dt;
     mini.dots_t -= dt;
-    let moved = mini.at != (x0, z0, n);
-    if moved || mini.t <= 0.0 {
-        mini.t = 0.5;
-        mini.at = (x0, z0, n);
-        let cols = std::mem::take(&mut mini.cols);
-        let sea = clock.season();
-        mini.ground = (0..n * n).map(|k| colour(&world, sea, &cols, x0 + (k % n) as i32, z0 + (k / n) as i32)).collect();
-        mini.cols = cols;
+    if mini.ground.follow(&world, clock.season(), (x0, z0, n), dt) {
         mini.dots_t = 0.0;
     }
     if mini.dots_t > 0.0 {
@@ -182,7 +209,7 @@ pub fn draw(time: Res<Time>, world: Res<crate::world::World>, clock: Res<crate::
         *img = image(n);
     }
     let Some(data) = img.data.as_mut() else { return };
-    for (k, c) in mini.ground.iter().enumerate() {
+    for (k, c) in mini.ground.px.iter().enumerate() {
         let (cx, cz) = (k % n, k / n);
         for r in 0..PX {
             for q in 0..PX {

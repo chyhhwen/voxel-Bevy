@@ -282,6 +282,10 @@ impl World {
     /// 剛載入的區塊:流動中的液體要重新檢查源頭還在不在
     pub fn wake_chunk(&mut self, cp: ChunkPos) {
         let Some(c) = self.chunks.get(&cp) else { return };
+        // 大部分的區塊沒有在流的水:整片或起來是 0 就不用一格一格看
+        if c.flow.iter().fold(0, |a, f| a | f) == 0 {
+            return;
+        }
         let mut cells = Vec::new();
         for (i, &f) in c.flow.iter().enumerate() {
             if f > 0 && is_liquid(c.blocks[i]) {

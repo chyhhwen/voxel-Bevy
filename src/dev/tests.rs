@@ -95,7 +95,7 @@ fn save_roundtrip_and_rejects_bad_files() {
     assert_eq!(save::load_chunk(&dir, (-2, 9)).unwrap().blocks, c.blocks);
     assert!(save::load_chunk(&dir, (0, 0)).is_none());
     let st = [1.5, 30.0, -2.25, 0.5, -0.1, 3.0, 7.0, 0.5, 1.0, 13.0];
-    save::save_player(&dir, st).unwrap();
+    save::save_text(&dir, "player.txt", &save::player_text(st)).unwrap();
     assert_eq!(save::load_player(&dir), Some(st));
     // 第 2 段以前的存檔(9 個數字,沒有血量):血量當成滿的
     std::fs::write(dir.join("player.txt"), "1.5 30 -2.25 0.5 -0.1 3 7 0.5 1").unwrap();
@@ -422,10 +422,10 @@ fn old_v2_saves_still_load_and_bag_file_roundtrips() {
     let dir = std::env::temp_dir().join(format!("voxel-bag-{}", std::process::id()));
     let mut b = Bag::new_kit();
     b.give(items::IRON_INGOT, 7, 0);
-    save::save_bag(&dir, &b).unwrap();
+    save::save_text(&dir, "bag.txt", &save::bag_text(&b)).unwrap();
     assert_eq!(save::load_bag(&dir).unwrap().s, b.s);
     let d = vec![(Slot::new(DIRT as Id, 3), [1.5, 20.25, -4.0])];
-    save::save_drops(&dir, &d).unwrap();
+    save::save_text(&dir, "drops.txt", &save::drops_text(&d)).unwrap();
     assert_eq!(save::load_drops(&dir), d);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -1770,12 +1770,14 @@ fn ecs_world() -> bevy::ecs::world::World {
     w.insert_resource(flat_world(1, 10));
     w.insert_resource(Chunks {
         entities: Default::default(),
+        loads: Default::default(),
         tasks: Default::default(),
         pending: Default::default(),
         torch: Default::default(),
         solid: Default::default(),
         blend: Default::default(),
     });
+    w.insert_resource(crate::Stage::Play);
     w.insert_resource(Clock { rng: 1, ..Clock::new(1, 0.35, 0) });
     w.insert_resource(crate::Terrain(std::sync::Arc::new(terrain::Gen::new(SEED))));
     w.insert_resource(Says::default());
@@ -3090,6 +3092,17 @@ fn far_villages_dungeons_and_altars_build_the_same_every_time() {
         let again = sites::make(s, &g, SEED, dir);
         println!("{} {:?} {:.0} ms,改了 {} 個區塊", s.key(), o.made, o.ms, o.edits.len());
         assert_eq!(o.edits, again.edits, "同一個種子要蓋得一樣");
+        // 背景做好的整塊,跟「照種子生一塊、再把改到的放上去」一樣
+        for (cp, e) in &o.edits {
+            let mut c = g.generate(*cp);
+            for &(i, b) in e {
+                c.blocks[i as usize] = b;
+            }
+            let f = &o.fresh[cp];
+            assert!(f.blocks == c.blocks && f.flow == c.flow, "{} {cp:?}", s.key());
+            let n = o.chests.iter().filter(|(p, _)| crate::world::split(p[0], p[2]).0 == *cp).count();
+            assert_eq!(f.chests.len(), n, "{} {cp:?} 的箱子", s.key());
+        }
         match o.made {
             sites::Made::Village(_, n) => assert!(n >= 3),
             sites::Made::Dungeon(Some(dd)) => {
@@ -3177,4 +3190,280 @@ fn shrine_block_has_a_model_texture_recipe_and_icon() {
     let tex = textures::make();
     let icon = icons::make(&tex);
     assert!(icon.contains_key(&(SHRINE as Id)), "祠有圖示");
+}
+
+// ---- 背景存檔、載入、主畫面 ----
+
+fn temp_saves(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("voxel-{name}-{}", std::process::id()))
+}
+
+fn someone(x: f32, y: f32, z: f32) -> crate::Me {
+    crate::Me { body: Player::new([x, y, z]), yaw: 0.0, pitch: 0.0, jump_cd: 0.0, ready: false, from_save: true, space_t: -9.0 }
+}
+
+/// 遊戲中存檔交給背景寫:還沒寫完就讀,讀到的也是最新的;全部寫完後硬碟上是最後那份
+#[test]
+fn background_saves_read_back_the_newest() {
+    let dir = temp_saves("queue");
+    let mut c = Chunk::empty();
+    for n in 1..=40u8 {
+        c.set(0, 0, 0, n);
+        save::chunk_later(&dir, (3, -4), c.clone());
+        save::text_later(&dir, "coins.txt", n.to_string());
+        assert!(save::has_chunk(&dir, (3, -4)), "排著要寫的也算存過");
+        assert_eq!(save::load_chunk(&dir, (3, -4)).unwrap().get(0, 0, 0), n);
+        assert_eq!(save::load_text(&dir, "coins.txt").unwrap(), n.to_string());
+    }
+    save::flush();
+    assert_eq!(std::fs::read(save::chunk_path(&dir, (3, -4))).unwrap(), save::encode(&c));
+    assert_eq!(std::fs::read_to_string(dir.join("coins.txt")).unwrap(), "40");
+    assert!(!save::has_chunk(&dir, (0, 0)));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 寫不進去的不會不見:還讀得到,下次存檔時再寫一次
+#[test]
+fn failed_saves_are_kept_and_retried() {
+    let dir = temp_saves("retry");
+    std::fs::write(&dir, "資料夾的位置被一個檔案佔住").unwrap();
+    save::text_later(&dir, "coins.txt", "7".into());
+    save::flush();
+    assert_eq!(save::load_text(&dir, "coins.txt").unwrap(), "7");
+    std::fs::remove_file(&dir).unwrap();
+    save::text_later(&dir, "eq.txt", "新的".into());
+    save::flush();
+    assert_eq!(std::fs::read_to_string(dir.join("coins.txt")).unwrap(), "7");
+    assert_eq!(std::fs::read_to_string(dir.join("eq.txt")).unwrap(), "新的");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 載入:背景讀,比看得到的多一圈;看得到的每一塊只畫一次,走過去也只畫新看到的。改過的卸下再載入還在
+#[test]
+fn ecs_streaming_draws_each_chunk_once() {
+    use crate::chunks::{around, in_view};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::{Assets, Mesh};
+    use std::collections::{HashMap, HashSet};
+    bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+    // 看得到的,旁邊八個一定都會載入
+    let load: HashSet<(i32, i32)> = around().collect();
+    for &(x, z) in load.iter().filter(|c| in_view(c.0, c.1)) {
+        assert!((-1..=1).all(|dz| (-1..=1).all(|dx| load.contains(&(x + dx, z + dz)))), "({x}, {z})");
+    }
+    let dir = temp_saves("stream");
+    let mut w = ecs_world();
+    w.insert_resource(World::default());
+    w.insert_resource(crate::Saves { dir: dir.clone(), save_now: false, import: None, import_go: false, frozen: false });
+    w.insert_resource(Assets::<Mesh>::default());
+    let me = w.spawn(someone(8.5, 40.0, 8.5)).id();
+    let sites = crate::sites::Sites { idle: true, ..Default::default() };
+    // 站到 (cx, cz) 那個區塊,跑到附近都載入、都畫好;回傳每一塊畫了幾次
+    let go = |w: &mut bevy::ecs::world::World, cx: i32, cz: i32| {
+        w.get_mut::<crate::Me>(me).unwrap().body.pos = [(cx * CW) as f32 + 8.5, 40.0, (cz * CW) as f32 + 8.5];
+        let mut drawn: HashMap<(i32, i32), u32> = HashMap::new();
+        let t0 = std::time::Instant::now();
+        loop {
+            w.run_system_once(crate::stream_chunks).unwrap();
+            let was: HashSet<(i32, i32)> = w.resource::<crate::Chunks>().tasks.keys().copied().collect();
+            w.run_system_once(crate::start_meshing).unwrap();
+            for cp in w.resource::<crate::Chunks>().tasks.keys().filter(|cp| !was.contains(cp)) {
+                *drawn.entry(*cp).or_default() += 1;
+            }
+            w.run_system_once(crate::finish_meshing).unwrap();
+            if crate::title::progress(w.resource::<World>(), w.resource::<crate::Chunks>(), &sites, (cx, cz)) >= 1.0 {
+                return drawn;
+            }
+            assert!(t0.elapsed().as_secs() < 120, "一直載入不完");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    let first = go(&mut w, 0, 0);
+    assert_eq!(w.resource::<World>().chunks.len(), load.len());
+    assert_eq!(first.len(), load.iter().filter(|c| in_view(c.0, c.1)).count(), "看得到的都畫、看不到的不畫");
+    assert!(first.values().all(|&n| n == 1), "每一塊只畫一次:{first:?}");
+    assert!(w.get::<crate::Me>(me).unwrap().ready);
+    // 往東走一個區塊:只畫新看到的
+    let next = go(&mut w, 1, 0);
+    let new: HashSet<(i32, i32)> = load.iter().map(|c| (c.0 + 1, c.1)).filter(|c| in_view(c.0 - 1, c.1) && !in_view(c.0, c.1)).collect();
+    assert_eq!(next.keys().copied().collect::<HashSet<_>>(), new);
+    assert!(next.values().all(|&n| n == 1), "{next:?}");
+    // 改一格,走到很遠再回來
+    w.resource_mut::<World>().set(5, 60, 5, PLANK);
+    go(&mut w, 40, 0);
+    assert!(!w.resource::<World>().chunks.contains_key(&(0, 0)), "遠的卸下了");
+    go(&mut w, 0, 0);
+    assert_eq!(w.resource::<World>().get(5, 60, 5), PLANK);
+    save::flush();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 背景正在讀的區塊剛好被蓋了東西:讀到的是沒蓋的樣子,不能放進世界;蓋好的比「蓋過了」先寫進硬碟
+#[test]
+fn ecs_site_drops_stale_loads() {
+    use crate::sites::{Kind, Made, Out, Site, Sites};
+    use bevy::ecs::system::RunSystemOnce;
+    let pool = bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+    let dir = temp_saves("site");
+    let mut w = ecs_world();
+    w.insert_resource(crate::Saves { dir: dir.clone(), save_now: false, import: None, import_go: false, frozen: false });
+    w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), arenas: Vec::new(), peace: false, born_npcs: Vec::new(), wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: Vec::new(), ver: 0, shrines: Vec::new(), warp: None });
+    w.spawn(someone(8.5, 11.0, 8.5));
+    let i = Chunk::idx(3, 50, 4);
+    let out = Out { site: Site { kind: Kind::Dungeon, cell: (0, 0), x: 80, z: 80 }, made: Made::Dungeon(None), edits: vec![((5, 5), vec![(i as u32, PLANK)]), ((0, 0), vec![(i as u32, PLANK)])], fresh: Default::default(), chests: Vec::new(), ms: 0.0 };
+    w.insert_resource(Sites { job: Some(pool.spawn(async move { out })), ..Default::default() });
+    w.resource_mut::<crate::Chunks>().loads.insert((5, 5), pool.spawn(async { Chunk::empty() }));
+    let t0 = std::time::Instant::now();
+    while w.resource::<Sites>().job.is_some() {
+        w.run_system_once(crate::sites::tick).unwrap();
+        assert!(t0.elapsed().as_secs() < 60);
+    }
+    assert!(!w.resource::<crate::Chunks>().loads.contains_key(&(5, 5)), "讀到一半的不要了");
+    assert_eq!(save::load_chunk(&dir, (5, 5)).unwrap().blocks[i], PLANK, "再讀一次就是蓋好的");
+    assert_eq!(w.resource::<World>().get(3, 50, 4), PLANK, "載入中的直接改");
+    save::flush();
+    assert_eq!(save::decode(&std::fs::read(save::chunk_path(&dir, (0, 0))).unwrap()).unwrap().blocks[i], PLANK);
+    assert!(std::fs::read_to_string(dir.join("sites.txt")).unwrap().contains("d 0 0"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 停在主畫面的世界(什麼都還沒載入),和它的視窗
+fn title_world() -> (bevy::ecs::world::World, bevy::ecs::entity::Entity) {
+    use bevy::prelude::*;
+    let mut w = ecs_world();
+    w.insert_resource(crate::Stage::Title);
+    w.insert_resource(crate::World::default());
+    w.insert_resource(Time::<Real>::default());
+    w.insert_resource(crate::sites::Sites::default());
+    w.insert_resource(crate::ui::UiFont(Handle::default()));
+    w.insert_resource(crate::sfx::Sfx::default());
+    w.init_resource::<Messages<AppExit>>();
+    w.init_resource::<ButtonInput<MouseButton>>();
+    w.init_resource::<ButtonInput<KeyCode>>();
+    let win = w.spawn((Window { focused: true, ..default() }, bevy::window::PrimaryWindow)).id();
+    w.spawn((someone(8.5, 11.0, 8.5), Transform::default()));
+    (w, win)
+}
+
+/// 主畫面:遊戲的介面藏起來;按 Enter 變成載入中,附近都好了才進遊戲,介面回來、滑鼠抓住
+#[test]
+fn ecs_title_waits_until_loaded() {
+    use crate::title::{self, Root, Stage};
+    use bevy::prelude::*;
+    use bevy::window::{CursorGrabMode, CursorOptions};
+    let (mut w, win) = title_world();
+    let (bar, hand) = (w.spawn((Node::default(), Visibility::Inherited)).id(), w.spawn((Node::default(), Visibility::Hidden)).id());
+    let see = |w: &bevy::ecs::world::World, e: Entity| *w.get::<Visibility>(e).unwrap();
+    let roots = |w: &mut bevy::ecs::world::World| w.query::<&Root>().iter(w).count();
+    let tick = w.register_system(title::tick);
+    for _ in 0..3 {
+        w.run_system(tick).unwrap();
+    }
+    assert_eq!((*w.resource::<Stage>(), roots(&mut w)), (Stage::Title, 1));
+    assert_eq!((see(&w, bar), see(&w, hand)), (Visibility::Hidden, Visibility::Hidden), "遊戲的介面先藏起來");
+    // 按了,但還沒載入好:等
+    w.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+    for _ in 0..3 {
+        w.run_system(tick).unwrap();
+    }
+    assert_eq!(*w.resource::<Stage>(), Stage::Loading);
+    assert!(!w.resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Enter), "這一下 Enter 不會再打開聊天");
+    let pct = |w: &bevy::ecs::world::World| title::progress(w.resource::<crate::World>(), w.resource::<crate::Chunks>(), w.resource::<crate::sites::Sites>(), (0, 0));
+    assert_eq!(pct(&w), 0.0);
+    // 區塊都好了,附近還有東西要蓋:還是等
+    for cp in crate::chunks::around() {
+        w.resource_mut::<crate::World>().chunks.insert(cp, Chunk::empty());
+        w.resource_mut::<crate::Chunks>().entities.insert(cp, [None, None]);
+    }
+    w.run_system(tick).unwrap();
+    assert!(pct(&w) < 1.0);
+    assert_eq!(*w.resource::<Stage>(), Stage::Loading);
+    // 有一塊等著重畫:也還沒好
+    w.resource_mut::<crate::sites::Sites>().idle = true;
+    w.resource_mut::<crate::Chunks>().pending.insert((2, 1));
+    w.run_system(tick).unwrap();
+    assert_eq!(*w.resource::<Stage>(), Stage::Loading);
+    w.resource_mut::<crate::Chunks>().pending.clear();
+    w.run_system(tick).unwrap();
+    assert_eq!((*w.resource::<Stage>(), roots(&mut w)), (Stage::Play, 0));
+    assert_eq!((see(&w, bar), see(&w, hand)), (Visibility::Inherited, Visibility::Hidden), "各自回到原本的樣子");
+    let c = w.get::<CursorOptions>(win).unwrap();
+    assert!(c.grab_mode == CursorGrabMode::Locked && !c.visible);
+    assert!(w.resource::<Messages<AppExit>>().is_empty());
+}
+
+/// 小地圖:走路時重疊的搬過來、只算新露出來的,跟整張重算一樣;改過的地方半秒內看得到
+#[test]
+fn minimap_scrolls_like_a_full_redraw() {
+    use crate::minimap::Ground;
+    let g = terrain::Gen::new(SEED);
+    let mut w = World::default();
+    for cz in -5..=5 {
+        for cx in -5..=5 {
+            w.chunks.insert((cx, cz), g.generate((cx, cz)));
+        }
+    }
+    let cols: Vec<[u8; 3]> = (0..=255u8).map(|b| [b, b.wrapping_mul(7), 255 - b]).collect();
+    let new = || Ground::new(cols.clone());
+    let all = |w: &World, at: (i32, i32, usize)| {
+        let mut m = new();
+        m.follow(w, 0, at, 0.0);
+        m.px
+    };
+    let mut m = new();
+    let (mut x, mut z) = (-32, -32);
+    // 走一格、斜著走、傳送、走到沒載入的地方、放大、縮小
+    for (dx, dz, n) in [(0, 0, 64), (1, 0, 64), (0, -1, 64), (-3, 2, 64), (70, 1, 64), (0, 60, 64), (0, 0, 128), (1, 1, 128), (0, 0, 64)] {
+        (x, z) = (x + dx, z + dz);
+        assert!(m.follow(&w, 0, (x, z, n), 0.0));
+        assert!(m.px == all(&w, (x, z, n)), "{:?}", (x, z, n));
+        assert!(!m.follow(&w, 0, (x, z, n), 0.0), "沒動");
+    }
+    w.set(x + 10, 63, z + 20, PLANK);
+    let want = all(&w, (x, z, 64));
+    assert!(m.px != want, "剛放的還沒看到");
+    for _ in 0..30 {
+        m.follow(&w, 0, (x, z, 64), 0.5 / 30.0);
+    }
+    assert!(m.px == want);
+}
+
+/// 主畫面的按鈕:按下和放開都在同一顆上才算;載入中按鈕收起來了,按那裡沒反應
+#[test]
+fn ecs_title_buttons_take_a_whole_click() {
+    use crate::title::{self, Btn, Stage};
+    use bevy::prelude::*;
+    let (mut w, win) = title_world();
+    let tick = w.register_system(title::tick);
+    w.run_system(tick).unwrap();
+    // 測試裡沒有排版:大小和位置自己給
+    let at = |b: Btn| Vec2::new(640.0, if b == Btn::Enter { 400.0 } else { 464.0 });
+    let btns: Vec<(Entity, Btn)> = w.query::<(Entity, &Btn)>().iter(&w).map(|(e, b)| (e, *b)).collect();
+    assert_eq!(btns.len(), 2);
+    for (e, b) in btns {
+        w.entity_mut(e).insert((ComputedNode { size: Vec2::new(280.0, 52.0), ..default() }, UiGlobalTransform::from_translation(at(b))));
+    }
+    // 在一個地方按下、拖到另一個地方放開;回傳現在在哪、有沒有要離開
+    let drag = |w: &mut bevy::ecs::world::World, from: Vec2, to: Vec2| {
+        for (p, down) in [(from, true), (to, false)] {
+            w.get_mut::<Window>(win).unwrap().set_physical_cursor_position(Some(p.as_dvec2()));
+            let mut m = w.resource_mut::<ButtonInput<MouseButton>>();
+            m.clear();
+            if down {
+                m.press(MouseButton::Left);
+            } else {
+                m.release(MouseButton::Left);
+            }
+            w.run_system(tick).unwrap();
+        }
+        (*w.resource::<Stage>(), !w.resource::<Messages<AppExit>>().is_empty())
+    };
+    let (go, quit, sky) = (at(Btn::Enter), at(Btn::Quit), Vec2::new(100.0, 100.0));
+    for (a, b) in [(go, quit), (quit, go), (sky, go), (go, sky), (sky, quit), (quit, sky), (sky, sky)] {
+        assert_eq!(drag(&mut w, a, b), (Stage::Title, false), "{a} → {b}");
+    }
+    assert_eq!(drag(&mut w, go, go), (Stage::Loading, false), "進入遊戲");
+    assert_eq!(drag(&mut w, quit, quit), (Stage::Loading, false), "載入中");
+    *w.resource_mut::<Stage>() = Stage::Title;
+    assert_eq!(drag(&mut w, quit, quit), (Stage::Title, true), "離開遊戲");
 }

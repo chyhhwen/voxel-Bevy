@@ -22,7 +22,7 @@ mod voxel;
 use art::{cropart, icons, textures};
 use audio::{sfx, sound};
 use dev::demo;
-use gui::{bossbar, farmui, hud, minimap, netui, petui, talkui, theme, ui};
+use gui::{bossbar, farmui, hud, minimap, netui, petui, talkui, theme, title, ui};
 use item::{drops, dropview, gear, items, market, tools, wings};
 use mob::{mobs, mobview, people, pets};
 use net::{mp, rtc};
@@ -51,6 +51,7 @@ use bevy::text::FontSize;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 use items::{Id, Slot};
+use title::{Stage, playing};
 use ui::{Icons, Inv, UiFont};
 use world::{CW, ChunkPos, World};
 
@@ -63,10 +64,10 @@ use hud::{hud, combat_ui};
 use savegame::{save_dir, use_data_dir, weather_from_text, world_from_text, make_world, save_all, net_leave, autosave, drop_file, save_on_exit};
 use tutorial::{prog_ctx, tut_mark, tut_tick, tut_line, prog_tick};
 
-/// 視距(區塊半徑)。8 = 周圍約 200 個區塊、半徑 128 格。網頁版整個世界是 256 × 256。
+/// 視距(區塊半徑)。8 = 周圍約 200 個區塊、半徑 128 格(再多載入一圈)。網頁版整個世界是 256 × 256。
 pub(crate) const VIEW: i32 = 8;
-/// 每幀最多生成或讀入幾個區塊,避免一次全做卡住畫面
-const LOAD_PER_FRAME: usize = 4;
+/// 同時在背景讀(或生成)幾個區塊
+const LOAD_TASKS: usize = 16;
 /// 同時在背景畫幾個區塊
 const MESH_TASKS: usize = 12;
 pub(crate) const SEED: u32 = 20_261_216;
@@ -126,11 +127,14 @@ impl Material for VoxelMaterial {
 #[derive(Resource)]
 pub struct Terrain(pub Arc<terrain::Gen>);
 
-/// 區塊的畫面:網格實體、背景畫的工作、火把光、兩種材質
+/// 區塊:背景讀和畫的工作、網格實體、火把光、兩種材質
 #[derive(Resource)]
 pub struct Chunks {
     /// 每個區塊的兩個網格(不透明、半透明)
     pub entities: HashMap<ChunkPos, [Option<Entity>; 2]>,
+    /// 正在背景讀(或生成)的
+    pub loads: HashMap<ChunkPos, Task<world::Chunk>>,
+    /// 正在背景畫的、等著要畫的
     pub tasks: HashMap<ChunkPos, Task<mesh::MeshData>>,
     pub pending: HashSet<ChunkPos>,
     /// 每個區塊的火把光(畫網格時順便算好的),怪物生成和亮度用
@@ -396,7 +400,8 @@ fn main() {
         let _ = START_MSG.set(msg);
     } else if let Some(m) = std::env::var_os("VOXEL_NET_MSG") {
         let _ = START_MSG.set(m.to_string_lossy().into_owned());
-    }    if let Some(b) = std::env::var_os("VOXEL_IMPORTED") {
+    }
+    if let Some(b) = std::env::var_os("VOXEL_IMPORTED") {
         let b = PathBuf::from(b);
         let _ = START_MSG.set(websave::done_msg(Some(&b).filter(|b| !b.as_os_str().is_empty()).map(|b| b.as_path())));
     }
@@ -411,6 +416,7 @@ fn main() {
         ))
         .insert_resource(ClearColor(Color::srgb(0.55, 0.7, 0.9)))
         .insert_resource(AutoSave(Timer::from_seconds(5.0, TimerMode::Repeating)))
+        .insert_resource(Stage::first())
         .add_plugins(sfx::plugin)
         .init_resource::<people::People>()
         .init_resource::<netui::Buddies>()
@@ -425,48 +431,32 @@ fn main() {
         .add_systems(
             Update,
             (
-                (netui::typing,
-                grab_cursor,
-                petui::type_name,
-                ui::keys,
-                ui::panel_mouse,
-                look,
-                stream_chunks,
-                clock,
-                movement,
-                interact,
-                jobs::cast,
-                combat_ui,
+                // 主畫面和載入:進遊戲之前只有它、天空、區塊和村民在動,其他的都等進去了才跑
+                title::tick.run_if(not(playing)),
+                (netui::typing, grab_cursor, petui::type_name, ui::keys, ui::panel_mouse, look).chain().run_if(playing),
+                (stream_chunks, clock).chain(),
+                (movement, interact, jobs::cast, combat_ui).chain().run_if(playing),
                 simulate,
-                farming,
-                tick_drops,
-                mp::system,
-                mobview::sync,
-                dropview::sync,
-                people::sync)
-                    .chain(),
-                (start_meshing,
-                finish_meshing,
-                ui::draw,
-                hud,
-                bossbar::update,
-                dropview::place,
-                mobview::place,
-                mobview::dying,
+                (farming, tick_drops, mp::system, mobview::sync, dropview::sync).chain().run_if(playing),
+                (people::sync, start_meshing, finish_meshing).chain(),
+                (ui::draw, hud, bossbar::update, dropview::place, mobview::place, mobview::dying).chain().run_if(playing),
                 mobview::sun_light,
-                petui::name_tags,
+                petui::name_tags.run_if(playing),
                 people::draw,
-                wings::self_body,
-                wings::portrait,
-                minimap::toggle,
-                minimap::draw,
-                jobs::draw_fx,
-                jobs::hud,
-                weather::update,
-                autosave)
-                    .chain(),
-                (netui::draw_players, netui::chat_hud)
-                    .chain(),
+                (
+                    wings::self_body,
+                    wings::portrait,
+                    minimap::toggle,
+                    minimap::draw,
+                    jobs::draw_fx,
+                    jobs::hud,
+                    weather::update,
+                    autosave,
+                    netui::draw_players,
+                    netui::chat_hud,
+                )
+                    .chain()
+                    .run_if(playing),
             )
                 .chain(),
         )
@@ -649,6 +639,7 @@ fn setup(
     commands.insert_resource(Terrain(terrain_gen0));
     commands.insert_resource(Chunks {
         entities: HashMap::new(),
+        loads: HashMap::new(),
         tasks: HashMap::new(),
         pending: HashSet::new(),
         torch: HashMap::new(),

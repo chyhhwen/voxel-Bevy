@@ -101,9 +101,7 @@ pub(crate) fn tick(mut world: ResMut<World>, mut story: ResMut<Story>, saves: Re
     let tg = &terrain.0;
     if note(&mut story.shrines, &ev, |x, z| tg.region_at_world(x, z) as usize) {
         story.ver += 1;
-        if let Err(e) = crate::save::save_text(&saves.dir, "shrines.txt", &to_text(&story.shrines)) {
-            error!("存檔失敗 shrines.txt: {e}");
-        }
+        crate::save::text_later(&saves.dir, "shrines.txt", to_text(&story.shrines));
     }
 }
 

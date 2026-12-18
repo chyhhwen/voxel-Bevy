@@ -41,15 +41,18 @@ pub(crate) fn clock(
     keys: Res<ButtonInput<KeyCode>>,
     world: Res<crate::world::World>, chunks: Res<crate::Chunks>, mut clock: ResMut<crate::Clock>, mut farm: ResMut<crate::farm::Farm>, mut pets: crate::pets::PetsMut, mut say: ResMut<crate::Says>, net: Res<crate::mp::Net>,
     mut materials: ResMut<Assets<VoxelMaterial>>,
-    me: Single<&Me>,
+    me: Single<(&Me, &Transform)>,
     mut sky: Single<&mut Transform, (With<SkyBox>, Without<Me>)>,
     mut clear: ResMut<ClearColor>,
-    (terrain, precip): (Res<Terrain>, Res<weather::Precip>),
+    (terrain, precip, stage): (Res<Terrain>, Res<weather::Precip>, Res<Stage>),
 ) {
+    let (me, cam) = me.into_inner();
     let dt = time.delta_secs().min(0.1);
     // 在朋友的世界:時間跟著房主(這裡只是在房主每秒的時間之間走著)
     let guest = net.guest();
-    let d_tod = dt / 1440.0 * if keys.pressed(KeyCode::KeyT) && !guest { 100.0 } else { 1.0 };
+    // 還在主畫面:雲和水照樣動,時間不走
+    let play = *stage == Stage::Play;
+    let d_tod = if !play { 0.0 } else { dt / 1440.0 * if keys.pressed(KeyCode::KeyT) && !guest { 100.0 } else { 1.0 } };
     if clock.tod + d_tod >= 1.0 && !guest {
         new_day(&mut clock, &mut say);
     }
@@ -123,7 +126,8 @@ pub(crate) fn clock(
     let far = far_clear + (24.0 - far_clear) * fog;
     let fs = far_clear * 0.45 + (2.0 - far_clear * 0.45) * fog;
     let (gr, lf, lf2, mixk, snow) = season_look(&clock);
-    let eye = Vec3::new(me.body.pos[0], me.body.pos[1] + physics::EYE, me.body.pos[2]);
+    // 主畫面的鏡頭不在你眼睛的位置
+    let eye = if play { Vec3::new(me.body.pos[0], me.body.pos[1] + physics::EYE, me.body.pos[2]) } else { cam.translation };
     let under = {
         let (x, y, z) = (eye.x.floor() as i32, eye.y.floor() as i32, eye.z.floor() as i32);
         world.get(x, y, z) == block::WATER && (world.get(x, y + 1, z) == block::WATER || eye.y - (y as f32) < 0.875)

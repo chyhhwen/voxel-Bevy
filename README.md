@@ -61,7 +61,7 @@
 | J · P · M | 職業 · 寵物 · 放大小地圖 |
 | Q(Shift+Q 一整組) · T(按住) · C | 丟東西 · 時間快轉 · 創造模式 |
 | F 或連按兩下空白鍵 | 起飛 / 降落(要戴翅膀,創造模式不用);飛的時候空白鍵往上、Shift 往下 |
-| Enter | 連線時聊天 |
+| Enter | 主畫面進入遊戲 · 連線時聊天 |
 
 <details>
 <summary><b>▶️ 執行</b></summary>
@@ -71,6 +71,7 @@ cargo run
 ```
 
 - 用 Rust 1.100.1 和 Bevy 0.20.1 編譯、測試過。第一次編譯要等一陣子。
+- 開起來是主畫面,附近的世界同時在背景載入。按「進入遊戲」開始玩;還沒載入完會先看到進度,好了自己進去。
 - Linux 另外要裝 `libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev`,執行時要 `libxkbcommon-x11-0`。
 
 </details>
@@ -147,7 +148,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 <details>
 <summary><b>🛠️ 開發:改之前要知道的</b></summary>
 
-- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 72 個檔、36,411 行,`cargo test` 104 個測試(其中 4 個是匯出、量速度用的,要加 `--ignored` 才跑)。
+- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 73 個檔、37,149 行,`cargo test` 111 個測試(其中 4 個是匯出、量速度用的,要加 `--ignored` 才跑)。
 - **`src/` 一個資料夾一類**(下面的表)。程式裡還是寫短名字(`crate::mobs`),由 `main.rs` 轉出。加新檔要改兩個地方:那個資料夾的 `mod.rs` 加 `pub mod`,`main.rs` 的 `use` 加名字。
 
 | 資料夾 | 放什麼 |
@@ -158,7 +159,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 | `mob/` | 怪物和 Boss、寵物和野生動物、村民,和牠們畫在畫面上的樣子 |
 | `item/` | 物品和合成、裝備、職業道具、翅膀、地上的東西、市集 |
 | `play/` | 移動、動手、職業和技能、技能特效、種田、村民任務、成就、新手引導、創造模式 |
-| `gui/` | 背包面板和各個分頁、畫面上的字和條、Boss 血條、小地圖 |
+| `gui/` | 主畫面和載入、背包面板和各個分頁、畫面上的字和條、Boss 血條、小地圖 |
 | `art/` | 方塊材質、物品圖示、作物的圖 |
 | `audio/` | 聲音的譜和播放 |
 | `net/` | 連線的規則和傳輸層(連線頁在 `gui/netui.rs`) |
@@ -167,6 +168,9 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 - **`main.rs` 只放開機和共用的東西**:模組清單、資源和 `Game` 的定義、`main()`、`setup`、滑鼠視角。每幀的系統在各自的檔:`play/walk.rs`(移動)、`play/act.rs`(挖、放、打、互動)、`voxel/chunks.rs`(區塊讀寫和網格)、`sky/daynight.rs`(時間、天空、天氣)、`gui/hud.rs`(畫面上的字和條)、`storage/savegame.rs`(存檔)、`play/tutorial.rs`(新手引導、成就)、`dev/demo.rs`(截圖示範場景)。這幾個檔開頭 `use crate::*;`,直接用 `main.rs` 裡的型別。
 - **裝起來的版本(MSIX)換資料夾存檔**:`main()` 第一件事是 `use_data_dir()`(`storage/savegame.rs`),執行檔旁邊有 `AppxManifest.xml` 就把目前的資料夾換到 `Saved Games\VOXEL`,其他地方照舊寫 `saves/…`。開遊戲才讀的檔案要加進 `msix/build.ps1` 才包得到(現在是 `assets/fonts`、`assets/shaders`)。
+- **主畫面和載入在 `gui/title.rs`**:`Stage` 從 `Title`(主畫面)、`Loading`(按了進入遊戲,等載入)到 `Play`(在玩)。`main()` 裡的系統要玩的時候才跑的,都加了 `run_if(playing)`,新加的也要;主畫面時只有天空、區塊、村民和蓋東西的在動。截圖(`VOXEL_SHOT`)和連線測試直接從 `Play` 開始。
+- **區塊在背景讀、背景畫**(`voxel/chunks.rs`):載入的範圍比看得到的多一圈,旁邊八個都到齊才畫,所以每塊只畫一次。主執行緒只把做好的放進世界。
+- **遊戲中存檔用 `save::chunk_later`、`save::text_later`**,由背景的一條執行緒照順序寫,還沒寫完的也讀得到。不要在每幀的系統裡用 `save_chunk`、`save_text`,會卡住畫面。要等檔案真的寫完才能做的事(重開遊戲、換世界)先呼叫 `save::flush()`。
 - **新系統只拿自己要的資源**。`Game` 是全部資源的組合,只給 `movement`、`interact`、`mp::system` 這些串起整個遊戲的系統用;拿太多 Bevy 就沒辦法讓系統一起跑。
 - **會一次改一整批的實體,用「借成一排」**:`g.herd()`(怪物、箭、召喚的動物)、`g.pets.pen()`(動物)、`drops::pile()`(地上的東西)。新的先放 `born`、拿掉的記在 `gone`,第一串最後的 `sync` 才真的生成、拿掉實體。只看的系統用 `Query<&Mob>` 這類。
 - **動物要拿 `pets::PetsMut` 或 `PetsRef`**,不要只拿 `Res<Pets>`:那裡面已經沒有動物了。
@@ -181,12 +185,12 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **自己畫的圖在 `assets/art/`**:`blocks.bin` 每塊 1 byte 方塊編號 + 上、側、下三面(16×16 RGBA 橫排成 48×16),`icons.bin` 每個 1 byte 編號 + 64×64 RGBA,編進執行檔、蓋掉程式畫的。要拿現在的樣子來畫:`VOXEL_ART_DIR=資料夾 cargo test export_art -- --ignored`。
 - **竹子不是整格方塊**:`voxel/mesh.rs` 的 `bamboo()` 畫成八角柱,側面取貼圖中間 4 欄,上下的圓縮到竿頂;碰撞還是整格。
 - **中文字型是子集**:畫面要加不常用的字,要重做 `assets/fonts/voxel-tc.otf` 的子集,不然會顯示空白。
-- **出生點外的村子、地城、Boss 石台在 `place/sites.rs`**:世界切成 384 格一格,每格一座村子、一座地城的位置照種子算。有人走近才在背景執行緒的暫用世界裡蓋(約 50 毫秒),蓋好的方塊再放進世界(約 3 毫秒),改到的區塊馬上存檔,蓋過的記在存檔的 `sites.txt`。
+- **出生點外的村子、地城、Boss 石台在 `place/sites.rs`**:世界切成 384 格一格,每格一座村子、一座地城的位置照種子算。有人走近才在背景執行緒的暫用世界裡蓋(約 50 毫秒),蓋好的方塊再放進世界(約 1 毫秒),改到的區塊馬上存檔,蓋過的記在存檔的 `sites.txt`。
 - **以前開的世界**:地區原本是從出生點往四個方向切,現在跟新世界一樣一塊一塊。沒改過的區塊不存檔、每次照種子重生,所以沒挖過、沒蓋過的地方換成新地形,跟存過的區塊交界會有斷層。出生點附近原本的地城和 Boss 石台留著(石台不再另外蓋,出生點 300 格內不再多挖地城)。
 - **祠的清單在 `place/shrine.rs`**:`World::set` 放下或拿掉祠會記一筆,`shrine::tick` 拿去改清單、存成 `shrines.txt`;客人不改,用房主送來的。傳過去時先把人移到那裡,等區塊載入了才找站的地方(`shrine::land`)。
 - **連線版本 `mp::VER = 11`**:訊息的意思改了就加一,兩邊不一樣不讓連。地形也要一樣(房主送「照種子自己生」的區塊),不一樣也不讓連。
 - **連線測試**:兩個電腦版各在自己的資料夾跑,設 `VOXEL_NET_TEST=資料夾`:碼寫到裡面的 `out.txt`、從 `in.txt` 讀對方的碼,放一個空檔 `open` 就開房間。
-- **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`、`wall`、`flank`、`roar`、`boss`、`petplay`、`shots`、`fly`、`wings`、`blocks`、`shrine`、`shrines`…),`VOXEL_WX=0..5` 指定天氣,`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。拍怪物用 `VOXEL_TOD=0.268`,太陽太高會把怪物曬死。
+- **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`title` 主畫面、`loading` 載入中、`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`、`wall`、`flank`、`roar`、`boss`、`petplay`、`shots`、`fly`、`wings`、`blocks`、`shrine`、`shrines`…),`VOXEL_WX=0..5` 指定天氣,`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。拍怪物用 `VOXEL_TOD=0.268`,太陽太高會把怪物曬死。
 
 </details>
 
@@ -194,6 +198,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 每一次改動一行,新的在上面。
 
+- 開遊戲先到主畫面,附近的世界在背景載入,按「進入遊戲」開始,還沒好會先等。移動時不再一頓一頓:讀區塊和存檔都移到背景,小地圖走一格只算新露出來的那一排。
 - 可以包成 MSIX 上架 Microsoft Store(`msix/`):裝起來的版本存檔放 `Saved Games\VOXEL`,解除安裝也留著;正式版不再另外開一個主控台視窗。
 - 晴天不再每幀印一行 `Mesh … contains no vertices` 警告:沒有雨雪在落時把天氣的網格藏起來,不送空的;下雨下雪的樣子沒變。
 - `src/` 的檔案分進 12 個資料夾(方塊世界、天氣、建築、生物、物品、玩法、介面、貼圖、聲音、連線、存檔、開發用),程式內容沒改;刪掉 README 沒用到的 30 張截圖。
@@ -201,6 +206,10 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - 世界往外鋪開:五種地區改成一塊一塊交錯,村子和地城散在世界各處、走近才蓋,越遠的地城越難、寶箱越好,五座 Boss 石台移到離出生點 500 到 650 格;之前開的世界沒動過的地方也換成新地形,原本的地城和石台留著。
 - 連線改成只連電腦版:世界跟一個人玩一樣大,客人看得到地上的東西、動物、箭、技能特效、村民和地城,能開房主的箱子(東西留在房主的世界)、丟和撿東西、餵和收養動物;不再跟網頁版連。
 - 拆開 `main.rs`:從 3,512 行剩 862 行,移動、互動、區塊、時間天空、畫面文字、存檔、新手引導、截圖場景各自一個檔,程式內容沒改。
+
+<details>
+<summary>更早的改動</summary>
+
 - 竹子改成八角柱的細竹竿,頂上的圓縮到竿頂;森林的杉葉、竹子,砂丘的芒草換成自己畫的貼圖,芒草有三種樣子。
 - 土蜘蛛吐蛛絲(黏住會走不快)、輪入道貼著地滾火輪;銅壺、勾玉樣子的翠玉、翠綠色的翠玉礦重畫;README 換上新的怪物和 Boss 截圖。
 - 避開跟 Minecraft 像的地方:職業、地區、工具、方塊、物品改成日本風的名字和樣子(武士、陰陽師、砂丘、竹燈籠、銅工具……)。
@@ -221,10 +230,6 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - 怪物會繞路、包抄,Boss 半血怒吼換招;寵物會坐下、睡覺、討食、蹭你、追著玩。
 - 怪物、Boss、召喚獸、寵物、村民、玩家照參考圖重畫,材質更細;村民和玩家加上動作。
 - README 改成網頁版的寫法:最上面放截圖,玩法改成表格,細節收進可展開的區塊。
-
-<details>
-<summary>更早的改動</summary>
-
 - 改成 ECS 第 5 段:村民和一起玩的人變成實體;README 精簡。
 - 改成 ECS 第 4 段:召喚的動物、寵物、野生動物變成實體。
 - 改成 ECS 第 3 段:地上的東西變成實體。

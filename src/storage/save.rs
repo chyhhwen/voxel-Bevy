@@ -6,11 +6,14 @@
 //! 最後是這個區塊的田算到農場時鐘第幾小時 f64。
 //! 第 1 段存的 VXC2、第 2–4 段的 VXC3 照樣讀得進來。骨架版的 VXC1 讀不進來,所以存在另一個資料夾。
 
+use std::borrow::Cow;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Once};
+use std::time::Duration;
 
 use crate::block::is_farm_cell;
 use crate::items::{self, BAG, Bag, CHEST_SLOTS, Slot};
@@ -146,31 +149,152 @@ pub fn decode(bytes: &[u8]) -> Option<Chunk> {
     rest.is_empty().then_some(Chunk { blocks, flow, dirty: false, chests, farm, farm_t })
 }
 
-/// 先寫暫存檔再改名,存到一半當掉也不會留下壞掉的區塊。
-pub fn save_chunk(dir: &Path, cp: ChunkPos, c: &Chunk) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    let path = chunk_path(dir, cp);
+// ---- 寫檔 ----
+//
+// 寫一個小檔大約 1 毫秒(防毒、OneDrive 都會看一眼),自動存檔一次十幾個檔,在主執行緒寫就會頓一下。
+// 所以遊戲中都用 `chunk_later`、`text_later`:照順序排進清單,由背景的一條執行緒寫。還沒寫完的,`load_chunk`、
+// `load_text` 會先看清單,不會讀到舊的。要確定都寫完了才能做的事(關遊戲、換世界、重開)先呼叫 `flush`。
+// 直接寫的 `save_chunk`、`save_text` 留給還沒開始玩的時候(第一次蓋世界、匯入網頁版存檔)和測試。
+
+/// 要寫的東西。區塊整個交過來,壓也在背景壓
+enum Data {
+    Text(String),
+    Chunk(Chunk),
+}
+
+impl Data {
+    fn bytes(&self) -> Cow<'_, [u8]> {
+        match self {
+            Data::Text(t) => Cow::Borrowed(t.as_bytes()),
+            Data::Chunk(c) => Cow::Owned(encode(c)),
+        }
+    }
+}
+
+type Job = (PathBuf, Arc<Data>);
+
+#[derive(Default)]
+struct Queue {
+    /// 等著寫的,照排進來的順序。正在寫的那個留在最前面,寫完才拿掉(這樣才讀得到)
+    jobs: VecDeque<Job>,
+    /// 寫不進去的(硬碟滿了、檔案被別的程式佔住):下次有東西要存時再試
+    failed: Vec<Job>,
+}
+
+static QUEUE: LazyLock<Mutex<Queue>> = LazyLock::new(Mutex::default);
+/// 清單有變(多了要寫的、寫完一個)
+static CHANGED: Condvar = Condvar::new();
+
+fn queue() -> MutexGuard<'static, Queue> {
+    QUEUE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 先寫暫存檔再改名,存到一半當掉也不會留下壞掉的檔。
+fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
     let tmp = path.with_extension("tmp");
-    fs::write(&tmp, encode(c))?;
+    fs::write(&tmp, bytes)?;
     fs::rename(tmp, path)
 }
 
+/// 交給背景寫,馬上回來。順序就是寫的順序
+fn later(path: PathBuf, data: Data) {
+    static START: Once = Once::new();
+    START.call_once(|| {
+        std::thread::Builder::new().name("save".into()).spawn(writer).expect("開得了存檔的執行緒");
+    });
+    let q = &mut *queue();
+    // 上次寫不進去的再試一次(同一個檔有新的就不用舊的了)
+    q.jobs.extend(std::mem::take(&mut q.failed).into_iter().filter(|j| j.0 != path));
+    q.jobs.push_back((path, Arc::new(data)));
+    CHANGED.notify_all();
+}
+
+fn writer() {
+    loop {
+        let mut q = queue();
+        let (path, data) = loop {
+            match q.jobs.front() {
+                Some(j) => break j.clone(),
+                None => q = CHANGED.wait(q).unwrap_or_else(|e| e.into_inner()),
+            }
+        };
+        drop(q);
+        let bytes = data.bytes();
+        // 防毒、OneDrive 偶爾會佔住檔案一下子,多試幾次
+        let mut res = write(&path, &bytes);
+        for _ in 0..4 {
+            if res.is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(40));
+            res = write(&path, &bytes);
+        }
+        let q = &mut *queue();
+        q.jobs.pop_front();
+        if let Err(e) = res {
+            bevy::log::error!("存檔失敗 {}: {e}", path.display());
+            if !q.jobs.iter().any(|j| j.0 == path) {
+                q.failed.push((path, data.clone()));
+            }
+        }
+        CHANGED.notify_all();
+    }
+}
+
+/// 等排著的都寫完(寫不進去的也試過了)
+pub fn flush() {
+    let mut q = queue();
+    while !q.jobs.is_empty() {
+        q = CHANGED.wait(q).unwrap_or_else(|e| e.into_inner());
+    }
+}
+
+/// 還在清單裡、沒寫完的那份(有好幾份就拿最新的)
+fn waiting(path: &Path) -> Option<Arc<Data>> {
+    let q = queue();
+    q.jobs.iter().rev().chain(&q.failed).find(|j| j.0 == path).map(|j| j.1.clone())
+}
+
+/// 讀檔:先看清單,沒有才讀硬碟
+fn read(path: &Path) -> Option<Vec<u8>> {
+    match waiting(path) {
+        Some(d) => Some(d.bytes().into_owned()),
+        None => fs::read(path).ok(),
+    }
+}
+
+pub fn save_chunk(dir: &Path, cp: ChunkPos, c: &Chunk) -> io::Result<()> {
+    write(&chunk_path(dir, cp), &encode(c))
+}
+
+/// 遊戲中存一個區塊:交給背景寫
+pub fn chunk_later(dir: &Path, cp: ChunkPos, c: Chunk) {
+    later(chunk_path(dir, cp), Data::Chunk(c));
+}
+
+/// 這個區塊存過檔嗎(還在等著寫的也算)
+pub fn has_chunk(dir: &Path, cp: ChunkPos) -> bool {
+    let path = chunk_path(dir, cp);
+    waiting(&path).is_some() || path.exists()
+}
+
 pub fn load_chunk(dir: &Path, cp: ChunkPos) -> Option<Chunk> {
-    decode(&fs::read(chunk_path(dir, cp)).ok()?)
+    decode(&read(&chunk_path(dir, cp))?)
 }
 
 /// 玩家和世界狀態,一行文字:x y z 水平角 仰角 快捷欄 第幾天 時間(0..1) 天氣
 /// 位置 xyz、面向 yaw pitch、選的格子、第幾天、時間、天氣、血量(第 2 段以前的存檔沒有血量,當成滿的)
 pub const STATE_LEN: usize = 10;
 
-pub fn save_player(dir: &Path, v: [f32; STATE_LEN]) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    let line = v.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(" ");
-    fs::write(dir.join("player.txt"), line)
+pub fn player_text(v: [f32; STATE_LEN]) -> String {
+    v.map(|f| f.to_string()).join(" ")
 }
 
 pub fn load_player(dir: &Path) -> Option<[f32; STATE_LEN]> {
-    let s = fs::read_to_string(dir.join("player.txt")).ok()?;
+    let s = load_text(dir, "player.txt")?;
     let mut v: Vec<f32> = s.split_whitespace().filter_map(|t| t.parse().ok()).collect();
     if v.len() == 9 {
         v.push(crate::mobs::HP_MAX as f32);
@@ -179,14 +303,12 @@ pub fn load_player(dir: &Path) -> Option<[f32; STATE_LEN]> {
 }
 
 /// 背包:一行一格「物品 數量 屬性」,24 行
-pub fn save_bag(dir: &Path, b: &Bag) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    let text: String = b.s.iter().map(|s| format!("{} {} {}\n", s.id, s.n, s.g)).collect();
-    fs::write(dir.join("bag.txt"), text)
+pub fn bag_text(b: &Bag) -> String {
+    b.s.iter().map(|s| format!("{} {} {}\n", s.id, s.n, s.g)).collect()
 }
 
 pub fn load_bag(dir: &Path) -> Option<Bag> {
-    let s = fs::read_to_string(dir.join("bag.txt")).ok()?;
+    let s = load_text(dir, "bag.txt")?;
     let mut b = Bag::default();
     for (i, line) in s.lines().take(BAG).enumerate() {
         let v: Vec<u32> = line.split_whitespace().filter_map(|t| t.parse().ok()).collect();
@@ -198,14 +320,12 @@ pub fn load_bag(dir: &Path) -> Option<Bag> {
 }
 
 /// 地上的東西:一行一個「物品 數量 屬性 x y z」
-pub fn save_drops(dir: &Path, d: &[(Slot, [f32; 3])]) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    let text: String = d.iter().map(|(s, p)| format!("{} {} {} {} {} {}\n", s.id, s.n, s.g, p[0], p[1], p[2])).collect();
-    fs::write(dir.join("drops.txt"), text)
+pub fn drops_text(d: &[(Slot, [f32; 3])]) -> String {
+    d.iter().map(|(s, p)| format!("{} {} {} {} {} {}\n", s.id, s.n, s.g, p[0], p[1], p[2])).collect()
 }
 
 pub fn load_drops(dir: &Path) -> Vec<(Slot, [f32; 3])> {
-    let Ok(s) = fs::read_to_string(dir.join("drops.txt")) else { return Vec::new() };
+    let Some(s) = load_text(dir, "drops.txt") else { return Vec::new() };
     s.lines()
         .filter_map(|line| {
             let t: Vec<&str> = line.split_whitespace().collect();
@@ -218,41 +338,30 @@ pub fn load_drops(dir: &Path) -> Vec<(Slot, [f32; 3])> {
 }
 
 /// 職業:rpg.rs 的文字格式(一行一項)。沒有這個檔 = 還沒選職業
-pub fn save_rpg(dir: &Path, text: &str) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    fs::write(dir.join("rpg.txt"), text)
-}
-
 pub fn load_rpg(dir: &Path) -> Option<String> {
-    fs::read_to_string(dir.join("rpg.txt")).ok()
+    load_text(dir, "rpg.txt")
 }
 
 /// 種田:farm.rs 的文字格式(農場時鐘、發現的作物、收成數、料理效果)
-pub fn save_farm(dir: &Path, text: &str) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    fs::write(dir.join("farm.txt"), text)
-}
-
 pub fn load_farm(dir: &Path) -> Option<String> {
-    fs::read_to_string(dir.join("farm.txt")).ok()
+    load_text(dir, "farm.txt")
 }
 
 /// 寵物:pets.rs 的文字格式(圖鑑、金幣、每隻你的寵物)
-pub fn save_pets(dir: &Path, text: &str) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    fs::write(dir.join("pets.txt"), text)
-}
-
 pub fn load_pets(dir: &Path) -> Option<String> {
-    fs::read_to_string(dir.join("pets.txt")).ok()
+    load_text(dir, "pets.txt")
 }
 
-/// 第 7 段以後的小檔(裝備、金幣、成就……),一個系統一個文字檔
+/// 一個系統一個文字檔(職業、種田、寵物、裝備、金幣、成就……)
 pub fn save_text(dir: &Path, name: &str, text: &str) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    fs::write(dir.join(name), text)
+    write(&dir.join(name), text.as_bytes())
+}
+
+/// 遊戲中存一個文字檔:交給背景寫
+pub fn text_later(dir: &Path, name: &str, text: String) {
+    later(dir.join(name), Data::Text(text));
 }
 
 pub fn load_text(dir: &Path, name: &str) -> Option<String> {
-    fs::read_to_string(dir.join(name)).ok()
+    String::from_utf8(read(&dir.join(name))?).ok()
 }

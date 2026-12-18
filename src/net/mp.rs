@@ -1022,7 +1022,7 @@ fn stream(net: &mut Net, g: &mut Game) {
             let Some(ch) = g.world.chunks.get(&cp) else { continue };
             let l = &mut net.links[k];
             // 改過的(這次改了,或之前存過檔):整塊送(箱子裡的不送);沒改過的照種子自己生
-            if ch.dirty || crate::save::chunk_path(&g.saves.dir, cp).exists() {
+            if ch.dirty || crate::save::has_chunk(&g.saves.dir, cp) {
                 let mut c2 = ch.clone();
                 c2.chests.clear();
                 for p in pieces(cp, &crate::save::encode(&c2)) {
@@ -2118,6 +2118,7 @@ fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, f: &Value, wi
     g.world.chunks.clear();
     g.world.remesh.clear();
     g.chunks.torch.clear();
+    g.chunks.loads.clear();
     g.chunks.tasks.clear();
     g.chunks.pending.clear();
     net.shadow.clear();

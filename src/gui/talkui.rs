@@ -251,7 +251,7 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
         TalkHit::Vol(d) => {
             let v = ((g.sfx.vol * 10.0).round() as i32 + d as i32).clamp(0, 10);
             g.sfx.vol = v as f32 / 10.0;
-            let _ = crate::save::save_text(std::path::Path::new("saves"), "volume.txt", &v.to_string());
+            crate::save::text_later(std::path::Path::new("saves"), "volume.txt", v.to_string());
         }
         TalkHit::Tut => {
             g.tut.on = Some(0);

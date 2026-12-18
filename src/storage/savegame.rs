@@ -126,103 +126,49 @@ pub(crate) fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
     let mut n = 0;
     for (cp, chunk) in g.world.chunks.iter_mut() {
         if chunk.dirty {
-            match save::save_chunk(&dir, *cp, chunk) {
-                Ok(()) => {
-                    chunk.dirty = false;
-                    n += 1;
-                }
-                Err(e) => error!("存檔失敗 {cp:?}: {e}"),
-            }
+            save::chunk_later(&dir, *cp, chunk.clone());
+            chunk.dirty = false;
+            n += 1;
         }
     }
     if me.ready {
         let p = me.body.pos;
         let v = [p[0], p[1], p[2], me.yaw, me.pitch, inv.sel as f32, g.clock.day as f32, g.clock.tod, g.clock.weather as f32, g.health.hp.max(1) as f32];
-        if let Err(e) = save::save_player(&dir, v) {
-            error!("玩家存檔失敗: {e}");
-        }
-        if g.rpg.job.is_some()
-            && let Err(e) = save::save_rpg(&dir, &g.rpg.to_text())
-        {
-            error!("職業存檔失敗: {e}");
-        }
-        if let Err(e) = save::save_text(&dir, "weather.txt", &weather_to_text(&g.clock)) {
-            error!("天氣存檔失敗: {e}");
-        }
-        if let Err(e) = save::save_farm(&dir, &g.farm.to_text()) {
-            error!("農場存檔失敗: {e}");
-        }
-        if let Err(e) = save::save_pets(&dir, &g.pets.pen().to_text()) {
-            error!("寵物存檔失敗: {e}");
-        }
-        if let Err(e) = save::save_text(&dir, "eq.txt", &g.worn.to_text()) {
-            error!("裝備存檔失敗: {e}");
-        }
-        if let Err(e) = save::save_text(&dir, "coins.txt", &g.wallet.coins.to_string()) {
-            error!("金幣存檔失敗: {e}");
-        }
-        if let Err(e) = save::save_text(&dir, "creative.txt", &creative::to_text(inv.creative, &inv.cinv)) {
-            error!("創造模式存檔失敗: {e}");
-        }
-        if let Err(e) = save::save_text(&dir, "world.txt", &world_text(g)) {
-            error!("世界進度存檔失敗: {e}");
-        }
-        if let Err(e) = save::save_text(&dir, "quests.txt", &g.quests.to_text()) {
-            error!("任務存檔失敗: {e}");
-        }
-        let top = dir.parent().unwrap_or(&dir);
-        if let Err(e) = save::save_text(top, "achievements.txt", &g.prog.to_text()) {
-            error!("成就存檔失敗: {e}");
-        }
+        save::text_later(&dir, "player.txt", save::player_text(v));
+        save::text_later(&dir, "weather.txt", weather_to_text(&g.clock));
+        save::text_later(&dir, "farm.txt", g.farm.to_text());
+        save::text_later(&dir, "pets.txt", g.pets.pen().to_text());
+        save::text_later(&dir, "world.txt", world_text(g));
+        save::text_later(&dir, "quests.txt", g.quests.to_text());
         let tut = g.tut.on.map_or("done".to_string(), |v| v.to_string());
-        if let Err(e) = save::save_text(top, "tut.txt", &tut) {
-            error!("新手引導存檔失敗: {e}");
-        }
-        if let Err(e) = save::save_bag(&dir, &inv.bag) {
-            error!("背包存檔失敗: {e}");
-        }
+        save::text_later(dir.parent().unwrap_or(&dir), "tut.txt", tut);
+        save_pockets(g, inv);
         let list: Vec<(Slot, [f32; 3])> = g.drops.all(&g.drop_q).map(|d| (d.s, d.p)).collect();
-        if let Err(e) = save::save_drops(&dir, &list) {
-            error!("地上的東西存檔失敗: {e}");
-        }
+        save::text_later(&dir, "drops.txt", save::drops_text(&list));
     }
     if n > 0 {
         info!("存了 {n} 個區塊");
     }
 }
 
-/// 在朋友的世界:只存跟著自己的東西(背包、錢、職業、裝備、創造模式、成就),自己的世界不動
+/// 跟著自己的東西:背包、錢、職業、裝備、創造模式、成就。在朋友的世界只存這些,自己的世界不動
 pub(crate) fn save_pockets(g: &Game, inv: &Inv) {
-    let dir = g.saves.dir.clone();
-    let mut bad = Vec::new();
-    if g.rpg.job.is_some() && save::save_rpg(&dir, &g.rpg.to_text()).is_err() {
-        bad.push("職業");
+    let dir = &g.saves.dir;
+    if g.rpg.job.is_some() {
+        save::text_later(dir, "rpg.txt", g.rpg.to_text());
     }
-    if save::save_text(&dir, "eq.txt", &g.worn.to_text()).is_err() {
-        bad.push("裝備");
-    }
-    if save::save_text(&dir, "coins.txt", &g.wallet.coins.to_string()).is_err() {
-        bad.push("金幣");
-    }
-    if save::save_text(&dir, "creative.txt", &creative::to_text(inv.creative, &inv.cinv)).is_err() {
-        bad.push("創造模式");
-    }
-    if save::save_bag(&dir, &inv.bag).is_err() {
-        bad.push("背包");
-    }
-    let top = dir.parent().unwrap_or(&dir);
-    if save::save_text(top, "achievements.txt", &g.prog.to_text()).is_err() {
-        bad.push("成就");
-    }
-    if !bad.is_empty() {
-        error!("存檔失敗:{}", bad.join("、"));
-    }
+    save::text_later(dir, "eq.txt", g.worn.to_text());
+    save::text_later(dir, "coins.txt", g.wallet.coins.to_string());
+    save::text_later(dir, "creative.txt", creative::to_text(inv.creative, &inv.cinv));
+    save::text_later(dir, "bag.txt", save::bag_text(&inv.bag));
+    save::text_later(dir.parent().unwrap_or(dir), "achievements.txt", g.prog.to_text());
 }
 
 /// 離開朋友的世界(或房主不見了):存好口袋,重開遊戲回到自己的世界
 pub(crate) fn net_leave(g: &mut Game, inv: &Inv, why: &str, exit: &mut MessageWriter<AppExit>) {
     info!("連線:離開了({why}),重開回自己的世界");
     save_pockets(g, inv);
+    save::flush(); // 重開的那個要讀得到
     g.saves.frozen = true;
     let again = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).env("VOXEL_NET_MSG", why).env_remove("VOXEL_DROP").env_remove("VOXEL_NET_TEST").spawn());
     if let Err(e) = again {
@@ -247,6 +193,7 @@ pub(crate) fn autosave(time: Res<Time>, mut timer: ResMut<AutoSave>, mut g: Game
 pub(crate) fn import_now(g: &mut Game, me: &Me, inv: &mut Inv, exit: &mut MessageWriter<AppExit>) {
     let Some(im) = g.saves.import.take() else { return };
     save_all(g, me, inv);
+    save::flush(); // 要把整個資料夾改名,不能還有檔案在寫
     let dir = g.saves.dir.clone();
     match websave::install(&im, &dir) {
         Ok(old) => {
@@ -267,7 +214,7 @@ pub(crate) fn import_now(g: &mut Game, me: &Me, inv: &mut Inv, exit: &mut Messag
 }
 
 /// 把網頁版匯出的存檔拖進視窗:讀得懂就打開設定頁問要不要換
-pub(crate) fn drop_file(mut drops: MessageReader<bevy::window::FileDragAndDrop>, mut saves: ResMut<crate::Saves>, mut inv: ResMut<Inv>, mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>, mut demo: Local<bool>, time: Res<Time>) {
+pub(crate) fn drop_file(mut drops: MessageReader<bevy::window::FileDragAndDrop>, mut saves: ResMut<crate::Saves>, mut inv: ResMut<Inv>, mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>, mut demo: Local<bool>, time: Res<Time>, mut stage: ResMut<Stage>) {
     let mut paths: Vec<PathBuf> = drops
         .read()
         .filter_map(|d| match d {
@@ -294,13 +241,22 @@ pub(crate) fn drop_file(mut drops: MessageReader<bevy::window::FileDragAndDrop>,
         }
         Err(e) => inv.toast(e),
     }
+    // 在主畫面拖進來:設定頁在遊戲裡,先進去
+    if *stage == Stage::Title {
+        *stage = Stage::Loading;
+    }
 }
 
-pub(crate) fn save_on_exit(mut exit: MessageReader<AppExit>, mut g: Game, me: Query<&Me>, inv: Option<Res<Inv>>) {
-    if exit.read().next().is_some()
+/// 關遊戲:存好、等背景都寫完。還在主畫面就關掉的話,什麼都沒變,不用存
+pub(crate) fn save_on_exit(mut exit: MessageReader<AppExit>, mut g: Game, stage: Res<Stage>, me: Query<&Me>, inv: Option<Res<Inv>>) {
+    if exit.read().next().is_none() {
+        return;
+    }
+    if *stage == Stage::Play
         && let Ok(p) = me.single()
         && let Some(inv) = inv
     {
         save_all(&mut g, p, &inv);
     }
+    save::flush();
 }

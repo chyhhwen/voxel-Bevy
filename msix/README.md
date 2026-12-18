@@ -82,9 +82,9 @@ Win32 game written in Rust with the Bevy engine, packaged as MSIX, not UWP. Full
 **Notes for certification**(「Additional Testing Information」頁):
 
 ```
-VOXEL is a first-person voxel game. The interface is in Traditional Chinese. There is no account or sign-in: the game opens directly into a world, and the first time it asks the player to pick one of four jobs.
+VOXEL is a first-person voxel game. The interface is in Traditional Chinese. There is no account or sign-in. The game opens on a title screen: choose "進入遊戲" (or press Enter) to start, or "離開遊戲" to quit. If nearby terrain is still loading, a progress bar is shown and the game starts by itself when it is done. The first time, the game asks the player to pick one of four jobs.
 
-Controls: click the window to capture the mouse. WASD to move, mouse to look, Space to jump, left-click to mine or attack, right-click or E to place, use or talk, I or Tab for the bag, Esc to release the mouse and open the menu (settings, achievements, multiplayer). "存檔並離開" in the settings page saves and quits.
+Controls: the mouse is captured while playing; if it is free, click the window to capture it again. WASD to move, mouse to look, Space to jump, left-click to mine or attack, right-click or E to place, use or talk, I or Tab for the bag, Esc to release the mouse and open the menu (settings, achievements, multiplayer). "存檔並離開" in the settings page saves and quits.
 
 Multiplayer is optional and needs two computers. In the Esc menu open "連線" and choose "開房間"; the game copies an invite code to the clipboard, which the player sends to a friend outside the game. The friend chooses "貼上邀請碼" and sends back the reply code. There are no public rooms and no matchmaking. The game uses the network only for this: it asks a public STUN server (stun.l.google.com) for this computer's public address, then connects directly to the friend's computer. Players in the same room can send each other text chat.
 

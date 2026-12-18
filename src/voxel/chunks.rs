@@ -1,4 +1,4 @@
-//! 區塊:跟著玩家讀進、生成、存回,液體流動,背景做網格再放進畫面(從 main.rs 搬出來,內容沒改)
+//! 區塊:跟著玩家讀進、生成(背景做)、存回,液體流動,背景做網格再放進畫面
 
 use crate::*;
 
@@ -18,20 +18,47 @@ pub(crate) fn mark_around(world: &World, ch: &mut Chunks, cp: ChunkPos) {
     }
 }
 
-/// 載入視距內缺的區塊(近的先),卸下太遠的(改過的先存檔)
-/// 馬上載入(或生成)一個區塊(房主要送區塊給客人時用)
-pub(crate) fn load_chunk_now(g: &mut Game, cp: ChunkPos) {
-    if !g.world.chunks.contains_key(&cp) {
-        load_chunk(&mut g.world, &mut g.chunks, &g.saves, &g.terrain, cp);
-    }
+/// 離你這麼多區塊的看得到嗎(要畫)
+pub(crate) fn in_view(dx: i32, dz: i32) -> bool {
+    dx * dx + dz * dz <= VIEW * VIEW
 }
 
-/// 從存檔讀一個區塊(沒有就生成),叫旁邊的區塊重畫
-pub(crate) fn load_chunk(world: &mut World, ch: &mut Chunks, saves: &Saves, terrain: &Terrain, cp: ChunkPos) {
-    let chunk = save::load_chunk(&saves.dir, cp).unwrap_or_else(|| terrain.0.generate(cp));
+/// 要載入嗎:看得到的,加上它們旁邊那一圈。光會跨區塊,旁邊八個都在才畫得對;先多載入一圈,
+/// 走過去時看得到的每一塊就只要畫一次(以前旁邊每多一塊就整個重畫)
+pub(crate) fn wanted(dx: i32, dz: i32) -> bool {
+    in_view((dx.abs() - 1).max(0), (dz.abs() - 1).max(0))
+}
+
+/// 要載入的那些,用離你多少區塊表示
+pub(crate) fn around() -> impl Iterator<Item = ChunkPos> {
+    const R: i32 = VIEW + 1;
+    (-R..=R).flat_map(|dz| (-R..=R).map(move |dx| (dx, dz))).filter(|&(dx, dz)| wanted(dx, dz))
+}
+
+/// 旁邊八個都載入了嗎
+fn whole(world: &World, cp: ChunkPos) -> bool {
+    (-1..=1).all(|dz| (-1..=1).all(|dx| world.chunks.contains_key(&(cp.0 + dx, cp.1 + dz))))
+}
+
+/// 從存檔讀一個區塊,沒有就生成
+fn read_chunk(dir: &std::path::Path, tg: &terrain::Gen, cp: ChunkPos) -> world::Chunk {
+    save::load_chunk(dir, cp).unwrap_or_else(|| tg.generate(cp))
+}
+
+/// 讀好的區塊放進世界,叫它和旁邊的重畫
+fn add_chunk(world: &mut World, ch: &mut Chunks, cp: ChunkPos, chunk: world::Chunk) {
     world.chunks.insert(cp, chunk);
     world.wake_chunk(cp);
     mark_around(world, ch, cp);
+}
+
+/// 馬上載入(或生成)一個區塊(房主要送區塊給客人時用)
+pub(crate) fn load_chunk_now(g: &mut Game, cp: ChunkPos) {
+    if !g.world.chunks.contains_key(&cp) {
+        g.chunks.loads.remove(&cp);
+        let c = read_chunk(&g.saves.dir, &g.terrain.0, cp);
+        add_chunk(&mut g.world, &mut g.chunks, cp, c);
+    }
 }
 
 /// 客人:房主送來(或照種子自己生)的一塊放進世界
@@ -55,50 +82,64 @@ pub(crate) fn drop_chunk(world: &mut World, ch: &mut Chunks, cp: ChunkPos) -> Ve
     ch.entities.remove(&cp).map(|es| es.into_iter().flatten().collect()).unwrap_or_default()
 }
 
+/// 跟著玩家:背景讀好的放進世界,缺的交給背景讀(近的先),太遠的卸下(改過的存檔)
 pub(crate) fn stream_chunks(mut commands: Commands, mut world: ResMut<World>, mut ch: ResMut<Chunks>, saves: Res<Saves>, terrain: Res<Terrain>, net: Res<mp::Net>, mut me: Single<&mut Me>) {
     let center = chunk_of(me.body.pos);
-    let mut missing: Vec<(i32, ChunkPos)> = Vec::new();
+    let from = |cp: ChunkPos| (cp.0 - center.0, cp.1 - center.1);
     // 在朋友的世界:區塊是房主送來的(房主叫拿掉才拿掉),這裡不載入、不卸下、不存
-    let guest = net.guest();
-    let host = net.host();
-    for dz in -VIEW..=VIEW {
-        for dx in -VIEW..=VIEW {
-            let d2 = dx * dx + dz * dz;
-            let cp = (center.0 + dx, center.1 + dz);
-            if d2 <= VIEW * VIEW && !guest && !world.chunks.contains_key(&cp) {
-                missing.push((d2, cp));
+    if !net.guest() {
+        let mut got = Vec::new();
+        ch.loads.retain(|&cp, task| {
+            let (dx, dz) = from(cp);
+            if !wanted(dx, dz) {
+                return false; // 讀到一半你走遠了
             }
+            match block_on(poll_once(task)) {
+                Some(c) => {
+                    got.push((cp, c));
+                    false
+                }
+                None => true,
+            }
+        });
+        for (cp, c) in got {
+            add_chunk(&mut world, &mut ch, cp, c);
         }
-    }
-    missing.sort_unstable();
-    for &(_, cp) in missing.iter().take(LOAD_PER_FRAME) {
-        load_chunk(&mut world, &mut ch, &saves, &terrain, cp);
-    }
 
-    let far: Vec<ChunkPos> = world
-        .chunks
-        .keys()
-        .copied()
-        .filter(|cp| {
-            let (dx, dz) = (cp.0 - center.0, cp.1 - center.1);
-            // 客人不自己載區塊(房主送來的才有);房主那邊有客人看得到的區塊一直載著
-            !guest && !(host && net.holds(*cp)) && dx * dx + dz * dz > (VIEW + 2) * (VIEW + 2)
-        })
-        .collect();
-    for cp in far {
-        let chunk = world.chunks.remove(&cp).unwrap();
-        world.forget_chunk(cp);
-        ch.torch.remove(&cp);
-        ch.pending.remove(&cp);
-        ch.tasks.remove(&cp);
-        if chunk.dirty
-            && let Err(e) = save::save_chunk(&saves.dir, cp, &chunk)
-        {
-            error!("存檔失敗 {cp:?}: {e}");
+        let mut missing: Vec<(i32, ChunkPos)> = around()
+            .map(|(dx, dz)| (dx * dx + dz * dz, (center.0 + dx, center.1 + dz)))
+            .filter(|(_, cp)| !world.chunks.contains_key(cp) && !ch.loads.contains_key(cp))
+            .collect();
+        missing.sort_unstable();
+        let room = LOAD_TASKS.saturating_sub(ch.loads.len());
+        for (_, cp) in missing.into_iter().take(room) {
+            let (dir, tg) = (saves.dir.clone(), terrain.0.clone());
+            ch.loads.insert(cp, AsyncComputeTaskPool::get().spawn(async move { read_chunk(&dir, &tg, cp) }));
         }
-        if let Some(es) = ch.entities.remove(&cp) {
-            for e in es.into_iter().flatten() {
-                commands.entity(e).despawn();
+
+        // 比要載入的再遠一點才卸下,在邊界來回走不會一直卸下又載入。有客人看得到的區塊,房主一直載著
+        let far: Vec<ChunkPos> = world
+            .chunks
+            .keys()
+            .copied()
+            .filter(|&cp| {
+                let (dx, dz) = from(cp);
+                dx * dx + dz * dz > (VIEW + 3) * (VIEW + 3) && !(net.host() && net.holds(cp))
+            })
+            .collect();
+        for cp in far {
+            let chunk = world.chunks.remove(&cp).unwrap();
+            world.forget_chunk(cp);
+            ch.torch.remove(&cp);
+            ch.pending.remove(&cp);
+            ch.tasks.remove(&cp);
+            if chunk.dirty {
+                save::chunk_later(&saves.dir, cp, chunk);
+            }
+            if let Some(es) = ch.entities.remove(&cp) {
+                for e in es.into_iter().flatten() {
+                    commands.entity(e).despawn();
+                }
             }
         }
     }
@@ -117,12 +158,11 @@ pub(crate) fn stream_chunks(mut commands: Commands, mut world: ResMut<World>, mu
     }
 }
 
-/// 水和岩漿流動、沙子掉落、草地蔓延
-/// 水流、草長;改過的區塊排去重畫
-pub(crate) fn simulate(time: Res<Time>, mut world: ResMut<World>, mut ch: ResMut<Chunks>, clock: Res<Clock>, net: Res<mp::Net>) {
+/// 水和岩漿流動、沙子掉落、草地蔓延;改過的區塊排去重畫
+pub(crate) fn simulate(time: Res<Time>, stage: Res<Stage>, mut world: ResMut<World>, mut ch: ResMut<Chunks>, clock: Res<Clock>, net: Res<mp::Net>) {
     let dt = time.delta_secs().min(0.1);
-    // 在朋友的世界:水、草、作物都是房主算好傳來的
-    if !net.guest() {
+    // 在朋友的世界:水、草、作物都是房主算好傳來的;還在主畫面:水和草先不動
+    if !net.guest() && *stage == Stage::Play {
         world.tick_liquids(dt);
         world.tick_grass(dt, clock.season() == 3);
     }
@@ -134,15 +174,20 @@ pub(crate) fn simulate(time: Res<Time>, mut world: ResMut<World>, mut ch: ResMut
     }
 }
 
-pub(crate) fn start_meshing(mut ch: ResMut<Chunks>, world: Res<World>, me: Single<&Me>) {
+/// 要重畫的交給背景畫,近的先。旁邊八個還沒到齊的先等著;看不到的不畫,走近了再畫
+pub(crate) fn start_meshing(mut ch: ResMut<Chunks>, world: Res<World>, net: Res<mp::Net>, me: Single<&Me>) {
     if ch.pending.is_empty() || ch.tasks.len() >= MESH_TASKS {
         return;
     }
     let c = chunk_of(me.body.pos);
+    // 客人:房主送來的就這些,最外圈永遠等不到旁邊的,有什麼畫什麼。
+    // 房主:客人身邊的也要畫,順便算的火把光,那邊生怪物要用
+    let guest = net.guest();
+    let can = |cp: ChunkPos| if guest { true } else if in_view(cp.0 - c.0, cp.1 - c.1) { whole(&world, cp) } else { net.holds(cp) };
     let mut list: Vec<(i32, ChunkPos)> = ch
         .pending
         .iter()
-        .filter(|cp| !ch.tasks.contains_key(cp))
+        .filter(|&&cp| !ch.tasks.contains_key(&cp) && can(cp))
         .map(|&cp| ((cp.0 - c.0).pow(2) + (cp.1 - c.1).pow(2), cp))
         .collect();
     list.sort_unstable();

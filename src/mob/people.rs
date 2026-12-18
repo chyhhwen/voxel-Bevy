@@ -609,7 +609,7 @@ pub fn draw(
     time: Res<Time>,
     (world, chunks, clock): (Res<crate::world::World>, Res<crate::Chunks>, Res<crate::Clock>),
     (story, prog, quests, farm, pets): (Res<crate::Story>, Res<crate::prog::Prog>, Res<crate::village::Quests>, Res<crate::farm::Farm>, Res<crate::pets::Pets>),
-    inv: Res<Inv>,
+    (inv, stage): (Res<Inv>, Res<crate::Stage>),
     font: Res<UiFont>,
     mut look: ResMut<People>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -756,7 +756,7 @@ pub fn draw(
         let Some(s) = at.get(tag.0).copied().flatten() else { continue };
         let top = Vec3::new(s.x, s.y + 2.15, s.z);
         let d = top.distance(eye);
-        if inv.open || d > 14.0 || crate::mobs::line_blocked(&world, eye.to_array(), top.to_array()) {
+        if inv.open || *stage != crate::Stage::Play || d > 14.0 || crate::mobs::line_blocked(&world, eye.to_array(), top.to_array()) {
             *vis = Visibility::Hidden;
             continue;
         }

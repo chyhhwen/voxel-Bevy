@@ -8,7 +8,7 @@
 
 use crate::block::*;
 use crate::terrain::{Gen, PATCH};
-use crate::world::{CH, CW, ChunkPos, World};
+use crate::world::{CH, CW, Chunk, ChunkPos, World};
 use crate::{arena, build, dungeon, save};
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use std::collections::{HashMap, HashSet};
@@ -164,6 +164,8 @@ pub struct Out {
     pub site: Site,
     pub made: Made,
     pub edits: Vec<(ChunkPos, Vec<(u32, u8)>)>,
+    /// 改到的區塊裡還沒存過檔的,蓋好的整塊:沒載入的話直接拿去存,不用在主執行緒再照種子生一次
+    pub fresh: HashMap<ChunkPos, Chunk>,
     pub chests: Vec<([i32; 3], Box<[crate::items::Slot; crate::items::CHEST_SLOTS]>)>,
     pub ms: f32,
 }
@@ -176,9 +178,13 @@ pub fn make(site: Site, tg: &Gen, seed: u32, dir: &Path) -> Out {
     let (c0, c1) = ((site.x - rr).div_euclid(CW), (site.x + rr).div_euclid(CW));
     let (d0, d1) = ((site.z - rr).div_euclid(CW), (site.z + rr).div_euclid(CW));
     let mut before: HashMap<ChunkPos, Vec<u8>> = HashMap::new();
+    let mut unsaved: HashSet<ChunkPos> = HashSet::new();
     for cz in d0..=d1 {
         for cx in c0..=c1 {
-            let c = save::load_chunk(dir, (cx, cz)).unwrap_or_else(|| tg.generate((cx, cz)));
+            let c = save::load_chunk(dir, (cx, cz)).unwrap_or_else(|| {
+                unsaved.insert((cx, cz));
+                tg.generate((cx, cz))
+            });
             before.insert((cx, cz), c.blocks.clone());
             w.chunks.insert((cx, cz), c);
         }
@@ -204,21 +210,24 @@ pub fn make(site: Site, tg: &Gen, seed: u32, dir: &Path) -> Out {
     };
     let mut edits = Vec::new();
     let mut chests = Vec::new();
-    for (cp, c) in &w.chunks {
-        let old = &before[cp];
-        let e: Vec<(u32, u8)> = c.blocks.iter().zip(old.iter()).enumerate().filter(|(_, (a, b))| a != b).map(|(i, (a, _))| (i as u32, *a)).collect();
-        if !e.is_empty() {
-            edits.push((*cp, e));
-        }
+    let mut fresh = HashMap::new();
+    for (cp, c) in std::mem::take(&mut w.chunks) {
         for (i, s) in &c.chests {
             let i = *i as i32;
             let (lx, y, lz) = (i % CW, i / (CW * CW), (i / CW) % CW);
             chests.push(([cp.0 * CW + lx, y, cp.1 * CW + lz], s.clone()));
         }
+        let e: Vec<(u32, u8)> = c.blocks.iter().zip(&before[&cp]).enumerate().filter(|(_, (a, b))| a != b).map(|(i, (a, _))| (i as u32, *a)).collect();
+        if !e.is_empty() {
+            edits.push((cp, e));
+            if unsaved.contains(&cp) {
+                fresh.insert(cp, c);
+            }
+        }
     }
     edits.sort_by_key(|e| e.0);
     chests.sort_by_key(|c| c.0);
-    Out { site, made, edits, chests, ms: t0.elapsed().as_secs_f32() * 1000.0 }
+    Out { site, made, edits, fresh, chests, ms: t0.elapsed().as_secs_f32() * 1000.0 }
 }
 
 /// 蓋過的地方、村子的位置、正在背景蓋的那一個
@@ -228,24 +237,22 @@ pub struct Sites {
     pub villages: Vec<[i32; 3]>,
     pub job: Option<Task<Out>>,
     pub wait: f32,
+    /// 附近該蓋的都蓋好了(載入畫面看這個)
+    pub idle: bool,
 }
 
 impl Sites {
     pub fn load(dir: &Path) -> Sites {
         let done = save::load_text(dir, "sites.txt").map(|t| t.lines().skip(1).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default();
         let villages = save::load_text(dir, "villages.txt").map(|t| villages_from(&t)).unwrap_or_default();
-        Sites { done, villages, job: None, wait: 0.0 }
+        Sites { done, villages, job: None, wait: 0.0, idle: false }
     }
     fn save(&self, dir: &Path) {
         let mut keys: Vec<&String> = self.done.iter().collect();
         keys.sort();
         let t = std::iter::once("sites1".to_string()).chain(keys.into_iter().cloned()).collect::<Vec<_>>().join("\n") + "\n";
-        if let Err(e) = save::save_text(dir, "sites.txt", &t) {
-            bevy::log::error!("蓋過的地方存檔失敗: {e}");
-        }
-        if let Err(e) = save::save_text(dir, "villages.txt", &villages_text(&self.villages)) {
-            bevy::log::error!("村子存檔失敗: {e}");
-        }
+        save::text_later(dir, "sites.txt", t);
+        save::text_later(dir, "villages.txt", villages_text(&self.villages));
     }
 }
 
@@ -287,8 +294,10 @@ pub fn next(done: &HashSet<String>, seed: u32, targets: &[Option<[i32; 2]>; 5], 
 /// 每一幀:蓋好的放進世界;沒在蓋就看看附近有沒有該蓋的
 pub fn tick(
     time: bevy::prelude::Res<bevy::prelude::Time>,
+    stage: bevy::prelude::Res<crate::Stage>,
     mut sites: bevy::prelude::ResMut<Sites>,
     mut world: bevy::prelude::ResMut<World>,
+    mut chunks: bevy::prelude::ResMut<crate::Chunks>,
     mut story: bevy::prelude::ResMut<crate::Story>,
     saves: bevy::prelude::Res<crate::Saves>,
     terrain: bevy::prelude::Res<crate::Terrain>,
@@ -301,7 +310,15 @@ pub fn tick(
     if let Some(task) = sites.job.as_mut() {
         let Some(out) = block_on(poll_once(task)) else { return };
         sites.job = None;
+        // 背景可能正在讀這幾塊(讀到的是沒蓋的):不要了,改好再讀一次
+        for (cp, _) in &out.edits {
+            chunks.loads.remove(cp);
+        }
         put(&mut sites, &mut world, &mut story, &saves.dir, &terrain.0, out);
+        // 還沒進遊戲:一個接一個蓋完,不用隔半秒
+        if *stage != crate::Stage::Play {
+            sites.wait = 0.0;
+        }
         return;
     }
     sites.wait -= time.delta_secs();
@@ -313,14 +330,16 @@ pub fn tick(
     who.extend(net.players.iter().map(|o| o.p));
     let old = story.dungeons.iter().any(|d| d.e[0].abs() < dungeon::HALF && d.e[2].abs() < dungeon::HALF);
     let keep = if old { OLD_KEEP } else { 0.0 };
-    let Some(site) = next(&sites.done, crate::SEED, &story.plan, &who, keep) else { return };
+    let site = next(&sites.done, crate::SEED, &story.plan, &who, keep);
+    sites.idle = site.is_none();
+    let Some(site) = site else { return };
     let tg: Arc<Gen> = terrain.0.clone();
     let dir: PathBuf = saves.dir.clone();
     sites.job = Some(AsyncComputeTaskPool::get().spawn(async move { make(site, &tg, crate::SEED, &dir) }));
 }
 
 /// 把背景蓋好的放進世界:載入的區塊直接改(會重畫),沒載入的照存檔(或種子)讀出來、改好、存檔
-pub fn put(sites: &mut Sites, world: &mut World, story: &mut crate::Story, dir: &Path, tg: &Gen, out: Out) {
+pub fn put(sites: &mut Sites, world: &mut World, story: &mut crate::Story, dir: &Path, tg: &Gen, mut out: Out) {
     let t0 = std::time::Instant::now();
     let mut saved = 0;
     for (cp, e) in &out.edits {
@@ -331,6 +350,14 @@ pub fn put(sites: &mut Sites, world: &mut World, story: &mut crate::Story, dir: 
                 world.set(cp.0 * CW + lx, y, cp.1 * CW + lz, b);
             }
             world.wake_chunk(*cp);
+            continue;
+        }
+        // 到現在還是沒存過:背景做好的就是它
+        if let Some(c) = out.fresh.remove(cp)
+            && !save::has_chunk(dir, *cp)
+        {
+            save::chunk_later(dir, *cp, c);
+            saved += 1;
             continue;
         }
         let mut c = save::load_chunk(dir, *cp).unwrap_or_else(|| tg.generate(*cp));
@@ -345,10 +372,8 @@ pub fn put(sites: &mut Sites, world: &mut World, story: &mut crate::Story, dir: 
                 c.chests.insert(crate::world::Chunk::idx(lx, p[1], lz) as u16, s.clone());
             }
         }
-        match save::save_chunk(dir, *cp, &c) {
-            Ok(()) => saved += 1,
-            Err(e) => bevy::log::error!("存檔失敗 {cp:?}: {e}"),
-        }
+        save::chunk_later(dir, *cp, c);
+        saved += 1;
     }
     for (p, s) in &out.chests {
         if world.loaded(p[0], p[2])
@@ -358,13 +383,13 @@ pub fn put(sites: &mut Sites, world: &mut World, story: &mut crate::Story, dir: 
             world.chest_changed(p[0], p[1], p[2]);
         }
     }
-    // 載入中的區塊也馬上存:下面會記成「蓋過了」,不能等自動存檔(中途當掉就變成記了卻沒蓋)
+    // 載入中的區塊也馬上存:下面會記成「蓋過了」,不能等自動存檔(中途當掉就變成記了卻沒蓋)。
+    // 交給背景寫也一樣:照順序寫,區塊一定比 sites.txt 先寫完
     for (cp, _) in &out.edits {
-        if let Some(c) = world.chunks.get(cp) {
-            match save::save_chunk(dir, *cp, c) {
-                Ok(()) => saved += 1,
-                Err(e) => bevy::log::error!("存檔失敗 {cp:?}: {e}"),
-            }
+        if let Some(c) = world.chunks.get_mut(cp) {
+            save::chunk_later(dir, *cp, c.clone());
+            c.dirty = false;
+            saved += 1;
         }
     }
     sites.done.insert(out.site.key());
@@ -378,18 +403,14 @@ pub fn put(sites: &mut Sites, world: &mut World, story: &mut crate::Story, dir: 
         Made::Dungeon(d) => {
             if let Some(d) = d {
                 story.dungeons.push(*d);
-                if let Err(e) = save::save_text(dir, "dungeons.txt", &dungeon::to_text(&story.dungeons)) {
-                    bevy::log::error!("地城存檔失敗: {e}");
-                }
+                save::text_later(dir, "dungeons.txt", dungeon::to_text(&story.dungeons));
             }
             format!("地城 {d:?}")
         }
         Made::Arena(a) => {
             if let Some(a) = a {
                 story.arenas.push(*a);
-                if let Err(e) = save::save_text(dir, "arenas.txt", &arena::to_text(&story.arenas)) {
-                    bevy::log::error!("Boss 場地存檔失敗: {e}");
-                }
+                save::text_later(dir, "arenas.txt", arena::to_text(&story.arenas));
             }
             format!("Boss 場地 {a:?}")
         }
