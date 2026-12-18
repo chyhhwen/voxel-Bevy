@@ -2649,3 +2649,25 @@ fn snow_slows_walking_outside() {
     w.set(8, 14, 8, STONE);
     assert!(!crate::snow_slows(&w, &c, &me), "屋簷下");
 }
+
+#[test]
+fn boss_bar_turns_deep_red_under_half_and_glows_when_healing() {
+    use crate::bossbar::{Seen, look};
+    // 一半以上是一般紅,不到一半變深紅;長度不會超過 0..1
+    assert_eq!(look(260, 520), (0.5, false));
+    assert_eq!(look(259, 520), (259.0 / 520.0, true));
+    assert_eq!(look(-5, 520).0, 0.0);
+    // 同一隻血變多 → 外框亮;被打(血變少)、換一隻、沒有 Boss → 不亮
+    let mut s = Seen::default();
+    assert_eq!(s.step(Some((7, 300)), 0.02), 0.0);
+    assert_eq!(s.step(Some((7, 290)), 0.02), 0.0, "被打不亮");
+    assert!(s.step(Some((7, 291)), 0.02) > 0.0, "回血要亮");
+    let mut t = 0.0;
+    while s.step(Some((7, 291)), 0.1) > 0.0 {
+        t += 0.1;
+    }
+    assert!(t > 0.5 && t < 1.0, "亮一下就熄:{t}");
+    s.step(Some((7, 100)), 0.02);
+    assert_eq!(s.step(Some((8, 500)), 0.02), 0.0, "換一隻 Boss 不算回血");
+    assert_eq!(s.step(None, 0.02), 0.0);
+}

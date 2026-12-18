@@ -336,6 +336,10 @@ pub fn name_tags(
             continue;
         }
         let Ok(sp) = camera.world_to_viewport(ctf, top) else { continue };
+        // Boss 頭上的名字跑到畫面最上面時,不要壓在上方的 Boss 血條上(血條已經寫了名字)
+        if c == BOSS_TAG && sp.y < crate::bossbar::TOP_H {
+            continue;
+        }
         shown.push((s, sp, c.with_alpha(((r - d) / 2.0).min(1.0))));
     }
     let mut n = 0;

@@ -251,6 +251,9 @@ pub struct HintText;
 pub struct HeldText;
 #[derive(Component)]
 pub struct ToastText;
+/// 上方通知那一排(ToastText 的外框)
+#[derive(Component)]
+pub struct ToastRow;
 #[derive(Component)]
 pub struct Hand;
 
@@ -284,15 +287,18 @@ pub fn spawn(commands: &mut Commands, font: &UiFont) {
         .with_children(|p| {
             p.spawn((Text::new(""), font.tf(16.0), TextShadow::default(), HintText));
         });
-    // 上方的通知
+    // 上方的通知(打 Boss 時 bossbar 會把它往下挪)
     commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            width: percent(100),
-            top: px(14),
-            justify_content: JustifyContent::Center,
-            ..default()
-        })
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                top: px(14),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            ToastRow,
+        ))
         .with_children(|p| {
             p.spawn((Text::new(""), font.tf(17.0), TextShadow::default(), TextLayout::justify(Justify::Center), ToastText));
         });

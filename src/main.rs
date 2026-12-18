@@ -3,6 +3,7 @@
 
 mod arena;
 mod block;
+mod bossbar;
 mod drops;
 mod dropview;
 mod edit;
@@ -429,6 +430,7 @@ fn main() {
         .add_plugins(sfx::plugin)
         .init_resource::<people::People>()
         .init_resource::<netui::Buddies>()
+        .init_resource::<bossbar::Seen>()
         .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup, weather::setup))
         .add_systems(
             Update,
@@ -457,6 +459,7 @@ fn main() {
                 finish_meshing,
                 ui::draw,
                 hud,
+                bossbar::update,
                 dropview::place,
                 mobview::place,
                 mobview::dying,
@@ -700,6 +703,7 @@ fn setup(
     let font: Handle<Font> = assets.load("fonts/voxel-tc.otf");
     let ui_font = UiFont(font.clone());
     ui::spawn(&mut commands, &ui_font);
+    bossbar::spawn(&mut commands, &ui_font);
     commands.insert_resource(ui_font);
     let tf = |px: f32| TextFont { font: font.clone().into(), font_size: FontSize::Px(px), ..default() };
     // 準心
@@ -1996,21 +2000,8 @@ fn hud(
     if !buffs.is_empty() {
         text.0 += &format!("\n料理效果:{buffs}");
     }
-    // Boss 血條:48 格內最近的一隻
     let mut mob_list: Vec<&mobs::Mob> = mob_q.iter().collect();
     mob_list.sort_by_key(|m| m.id);
-    if let Some(m) = mobs::boss_near(mob_list.iter().copied(), p, 48.0) {
-        let n = 20usize;
-        let fill = ((m.hp.max(0) as f32 / m.mx.max(1) as f32) * n as f32).ceil() as usize;
-        text.0 += &format!(
-            "\n{}  {}{}  {}/{}",
-            m.kind().n,
-            "█".repeat(fill.min(n)),
-            "░".repeat(n - fill.min(n)),
-            m.hp.max(0),
-            m.mx
-        );
-    }
     let qline = quests.hud(&|id| inv.bag.count(id));
     if !qline.is_empty() && !inv.creative {
         text.0 += &format!("\n{qline}");
