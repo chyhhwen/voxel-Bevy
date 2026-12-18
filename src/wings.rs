@@ -61,7 +61,7 @@ pub fn worn_tier(w: &Worn) -> Option<usize> {
 pub fn how(t: usize) -> String {
     let k = &TIERS[t];
     let up = if k.up > 0.0 { format!("最高離地 {} 格", k.up) } else { "能飛到世界最高處".into() };
-    format!("翅膀(飾品):戴上後連按兩下空白鍵起飛,空白鍵往上、Shift 往下 · 速度 {} · {up}", k.speed)
+    format!("翅膀(飾品):戴上後按 F 起飛,空白鍵往上、Shift 往下 · 速度 {} · {up}", k.speed)
 }
 
 /// 第 t 級(1..5)的合成:前一級翅膀 + 那區的素材 + 暗核

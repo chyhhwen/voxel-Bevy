@@ -17,7 +17,7 @@ use crate::mobs::{self, ALLY_KINDS, KINDS, Kind};
 
 /// 旗標裡跟動畫有關的位元
 const ANIM: u8 = 1 | 4 | 8 | 32;
-/// 旗標 64:半透明(史萊姆的外殼)
+/// 旗標 64:半透明(霧影腳下的霧)
 const CLEAR: u8 = 64;
 /// 旗標 128:黏在前一個會擺的方塊上一起動(手上垂下來的繃帶、腳邊的樹根、拳頭)
 const STICK: u8 = 128;
@@ -35,7 +35,7 @@ pub struct CharUniform {
 pub struct CharMaterial {
     #[uniform(0)]
     pub u: CharUniform,
-    /// 半透明的那一份(史萊姆的外殼)
+    /// 半透明的那一份(霧影腳下的霧)
     pub blend: bool,
 }
 
@@ -210,6 +210,39 @@ fn detail(lp: Vec3, n: Vec3, edge: bool, top: f32, blobs: bool) -> f32 {
     let grad = if n.y.abs() > 0.5 { 1.0 } else { 0.84 + 0.2 * (lp.y / top.max(0.01)).clamp(0.0, 1.0) };
     let ground = if lp.y < 0.12 && n.y < 0.5 { 0.72 + 2.3 * lp.y } else { 1.0 };
     blob * speck * rim * grad * ground
+}
+
+/// 水滴的高度比例(凝膠、凝膠王的模型大約到 1.1 高)
+fn top_y(lp: Vec3) -> f32 {
+    (lp.y / 1.1).clamp(0.0, 1.0)
+}
+
+/// 凝膠的表面:上亮下深、底下一圈深色,左前上一道亮光,零星小泡泡
+fn jelly(base: [f32; 3], lp: Vec3, n: Vec3, rel: Vec3, size: Vec3, ty: f32, pf: f32) -> ([f32; 3], bool) {
+    let mut c = mul(base, 0.78 + 0.32 * ty);
+    if n.y > 0.5 {
+        c = mul(c, 1.08);
+    } else if n.y < -0.5 {
+        c = mul(c, 0.6);
+    }
+    if lp.y < 0.06 && n.y < 0.5 {
+        c = mul(c, 0.8);
+    }
+    // 左前上:一道斜的亮光
+    if n.z > 0.5 && lp.x < 0.0 {
+        let (fx, fy) = (rel.x / size.x, rel.y / size.y);
+        if size.x > 0.7 && (0.1..0.16).contains(&fx) && fy > 0.5 {
+            c = mix(c, [1.0, 1.0, 1.0], 0.4);
+        }
+    }
+    if n.y > 0.5 && lp.x < 0.0 && lp.z > 0.0 && hash3((lp * 10.0).floor()) < 0.4 {
+        c = mix(c, [1.0, 1.0, 1.0], 0.25);
+    }
+    // 小泡泡
+    if hash3((lp * 44.0).floor() + n * 3.0 + Vec3::splat(pf)) < 0.018 {
+        c = mix(c, [0.95, 1.0, 0.96], 0.55);
+    }
+    (c, false)
 }
 
 fn mul(c: [f32; 3], k: f32) -> [f32; 3] {
@@ -480,12 +513,12 @@ fn pet_skin(pat: u8, slot: usize, base: [f32; 3], lp: Vec3, n: Vec3, a: Vec3, b:
     }
 }
 
-/// 照參考圖畫的四種:11 木乃伊的繃帶、12 樹精的樹皮和葉子、13 半透明的史萊姆、14 長青苔的石巨人。
+/// 照參考圖畫的四種:11 木乃伊的繃帶、12 樹精的樹皮和葉子、13 水滴形的凝膠、14 石燈籠守衛。
 /// 顏色欄 4 是這幾種多的一色(藤蔓、氣泡、紫水晶)。
 /// lp:這格中心;n:朝外;d:法線的軸;a、b:這塊的兩角;pi:第幾塊;face:臉的那一面;face_part:有臉的那塊(頭)。
 /// 回傳(顏色、發光、不透明度、細節:1 不要色斑、2 什麼都不加)
 #[allow(clippy::too_many_arguments)]
-fn skin(pat: u8, slot: usize, pi: usize, lp: Vec3, n: Vec3, d: usize, a: Vec3, b: Vec3, face: bool, face_part: bool) -> ([f32; 3], bool, f32, u8) {
+fn skin(pat: u8, slot: usize, pi: usize, lp: Vec3, n: Vec3, d: usize, a: Vec3, b: Vec3, face: bool, face_part: bool, eyes: bool) -> ([f32; 3], bool, f32, u8) {
     let (u, v) = ((d + 1) % 3, (d + 2) % 3);
     let size = b - a;
     let rel = lp - a;
@@ -508,11 +541,19 @@ fn skin(pat: u8, slot: usize, pi: usize, lp: Vec3, n: Vec3, d: usize, a: Vec3, b
                 return ([0.33, 0.25, 0.18], false, 1.0, 1);
             }
             if face {
-                // 眼睛那一排繃帶之間的縫
+                // 眼睛那一排繃帶之間的縫,縫裡兩顆淡金色的眼睛;下面一張暗的嘴
                 let ry = rel.y / hh;
+                let fx = (lp.x - (a.x + b.x) * 0.5) / w;
                 let jag = hash3(Vec3::new((lp.x * 40.0).floor(), pf, 1.0)) * 0.06;
                 if ry > 0.5 + jag && ry < 0.76 - jag {
+                    if eyes && (0.1..0.3).contains(&fx.abs()) && (0.56..0.7).contains(&ry) {
+                        let core = (fx.abs() - 0.2).abs() < 0.05 && (ry - 0.63).abs() < 0.035;
+                        return (if core { [1.0, 0.95, 0.62] } else { [1.0, 0.76, 0.26] }, true, 1.0, 2);
+                    }
                     return ([0.3, 0.22, 0.15], false, 1.0, 1);
+                }
+                if eyes && fx.abs() < 0.13 && (0.26..0.34).contains(&ry) {
+                    return ([0.24, 0.17, 0.11], false, 1.0, 1);
                 }
             }
             let dir = if pi % 2 == 0 { 1.0 } else { -1.0 };
@@ -534,9 +575,14 @@ fn skin(pat: u8, slot: usize, pi: usize, lp: Vec3, n: Vec3, d: usize, a: Vec3, b
             (c, false, 1.0, 1)
         }
         12 => {
-            if slot == 1 || slot == 4 {
-                // 葉子、藤蔓:一小片一小片,深的是縫、亮的是向光的葉子
-                let base = if slot == 4 { [0.34, 0.56, 0.18] } else { [0.42, 0.66, 0.24] };
+            if slot == 4 {
+                // 垂下來的金色藤蔓:微微發光,一節一節
+                let knot = fract(lp.y * 18.0 + pf * 0.37) < 0.28;
+                return (if knot { [0.92, 0.62, 0.18] } else { [1.0, 0.84, 0.34] }, true, 1.0, 2);
+            }
+            if slot == 1 {
+                // 葉子:一小片一小片,深的是縫、亮的是向光的葉子
+                let base = [0.42, 0.66, 0.24];
                 let big = hash3((lp * 5.0).floor() + n * 2.0);
                 let mut c = if big < 0.3 {
                     mix(base, [0.58, 0.74, 0.26], 0.5)
@@ -561,8 +607,22 @@ fn skin(pat: u8, slot: usize, pi: usize, lp: Vec3, n: Vec3, d: usize, a: Vec3, b
                 return (c, false, 1.0, 1);
             }
             let base = if slot == 2 { [0.38, 0.24, 0.13] } else { [0.5, 0.33, 0.18] };
-            if face && ex.abs() < er * 1.05 && ey.abs() < er * 1.6 {
-                // 眼窩
+            if face && eyes {
+                // 刻出來的臉:深眼窩裡發光的眼睛、往下彎的嘴
+                let (fx, ry) = ((lp.x - (a.x + b.x) * 0.5) / w, rel.y / hh);
+                let ax = fx.abs();
+                if (0.1..0.32).contains(&ax) && (0.62..0.73).contains(&ry) {
+                    if (0.15..0.25).contains(&ax) && (0.645..0.7).contains(&ry) {
+                        return ([1.0, 0.86, 0.36], true, 1.0, 2);
+                    }
+                    return ([0.16, 0.09, 0.05], false, 1.0, 1);
+                }
+                let mouth = (ax < 0.22 && (0.4..0.46).contains(&ry)) || ((0.16..0.24).contains(&ax) && (0.35..0.42).contains(&ry));
+                if mouth {
+                    return ([0.18, 0.1, 0.05], false, 1.0, 1);
+                }
+            } else if face && ex.abs() < er * 1.05 && ey.abs() < er * 1.6 {
+                // 眼窩(古樹王:眼睛另外畫)
                 return ([0.2, 0.12, 0.06], false, 1.0, 1);
             }
             let moss = |k: f32| mix([0.36, 0.5, 0.18], [0.5, 0.62, 0.24], k);
@@ -593,163 +653,232 @@ fn skin(pat: u8, slot: usize, pi: usize, lp: Vec3, n: Vec3, d: usize, a: Vec3, b
             (c, false, 1.0, 1)
         }
         13 => match slot {
-            0 => {
-                // 外殼:中間透明、四邊和頂面濃一點,前面左上一道亮光
-                let e = rel[u].min(size[u] - rel[u]).min(rel[v]).min(size[v] - rel[v]);
-                let (mut c, mut al) = ([1.0, 0.56, 0.68], 0.36);
-                if e < 0.035 {
-                    (c, al) = ([1.0, 0.74, 0.82], 0.8);
-                }
-                if n.y > 0.5 {
-                    c = mix(c, [1.0, 0.8, 0.86], 0.4);
-                    al += 0.1;
-                }
-                let (fx, fy) = (rel.x / size.x, rel.y / size.y);
-                if n.z > 0.5 && (0.1..0.2).contains(&fx) && (0.6..0.88).contains(&fy) {
-                    (c, al) = ([1.0, 0.95, 0.97], 0.85);
-                }
-                (c, false, al, 2)
-            }
-            1 => {
-                let mut c = [0.94, 0.42, 0.55];
-                if face {
-                    // 臉頰、小嘴巴
-                    let cy = ey + er * 2.1;
-                    if (ex + w * 0.27 - w * 0.37).abs() < er * 0.9 && cy.abs() < er * 0.55 {
-                        c = [0.84, 0.28, 0.4];
-                    }
-                    if (lp.x - (a.x + b.x) * 0.5).abs() < er * 0.55 && (ey + er * 2.0).abs() < er * 0.3 {
-                        c = [0.48, 0.14, 0.22];
-                    }
+            // 凝膠:半透明的一層層果凍,上面亮下面深,左上一道亮光、幾顆小泡泡;頭上兩片嫩芽
+            2 => {
+                let mut c = [0.36, 0.62, 0.22];
+                if size.y < 0.06 && (rel.z / size.z - 0.5).abs() < 0.14 {
+                    c = [0.5, 0.74, 0.3];
                 }
                 (c, false, 1.0, 1)
             }
-            _ => ([1.0, 0.84, 0.9], false, 1.0, 2),
+            _ => {
+                let (c, _) = jelly([0.46, 0.84, 0.5], lp, n, rel, size, top_y(lp), pf);
+                (c, false, 0.8, 2)
+            }
         },
         14 => {
-            let moss = |p: Vec3| mix([0.34, 0.5, 0.16], [0.56, 0.7, 0.26], hash3((p * 24.0).floor() + n));
+            // 石燈籠守衛:花崗岩鑿出來的燈籠;火袋是 4×3 格的紙窗(發光、木格子);台座和腰上刻捲草紋;頂面、邊上長青苔
+            let moss = |p: Vec3| mix([0.36, 0.5, 0.2], [0.52, 0.64, 0.28], hash3((p * 24.0).floor() + n));
             match slot {
                 4 => {
-                    // 紫水晶:深色的邊、斜的亮面
                     let (fu, fv) = (rel[u] / size[u], rel[v] / size[v]);
-                    let c = if !(0.12..0.88).contains(&fu) || !(0.12..0.88).contains(&fv) {
-                        [0.2, 0.12, 0.32]
-                    } else if fract((fu + fv) * 3.0) < 0.2 {
-                        [0.56, 0.38, 0.84]
-                    } else {
-                        [0.32, 0.2, 0.52]
-                    };
-                    (c, true, 1.0, 2)
+                    let (gu, gv) = if size[u] > size[v] { (4.0, 3.0) } else { (3.0, 4.0) };
+                    let frame = !(0.06..0.94).contains(&fu) || !(0.06..0.94).contains(&fv);
+                    let grid = fract(fu * gu) < 0.1 || fract(fv * gv) < 0.1;
+                    if frame || grid {
+                        return ([0.34, 0.22, 0.12], false, 1.0, 2);
+                    }
+                    let cx = ((fu - 0.5).powi(2) + (fv - 0.5).powi(2)).sqrt();
+                    (mix([1.0, 0.86, 0.5], [1.0, 0.66, 0.26], cx * 1.6), true, 1.0, 2)
                 }
                 2 => (moss(lp), false, 1.0, 1),
                 _ => {
-                    // 上半身:頂面長滿青苔,邊上一條條垂下來
-                    if n.y > 0.5 && b.y > 0.7 && !face_part && hash3((lp * 16.0).floor()) < 0.8 {
+                    let mossy = if a.y > 1.3 { 0.55 } else { 0.25 };
+                    if n.y > 0.5 && hash3((lp * 14.0).floor()) < mossy {
                         return (moss(lp), false, 1.0, 1);
                     }
-                    if n.y.abs() < 0.5 && b.y > 1.1 && !face_part {
-                        let drip = 0.03 + hash3(Vec3::new((along * 18.0).floor(), pf, 5.0)).powi(2) * 0.2;
-                        if b.y - lp.y < drip {
-                            return (moss(lp), false, 1.0, 1);
+                    if n.y.abs() < 0.5 && size.y - rel.y < 0.02 + 0.05 * hash3(Vec3::new((along * 16.0).floor(), pf, 2.0)).powi(3) && hash3(Vec3::new((along * 8.0).floor(), pf, 6.0)) < 0.45 {
+                        return (moss(lp), false, 1.0, 1);
+                    }
+                    let base = if slot == 1 { [0.5, 0.5, 0.47] } else { [0.66, 0.65, 0.6] };
+                    let f = hash3((lp * 40.0).floor() + n * 3.0);
+                    let mut c = mul(base, 0.94 + 0.1 * hash3((lp * 8.0).floor() + n));
+                    if f < 0.07 {
+                        c = mul(c, 0.8);
+                    } else if f > 0.96 {
+                        c = mix(c, [0.95, 0.93, 0.9], 0.3);
+                    }
+                    if n.y.abs() < 0.5 && size.y - rel.y < 0.02 {
+                        c = mul(c, 1.1);
+                    }
+                    // 台座、腰上的刻紋:四周一圈凹槽,中間一條捲草
+                    if slot == 0 && n.z > 0.5 && (0.5..0.8).contains(&a.y) && size.y < 0.3 {
+                        let halves = if size.x > 0.8 { 2.0 } else { 1.0 };
+                        let (fu, fv) = (fract(rel.x / size.x * halves), rel.y / size.y);
+                        let groove = (0.08..0.13).contains(&fu) || (0.87..0.92).contains(&fu) || (0.14..0.22).contains(&fv) || (0.78..0.86).contains(&fv);
+                        let inside = (0.13..0.87).contains(&fu) && (0.22..0.78).contains(&fv);
+                        let wave = (fv - 0.5 - 0.17 * (fu * std::f32::consts::TAU * 1.5).sin()).abs() < 0.07;
+                        let curl = inside && (((fu - 0.3).powi(2) + (fv - 0.5).powi(2)).sqrt() - 0.12).abs() < 0.035;
+                        if groove || (inside && (wave || curl)) {
+                            c = mul(base, 0.68);
                         }
-                    }
-                    if hash3((lp * 12.0).floor() + n * 2.0) < 0.012 {
-                        return (moss(lp), false, 1.0, 1);
-                    }
-                    // 一塊塊砌起來的石頭:灰縫、每塊深淺不同、上緣亮、有的有裂痕
-                    let base = if slot == 1 { [0.5, 0.51, 0.54] } else { [0.64, 0.65, 0.67] };
-                    let (s, t) = if n.y.abs() > 0.5 { (lp.x, lp.z) } else { (along, lp.y) };
-                    let row = (t / 0.2).floor();
-                    let off = if (row as i32).rem_euclid(2) == 0 { 0.0 } else { 0.13 };
-                    let col = ((s + off) / 0.26).floor();
-                    let (fu, fv) = (fract((s + off) / 0.26), fract(t / 0.2));
-                    let id = hash3(Vec3::new(row, col, pf + n.x * 3.0 + n.z * 5.0 + n.y * 7.0));
-                    let mut c = mul(base, 0.9 + id * 0.18);
-                    if fu < 0.05 || fv < 0.07 {
-                        c = mul(base, 0.5);
-                    } else if fv > 0.86 {
-                        c = mul(c, 1.08);
-                    } else if fu > 0.9 {
-                        c = mul(c, 0.92);
-                    } else if id < 0.35 && (fu - 0.2 - fv * 0.6 + id).abs() < 0.06 {
-                        c = mul(base, 0.45);
                     }
                     (c, false, 1.0, 1)
                 }
             }
         }
         15 => {
-            // 紫色大個子:皮膚淡淡的斑,胸口有胸肌、腹肌;腰上破布
-            if slot == 2 {
-                let fold = fract(along * 14.0 + hash3(Vec3::new((along * 7.0).floor(), pf, 2.0)) * 0.5);
-                let mut c = mul([0.6, 0.58, 0.57], if fold < 0.3 { 0.78 } else { 1.0 });
-                let ry = rel.y / size.y;
-                if ry < 0.22 + hash3(Vec3::new((along * 18.0).floor(), pf, 4.0)) * 0.25 && n.y.abs() < 0.5 {
-                    c = mul(c, 0.72);
-                }
-                return (c, false, 1.0, 1);
-            }
-            let base = if slot == 1 { [0.64, 0.42, 0.64] } else { [0.74, 0.5, 0.74] };
-            let mut c = mul(base, 0.95 + 0.08 * hash3((lp * 6.0).floor() + n * 3.0));
-            if slot == 1 && rel.y / size.y < 0.12 && n.y.abs() < 0.5 {
-                c = mul(c, 0.78);
-            }
-            if slot == 4 && n.z > 0.5 {
-                let rx = (lp.x - (a.x + b.x) * 0.5) / size.x;
-                let ry = rel.y / size.y;
-                let ax = rx.abs();
-                if (0.6..0.64).contains(&ry) && (0.04..0.42).contains(&ax) {
-                    c = mul(c, 0.8);
-                } else if (0.64..0.86).contains(&ry) && ax < 0.42 {
-                    c = mul(c, 1.05);
-                }
-                if ax < 0.016 && (0.28..0.84).contains(&ry) {
-                    c = mul(c, 0.84);
-                }
-                if ax < 0.18 && ((0.47..0.495).contains(&ry) || (0.35..0.375).contains(&ry)) {
-                    c = mul(c, 0.86);
-                }
-                if ax < 0.028 && (0.2..0.25).contains(&ry) {
-                    c = mul(c, 0.66);
-                }
-                if (ax - 0.25).abs() < 0.022 && (0.69..0.72).contains(&ry) {
-                    c = mul(c, 0.74);
-                }
-            }
-            (c, false, 1.0, 1)
-        }
-        16 => {
-            // 骷髏:骨頭、頭骨的眼窩鼻孔牙齒、皮的箭袋、木頭弓
+            // 怪物:淡紫色的皮、深紫的角和護腕、金色背心(V 領)、深灰色的皮甲裙;臉上深眼窩發黃光、眉毛、笑的嘴
+            let (fx, ry) = ((lp.x - (a.x + b.x) * 0.5) / size.x, rel.y / size.y);
             match slot {
                 1 => {
-                    let mut c = mul([0.45, 0.29, 0.17], 0.94 + 0.1 * hash3((lp * 9.0).floor() + n));
-                    let (ry, e) = (rel.y / size.y, 0.06 / size.y.max(0.06));
-                    if (ry < e || ry > 1.0 - e) && fract(along * 22.0) < 0.5 && n.y.abs() < 0.5 {
-                        c = [0.62, 0.48, 0.32];
+                    let mut c = mul([0.42, 0.25, 0.55], 0.94 + 0.1 * hash3((lp * 16.0).floor() + n));
+                    if n.y.abs() < 0.5 && size.y < 0.12 && (ry < 0.18 || ry > 0.82) {
+                        c = mul(c, 0.72);
                     }
                     (c, false, 1.0, 1)
                 }
                 2 => {
-                    let g = fract(along * 26.0 + (lp.y * 7.0).sin() * 0.3);
-                    (mul([0.55, 0.36, 0.19], if g < 0.3 { 0.78 } else { 1.0 }), false, 1.0, 1)
-                }
-                _ => {
-                    let mut c = mul([0.9, 0.87, 0.8], if hash3((lp * 10.0).floor() + n * 2.0) < 0.2 { 0.94 } else { 1.0 });
-                    if slot == 0 && size.y > 0.2 && n.y.abs() < 0.5 && (rel.y < 0.035 || size.y - rel.y < 0.035) {
+                    // 一片片皮甲:邊亮、中間暗,直的摺痕,鉚釘
+                    let (eu, ev) = (rel[u].min(size[u] - rel[u]), rel[v].min(size[v] - rel[v]));
+                    let mut c = mul([0.29, 0.29, 0.33], 0.92 + 0.12 * hash3((lp * 18.0).floor() + n));
+                    if fract(along * 22.0) < 0.18 {
                         c = mul(c, 0.8);
                     }
-                    if slot == 4 && n.z > 0.5 {
-                        let (rx, ry) = ((lp.x - (a.x + b.x) * 0.5) / size.x, rel.y / size.y);
-                        let ax = rx.abs();
-                        let dark = [0.14, 0.12, 0.12];
-                        if (0.08..0.36).contains(&ax) && (0.46..0.72).contains(&ry) {
-                            c = dark;
-                        } else if ax < 0.06 && (0.33..0.43).contains(&ry) {
-                            c = dark;
-                        } else if ax < 0.32 && (0.08..0.26).contains(&ry) {
-                            let tooth = fract(rx / 0.08) < 0.18;
-                            if tooth || (0.08..0.11).contains(&ry) || (0.23..0.26).contains(&ry) {
-                                c = mul(c, 0.55);
+                    if eu.min(ev) < 0.018 {
+                        c = [0.47, 0.47, 0.52];
+                    }
+                    if n.z > 0.5 && size.y > 0.1 && ry > 0.8 && fract(along * 10.0) < 0.2 && fract(along * 10.0) > 0.08 {
+                        c = [0.62, 0.6, 0.56];
+                    }
+                    (c, false, 1.0, 1)
+                }
+                4 => {
+                    // 背心:金色、斜的針腳、下襬深一點;前面 V 領露出皮膚
+                    if n.z > 0.5 && lp.y > 1.0 && lp.x.abs() < (lp.y - 1.0) * 0.55 {
+                        return (mul([0.76, 0.52, 0.8], 0.96), false, 1.0, 1);
+                    }
+                    let mut c = mul([0.93, 0.72, 0.32], 0.94 + 0.1 * hash3((lp * 14.0).floor() + n));
+                    if fract((along + lp.y) * 26.0) < 0.1 {
+                        c = mul(c, 0.88);
+                    }
+                    if n.y.abs() < 0.5 && ry < 0.08 {
+                        c = mul(c, 0.78);
+                    }
+                    if n.z > 0.5 && lp.y > 1.0 && (lp.x.abs() - (lp.y - 1.0) * 0.55).abs() < 0.02 {
+                        c = mul(c, 0.7);
+                    }
+                    (c, false, 1.0, 1)
+                }
+                _ => {
+                    let mut c = mul([0.76, 0.52, 0.8], 0.95 + 0.08 * hash3((lp * 6.0).floor() + n * 3.0));
+                    if face && eyes {
+                        let ax = fx.abs();
+                        let brow = 0.69 + (ax - 0.12) * 0.28;
+                        if (0.1..0.36).contains(&ax) && (ry - brow).abs() < 0.028 {
+                            return ([0.32, 0.18, 0.38], false, 1.0, 1);
+                        }
+                        if (0.12..0.34).contains(&ax) && (0.52..0.65).contains(&ry) {
+                            if (0.19..0.27).contains(&ax) && (0.55..0.62).contains(&ry) {
+                                return ([1.0, 0.92, 0.45], true, 1.0, 2);
+                            }
+                            return ([0.16, 0.1, 0.2], false, 1.0, 1);
+                        }
+                        if ax < 0.2 && (ry - (0.3 + 1.3 * fx * fx)).abs() < 0.025 {
+                            return ([0.3, 0.16, 0.34], false, 1.0, 1);
+                        }
+                    }
+                    // 腳趾:腳尖前面幾條縫
+                    if size.y < 0.08 && n.z > 0.5 && fract(fx * 4.0 + 0.5) < 0.12 {
+                        c = mul(c, 0.7);
+                    }
+                    // 耳朵裡面深一點
+                    if size.x < 0.1 && size.y < 0.16 && b.y > 1.3 && n.z > 0.5 && (0.2..0.8).contains(&ry) {
+                        c = mul(c, 0.78);
+                    }
+                    (c, false, 1.0, 1)
+                }
+            }
+        }
+        16 => {
+            // 稻草弓手:稻草紮的手腳和頭(膝蓋、腳踝、手腕綁麻繩)、縫線的臉、藍染刺子繡短褂(白點、淡色衣領)、
+            // 金黃草繩腰帶、竹編斗笠、木弓、木箭筒
+            let (fx, ry) = ((lp.x - (a.x + b.x) * 0.5) / size.x, rel.y / size.y);
+            match slot {
+                1 => {
+                    let mut c = mul([0.21, 0.28, 0.48], 0.95 + 0.08 * hash3((lp * 9.0).floor() + n));
+                    let (s2, t2) = if n.y.abs() > 0.5 { (lp.x, lp.z) } else { (along, lp.y) };
+                    let (fu, fv) = (fract(s2 * 14.0 + (t2 * 14.0).floor() * 0.5), fract(t2 * 14.0));
+                    if fu < 0.24 && fv < 0.24 {
+                        c = [0.82, 0.84, 0.86];
+                    }
+                    if n.z > 0.5 && size.x > 0.3 && lp.y > 0.86 && (lp.x.abs() - (lp.y - 0.86) * 0.55).abs() < 0.03 {
+                        c = [0.5, 0.6, 0.78];
+                    }
+                    if n.y.abs() < 0.5 && ry < 0.05 {
+                        c = mul(c, 0.75);
+                    }
+                    (c, false, 1.0, 1)
+                }
+                2 => {
+                    if size.x < 0.06 {
+                        // 木弓:紅棕色,中間握把纏布
+                        let mut c = mul([0.52, 0.28, 0.16], 0.92 + 0.12 * hash3((lp * 20.0).floor() + n));
+                        if (0.86..1.0).contains(&lp.y) {
+                            c = if fract(lp.y * 60.0) < 0.5 { [0.3, 0.22, 0.16] } else { [0.42, 0.32, 0.22] };
+                        }
+                        return (c, false, 1.0, 1);
+                    }
+                    // 箭筒:木頭,一節一節,上緣深
+                    let mut c = mul([0.55, 0.36, 0.2], 0.92 + 0.12 * hash3((lp * 14.0).floor() + n));
+                    if fract(lp.y * 9.0) < 0.12 || size.y - rel.y < 0.03 {
+                        c = mul(c, 0.7);
+                    }
+                    (c, false, 1.0, 1)
+                }
+                4 => {
+                    // 細的是弓弦,箭筒上面的是箭(箭羽白),其他是金黃草繩
+                    if size.x < 0.016 {
+                        return ([0.92, 0.9, 0.82], false, 1.0, 2);
+                    }
+                    if lp.z < -0.14 && a.y > 1.2 {
+                        return (if lp.y > 1.38 { [0.92, 0.92, 0.9] } else { [0.55, 0.4, 0.22] }, false, 1.0, 2);
+                    }
+                    let tw = fract(along * 30.0 + lp.y * 30.0) < 0.4;
+                    (if tw { [0.72, 0.54, 0.22] } else { [0.9, 0.74, 0.36] }, false, 1.0, 1)
+                }
+                _ => {
+                    if lp.y > 1.42 {
+                        // 竹編斗笠:頂面斜的編織,側面一圈圈,底下深
+                        let k = ((lp.x + lp.z) * 34.0).floor() + ((lp.x - lp.z) * 34.0).floor();
+                        let mut c = if (k as i32).rem_euclid(2) == 0 { [0.86, 0.7, 0.42] } else { [0.74, 0.58, 0.32] };
+                        if n.y.abs() < 0.5 {
+                            c = if fract(along * 30.0) < 0.35 { [0.7, 0.55, 0.3] } else { [0.84, 0.68, 0.4] };
+                        }
+                        if n.y < -0.5 {
+                            c = mul(c, 0.6);
+                        }
+                        return (c, false, 1.0, 1);
+                    }
+                    let k = hash3(Vec3::new((along * 34.0).floor(), pf, if n.y.abs() > 0.5 { 9.0 } else { 3.0 }));
+                    let mut c = mul([0.86, 0.7, 0.4], 0.84 + 0.28 * k);
+                    if n.y.abs() > 0.5 {
+                        c = mul([0.8, 0.64, 0.36], 0.85 + 0.3 * hash3((lp * 30.0).floor()));
+                    }
+                    // 手腳綁麻繩:腳的膝蓋、腳踝,手的手腕
+                    if size.x < 0.16 && size.y > 0.3 {
+                        let ties: &[f32] = if a.y < 0.05 { &[0.09, 0.28] } else { &[a.y + 0.07] };
+                        if ties.iter().any(|t| (lp.y - t).abs() < 0.022) {
+                            c = [0.5, 0.36, 0.2];
+                        }
+                    }
+                    if face_part {
+                        // 臉:麻布似的平,黑扣子眼睛、縫起來的笑嘴、右臉一道縫線
+                        c = mul([0.82, 0.66, 0.4], 0.9 + 0.12 * hash3(Vec3::new((lp.x * 50.0).floor(), (lp.y * 8.0).floor(), pf)));
+                        if face && eyes {
+                            let ax = fx.abs();
+                            if (0.16..0.3).contains(&ax) && (0.5..0.62).contains(&ry) {
+                                return ([0.12, 0.09, 0.07], false, 1.0, 1);
+                            }
+                            let curve = 0.28 + 1.4 * fx * fx;
+                            if ax < 0.22 && (ry - curve).abs() < 0.026 {
+                                return ([0.28, 0.18, 0.1], false, 1.0, 1);
+                            }
+                            if ax < 0.22 && fract(fx * 12.0) < 0.22 && (ry - curve).abs() < 0.06 {
+                                return ([0.36, 0.24, 0.14], false, 1.0, 1);
+                            }
+                            if (0.26..0.42).contains(&fx) && ((ry - 0.36).abs() < 0.018 || (fract(fx * 18.0) < 0.3 && (ry - 0.36).abs() < 0.045)) {
+                                return ([0.36, 0.24, 0.14], false, 1.0, 1);
                             }
                         }
                     }
@@ -758,95 +887,136 @@ fn skin(pat: u8, slot: usize, pi: usize, lp: Vec3, n: Vec3, d: usize, a: Vec3, b
             }
         }
         17 => {
-            // 影子:黑紫色的黑曜石,偶爾有亮紫色的點;最下面飄的小方塊會發光
-            if slot == 4 {
-                return ([0.62, 0.42, 0.9], true, 1.0, 2);
+            // 霧影:暗石藍的破舊披風,一層層、邊上淡一點,越下面越暗;帽兜裡一片黑,中間一隻亮黃的眼睛;底下飄著霧
+            match slot {
+                3 => {
+                    let (fu, fv) = (rel.x / size.x - 0.5, rel.y / size.y - 0.5);
+                    let dd = (fu * fu + fv * fv).sqrt();
+                    (mix([1.0, 0.96, 0.7], [1.0, 0.74, 0.22], (dd * 2.2).min(1.0)), true, 1.0, 2)
+                }
+                2 => ([0.04, 0.045, 0.07], false, 1.0, 2),
+                1 => {
+                    let k = hash3((lp * 20.0).floor() + n);
+                    ([0.66 + 0.1 * k, 0.74 + 0.08 * k, 0.9], false, 0.5, 2)
+                }
+                _ => {
+                    let fold = fract(along * 9.0 + 0.2 * (lp.y * 4.0).sin());
+                    let mut c = mul([0.3, 0.32, 0.4], if fold < 0.25 { 0.76 } else { 0.95 + 0.1 * hash3((lp * 16.0).floor() + n) });
+                    if n.y.abs() < 0.5 && (rel.y < 0.022 || size.y - rel.y < 0.022) {
+                        c = [0.5, 0.54, 0.64];
+                    }
+                    if lp.y < 0.7 {
+                        c = mul(c, 0.66 + 0.34 * (lp.y / 0.7).clamp(0.0, 1.0));
+                    }
+                    if n.y > 0.5 {
+                        c = mul(c, 1.12);
+                    }
+                    (c, false, 1.0, 1)
+                }
             }
-            let h = hash3((lp * 10.0).floor() + n * 3.0);
-            let mut c = mul([0.2, 0.16, 0.29], 0.8 + 0.42 * h);
-            if hash3((lp * 18.0).floor() + n * 5.0) < 0.04 {
-                c = [0.36, 0.25, 0.52];
-            }
-            if slot == 2 {
-                // 下襬:越下面越深
-                c = mul(c, 0.7 + 0.3 * (rel.y / size.y));
-            }
-            (c, false, 1.0, 1)
         }
         18 => {
-            // 熔岩怪:深色玄武岩一塊一塊,中間是發光的岩漿裂縫
+            // 熔岩怪:深色火山岩一塊一塊,中間是發光的岩漿裂縫;眼睛、嘴巴、拳頭底下的指節發光
+            let (fx, ry) = ((lp.x - (a.x + b.x) * 0.5) / size.x, rel.y / size.y);
+            if face && eyes {
+                let ax = fx.abs();
+                if (0.12..0.33).contains(&ax) && (0.55..0.67).contains(&ry) {
+                    return (if (0.62..0.67).contains(&ry) { [1.0, 0.6, 0.15] } else { [1.0, 0.86, 0.36] }, true, 1.0, 2);
+                }
+                if ax < 0.28 && (0.2..0.33).contains(&ry) {
+                    let tooth = fract(fx * 7.0) < 0.35 && (ry > 0.29 || ry < 0.235);
+                    return (if tooth { [0.2, 0.16, 0.16] } else { [1.0, 0.56, 0.12] }, !tooth, 1.0, 2);
+                }
+            }
+            if slot == 1 && b.y < 0.75 && a.y > 0.1 && n.y.abs() < 0.5 && ry < 0.13 {
+                let gap = fract(along * 11.0) < 0.22;
+                return (if gap { [0.2, 0.16, 0.16] } else { [1.0, 0.66, 0.2] }, !gap, 1.0, 2);
+            }
             let (s2, t2) = if n.y.abs() > 0.5 { (lp.x, lp.z) } else { (along, lp.y) };
-            let (gap, id) = cracks(s2, t2, 0.34, pf * 0.37 + n.x * 3.0 + n.z * 5.0 + n.y * 7.0);
-            if gap < 0.018 {
-                let hot = (1.0 - gap / 0.018).clamp(0.0, 1.0);
-                return (mix([0.95, 0.3, 0.05], [1.0, 0.62, 0.18], hot), true, 1.0, 2);
+            let (gap, id) = cracks(s2, t2, 0.3, pf * 0.37 + n.x * 3.0 + n.z * 5.0 + n.y * 7.0);
+            if gap < 0.02 {
+                let hot = (1.0 - gap / 0.02).clamp(0.0, 1.0);
+                return (mix([0.95, 0.3, 0.05], [1.0, 0.7, 0.2], hot), true, 1.0, 2);
             }
             let base = if slot == 1 { [0.22, 0.19, 0.19] } else { [0.3, 0.26, 0.25] };
             let mut c = mul(base, 0.86 + 0.26 * id);
-            if gap < 0.034 {
+            if gap < 0.036 {
                 c = mix(c, [0.5, 0.16, 0.08], 0.5);
             }
             (c, false, 1.0, 1)
         }
         19 => {
-            // 雪怪:白毛一層一層往下垂,每層下緣有影子;臉、手腳是灰藍色的皮
-            if slot == 1 {
-                let mut c = [0.56, 0.64, 0.73];
-                if hash3((lp * 12.0).floor() + n) < 0.15 {
-                    c = mul(c, 0.95);
+            // 雪怪:白毛一層層往下垂;臉、爪子、腳趾是岩藍色的皮;頭上、肩上長冰晶(微亮);象牙色的獠牙
+            let (fx, ry) = ((lp.x - (a.x + b.x) * 0.5) / size.x, rel.y / size.y);
+            match slot {
+                2 => {
+                    let facet = fract((rel[u] + rel[v]) * 18.0) < 0.35;
+                    return (if facet { [0.82, 0.95, 1.0] } else { [0.56, 0.82, 0.98] }, true, 1.0, 2);
                 }
-                return (c, false, 1.0, 1);
-            }
-            // 一撮撮往下垂:每一欄的毛長短不一,毛尾有影子;高的部位(身體、手臂)上半段再多垂一層
-            let mut c = [0.95, 0.96, 0.98];
-            if n.y.abs() < 0.5 {
-                let dy = b.y - lp.y;
-                let col = (along * 14.0).floor();
-                let mut shade = 0;
-                for (tier, start) in [(0.0, 0.0), (1.0, 0.42)] {
-                    if tier > 0.0 && size.y < 0.6 {
-                        continue;
+                4 => return ([0.96, 0.92, 0.78], false, 1.0, 2),
+                1 => {
+                    if face && eyes {
+                        let ax = fx.abs();
+                        if (0.16..0.34).contains(&ax) && (0.6..0.74).contains(&ry) {
+                            return ([1.0, 0.86, 0.3], true, 1.0, 2);
+                        }
+                        if (0.04..0.12).contains(&ax) && (0.44..0.5).contains(&ry) {
+                            return ([0.16, 0.18, 0.22], false, 1.0, 1);
+                        }
+                        if ax < 0.32 && (0.22..0.3).contains(&ry) {
+                            return ([0.14, 0.15, 0.2], false, 1.0, 1);
+                        }
                     }
-                    let len = 0.1 + 0.22 * hash3(Vec3::new(col, tier, pf));
-                    let d = dy - start;
-                    if d >= len && d < len + 0.035 {
-                        shade = 2;
-                    } else if d >= len + 0.035 && shade == 0 {
-                        shade = 1;
-                    } else if d >= 0.0 && d < len {
-                        shade = 0;
+                    let mut c = mul([0.42, 0.5, 0.6], 0.94 + 0.1 * hash3((lp * 14.0).floor() + n));
+                    if b.y < 0.6 && size.y < 0.12 && n.y.abs() < 0.5 {
+                        // 爪尖亮一點
+                        c = mul(c, if ry < 0.4 { 1.2 } else { 0.9 });
                     }
+                    (c, false, 1.0, 1)
                 }
-                if shade == 2 {
-                    c = [0.66, 0.72, 0.81];
-                } else if shade == 1 {
-                    c = [0.86, 0.89, 0.94];
+                _ => {
+                    let mut c = [0.95, 0.96, 0.98];
+                    if n.y > 0.5 && b.y > 1.2 && hash3((lp * 12.0).floor()) < 0.3 {
+                        return ([0.72, 0.88, 1.0], false, 1.0, 1);
+                    }
+                    if n.y.abs() < 0.5 {
+                        let dy = b.y - lp.y;
+                        let col = (along * 14.0).floor();
+                        let mut shade = 0;
+                        for (tier, start) in [(0.0, 0.0), (1.0, 0.42)] {
+                            if tier > 0.0 && size.y < 0.6 {
+                                continue;
+                            }
+                            let len = 0.1 + 0.22 * hash3(Vec3::new(col, tier, pf));
+                            let dd = dy - start;
+                            if dd >= len && dd < len + 0.035 {
+                                shade = 2;
+                            } else if dd >= len + 0.035 && shade == 0 {
+                                shade = 1;
+                            } else if dd >= 0.0 && dd < len {
+                                shade = 0;
+                            }
+                        }
+                        if shade == 2 {
+                            c = [0.68, 0.76, 0.86];
+                        } else if shade == 1 {
+                            c = [0.87, 0.9, 0.95];
+                        }
+                    }
+                    if hash3((lp * 14.0).floor() + n * 2.0) < 0.12 {
+                        c = mul(c, 0.96);
+                    }
+                    (c, false, 1.0, 1)
                 }
             }
-            if hash3((lp * 14.0).floor() + n * 2.0) < 0.12 {
-                c = mul(c, 0.96);
-            }
-            (c, false, 1.0, 1)
         }
         20 => match slot {
-            // 史萊姆王:綠色半透明外殼、裡面深一點的身體、氣泡、金皇冠上鑲紅藍寶石
+            // 凝膠王:大一號的水滴,深綠一點,頭上金皇冠鑲紅藍寶石
             0 => {
-                let e = rel[u].min(size[u] - rel[u]).min(rel[v]).min(size[v] - rel[v]);
-                let (mut c, mut al) = ([0.5, 0.9, 0.42], 0.38);
-                if e < 0.03 {
-                    (c, al) = ([0.68, 0.98, 0.6], 0.82);
-                }
-                if n.y > 0.5 {
-                    c = mix(c, [0.75, 1.0, 0.68], 0.4);
-                    al += 0.1;
-                }
-                let (fx, fy) = (rel.x / size.x, rel.y / size.y);
-                if n.z > 0.5 && (0.08..0.16).contains(&fx) && (0.62..0.9).contains(&fy) {
-                    (c, al) = ([0.92, 1.0, 0.9], 0.85);
-                }
-                (c, false, al, 2)
+                let (c, _) = jelly([0.42, 0.78, 0.4], lp, n, rel, size, top_y(lp), pf);
+                (c, false, 1.0, 2)
             }
-            1 => ([0.3, 0.68, 0.3], false, 1.0, 1),
+            1 => ([0.3, 0.6, 0.3], false, 1.0, 1),
             4 => ([0.8, 0.98, 0.74], false, 1.0, 2),
             _ => {
                 let gold = [0.96, 0.74, 0.22];
@@ -893,7 +1063,7 @@ fn skin(pat: u8, slot: usize, pi: usize, lp: Vec3, n: Vec3, d: usize, a: Vec3, b
                 let line = ring % 2 == 1 && !gap;
                 return (if line { [0.6, 1.0, 0.42] } else { [0.12, 0.36, 0.1] }, true, 1.0, 2);
             }
-            let (c, g, al, mode) = skin(12, slot, pi, lp, n, d, a, b, face, face_part);
+            let (c, g, al, mode) = skin(12, slot, pi, lp, n, d, a, b, face, face_part, eyes);
             if slot == 0 && n.y.abs() < 0.5 && hash3((lp * 10.0).floor() + n * 4.0) < 0.035 {
                 return (mix([0.34, 0.5, 0.18], [0.5, 0.62, 0.24], hash3((lp * 24.0).floor())), false, 1.0, 1);
             }
@@ -926,7 +1096,7 @@ fn skin(pat: u8, slot: usize, pi: usize, lp: Vec3, n: Vec3, d: usize, a: Vec3, b
                     let c = if fu < 0.16 || fu > 0.84 || fv > 0.86 || (0.44..0.56).contains(&fu) { gold } else { blue };
                     (c, false, 1.0, 2)
                 }
-                _ => skin(11, 0, pi, lp, n, d, a, b, face, face_part),
+                _ => skin(11, 0, pi, lp, n, d, a, b, face, face_part, eyes),
             }
         }
         23 => {
@@ -936,7 +1106,7 @@ fn skin(pat: u8, slot: usize, pi: usize, lp: Vec3, n: Vec3, d: usize, a: Vec3, b
                 let h = hash3((lp * 18.0).floor() + n * 3.0) * 0.18;
                 return (mix([0.92, 0.26, 0.04], [1.0, 0.6, 0.14], (t + h).min(1.0)), true, 1.0, 2);
             }
-            skin(18, slot, pi, lp, n, d, a, b, face, face_part)
+            skin(18, slot, pi, lp, n, d, a, b, face, face_part, eyes)
         }
         24 => {
             // 冰霜巨人:淡藍的石塊、頂面積雪往下滴、胸口發光的藍水晶、頭上冰皇冠
@@ -1060,7 +1230,7 @@ pub(crate) fn bake(kd: &Kind, pet: bool) -> Vec<(Joint, [Option<Mesh>; 6])> {
                                 let along = if n.x.abs() > 0.5 { lp.z } else { lp.x };
                                 pet_skin(kd.pat, cslot, base, lp, n, a, b, along, pi as f32)
                             } else {
-                                skin(kd.pat, cslot, pi, lp, n, d, a, b, face, fl & 16 != 0)
+                                skin(kd.pat, cslot, pi, lp, n, d, a, b, face, fl & 16 != 0, kd.pal[3][3] == 3)
                             };
                             let edge = nu >= 3 && nv >= 3 && (iu == 0 || iu == nu - 1 || iv == 0 || iv == nv - 1);
                             let k = if mode == 2 { 1.0 } else { detail(lp, n, edge, top, mode == 0) };
@@ -1113,8 +1283,8 @@ pub(crate) fn bake(kd: &Kind, pet: bool) -> Vec<(Joint, [Option<Mesh>; 6])> {
                 }
             }
         }
-        // 臉:前面兩隻眼睛(浮出來一點點)
-        if fl & 16 != 0 {
+        // 臉:前面兩隻眼睛(浮出來一點點);眼睛欄第 4 個值 3 = 貼圖自己畫
+        if fl & 16 != 0 && (kd.pal[3][3] != 3 || pet) {
             let (w, hh) = (b.x - a.x, b.y - a.y);
             let er = w.min(hh) * 0.12;
             let ec = kd.pal[3];
@@ -1137,6 +1307,39 @@ pub(crate) fn bake(kd: &Kind, pet: bool) -> Vec<(Joint, [Option<Mesh>; 6])> {
                     let er = w.min(hh) * 0.17;
                     lit.quad(rect(cx - er * 0.6, cy - er * 1.2, cx + er * 0.6, cy + er * 1.2, z), n, [0.98, 0.82, 0.25]);
                     lit.quad(rect(cx - er * 0.45, cy - er * 0.45, cx + er * 0.45, cy + er * 0.45, z + 0.001), n, [0.05, 0.05, 0.05]);
+                } else if paint && matches!(kd.pat, 13 | 20) {
+                    // 凝膠:圓一點的大眼睛、亮點,旁邊粉紅臉頰
+                    let er = er * 2.1;
+                    let cx = (a.x + b.x) * 0.5 + sgn * w * 0.19;
+                    let cy = a.y + hh * 0.58;
+                    let (ex, ey) = (er * 0.75, er * 1.05);
+                    lit.quad(rect(cx - ex, cy - ey, cx + ex, cy + ey, z), n, [0.149, 0.145, 0.188]);
+                    let (gx0, gx1) = if sgn > 0.0 { (cx + ex * 0.05, cx + ex * 0.8) } else { (cx - ex * 0.8, cx - ex * 0.05) };
+                    lit.quad(rect(gx0, cy + ey * 0.2, gx1, cy + ey * 0.9, z + 0.001), n, [1.0, 1.0, 1.0]);
+                    if kd.pat == 20 {
+                        let bx = cx + sgn * er * 1.9;
+                        lit.quad(rect(bx - er * 0.9, cy - er * 2.0, bx + er * 0.9, cy - er * 1.3, z), n, [0.98, 0.62, 0.66]);
+                    }
+                    if sgn > 0.0 && kd.pat == 13 {
+                        // 凝膠:小小的笑嘴(U 形)
+                        let (mx, my, t) = ((a.x + b.x) * 0.5, cy - er * 1.9, er * 0.34);
+                        let ink = [0.2, 0.16, 0.2];
+                        lit.quad(rect(mx - er * 0.7, my - t, mx + er * 0.7, my, z), n, ink);
+                        for side in [-1.0f32, 1.0] {
+                            let ox = mx + side * er * 0.7;
+                            lit.quad(rect(ox - t * 0.5, my - t, ox + t * 0.5, my + t * 1.2, z), n, ink);
+                        }
+                    } else if sgn > 0.0 {
+                        // 嘴巴 ω:兩個小 U
+                        let (mx, my, t) = ((a.x + b.x) * 0.5, cy - er * 2.0, er * 0.34);
+                        let ink = [0.2, 0.16, 0.2];
+                        for side in [-1.0f32, 1.0] {
+                            let ox = mx + side * er * 0.55;
+                            lit.quad(rect(ox - er * 0.55, my - t, ox + er * 0.55, my, z), n, ink);
+                            lit.quad(rect(ox + side * er * 0.55 - t * 0.5, my - t, ox + side * er * 0.55 + t * 0.5, my + t * 1.4, z), n, ink);
+                        }
+                        lit.quad(rect(mx - t * 0.5, my - t, mx + t * 0.5, my + t * 1.4, z), n, ink);
+                    }
                 } else if paint {
                     let (ex, ey) = (er * 0.6, er * 1.2);
                     lit.quad(rect(cx - ex, cy - ey, cx + ex, cy + ey, z), n, [0.149, 0.145, 0.188]);
@@ -1293,7 +1496,7 @@ struct Look1 {
     hurt: bool,
     /// 跟著亮度變暗的材質(發光的部分另一個,永遠是亮的)
     lit: Handle<CharMaterial>,
-    /// 半透明的部分(史萊姆的外殼)用的,也跟著亮度變暗
+    /// 半透明的部分(霧影腳下的霧)用的,也跟著亮度變暗
     clear: Option<Handle<CharMaterial>>,
     /// 走路的擺動(慢慢變大變小)
     wa: f32,

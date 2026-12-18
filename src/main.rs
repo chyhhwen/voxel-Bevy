@@ -386,8 +386,15 @@ pub struct Me {
     space_t: f32,
 }
 
-#[derive(Component)]
-struct Hud;
+/// 左上面板(座標、任務、操作說明)和小地圖下面那兩行
+#[derive(Component, Clone, Copy, PartialEq)]
+enum Hud {
+    Coord,
+    /// 任務:0 = 新手引導(主線),1 = 村子的任務
+    Quest(u8),
+    Extra,
+    Info,
+}
 #[derive(Component)]
 struct HudAim;
 #[derive(Component)]
@@ -608,8 +615,9 @@ fn setup(
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::RENDER_WORLD,
         );
-        img.sampler = ImageSampler::nearest();
-        icon_set.cube.insert(id, ic.size == 32);
+        // 自己畫的圖示比格子大,縮小時要平滑;程式畫的像素畫保持銳利
+        img.sampler = if ic.size == icons::ART_SIZE { ImageSampler::linear() } else { ImageSampler::nearest() };
+        icon_set.cube.insert(id, ic.size >= 32);
         icon_set.img.insert(id, images.add(img));
     }
     for k in 0..theme::GLYPH_COUNT {
@@ -706,6 +714,8 @@ fn setup(
         Some(v) => ([v[0], v[1], v[2]], v[3], v[4], (v[5].max(0.0) as usize).min(items::HOT - 1)),
         None => ([0.5, 0.0, 0.5], 0.0, -0.2, 0),
     };
+    // VOXEL_HOLD=k:拍照時手上拿快捷欄第 k 格
+    let slot = std::env::var("VOXEL_HOLD").ok().and_then(|v| v.parse::<usize>().ok()).map_or(slot, |k| k.min(items::HOT - 1));
     let mut inv0 = Inv::new(bag, slot);
     inv0.creative = cre_on;
     inv0.cinv = cinv;
@@ -739,22 +749,51 @@ fn setup(
             ..default()
         })
         .with_children(|p| {
-            p.spawn((Text::new("+"), tf(28.0)));
+            // 小圓點:中間白點、外面一圈淡淡的黑邊
+            p.spawn((
+                Node { width: px(5), height: px(5), border_radius: BorderRadius::all(px(3)), ..default() },
+                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.9)),
+                Outline::new(px(1), px(0), Color::srgba(0.0, 0.0, 0.0, 0.45)),
+            ));
         });
-    // 左上:日子、季節、時間、區域
+    // 左上:半透明面板,一行座標、金色的任務、淡色的操作說明
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(10),
+                top: px(10),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(3),
+                padding: UiRect::axes(px(12), px(8)),
+                border_radius: BorderRadius::all(px(6)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.06, 0.07, 0.1, 0.55)),
+        ))
+        .with_children(|p| {
+            p.spawn((Text::new(""), tf(16.0), TextShadow::default(), Hud::Coord));
+            for k in 0..2 {
+                p.spawn((Text::new(""), tf(16.0), TextColor(theme::GOLD), TextShadow::default(), Node { display: Display::None, ..default() }, Hud::Quest(k)))
+                    .with_child((TextSpan::new(""), tf(16.0), TextColor(Color::WHITE)));
+            }
+            p.spawn((Text::new(""), tf(13.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.72)), TextShadow::default(), Node { display: Display::None, max_width: px(460), ..default() }, Hud::Extra));
+        });
+    // 小地圖下面:日子、季節、時間、天氣、金幣,下一行地區
     commands.spawn((
         Text::new(""),
-        tf(17.0),
+        tf(14.0),
         TextShadow::default(),
-        Node { position_type: PositionType::Absolute, left: px(10), top: px(8), ..default() },
-        Hud,
+        TextLayout::justify(Justify::Center),
+        Node { position_type: PositionType::Absolute, right: px(10), top: px(206), width: px(192), justify_content: JustifyContent::Center, ..default() },
+        Hud::Info,
     ));
-    // 右上:看著的方塊
+    // 右上(資訊下面):看著的方塊
     commands.spawn((
         Text::new(""),
         tf(15.0),
         TextShadow::default(),
-        Node { position_type: PositionType::Absolute, right: px(12), top: px(8), ..default() },
+        Node { position_type: PositionType::Absolute, right: px(12), top: px(254), ..default() },
         HudAim,
     ));
     // 受傷變紅(四周)、被擊倒
@@ -1129,25 +1168,34 @@ fn movement(
                 me.body.flying = false;
                 inv.show_hint("生存模式", 1.2);
             } else {
-                inv.toast("創造模式:背包裡有全部物品(無限),連按兩下空白鍵飛行");
+                inv.toast("創造模式:背包裡有全部物品(無限),按 F 飛行");
             }
         }
         // 翅膀(生存模式):戴著就能飛,跟創造模式一樣連按兩下空白鍵
         let wing = if inv.creative { None } else { wings::worn_tier(&g.worn) };
-        if keys.just_pressed(KeyCode::Space) && (inv.creative || wing.is_some()) && !dead {
+        // F:起飛 / 降落(連按兩下空白鍵也行)
+        let mut fly_key = keys.just_pressed(KeyCode::KeyF);
+        if keys.just_pressed(KeyCode::Space) {
             let now = inv.clock_now();
             if now - me.space_t < 0.3 {
+                fly_key = true;
+                me.space_t = -9.0;
+            } else {
+                me.space_t = now;
+            }
+        }
+        if keys.just_pressed(KeyCode::KeyF) && !(inv.creative || wing.is_some()) && !dead {
+            inv.show_hint("要戴翅膀才能飛", 1.5);
+        } else if fly_key && (inv.creative || wing.is_some()) && !dead {
+            {
                 if !me.body.flying && !inv.creative && wings::no_fly(&g.story, me.body.pos) {
                     inv.show_hint("這裡不能飛", 1.5);
                 } else {
                     me.body.flying = !me.body.flying;
                     me.body.g = if me.body.flying { 3.0 } else { 0.0 };
                     me.body.glide = !me.body.flying && !inv.creative;
-                    inv.show_hint(if me.body.flying { "飛行中 · 空白鍵上升 · Shift 下降 · 連按兩下空白鍵落下" } else { "停止飛行" }, 2.0);
+                    inv.show_hint(if me.body.flying { "飛行中 · 空白鍵上升 · Shift 下降 · F 降落" } else { "降落" }, 2.0);
                 }
-                me.space_t = -9.0;
-            } else {
-                me.space_t = now;
             }
         }
         if me.body.flying && !inv.creative {
@@ -1338,7 +1386,7 @@ fn interact(
     // ---- 打怪:準心附近有怪物就打牠(按一下打一下),沒有才挖 ----
     let p = me.body.pos;
     let aimed = g.herd().under_aim(p, look).is_some();
-    if aimed && (mouse.just_pressed(MouseButton::Left) || keys.just_pressed(KeyCode::KeyF)) {
+    if aimed && mouse.just_pressed(MouseButton::Left) {
         let it = items::info(held);
         let sword = matches!(it.tool, Some((items::Tool::Sword, _)));
         let r = g.rnd();
@@ -1352,7 +1400,7 @@ fn interact(
     // ---- 挖 ----
     if aimed {
         g.mining.at = None;
-    } else if mouse.pressed(MouseButton::Left) || keys.pressed(KeyCode::KeyF) {
+    } else if mouse.pressed(MouseButton::Left) {
         mine(&mut g, &mut inv, me, eye, look, dt);
     } else {
         g.mining.at = None;
@@ -1831,7 +1879,7 @@ fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f32; 3], dt:
     }
     // 礦石裡偶爾藏著寵物蛋
     let egg = if got == block::DIAMOND && g.rnd() < 0.08 {
-        Some((block::EGG3, "鑽石礦裡藏著一顆龍蛋!"))
+        Some((block::EGG3, "翠玉礦裡藏著一顆龍蛋!"))
     } else if got == block::STONE && c[1] < 8 && g.rnd() < 0.005 {
         Some((block::EGG3 - 1, "石頭裡挖出一顆稀有寵物蛋!"))
     } else {
@@ -2018,8 +2066,8 @@ fn hud(
     me: Single<(&Me, &Transform)>,
     inv: Res<Inv>,
     mut materials: ResMut<Assets<VoxelMaterial>>,
-    mut text: Single<&mut Text, (With<Hud>, Without<HudAim>)>,
-    mut aim: Single<&mut Text, (With<HudAim>, Without<Hud>)>,
+    (mini, mut parts, mut spans): (Option<Res<crate::minimap::Mini>>, Query<(&Hud, &mut Text, &mut Node, Option<&Children>), Without<HudAim>>, Query<&mut TextSpan>),
+    mut aim: Single<(&mut Text, &mut Node), (With<HudAim>, Without<Hud>)>,
 ) {
     let (me, tf) = me.into_inner();
     let p = me.body.pos;
@@ -2029,12 +2077,12 @@ fn hud(
     let help = if inv.open {
         ""
     } else if grabbed(&cursor) {
-        "WASD 走  Shift 跑  空白鍵 跳  左鍵/F 按住挖  右鍵/E 放、用  1–6 換  I 背包  Q 丟  T 快轉  C 飛  Esc 放開滑鼠"
+        "WASD 走  Shift 跑  空白鍵 跳  左鍵 按住挖  右鍵/E 放、用  1–6 換  I 背包  Q 丟  T 快轉  F 起飛/降落  C 創造模式  Esc 放開滑鼠"
     } else {
         "點一下畫面開始玩"
     };
-    text.0 = format!(
-        "第 {} 天  {}  {:02}:{:02}  {}  金幣 {}\n{}  x {:.0}  y {:.0}  z {:.0}{}\n{}",
+    let info = format!(
+        "第 {} 天  {}  {:02}:{:02}  {}  金幣 {}\n{}",
         clock.day,
         SEASONS[clock.season()],
         mins / 60,
@@ -2042,6 +2090,9 @@ fn hud(
         weather::NAMES[clock.weather as usize],
         wallet.coins,
         region,
+    );
+    let coord = format!(
+        "座標: X: {:.0}  Y: {:.0}  Z: {:.0}{}",
         p[0],
         p[1],
         p[2],
@@ -2049,22 +2100,56 @@ fn hud(
             (true, true) => "  創造模式 · 飛行中",
             (true, false) => "  創造模式",
             _ => "",
-        },
-        help
+        }
     );
+    // 任務:新手引導是主線,村子的任務排在下面
+    let tq = tut_line(&tut);
+    let qline = quests.hud(&|id| inv.bag.count(id));
+    let vq = (!qline.is_empty() && !inv.creative).then(|| ("任務".to_string(), qline.trim_start_matches("任務:").to_string()));
+    let mut extra = help.to_string();
     let buffs = farm::buff_text(&farm);
     if !buffs.is_empty() {
-        text.0 += &format!("\n料理效果:{buffs}");
+        extra = if extra.is_empty() { format!("料理效果:{buffs}") } else { format!("料理效果:{buffs}\n{extra}") };
+    }
+    // 小地圖按 M 會放大,下面的字跟著往下
+    let map = if mini.is_some_and(|m| m.big) { 128.0 * 3.0 } else { 64.0 * 3.0 };
+    for (part, mut t, mut node, kids) in &mut parts {
+        let (main, rest, show) = match *part {
+            Hud::Coord => (coord.clone(), None, true),
+            Hud::Extra => (extra.clone(), None, !extra.is_empty()),
+            Hud::Info => {
+                if node.top != px(map + 14.0) {
+                    node.top = px(map + 14.0);
+                    node.width = px(map);
+                }
+                (info.clone(), None, !inv.open)
+            }
+            Hud::Quest(k) => match if k == 0 { tq.clone() } else { vq.clone() } {
+                Some((l, w)) => (l, Some(format!("  ·  {w}")), true),
+                None => (String::new(), None, false),
+            },
+        };
+        let d = if show { Display::Flex } else { Display::None };
+        if node.display != d {
+            node.display = d;
+        }
+        if t.0 != main {
+            t.0 = main;
+        }
+        if let (Some(r), Some(kids)) = (rest, kids)
+            && let Some(&c) = kids.first()
+            && let Ok(mut sp) = spans.get_mut(c)
+            && sp.0 != r
+        {
+            sp.0 = r;
+        }
+    }
+    let aim_top = px(map + 62.0);
+    if aim.1.top != aim_top {
+        aim.1.top = aim_top;
     }
     let mut mob_list: Vec<&mobs::Mob> = mob_q.iter().collect();
     mob_list.sort_by_key(|m| m.id);
-    let qline = quests.hud(&|id| inv.bag.count(id));
-    if !qline.is_empty() && !inv.creative {
-        text.0 += &format!("\n{qline}");
-    }
-    if let Some(t) = tut_line(&tut) {
-        text.0 += &format!("\n{t}");
-    }
     // 挖的裂痕:傳給著色器
     let mine = match mining.at {
         Some((c, p)) if p > 0.0 => {
@@ -2083,7 +2168,7 @@ fn hud(
     let look = tf.forward().to_array();
     let eye = tf.translation.to_array();
     let block_d = physics::target(&world, eye, look, false).map_or(f32::INFINITY, |h| dist3(eye, h.block));
-    aim.0 = if let Some(i) = people::pick(&people::spots(&story, &folk), eye, look, block_d) {
+    aim.0.0 = if let Some(i) = people::pick(&people::spots(&story, &folk), eye, look, block_d) {
         format!("{} · 右鍵說話", village::NPCS[i].n)
     } else if let Some(i) = pets.view().pick(eye, look, block_d) {
         pets.view().tip(i, inv.held(), clock.day)
@@ -2135,22 +2220,31 @@ fn combat_ui(
     mut inv: ResMut<Inv>,
     window: Single<&Window, With<PrimaryWindow>>,
     button: Query<(&ComputedNode, &UiGlobalTransform), With<RespawnButton>>,
-    mut hearts: Query<(&ui::HeartFill, &mut Node)>,
-    mut row: Query<(&ui::Heart, &mut Visibility), (Without<DmgOverlay>, Without<DeadOverlay>)>,
+    mut hp_ui: Query<(&ui::HpBar, Option<&mut Node>, Option<&mut Text>, &mut Visibility), (Without<DmgOverlay>, Without<DeadOverlay>)>,
     mut dmg: Single<(&mut BackgroundGradient, &mut Visibility), (With<DmgOverlay>, Without<DeadOverlay>)>,
-    mut dead_ui: Single<&mut Visibility, (With<DeadOverlay>, Without<DmgOverlay>, Without<ui::Heart>)>,
+    mut dead_ui: Single<&mut Visibility, (With<DeadOverlay>, Without<DmgOverlay>, Without<ui::HpBar>)>,
 ) {
     let creative = inv.creative;
     let hp = health.hp;
     let max = health.max;
-    for (h, mut n) in hearts.iter_mut() {
-        let v = hp - h.0 as i32 * 2;
-        n.width = percent(if v >= 2 { 100.0 } else if v > 0 { 50.0 } else { 0.0 });
-    }
-    // 生命上限多少就顯示幾顆心(一顆 2 點)
-    let shown = ((max + 1) / 2) as usize;
-    for (h, mut v) in row.iter_mut() {
-        *v = if creative || h.0 >= shown { Visibility::Hidden } else { Visibility::Inherited };
+    // 生命條:照比例填滿,上面寫數字;創造模式不用看血
+    for (b, n, t, mut v) in hp_ui.iter_mut() {
+        match b {
+            ui::HpBar::Box => *v = if creative { Visibility::Hidden } else { Visibility::Inherited },
+            ui::HpBar::Fill => {
+                if let Some(mut n) = n {
+                    n.width = percent(100.0 * hp.max(0) as f32 / max.max(1) as f32);
+                }
+            }
+            ui::HpBar::Text => {
+                if let Some(mut t) = t {
+                    let s = format!("生命 {} / {}", hp.max(0), max);
+                    if t.0 != s {
+                        t.0 = s;
+                    }
+                }
+            }
+        }
     }
     // 四周的紅:被擊倒、剛被打、血少的時候一直微微閃
     let h = &health;
@@ -2314,7 +2408,7 @@ fn prog_ctx(g: &Game) -> prog::Ctx {
 
 /// 新手引導的六步
 const TUT: [&str; 6] = [
-    "用 W A S D 走幾步",
+    "用 WASD 移動",
     "點一下畫面,再移動滑鼠看看四周",
     "對準一個方塊,按住左鍵把它挖掉",
     "按 1 拿泥土,對著地面按右鍵放下",
@@ -2360,14 +2454,14 @@ fn tut_tick(g: &mut Game, inv: &mut Inv, feet: [f32; 3], yaw: f32, dt: f32) {
         tut_mark(g, inv, 4);
     }
 }
-fn tut_line(t: &Tut) -> Option<String> {
+fn tut_line(t: &Tut) -> Option<(String, String)> {
     let v = t.on?;
     let n = v.count_ones() as usize;
     if t.ok > 0.0 {
-        return Some(format!("新手引導 {n} / 6  ✓ 做得好!"));
+        return Some((format!("主線任務 ({n}/6)"), "✓ 做得好!".to_string()));
     }
     let k = (0..6).find(|k| v >> k & 1 == 0)?;
-    Some(format!("新手引導 {} / 6  → {}", n + 1, TUT[k]))
+    Some((format!("主線任務 ({}/6)", n + 1), TUT[k].to_string()))
 }
 
 /// 成就和任務:把這一格發生的事算進去;每 2 秒看地區、地城寶箱房、穿的裝備,看有沒有新成就
@@ -2707,12 +2801,41 @@ fn screenshot_and_quit(
                 inv.chest = Some([x, y, z]);
             }
             // mobs:清出一塊平地(只在示範用的世界)
-            if want.contains("mobs") || want.contains("fight") || want.split(',').any(|x| matches!(x, "pets" | "petfeed" | "eggs" | "poses" | "crowd" | "wings" | "fly" | "wall" | "flank" | "roar" | "petplay")) {
+            if want.contains("mobs") || want.contains("fight") || want.split(',').any(|x| matches!(x, "pets" | "petfeed" | "eggs" | "poses" | "crowd" | "wings" | "fly" | "wall" | "flank" | "roar" | "petplay" | "blocks" | "lantern")) {
                 let p = me.body.pos.map(|v| v.floor() as i32);
                 for x in p[0] - 10..=p[0] + 10 {
                     for z in p[2] - 10..=p[2] + 10 {
                         for y in p[1] - 1..world::CH {
                             g.world.set(x, y, z, if y == p[1] - 1 { block::GRASS } else { block::AIR });
+                        }
+                    }
+                }
+            }
+            // lantern:前面 5 格擺三支竹燈籠(看模型和光用)
+            if want.split(',').any(|x| x == "lantern") {
+                let p = me.body.pos.map(|v| v.floor() as i32);
+                let a = me.yaw + std::f32::consts::PI;
+                let (fx, fz) = (a.sin().round() as i32, a.cos().round() as i32);
+                let (rx, rz) = (fz, -fx);
+                for col in [-2, 0, 2] {
+                    g.world.set(p[0] + fx * 5 + rx * col, p[1], p[2] + fz * 5 + rz * col, block::TORCH);
+                }
+            }
+            // blocks:前面 6 格排一面牆,所有畫過的方塊(看貼圖用)
+            if want.split(',').any(|x| x == "blocks") {
+                let p = me.body.pos.map(|v| v.floor() as i32);
+                let a = me.yaw + std::f32::consts::PI;
+                let (fx, fz) = (a.sin().round() as i32, a.cos().round() as i32);
+                let (rx, rz) = (fz, -fx);
+                let ids: [u8; 41] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 76, 80, 81, 82, 83, 85];
+                for (k, &b) in ids.iter().enumerate() {
+                    let (col, row) = ((k % 14) as i32 - 7, (k / 14) as i32);
+                    let d = 11;
+                    let (x, z) = (p[0] + fx * d + rx * col, p[2] + fz * d + rz * col);
+                    g.world.set(x, p[1] + row, z, b);
+                    for y in p[1]..p[1] + row {
+                        if g.world.get(x, y, z) == block::AIR {
+                            g.world.set(x, y, z, block::STONE);
                         }
                     }
                 }

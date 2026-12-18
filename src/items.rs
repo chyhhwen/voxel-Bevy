@@ -24,7 +24,7 @@ pub const BUCKET: Id = 161;
 pub const WATER_BUCKET: Id = 162;
 pub const FERT: Id = 163;
 pub const LAVA_BUCKET: Id = 164;
-/// 各區域怪物掉的素材(850 + 區域):史萊姆凝膠、樹精之心、沙漠琥珀、熔岩核心、寒冰結晶
+/// 各區域怪物掉的素材(850 + 區域):凝膠滴、樹精之心、沙漠琥珀、熔岩核心、寒冰結晶
 pub const MAT0: Id = 850;
 /// 法杖(魔法師)、技能書(四本,順序:劍士、弓手、魔法師、召喚師)、修練卷軸
 pub const STAFF: Id = 800;
@@ -33,7 +33,7 @@ pub const SCROLL: Id = 820;
 pub const SCROLL2: Id = 821;
 /// Boss 召喚石(860 + 區域):在那一區的祭壇旁邊右鍵叫出牠的 Boss(arena.rs)
 pub const BOSS0: Id = 860;
-pub const BOSS_N: [&str; 5] = ["史萊姆王", "古樹王", "沙漠法老", "熔岩巨獸", "冰霜巨人"];
+pub const BOSS_N: [&str; 5] = ["凝膠王", "古樹王", "沙漠法老", "熔岩巨獸", "冰霜巨人"];
 /// 藍圖(700 + k):一次蓋好一棟建築;名字和市集價格
 pub const BP0: Id = 700;
 /// 藍圖是第幾種
@@ -41,7 +41,7 @@ pub fn bp_index(id: Id) -> Option<usize> {
     (BP0..BP0 + BP_LIST.len() as Id).contains(&id).then(|| (id - BP0) as usize)
 }
 pub const BP_LIST: [(&str, u32); 5] = [("鳥居", 250), ("枯山水庭園", 400), ("民家", 900), ("神社", 1600), ("五重塔", 4200)];
-pub const MATS: [(&str, u32); 5] = [("史萊姆凝膠", 8), ("樹精之心", 20), ("沙漠琥珀", 20), ("熔岩核心", 30), ("寒冰結晶", 30)];
+pub const MATS: [(&str, u32); 5] = [("凝膠滴", 8), ("樹精之心", 20), ("沙漠琥珀", 20), ("熔岩核心", 30), ("寒冰結晶", 30)];
 /// 兩種斜坡物品:放下去才決定是哪一塊(方向、轉角)
 pub const STEEP: Id = slope_id(0, 0, 0) as Id;
 pub const GENTLE: Id = slope_id(1, 0, 0) as Id;
@@ -77,7 +77,7 @@ pub struct Info {
 }
 
 /// 工具的四種材料等級:名字、用什麼做
-pub const TMAT: [(&str, Id); 5] = [("", 0), ("木", WOOD as Id), ("石", STONE as Id), ("鐵", IRON_INGOT), ("鑽石", DIAMOND_ITEM)];
+pub const TMAT: [(&str, Id); 5] = [("", 0), ("竹", WOOD as Id), ("石", STONE as Id), ("銅", IRON_INGOT), ("翠玉", DIAMOND_ITEM)];
 /// 工具種類:種類、名字、第一個編號、要幾個材料、基本傷害、有幾級
 const TKIND: [(Tool, &str, Id, u16, i32, u8); 5] = [
     (Tool::Pick, "鎬", 110, 3, 2, 4),
@@ -105,11 +105,11 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     put(WOOD, b("木頭", 1.3, Some(Axe), 0, 0, 2));
     put(LEAF, b("樹葉", 0.3, None, 0, 0, 0));
     put(GLASS, b("玻璃", 0.4, None, 0, 0, 2));
-    put(TORCH, b("火把", 0.1, None, 0, 0, 0));
+    put(TORCH, b("竹燈籠", 0.1, None, 0, 0, 0));
     put(STONE, b("石頭", 1.6, Some(Pick), 1, 0, 1));
     put(COAL, b("煤礦", 2.2, Some(Pick), 1, COAL_ITEM, 0));
-    put(IRON, b("鐵礦", 2.8, Some(Pick), 2, IRON_INGOT, 0));
-    put(DIAMOND, b("鑽石礦", 4.2, Some(Pick), 3, DIAMOND_ITEM, 0));
+    put(IRON, b("銅礦", 2.8, Some(Pick), 2, IRON_INGOT, 0));
+    put(DIAMOND, b("翠玉礦", 4.2, Some(Pick), 3, DIAMOND_ITEM, 0));
     put(GRASS, b("草地", 0.6, Some(Shovel), 0, DIRT as Id, 0));
     put(FARM, b("耕地", 0.55, Some(Shovel), 0, DIRT as Id, 0));
     put(FARM_W, b("濕潤的耕地", 0.55, Some(Shovel), 0, DIRT as Id, 0));
@@ -119,7 +119,7 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     put(TALL, b("雜草", 0.05, None, 0, 0, 0));
     put(SPRINK, b("灑水器", 0.4, None, 0, 0, 60));
     put(SPRINK2, b("高級灑水器", 0.4, None, 0, 0, 200));
-    put(BED, b("床", 0.4, None, 0, 0, 30));
+    put(BED, b("被褥", 0.4, None, 0, 0, 30));
     put(PLANK, b("木板", 1.0, Some(Axe), 0, 0, 1));
     put(22, Info { st: 16, ..b("寵物蛋", 0.3, None, 0, 0, 60) });
     put(23, Info { st: 16, ..b("稀有寵物蛋", 0.3, None, 0, 0, 200) });
@@ -158,8 +158,8 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     it.insert(DARK_CORE, m("暗核", 0, 10));
     it.insert(STICK, m("木棒", 0, 0));
     it.insert(COAL_ITEM, m("煤炭", 0, 5));
-    it.insert(IRON_INGOT, m("鐵錠", 0, 15));
-    it.insert(DIAMOND_ITEM, m("鑽石", 0, 80));
+    it.insert(IRON_INGOT, m("銅錠", 0, 15));
+    it.insert(DIAMOND_ITEM, m("翠玉", 0, 80));
     for (k, name, first, _, d, tiers) in TKIND {
         for t in 1..=tiers {
             let spd = ((1.0 + t as f32 * 1.9) * 10.0).round() / 10.0;
@@ -169,10 +169,10 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
         }
     }
     it.insert(CAN, m("澆水壺", 1, 0));
-    it.insert(BUCKET, m("水桶", 1, 0));
-    it.insert(WATER_BUCKET, m("裝水的水桶", 1, 0));
+    it.insert(BUCKET, m("竹筒", 1, 0));
+    it.insert(WATER_BUCKET, m("裝水的竹筒", 1, 0));
     it.insert(FERT, m("肥料", 0, 4));
-    it.insert(LAVA_BUCKET, m("裝岩漿的水桶", 1, 0));
+    it.insert(LAVA_BUCKET, m("岩漿陶壺", 1, 0));
     for (k, (name, sell)) in MATS.iter().enumerate() {
         it.insert(MAT0 + k as Id, m(name, 0, *sell));
     }
@@ -233,6 +233,11 @@ pub fn max_stack(id: Id) -> u16 {
         0 => 64,
         s => s,
     }
+}
+/// 畫面右下角會畫出來的手上東西:只有武器和工具(方塊、素材、食物都不畫)
+pub fn in_hand(id: Id) -> bool {
+    let i = info(id);
+    i.tool.is_some() || i.bow || i.dmg > 0 || matches!(id, CAN | BUCKET | WATER_BUCKET | LAVA_BUCKET) || crate::tools::of(id).is_some()
 }
 /// 拿在手上右鍵會放成方塊的(耕地、水、雜草不行)
 pub fn placeable(id: Id) -> bool {
@@ -719,7 +724,7 @@ fn how0(id: Id) -> String {
         return match k {
             Tool::Pick => format!(
                 "鎬:挖石頭和礦石,{}",
-                ["", "能挖石頭、煤礦", "也能挖鐵礦", "也能挖鑽石礦", "什麼礦都能挖,最快"][t as usize]
+                ["", "能挖石頭、煤礦", "也能挖銅礦", "也能挖翠玉礦", "什麼礦都能挖,最快"][t as usize]
             ),
             Tool::Sword => format!("劍:打怪物,每下 {} 點傷害", it.dmg),
             Tool::Axe => "斧頭:砍木頭、木板很快".into(),
@@ -729,17 +734,17 @@ fn how0(id: Id) -> String {
     }
     let s = match id {
         CAN => "對耕地右鍵澆水,周圍 3×3 濕潤一整天",
-        BUCKET => "對著水或岩漿右鍵,裝一桶",
+        BUCKET => "對著水或岩漿右鍵裝起來",
         LAVA_BUCKET => "右鍵把岩漿倒出來(碰到水變成火山岩)",
         WATER_BUCKET => "右鍵把水倒出來(稻米、甘蔗、芋頭要種在水旁邊)",
         FERT => "對耕地右鍵施肥,作物長快 50%",
         BOW => "右鍵射箭(背包裡要有箭)",
         ARROW => "弓的箭,用木頭做",
-        DARK_CORE => "怪物掉的,可以做火把和肥料",
-        STICK => "做工具和火把的材料",
-        COAL_ITEM => "做火把的材料",
-        IRON_INGOT => "做鐵工具、水桶、澆水壺、灑水器",
-        DIAMOND_ITEM => "做鑽石工具和高級灑水器,也很值錢",
+        DARK_CORE => "怪物掉的,可以做竹燈籠和肥料",
+        STICK => "做工具和竹燈籠的材料",
+        COAL_ITEM => "做竹燈籠的材料",
+        IRON_INGOT => "做銅工具、竹筒、澆水壺、灑水器",
+        DIAMOND_ITEM => "做翠玉工具和高級灑水器,也很值錢",
         STAFF => "魔法師的法杖:近戰每下 3 點傷害",
         SCROLL => "右鍵讀:經驗 +40",
         SCROLL2 => "右鍵讀:經驗 +200",
@@ -777,7 +782,7 @@ fn how0(id: Id) -> String {
         return "料理材料,也可以賣錢".into();
     }
     if (22..=24).contains(&id) {
-        return "放在地上會孵出寵物,旁邊放火把孵得快一倍".into();
+        return "放在地上會孵出寵物,旁邊放竹燈籠孵得快一倍".into();
     }
     if let Some(j) = farm::dish_of(id) {
         return format!("右鍵吃掉:{}", farm::fx_text(&farm::DISHES[j]));
@@ -788,13 +793,13 @@ fn how0(id: Id) -> String {
     }
     if (MAT0..MAT0 + 5).contains(&id) {
         let k = (id - MAT0) as usize;
-        let mob = ["史萊姆", "樹精", "木乃伊", "熔岩怪", "雪怪"][k];
+        let mob = ["凝膠", "樹精", "木乃伊", "熔岩怪", "雪怪"][k];
         return format!("{}的{}掉的素材,可以賣錢", crate::terrain::REGION_NAMES[k], mob);
     }
     let b = id as u8;
     let s = match b {
         TORCH => "右鍵放下,照亮四周",
-        BED => "放下後,晚上對床右鍵睡到天亮",
+        BED => "放下後,晚上對被褥右鍵睡到天亮",
         _ if is_chest(b) => "右鍵放下,再對它右鍵打開:可以放 24 格東西;打破箱子時,裡面的東西會掉出來",
         SPRINK => "放在田裡,周圍 3×3 的耕地一直保持濕潤",
         SPRINK2 => "放在田裡,周圍 5×5 的耕地一直保持濕潤",

@@ -1,4 +1,4 @@
-//! 右上角的小地圖:你身邊 64 × 64 格(按 M 放大成 128 × 128),北邊朝上,一格 3 個像素。
+//! 右上角的圓形小地圖(外面一圈黃銅羅盤,標 N E S W):你身邊 64 × 64 格(按 M 放大成 128 × 128),北邊朝上,一格 3 個像素。
 //! 地面顏色是那一格最上面方塊的材質平均色(草和葉子照季節、水越深越暗、耕地和作物看得出來),高的地方亮一點。
 //! 地面走到另一格或每半秒重算;怪物(Boss 大一點、金色)、村民(❗ 黃、✓ 綠)、地城入口(紫)、你的寵物(白)和你
 //! 每 0.1 秒畫上去。照網頁版 drawMini / mapColour / mapNpcs 移過來。
@@ -78,10 +78,8 @@ pub fn setup(commands: &mut Commands, images: &mut Assets<Image>, pix: &[u8]) {
             top: px(10),
             width: px(64 * PX),
             height: px(64 * PX),
-            border: UiRect::all(px(2)),
             ..default()
         },
-        BorderColor::all(Color::srgba(0.0, 0.0, 0.0, 0.6)),
         MiniNode,
     ));
     commands.insert_resource(Mini { img, cols: colours(pix), ground: Vec::new(), at: (i32::MIN, 0, 0), t: 0.0, dots_t: 0.0, big: false });
@@ -275,6 +273,67 @@ pub fn draw(time: Res<Time>, world: Res<crate::world::World>, clock: Res<crate::
                 let near = (-1..=1).any(|oy| (-1..=1).any(|ox| inside(x + ox as f32 * 1.5, y + oy as f32 * 1.5, tip.0, tip.1, lx, ly, cx, cy) || inside(x + ox as f32 * 1.5, y + oy as f32 * 1.5, tip.0, tip.1, cx, cy, rx, ry)));
                 if near {
                     put(data, x, y, [0, 0, 0]);
+                }
+            }
+        }
+    }
+    compass(data, w);
+}
+
+/// 圓形外框:圓外透明,外面一圈黃銅羅盤(左上亮、右下暗,16 個刻度),四個方位字
+fn compass(data: &mut [u8], w: usize) {
+    const RING: f32 = 18.0;
+    let c = w as f32 / 2.0;
+    let r = c - RING;
+    for y in 0..w {
+        for x in 0..w {
+            let (dx, dy) = (x as f32 + 0.5 - c, y as f32 + 0.5 - c);
+            let d = (dx * dx + dy * dy).sqrt();
+            let o = (y * w + x) * 4;
+            if d <= r - 1.5 {
+                continue;
+            }
+            let px = if d > c - 0.5 {
+                [0, 0, 0, 0]
+            } else if d > c - 2.0 || d <= r {
+                [52, 36, 18, 255]
+            } else {
+                // 光從左上來
+                let lit = (-(dx + dy) / (d * std::f32::consts::SQRT_2) + 1.0) * 0.5;
+                let band = 1.0 - ((d - (r + c) / 2.0).abs() / (RING / 2.0)).powi(2) * 0.35;
+                let k = (0.62 + 0.5 * lit) * band;
+                let mut col = [196.0 * k, 150.0 * k, 70.0 * k];
+                // 刻度:每 22.5 度一條,靠內圈
+                let ang = dy.atan2(dx).rem_euclid(std::f32::consts::TAU);
+                let step = std::f32::consts::TAU / 16.0;
+                let off = ((ang / step).round() * step - ang).abs() * d;
+                let major = ((ang / step).round() as i32).rem_euclid(4) == 0;
+                if !major && off < 0.8 && d < r + 6.0 {
+                    col = [92.0, 64.0, 28.0];
+                }
+                [col[0].min(255.0) as u8, col[1].min(255.0) as u8, col[2].min(255.0) as u8, 255]
+            };
+            data[o..o + 4].copy_from_slice(&px);
+        }
+    }
+    const N: [u8; 7] = [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001];
+    const E: [u8; 7] = [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111];
+    const S: [u8; 7] = [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110];
+    const W: [u8; 7] = [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001];
+    let m = c - RING / 2.0;
+    for (g, (ox, oy), col) in [(N, (0.0, -m), [190u8, 36, 28]), (E, (m, 0.0), [58, 38, 16]), (S, (0.0, m), [58, 38, 16]), (W, (-m, 0.0), [58, 38, 16])] {
+        let (x0, y0) = ((c + ox - 5.0).round() as i32, (c + oy - 7.0).round() as i32);
+        for (row, bits) in g.iter().enumerate() {
+            for col_i in 0..5 {
+                if bits >> (4 - col_i) & 1 == 0 {
+                    continue;
+                }
+                for (sx, sy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let (x, y) = (x0 + col_i * 2 + sx, y0 + row as i32 * 2 + sy);
+                    if (0..w as i32).contains(&x) && (0..w as i32).contains(&y) {
+                        let o = (y as usize * w + x as usize) * 4;
+                        data[o..o + 4].copy_from_slice(&[col[0], col[1], col[2], 255]);
+                    }
                 }
             }
         }

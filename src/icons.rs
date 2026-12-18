@@ -421,18 +421,35 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
     ] {
         m.insert(item, shape_icon(tex, id));
     }
+    // 竹燈籠:竹竿、和紙燈箱、竹皮小屋頂
     m.insert(
         TORCH as Id,
         sprite(|s| {
-            for y in 6..15 {
-                s.set(7.0, y as f32, [138.0, 104.0, 60.0]);
-                s.set(8.0, y as f32, [104.0, 76.0, 42.0]);
+            for y in 9..16 {
+                let node = y == 12;
+                s.set(7.0, y as f32, if node { [96.0, 126.0, 62.0] } else { [138.0, 172.0, 86.0] });
+                s.set(8.0, y as f32, if node { [80.0, 106.0, 52.0] } else { [108.0, 140.0, 66.0] });
             }
-            s.set(7.0, 4.0, [255.0, 250.0, 205.0]);
-            s.set(8.0, 4.0, [255.0, 214.0, 92.0]);
-            s.set(7.0, 5.0, [255.0, 206.0, 80.0]);
-            s.set(8.0, 5.0, [245.0, 160.0, 40.0]);
-            s.set(7.0, 3.0, [255.0, 190.0, 70.0]);
+            for y in 3..9 {
+                for x in 5..11 {
+                    let frame = x == 5 || x == 10 || y == 3 || y == 8;
+                    let c = if frame {
+                        [84.0, 62.0, 40.0]
+                    } else if y == 5 {
+                        [236.0, 198.0, 132.0]
+                    } else if x == 6 || x == 9 {
+                        [255.0, 222.0, 160.0]
+                    } else {
+                        [255.0, 238.0, 190.0]
+                    };
+                    s.set(x as f32, y as f32, c);
+                }
+            }
+            for x in 4..12 {
+                s.set(x as f32, 2.0, if x == 4 || x == 11 { [62.0, 46.0, 32.0] } else { [92.0, 70.0, 46.0] });
+            }
+            s.set(7.0, 1.0, [70.0, 52.0, 36.0]);
+            s.set(8.0, 1.0, [70.0, 52.0, 36.0]);
         }),
     );
     m.insert(
@@ -716,7 +733,22 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
     farm_icons(&mut m);
     pet_icons(&mut m);
     stage7_icons(&mut m);
+    art_icons(&mut m);
     m
+}
+
+/// 玩家自己畫的方塊圖示(assets/art/icons.bin):每塊 1 byte 方塊編號 + 64×64 RGBA。
+/// 只換掉本來就有小圖的方塊(物品編號跟方塊編號一樣的)
+const ART: &[u8] = include_bytes!("../assets/art/icons.bin");
+pub const ART_SIZE: u32 = 64;
+fn art_icons(m: &mut HashMap<Id, Icon>) {
+    let n = (ART_SIZE * ART_SIZE * 4) as usize;
+    for r in ART.chunks_exact(1 + n) {
+        let id = r[0] as Id;
+        if let Some(ic) = m.get_mut(&id) {
+            *ic = Icon { size: ART_SIZE, rgba: r[1..].to_vec() };
+        }
+    }
 }
 
 const MAT_COL: [C; 5] = [[110.0, 206.0, 94.0], [112.0, 150.0, 60.0], [236.0, 164.0, 56.0], [255.0, 110.0, 32.0], [150.0, 214.0, 255.0]];

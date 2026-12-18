@@ -202,7 +202,7 @@ fn hash(x: i32, z: i32) -> f32 {
 /// 小模型的盒子(1/16 格)
 fn model_boxes(b: u8) -> Vec<[u8; 6]> {
     match b {
-        TORCH => vec![[7, 0, 7, 9, 10, 9]],
+        TORCH => vec![[7, 0, 7, 9, 9, 9], [5, 9, 5, 11, 14, 11], [4, 14, 4, 12, 15, 12], [7, 15, 7, 9, 16, 9]],
         LANTERN => vec![[4, 3, 4, 12, 13, 12], [5, 13, 5, 11, 16, 11], [5, 1, 5, 11, 3, 11]],
         TOURO => vec![[3, 0, 3, 13, 3, 13], [6, 3, 6, 10, 8, 10], [4, 8, 4, 12, 12, 12], [2, 12, 2, 14, 14, 14], [7, 14, 7, 9, 16, 9]],
         BED => vec![[0, 0, 0, 16, 9, 16]],
@@ -258,11 +258,8 @@ fn flags_for(p: &Pad, b: u8, x: i32, y: i32, z: i32) -> u32 {
     if snowy && y >= p.top_at(x, z) {
         f |= F_SNOW;
     }
-    if matches!(b, LANTERN | TOURO | EGG3) {
+    if matches!(b, LANTERN | TOURO | EGG3 | TORCH) {
         f |= F_GLOW_A;
-    }
-    if b == TORCH {
-        f |= F_GLOW;
     }
     f
 }

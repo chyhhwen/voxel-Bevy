@@ -1488,12 +1488,12 @@ fn boss_only_comes_out_at_its_altar() {
     use crate::arena::{Arena, summon_at};
     let list = [Arena { r: 0, a: [40, 23, -10] }, Arena { r: 2, a: [-90, 30, 60] }];
     // 祭壇旁邊:Boss 從石台中間出來
-    assert_eq!(summon_at(&list, 0, "史萊姆王", [42.0, 21.0, -10.5]), Ok(Some([40.5, 22.0, -9.5])));
+    assert_eq!(summon_at(&list, 0, "凝膠王", [42.0, 21.0, -10.5]), Ok(Some([40.5, 22.0, -9.5])));
     // 在石台上但離祭壇太遠
-    let e = summon_at(&list, 0, "史萊姆王", [48.0, 21.0, -10.0]).unwrap_err();
+    let e = summon_at(&list, 0, "凝膠王", [48.0, 21.0, -10.0]).unwrap_err();
     assert!(e.contains("走到中間的祭壇"), "{e}");
     // 在別的地方:說往哪裡走、多遠
-    let e = summon_at(&list, 0, "史萊姆王", [0.5, 21.0, -10.5]).unwrap_err();
+    let e = summon_at(&list, 0, "凝膠王", [0.5, 21.0, -10.5]).unwrap_err();
     assert!(e.contains("往東走約 40 格"), "{e}");
     let e = summon_at(&list, 2, "沙漠法老", [-90.5, 30.0, 0.5]).unwrap_err();
     assert!(e.contains("往南走約 60 格"), "{e}");
@@ -1734,7 +1734,7 @@ fn web_save_imports_world_bag_job_and_more() {
     let d = crate::dungeon::from_text(&file("dungeons.txt"));
     assert_eq!((d.len(), d[0].e, d[1].t), (2, [22, 20, 22], [-98, 6, 0]));
     assert_eq!(crate::village::spots_from(&file("npcs.txt")).len(), 4);
-    assert!(file("world.txt").starts_with("w7\n1\n") && file("world.txt").ends_with("1\n"), "打倒過史萊姆王、和平模式");
+    assert!(file("world.txt").starts_with("w7\n1\n") && file("world.txt").ends_with("1\n"), "打倒過凝膠王、和平模式");
     let a = crate::prog::Prog::from_text(&std::fs::read_to_string(t.join("achievements.txt")).unwrap());
     assert_eq!((a.kill, a.reg, a.boss[0], a.kk[4], a.gr), (33, 3, 1, 10, 2));
     assert_eq!(std::fs::read_to_string(t.join("tut.txt")).unwrap(), "7");
@@ -2284,9 +2284,9 @@ fn boss_roars_at_half_and_uses_a_second_move() {
     assert!(out.say.iter().any(|s| s.contains("怒吼")), "{:?}", out.say);
     assert!(m.list[i].rr > 0.0 && m.list[i].rg);
     assert_eq!(hp.hp, mobs::HP_MAX - 2, "吼叫扣 1 顆心");
-    // 第二階段:史萊姆王除了砸地,也會叫史萊姆
+    // 第二階段:凝膠王除了砸地,也會叫凝膠
     hp.wall = 999.0;
-    // 第二階段:史萊姆王除了砸地,也會在身邊叫史萊姆(晚上自己生的怪在 10 格外,不算)
+    // 第二階段:凝膠王除了砸地,也會在身邊叫凝膠(晚上自己生的怪在 10 格外,不算)
     let mut seen: Vec<u32> = m.list.iter().map(|x| x.id).collect();
     let (mut called, mut slams) = (0, 0);
     for _ in 0..1000 {
@@ -2304,7 +2304,7 @@ fn boss_roars_at_half_and_uses_a_second_move() {
             }
         }
     }
-    println!("第二階段 20 秒:砸地 {slams} 次、叫出 {called} 隻史萊姆");
+    println!("第二階段 20 秒:砸地 {slams} 次、叫出 {called} 隻凝膠");
     assert!(called > 0 && slams > 0, "兩招都用了:砸地 {slams}、叫 {called}");
 }
 
@@ -2953,4 +2953,24 @@ fn job_tools_only_help_their_own_job() {
     }
     let out = tools::on_pick(&mut Worn::default(), &mut full, 3);
     assert_eq!(out, vec![Slot::new(tools::id(3, 0), 1)]);
+}
+
+/// 匯出每個方塊三個面的材質(給美術自己畫一版):cargo test dump_block_textures -- --ignored
+#[test]
+#[ignore]
+fn dump_block_textures() {
+    let data = crate::textures::make();
+    let dir = std::env::var("VOXEL_TEX_OUT").unwrap_or("/tmp/tex".into());
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(format!("{dir}/all.rgba"), &data).unwrap();
+    let mut list = String::new();
+    for b in 1u8..=255 {
+        let id = b as crate::items::Id;
+        if !crate::items::exists(id) || id >= 100 {
+            continue;
+        }
+        let ls: Vec<String> = (0..3).map(|f| crate::textures::layer(b, f).to_string()).collect();
+        list += &format!("{b}\t{}\t{}\n", crate::items::name(id), ls.join(","));
+    }
+    std::fs::write(format!("{dir}/list.tsv"), list).unwrap();
 }

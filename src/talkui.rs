@@ -93,7 +93,7 @@ fn act(g: &mut Game, inv: &mut Inv, i: usize, k: usize, feet: [f32; 3]) {
             if left > 0 {
                 g.drops.at_feet(feet, Slot::new(crate::wings::WING0, left));
             }
-            inv.toast(format!("拿到了 {}!打開背包,戴在飾品格,連按兩下空白鍵起飛", crate::wings::TIERS[0].n));
+            inv.toast(format!("拿到了 {}!打開背包,戴在飾品格,按 F 起飛", crate::wings::TIERS[0].n));
         }
         'o' => {
             if let Some(t) = g.quests.accept(&cd.id) {
@@ -172,7 +172,7 @@ pub fn prog_panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, font: &UiFo
 
 pub const HELP: &str = "移動 W A S D · 跳 空白鍵 · 跑 Shift · 看 滑鼠\n\
 挖 左鍵(或 F)· 放、用、說話 右鍵(或 E)· 選格子 1–6 或滾輪 · 丟 Q\n\
-背包 I 或 Tab · 職業頁 J · 寵物 P · 技能 Z V · 創造模式 C(連按兩下空白鍵飛)\n\
+背包 I 或 Tab · 職業頁 J · 寵物 P · 技能 Z V · 創造模式 C · 飛行 F(要戴翅膀)\n\
 小地圖放大 M · 選單(設定、成就、連線)或關閉面板 Esc";
 
 pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {

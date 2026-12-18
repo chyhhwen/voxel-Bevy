@@ -94,9 +94,34 @@ pub enum HudBar {
     Cd(usize),
 }
 
-/// 快捷欄上面:Lv、魔力條(上面寫數字)、金色的經驗條;右邊是正在作用的戰吼、鷹眼、盾牆、光盾
+/// 快捷欄上面:生命條(一直都在,創造模式藏起來);右邊 Lv、魔力條(上面寫數字)、金色的經驗條、正在作用的戰吼、鷹眼、盾牆、光盾
 pub fn spawn_bar(p: &mut ChildSpawnerCommands, font: &UiFont) {
-    p.spawn((Node { width: px(442), column_gap: px(6), align_items: AlignItems::Center, ..default() }, Visibility::Hidden, HudBar::Row))
+    p.spawn(Node { width: px(442), column_gap: px(8), align_items: AlignItems::Start, ..default() }).with_children(|r| {
+        // 生命條:跟魔力條一樣高,下面空一條經驗條的高度好對齊
+        r.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(2), width: px(176), ..default() }, crate::ui::HpBar::Box))
+            .with_children(|c| {
+                c.spawn((
+                    Node { height: px(14), border_radius: BorderRadius::all(px(4)), overflow: Overflow::clip(), ..default() },
+                    BackgroundColor(crate::ui::HP_BG),
+                    Outline::new(px(1), px(0), Color::srgba(0.0, 0.0, 0.0, 0.5)),
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        Node { width: percent(100), height: percent(100), ..default() },
+                        BackgroundGradient::from(LinearGradient::to_right(vec![
+                            ColorStop::auto(Color::srgb_u8(0xc8, 0x34, 0x4c)),
+                            ColorStop::auto(crate::ui::HP_RED),
+                            ColorStop::auto(Color::srgb_u8(0xf4, 0x8a, 0x8e)),
+                        ])),
+                        crate::ui::HpBar::Fill,
+                    ));
+                    b.spawn((Node { position_type: PositionType::Absolute, width: percent(100), justify_content: JustifyContent::Center, ..default() },))
+                        .with_children(|t| {
+                            t.spawn((Text::new(""), font.tf(10.0), TextShadow::default(), crate::ui::HpBar::Text));
+                        });
+                });
+            });
+        r.spawn((Node { column_gap: px(6), align_items: AlignItems::Start, ..default() }, Visibility::Hidden, HudBar::Row))
         .with_children(|r| {
             r.spawn((
                 Node { padding: UiRect::axes(px(6), px(1)), border_radius: BorderRadius::all(px(4)), ..default() },
@@ -105,7 +130,7 @@ pub fn spawn_bar(p: &mut ChildSpawnerCommands, font: &UiFont) {
             .with_children(|t| {
                 t.spawn((Text::new("Lv 1"), font.tf(13.0), TextColor(GOLD), HudText::Lv));
             });
-            r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(2), width: px(200), ..default() }).with_children(|c| {
+            r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(2), width: px(176), ..default() }).with_children(|c| {
                 c.spawn((
                     Node { height: px(14), border_radius: BorderRadius::all(px(4)), overflow: Overflow::clip(), ..default() },
                     BackgroundColor(Color::srgba(0.05, 0.08, 0.2, 0.75)),
@@ -134,6 +159,7 @@ pub fn spawn_bar(p: &mut ChildSpawnerCommands, font: &UiFont) {
             });
             r.spawn((Text::new(""), font.tf(12.0), TextShadow::default(), TextColor(Color::srgb(1.0, 0.9, 0.6)), HudText::Buff));
         });
+    });
 }
 
 /// 快捷欄右邊的兩個技能按鈕

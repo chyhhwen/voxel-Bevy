@@ -140,28 +140,35 @@ fn stone_pixels(r: &mut Rng, dark: &[usize]) -> Vec<Px> {
 
 pub fn make() -> Vec<u8> {
     let mut t = Tex { data: vec![0; LAYERS * TEX * TEX * 4] };
-    // 草地:綠色頂、側面泥土上一圈不整齊的綠邊、底下泥土
+    // 草地:綠色頂上零星的三葉草和小白花、小黃花;側面是泥土,頂上一條細細的草(不往下垂);底下泥土
     {
         let mut r = Rng::new(11);
         let mut g = grass_pix();
-        t.paint(GRASS as usize * 3, |_, _| g(&mut r));
+        let mut top: Vec<Px> = (0..256).map(|_| g(&mut r)).collect();
+        // 三葉草:三片深一點的小葉子
+        for &(cx, cy) in &[(3usize, 4usize), (11, 12), (13, 3)] {
+            for (dx, dy) in [(0i32, -1i32), (-1, 0), (1, 0), (0, 0)] {
+                let (x, y) = ((cx as i32 + dx) as usize, (cy as i32 + dy) as usize);
+                top[y * 16 + x] = if (dx, dy) == (0, 0) { rgb(58., 104., 36.) } else { shade(rgb(74., 132., 46.), 1.0 + (r.next() - 0.5) * 0.08) };
+            }
+        }
+        // 小花:四片花瓣、中間一點
+        for &(cx, cy, col) in &[(6usize, 10usize, rgb(246., 244., 232.)), (12, 7, rgb(246., 214., 90.))] {
+            for (dx, dy) in [(0i32, -1i32), (-1, 0), (1, 0), (0, 1)] {
+                let (x, y) = ((cx as i32 + dx) as usize, (cy as i32 + dy) as usize);
+                top[y * 16 + x] = col;
+            }
+            top[cy * 16 + cx] = rgb(222., 156., 60.);
+        }
+        t.paint(GRASS as usize * 3, |x, y| top[y * 16 + x]);
     }
     {
         let mut r = Rng::new(12);
         let (mut g, mut d) = (grass_pix(), dirt_pix());
-        let mut fringe = [0usize; 16];
-        for f in fringe.iter_mut() {
-            let a = (r.next() < 0.5) as usize;
-            let b = (r.next() < 0.25) as usize;
-            *f = 3 + a + b;
-        }
-        t.paint(GRASS as usize * 3 + 1, |x, y| {
-            if y < fringe[x] {
-                let c = g(&mut r);
-                shade(c, if y == fringe[x] - 1 { 0.86 } else { 1.0 })
-            } else {
-                d(&mut r)
-            }
+        t.paint(GRASS as usize * 3 + 1, |_, y| match y {
+            0 | 1 => g(&mut r),
+            2 => shade(d(&mut r), 0.82),
+            _ => d(&mut r),
         });
     }
     {
@@ -254,21 +261,38 @@ pub fn make() -> Vec<u8> {
             [205., 232., 245., 12.]
         }
     });
-    // 火把:2 格寬的棍子加火焰
-    t.all(TORCH, |x, y| {
-        if !(7..=8).contains(&x) || y < 6 {
-            return [0.; 4];
+    // 竹燈籠:竹竿上頂著一個和紙小燈箱,上面是竹皮做的小屋頂
+    // 側面的列 = 16 - 高度(1/16 格):竹竿 0–9、紙燈 9–14、屋頂 14–15、頂上一點 15–16
+    t.paint(base(TORCH) + 1, &mut |x, y| {
+        let (x, y) = (x as i32, y as i32);
+        match y {
+            0 if (7..=8).contains(&x) => rgb(70., 52., 36.),
+            1 if (4..=11).contains(&x) => if x == 4 || x == 11 { rgb(62., 46., 32.) } else { rgb(92., 70., 46.) },
+            2..=6 if (5..=10).contains(&x) => {
+                if x == 5 || x == 10 || y == 2 || y == 6 {
+                    rgb(84., 62., 40.) // 竹框
+                } else if y == 4 {
+                    [236., 198., 132., 236.] // 中間一根細竹條,透著光
+                } else {
+                    let c = if x == 6 || x == 9 { [255., 222., 160.] } else { [255., 238., 190.] };
+                    [c[0], c[1], c[2], 236.]
+                }
+            }
+            7..=15 if (7..=8).contains(&x) => {
+                if y == 10 || y == 13 {
+                    rgb(96., 126., 62.) // 竹節
+                } else if x == 7 {
+                    rgb(138., 172., 86.)
+                } else {
+                    rgb(108., 140., 66.)
+                }
+            }
+            _ => [0.; 4],
         }
-        if y < 8 {
-            return if y == 6 {
-                if x == 7 { rgb(255., 250., 205.) } else { rgb(255., 214., 92.) }
-            } else if x == 7 {
-                rgb(255., 206., 80.)
-            } else {
-                rgb(245., 160., 40.)
-            };
-        }
-        if x == 7 { rgb(138., 104., 60.) } else { rgb(104., 76., 42.) }
+    });
+    t.paint(base(TORCH) + 0, &mut |x, z| if (7..=8).contains(&x) && (7..=8).contains(&z) { rgb(70., 52., 36.) } else { rgb(92., 70., 46.) });
+    t.paint(base(TORCH) + 2, &mut |x, z| {
+        if (6..=9).contains(&x) && (6..=9).contains(&z) { [255., 230., 176., 236.] } else { rgb(84., 62., 40.) }
     });
     make_cracks(&mut t);
     make_farm(&mut t);
@@ -277,7 +301,33 @@ pub fn make() -> Vec<u8> {
     make_chest(&mut t);
     make_region(&mut t);
     pixel_look(&mut t);
+    apply_art(&mut t);
     t.data
+}
+
+/// 玩家自己畫的方塊貼圖(assets/art/blocks.bin):每塊 1 byte 方塊編號 + 上、側、下三面(各 16×16 RGBA,橫排成 48×16)。
+/// 蓋過上面程式畫的;同一層被兩面共用時只寫第一次(例如火山岩三面同一層)。
+const ART: &[u8] = include_bytes!("../assets/art/blocks.bin");
+fn apply_art(t: &mut Tex) {
+    let rec = 1 + 48 * 16 * 4;
+    let mut done = [false; LAYERS];
+    for r in ART.chunks_exact(rec) {
+        let (b, px) = (r[0], &r[1..]);
+        for f in 0..3 {
+            let l = layer(b, f);
+            if done[l] {
+                continue;
+            }
+            done[l] = true;
+            for y in 0..TEX {
+                for x in 0..TEX {
+                    let s = (y * 48 + f * 16 + x) * 4;
+                    let d = (l * TEX * TEX + y * TEX + x) * 4;
+                    t.data[d..d + 4].copy_from_slice(&px[s..s + 4]);
+                }
+            }
+        }
+    }
 }
 
 /// 挖掘裂痕:從中間長出的細線,分十步往外露出
@@ -698,18 +748,16 @@ fn make_region(t: &mut Tex) {
         if spine.contains(&(y * 16 + x)) { rgb(236., 232., 196.) } else { shade(rgb(84., 146., 58.), ribs(x) * (0.94 + r.next() * 0.12)) }
     });
     t.paint(REG_L[0] + 2, |_, _| shade(rgb(150., 126., 84.), 0.9 + r.next() * 0.2));
-    // 雪塊:頂上雪、側面雪邊加泥土
+    // 雪塊:頂上雪、側面泥土上一條平的雪邊
     let mut r = Rng::new(511);
     let mut snow = speckled(rgb(236., 242., 248.), 0.06, vec![(0.1, rgb(214., 224., 236.)), (0.16, rgb(250., 252., 255.))]);
     let mut dirt = speckled(rgb(134., 96., 67.), 0.14, vec![(0.2, rgb(106., 75., 52.)), (0.3, rgb(156., 114., 82.))]);
-    let mut fringe = [0usize; 16];
-    for f in fringe.iter_mut() {
-        let a = (r.next() < 0.5) as usize;
-        let b = (r.next() < 0.3) as usize;
-        *f = 4 + a + b;
-    }
     t.paint(REG_L[1], |_, _| snow(&mut r));
-    t.paint(REG_L[1] + 1, |x, y| if y < fringe[x] { snow(&mut r) } else { dirt(&mut r) });
+    t.paint(REG_L[1] + 1, |_, y| match y {
+        0..=2 => snow(&mut r),
+        3 => shade(dirt(&mut r), 0.82),
+        _ => dirt(&mut r),
+    });
     // 冰塊:淡藍加白紋
     let mut r = Rng::new(517);
     let ice = [rgb(150., 196., 230.), rgb(172., 214., 240.), rgb(198., 230., 248.), rgb(236., 246., 252.)];
@@ -778,7 +826,8 @@ fn pixel_look(t: &mut Tex) {
     };
     let green = |c: [u8; 3]| c[1] as f32 > c[0] as f32 * 1.08;
     let g3 = GRASS as usize * 3;
-    poster(t, g3, &|_, _| 1, &[leaf]);
+    // 頂上的小花不是綠的:留著原色
+    poster(t, g3, &|c, _| if green(c) { 1 } else { 0 }, &[leaf]);
     poster(t, g3 + 1, &|c, _| if green(c) { 1 } else { 2 }, &[leaf, dirt]);
     poster(t, g3 + 2, &|_, _| 1, &[dirt]);
     for f in 0..3 {

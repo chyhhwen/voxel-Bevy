@@ -89,7 +89,7 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, pets: &pets::PetsMut, day:
                     for e in eggs {
                         l.spawn(Node { column_gap: px(8), align_items: AlignItems::Center, flex_shrink: 0.0, ..default() }).with_children(|r| {
                             r.spawn((icon(icons, e.egg as items::Id), Node { width: px(22), height: px(22), ..default() }));
-                            let warm = if e.warm { " · 火把保暖" } else { "" };
+                            let warm = if e.warm { " · 竹燈籠保暖" } else { "" };
                             text(r, font, format!("{} · ({}, {}){warm}", crate::block::name(e.egg), e.x, e.z), 12.0, theme::DIM);
                             text(r, font, format!("{}%", e.pct), 12.0, theme::INK);
                         });

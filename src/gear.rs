@@ -76,8 +76,8 @@ pub struct Set {
     pub reg: Option<usize>,
 }
 pub static SETS: [Set; 7] = [
-    Set { n: "鐵", t: 1.0, col: [190.0, 196.0, 204.0], acc: Stat::Crit, mat: 105, reg: None },
-    Set { n: "鑽石", t: 1.6, col: [120.0, 230.0, 230.0], acc: Stat::Cdr, mat: 106, reg: None },
+    Set { n: "銅", t: 1.0, col: [200.0, 128.0, 80.0], acc: Stat::Crit, mat: 105, reg: None },
+    Set { n: "翠玉", t: 1.6, col: [96.0, 196.0, 138.0], acc: Stat::Cdr, mat: 106, reg: None },
     Set { n: "凝膠", t: 1.3, col: [110.0, 206.0, 94.0], acc: Stat::Hp, mat: 850, reg: Some(0) },
     Set { n: "樹精", t: 1.8, col: [112.0, 150.0, 60.0], acc: Stat::Mp, mat: 851, reg: Some(1) },
     Set { n: "琥珀", t: 1.8, col: [236.0, 164.0, 56.0], acc: Stat::Spd, mat: 852, reg: Some(2) },

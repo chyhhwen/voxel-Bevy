@@ -281,16 +281,18 @@ const SLOT_EDGE: Color = Color::srgba(1.0, 1.0, 1.0, 0.18);
 pub const DIM: Color = Color::srgba(1.0, 1.0, 1.0, 0.6);
 
 /// 準心周圍、快捷欄、面板、拖曳中的小圖。setup 時呼叫一次。
-/// 一顆心(外框)和裡面的紅色(半顆就一半寬)
-#[derive(Component)]
-pub struct Heart(pub usize);
-#[derive(Component)]
-pub struct HeartFill(pub usize);
-pub const HEART_BG: Color = Color::srgb(0.227, 0.082, 0.125);
-/// 最多幾顆心(滿級、派系都點滿也不到 25 顆)
-pub const HEARTS: usize = 25;
-pub const HEART_RED: Color = Color::srgb(0.886, 0.271, 0.361);
+/// 生命條(在魔力條左邊):外框、裡面的紅色(照比例)、上面的數字
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum HpBar {
+    /// 整條(創造模式藏起來)
+    Box,
+    Fill,
+    Text,
+}
+pub const HP_BG: Color = Color::srgba(0.2, 0.04, 0.08, 0.75);
+pub const HP_RED: Color = Color::srgb(0.886, 0.271, 0.361);
 
+/// 準心周圍、快捷欄、面板、拖曳中的小圖。setup 時呼叫一次。
 pub fn spawn(commands: &mut Commands, font: &UiFont) {
     // 準心下面的提示
     commands
@@ -332,22 +334,8 @@ pub fn spawn(commands: &mut Commands, font: &UiFont) {
         })
         .with_children(|p| {
             p.spawn((Text::new(""), font.tf(15.0), TextShadow::default(), TextLayout::justify(Justify::Center), HeldText));
-            // 等級、魔力、經驗(選了職業才有)
+            // 生命條,右邊是等級、魔力、經驗(選了職業才有)
             jobs::spawn_bar(p, font);
-            // 血量:一顆 2 點,升級會多,超過一排就換行;在快捷欄左上
-            p.spawn(Node { width: px(442), column_gap: px(3), row_gap: px(3), flex_wrap: FlexWrap::Wrap, ..default() }).with_children(|row| {
-                for i in 0..HEARTS {
-                    row.spawn((
-                        Node { width: px(13), height: px(13), border_radius: BorderRadius::all(px(3)), overflow: Overflow::clip(), ..default() },
-                        BackgroundColor(HEART_BG),
-                        Outline::new(px(1), px(0), Color::srgba(0.0, 0.0, 0.0, 0.5)),
-                        Heart(i),
-                    ))
-                    .with_children(|h| {
-                        h.spawn((Node { width: percent(100), height: percent(100), ..default() }, BackgroundColor(HEART_RED), HeartFill(i)));
-                    });
-                }
-            });
             p.spawn(Node { column_gap: px(4), ..default() }).with_children(|row| {
                 for i in 0..HOT {
                     row.spawn((
@@ -674,7 +662,7 @@ fn body_pane(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, icons: &Icons, f
     if let Some(t) = crate::wings::worn_tier(worn) {
         let w = &crate::wings::TIERS[t];
         let up = if w.up > 0.0 { format!("最高離地 {} 格", w.up) } else { "能飛到最高處".into() };
-        p.spawn((Text::new(format!("{}:連按兩下空白鍵起飛 · 速度 {} · {up}", w.n, w.speed)), font.tf(12.0), TextColor(theme::BLUE), Node { max_width: px(FIG_W), ..default() }));
+        p.spawn((Text::new(format!("{}:按 F 起飛 · 速度 {} · {up}", w.n, w.speed)), font.tf(12.0), TextColor(theme::BLUE), Node { max_width: px(FIG_W), ..default() }));
     }
     if let Some((j, t)) = worn.tool() {
         let k = &crate::tools::TIERS[t];
@@ -1601,7 +1589,7 @@ pub fn draw(
         _ => **gvis = Visibility::Hidden,
     }
 
-    // 右下角:手上的東西,揮手時往下擺
+    // 右下角:手上的武器或工具,揮手時往下擺(拿方塊、素材、食物時不畫)
     inv.swing = (inv.swing - dt).max(0.0);
     let (him, htf, hvis) = &mut *hand;
     if let Some((wid, rot, off)) = jobs::cast_hand(&g.rpg).filter(|_| !inv.open) {
@@ -1610,7 +1598,7 @@ pub fn draw(
         htf.rotation = Rot2::degrees(rot);
         htf.translation = Val2::px(off.x, off.y);
         **hvis = Visibility::Visible;
-    } else if h == 0 || inv.open {
+    } else if !items::in_hand(h) || inv.open {
         **hvis = Visibility::Hidden;
     } else {
         **him = icon(&icons, h);

@@ -223,7 +223,15 @@ fn fragment(in: In) -> @location(0) vec4<f32> {
         glow = true;
     }
     let plant = (flags & F_PLANT) != 0u;
-    let grassy = (flags & F_GRASS) != 0u && (n.y > 0.5 || s.g > s.r * 1.15 || plant);
+    // 草地頂上的小花、三葉草:只有綠的像素跟著季節變色;小花大約四格才開一格,其他格當成草
+    let green = s.g > s.r * 1.15;
+    if ((flags & F_GRASS) != 0u && n.y > 0.5 && !plant && !green) {
+        let cell = floor(wp - n * 0.01);
+        if (hash3(cell + vec3<f32>(7.0, 0.0, 3.0)) > 0.28) {
+            base = vec3<f32>(0.424, 0.753, 0.439);
+        }
+    }
+    let grassy = (flags & F_GRASS) != 0u && (green || plant || (n.y > 0.5 && base.g > base.r * 1.15));
     if (grassy) {
         base = base * u.grass.rgb;
     } else if ((flags & F_LEAF) != 0u) {

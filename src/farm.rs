@@ -411,13 +411,13 @@ pub fn tip(w: &World, [x, y, z]: [i32; 3], env: &Env) -> Option<String> {
                 let more = if env.hatch_room == 0 {
                     " · 寵物太多了,孵不出來"
                 } else if (env.torch)(x, y, z) >= 12 {
-                    " · 火把保暖中,孵得快一倍"
+                    " · 竹燈籠保暖中,孵得快一倍"
                 } else {
-                    " · 旁邊放火把孵得快一倍"
+                    " · 旁邊放竹燈籠孵得快一倍"
                 };
                 format!("{} · 孵化 {pct}%{more}", name(b))
             }
-            BED => "床 · 晚上右鍵睡到天亮".into(),
+            BED => "被褥 · 晚上右鍵睡到天亮".into(),
             SPRINK => "灑水器 · 周圍 3×3的耕地保持濕潤".into(),
             SPRINK2 => "高級灑水器 · 周圍 5×5的耕地保持濕潤".into(),
             _ => return None,
