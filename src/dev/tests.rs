@@ -2547,6 +2547,20 @@ fn mobs_go_around_a_wall_to_a_flying_player() {
     assert!(d < 3.0, "繞到你下面了:{d}");
 }
 
+/// 檢舉的內容要有版本、房間裡的人、最近的聊天;系統訊息不放
+#[test]
+fn report_has_the_people_and_the_recent_chat() {
+    use crate::mp::{Line, Net};
+    let mut n = Net::default();
+    n.chat.push(Line { who: None, text: "小明 來了".into(), age: 0.0 });
+    n.chat.push(Line { who: Some(("小明".into(), 1)), text: "哈囉".into(), age: 0.0 });
+    let t = n.report_text(&["小明".into(), "小華".into()]);
+    for want in [concat!("版本:", env!("CARGO_PKG_VERSION"), "\n"), "房間裡的人:小明、小華\n", "小明:哈囉\n"] {
+        assert!(t.contains(want), "少了「{want}」:{t}");
+    }
+    assert!(!t.contains("來了"), "{t}");
+}
+
 // ---- 聲音(全部是鋼琴)----
 
 #[test]

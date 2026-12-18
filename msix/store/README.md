@@ -1,0 +1,214 @@
+# 上架時每一頁要填什麼
+
+照 Partner Center 的頁面順序。要貼的文字都在灰色方塊裡,直接複製。套件怎麼產生、怎麼測試,見[上一層的 README](../README.md)。
+
+## 1. 先保留名稱
+
+1. 打開 <https://aka.ms/submitwindowsapp>,登入後按「New product」→「**Game**」。選了遊戲之後不能改成別的類別。
+2. 輸入 `VOXEL`,按「Check availability」。可以用就按「Reserve product name」,會保留 3 個月。
+3. 左邊「Product management」→「Product identity」,把三個值抄進 `../AppxManifest.xml`,再重新打包。
+
+名稱被用走了就換一個。要一起改的地方:`AppxManifest.xml` 的兩個 `DisplayName`,還有 `poster-1440x2160.png`、`box-2160.png` 上的字。
+
+## 2. Pricing and availability
+
+| 欄位 | 填什麼 |
+| --- | --- |
+| Markets | 建議先選台灣、香港、澳門:遊戲只有繁體中文。之後隨時可以多開 |
+| Audience、Discoverability、Schedule | 不用改 |
+| Base price | Free(要收費就改這裡) |
+
+## 3. Properties
+
+| 欄位 | 填什麼 |
+| --- | --- |
+| Category | Games;genre 最多三個:Action + adventure、Role playing、Simulation |
+| 會不會收集、傳送個人資料 | **Yes**:連線時名字和網路位址會傳給朋友的電腦 |
+| Privacy policy | 選「Provide privacy policy text」(直接貼文字),貼下面那一份 |
+| Website | `https://github.com/chyhhwen/voxel-Bevy` |
+| Support contact info | `https://github.com/chyhhwen/voxel-Bevy/issues` |
+| Game settings | 線上多人,2 到 8 人;不能跟 Xbox 一起玩 |
+| Display mode | 都不勾 |
+| Product declarations | 不用改。「generative AI」不勾:遊戲執行時不會用 AI 產生內容 |
+| System requirements | Minimum 勾 Keyboard 和 Mouse |
+
+**隱私權政策**(這份只存在 Partner Center,連線、存檔或檢舉的做法改了,兩邊要一起改。最後的回報連結,repo 要是公開的別人才打得開):
+
+```
+VOXEL 隱私權政策
+
+VOXEL 不會自己把任何個人資料傳給開發者。遊戲沒有帳號、統計、廣告或自動更新功能。
+
+・一個人玩的時候,遊戲不會連上網路。
+・只有你開房間、產生邀請碼或貼上朋友的邀請碼時,遊戲才會連網:先向 Google 的公開 STUN 伺服器(stun.l.google.com)詢問這台電腦對外的網路位址,再跟朋友的電腦直接連線。Google 會看到你的網路位址,依照 Google 的隱私權政策處理。
+・邀請碼和回覆碼裡有你在遊戲裡的名字,以及這台電腦在區域網路和對外的網路位址,朋友的電腦要靠它連上你。請只傳給你信任的人。
+・連線時,同一個房間的人會互相傳送遊戲內容(名字、角色的樣子和動作、聊天、房主的世界)。內容加密,在玩家的電腦之間直接傳送,不經過開發者的伺服器。
+・按「檢舉」時,遊戲會把遊戲版本、你的名字、房間裡其他人的名字和最近的聊天複製到剪貼簿,再用瀏覽器打開 GitHub 上的回報網頁。遊戲不會自己送出這些內容,要不要貼上由你決定。貼在那裡的內容是公開的,依照 GitHub 的隱私權聲明處理。
+・只有你按「貼上邀請碼」或「貼上回覆碼」時,遊戲才會讀取剪貼簿。
+・世界、設定和你的名字只存在你的電腦上(Saved Games\VOXEL)。解除安裝後會留著,不要的話可以自己刪掉那個資料夾。
+・從 Microsoft Store 下載、更新遊戲的過程,由微軟依照微軟隱私權聲明處理。
+
+有問題請到 https://github.com/chyhhwen/voxel-Bevy/issues 回報。
+最後更新:2026 年 12 月 19 日
+
+VOXEL Privacy Policy
+
+VOXEL does not send any personal information to the developer on its own. The game has no accounts, analytics, ads, or automatic updates of its own.
+
+- When you play alone, the game does not use the network.
+- The game goes online only when you open a room, create an invite code, or paste a friend's invite code. It asks a public STUN server run by Google (stun.l.google.com) for this computer's public network address, then connects directly to your friend's computer. Google can see your network address and handles it under the Google Privacy Policy.
+- Invite and reply codes contain your in-game name and this computer's local and public network addresses, which your friend's computer needs to reach you. Share them only with people you trust.
+- While connected, players in the same room exchange game data (names, character appearance and movement, chat, and the host's world). It is encrypted and sent directly between the players' computers, not through any server run by the developer.
+- When you press "檢舉" (Report), the game copies the game version, your name, the names of the other players in the room, and the recent chat to the clipboard, then opens a report page on GitHub in your web browser. The game does not send this by itself; you decide whether to paste it. Anything posted there is public and is handled under the GitHub Privacy Statement.
+- The game reads the clipboard only when you press the "貼上邀請碼" (paste invite code) or "貼上回覆碼" (paste reply code) button.
+- Worlds, settings, and your in-game name are stored only on your computer (Saved Games\VOXEL). They are kept after uninstalling; you can delete that folder yourself.
+- Downloading and updating the game through the Microsoft Store is handled by Microsoft under the Microsoft Privacy Statement.
+
+Questions: https://github.com/chyhhwen/voxel-Bevy/issues
+Last updated: December 19, 2026
+```
+
+## 4. Age ratings
+
+問卷會照你的回答往下問,題目照實回答。這個遊戲的情況:
+
+| 會問到的 | 這個遊戲 |
+| --- | --- |
+| 類型 | 遊戲 |
+| 暴力 | 有:用刀、弓箭、法術打妖怪和 Boss。方塊造型,被打會閃紅光,倒下後縮小消失,沒有血,也沒有斷手斷腳 |
+| 打人形的角色 | 有:房主打開「玩家互打」時,可以用刀打一起玩的人(預設關著)。村民打不到 |
+| 恐怖 | 有妖怪和幽靈,方塊造型,沒有血腥畫面 |
+| 色情、裸露、粗話、菸酒、毒品 | 沒有 |
+| 賭博、抽獎、轉蛋 | 沒有。寵物蛋是撿到或寵物下的,不能用錢買 |
+| 玩家之間能不能交流 | **可以**:同一個房間的人能打字聊天,看得到對方取的名字 |
+| 分享所在位置 | 沒有 |
+| 用錢買東西 | 沒有 |
+
+## 5. Packages
+
+上傳 `target\msix\VOXEL_1.0.0.0_x64.msix`。要先填好 Product identity 的值再打包,不然會被拒。
+
+## 6. Store listings(繁體中文)
+
+**Description**
+
+```
+日本風的方塊世界。草原的春天開滿櫻花,森林裡是高高的杉木和竹林,再往外走還有砂丘、火山和雪山。你可以待在村子旁邊種田、養寵物,也可以出發去打妖怪,或是找朋友一起玩。
+
+【種田、做料理】
+32 種作物、33 道料理。翻土、播種、澆水、收成,不同的作物種在一起,還會雜交出新品種。
+
+【養寵物】
+13 種動物,餵牠愛吃的就有機會馴服。牠會跟著你走、幫你打怪,熟了還會跑來蹭你。
+
+【打妖怪】
+從武士、弓手、陰陽師、式神使裡挑一個職業,一共 16 招技能。每個地區有自己的妖怪,還有一隻 Boss 等你拿召喚石去挑戰。
+
+【戴上翅膀飛】
+打倒 Boss,用牠留下的素材鍛造翅膀。一共 6 級,越高級飛得越快、越高。
+
+【蓋房子】
+一塊一塊挖、一塊一塊蓋,或是用藍圖蓋鳥居、枯山水庭園、民家、神社和五重塔。
+
+【跟朋友一起玩】
+最多 8 人。一個人開房間,把邀請碼傳給朋友就能連上,不用註冊帳號。
+
+【還有】
+・四季,和晴、雨、雪、雷雨、霧、火山灰六種天氣
+・散在世界各處的地城、村子
+・30 個成就
+・用鋼琴演奏的音效
+・和平模式:不想打怪的時候,可以讓怪物不出現
+
+【玩之前請先知道】
+・需要鍵盤和滑鼠,不支援手把和觸控。
+・只有繁體中文。
+・連線時兩邊都要用電腦版、版本相同,而且兩台電腦的網路要能直接互通。有些公司、學校的網路會擋。
+・存檔在「Saved Games\VOXEL」資料夾,解除安裝後會留著。不要的話可以自己刪掉。
+・沒有廣告,也沒有內購。
+```
+
+**What's new in this version**:第一次上架留空。
+
+**Product features**(一行一項)
+
+```
+32 種作物、33 道料理,還能雜交出新品種
+13 種可以馴服的動物
+武士、弓手、陰陽師、式神使,一共 16 招技能
+草原、森林、砂丘、火山、雪山五個地區,各有自己的妖怪和 Boss
+6 級翅膀,越高級飛得越快、越高
+鳥居、枯山水庭園、民家、神社、五重塔五種建築藍圖
+四季和六種天氣
+散在世界各處的地城和村子
+最多 8 人連線,傳邀請碼給朋友就能連上
+和平模式:怪物不出現,專心種田、蓋房子
+```
+
+**Screenshots**(Desktop,照這個順序放;說明貼在每張圖的 Caption)
+
+| 檔案 | Caption |
+| --- | --- |
+| `01-village.png` | 戴上翅膀,飛過出生點的村子 |
+| `02-boss.png` | 火山的 Boss「輪入道」,在牠的石台上等你 |
+| `03-farm.png` | 翻土、播種、澆水,等著收成 |
+| `04-friends.png` | 最多 8 個人一起玩 |
+| `05-monsters.png` | 砂婆、天狗、唐傘小僧、石燈籠守衛、幽靈 |
+| `06-pets.png` | 餵牠愛吃的東西,就有機會變成你的寵物 |
+| `07-volcano.png` | 飛到遠方的火山 |
+| `08-bag.png` | 穿上的盔甲和翅膀,會出現在角色身上 |
+
+**Store logos**
+
+| 欄位 | 檔案 |
+| --- | --- |
+| 2:3 Poster art | `poster-1440x2160.png` |
+| 1:1 Box art | `box-2160.png` |
+
+**Short description**
+
+```
+日本風的方塊世界:種田、養寵物、打妖怪、戴翅膀飛,能跟朋友一起連線玩。
+```
+
+**Search terms**(最多 7 個)
+
+```
+方塊
+種田
+寵物
+妖怪
+和風
+冒險
+生存
+```
+
+其他欄位可以留空。
+
+## 7. Submission options
+
+**Publishing hold options**:不用改,審核過了就上架。想自己挑時間,選「Don't publish this submission until I select Publish now」。
+
+**runFullTrust 的理由**
+
+```
+Win32 game written in Rust with the Bevy engine, packaged as MSIX, not UWP. Full trust is needed to run the native desktop executable, which renders with Direct3D 12 or Vulkan, captures the mouse for first-person control, and saves worlds to the user's Saved Games\VOXEL folder so they are kept after uninstalling.
+```
+
+**Notes for certification**
+
+```
+VOXEL is a first-person voxel game. The interface is in Traditional Chinese. There is no account or sign-in. The game opens on a title screen: choose "進入遊戲" (or press Enter) to start, or "離開遊戲" to quit. If nearby terrain is still loading, a progress bar is shown and the game starts by itself when it is done. The first time, the game asks the player to pick one of four jobs.
+
+Controls: the mouse is captured while playing; if it is free, click the window to capture it again. WASD to move, mouse to look, Space to jump, left-click to mine or attack, right-click or E to place, use or talk, I or Tab for the bag, Esc to release the mouse and open the menu (settings, achievements, multiplayer). "存檔並離開" in the settings page saves and quits.
+
+Multiplayer is optional and needs two computers. In the Esc menu open "連線" and choose "開房間"; the game copies an invite code to the clipboard, which the player sends to a friend outside the game. The friend chooses "貼上邀請碼" and sends back the reply code. There are no public rooms and no matchmaking. The game uses the network only for this: it asks a public STUN server (stun.l.google.com) for this computer's public address, then connects directly to the friend's computer.
+
+Players in the same room can send each other text chat. The content rules and a "檢舉" (Report) button are on the same "連線" page and can be checked with one computer. The button copies the recent chat to the clipboard and opens the developer's report page in the web browser. The full rules, in Chinese and English: https://github.com/chyhhwen/voxel-Bevy/blob/main/msix/RULES.md
+
+Worlds are saved in Saved Games\VOXEL and are kept after uninstalling.
+```
+
+## 送出之後
+
+審核最多三個工作天,通過後大約 15 分鐘就看得到商店頁。沒過會列出原因,改好再送一次就可以。

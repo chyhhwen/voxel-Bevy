@@ -8,7 +8,7 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevy::window::{Ime, PrimaryWindow};
 
-use crate::mp::{MAX, Other, Role, Typing};
+use crate::mp::{MAX, Other, RULES, Role, Typing};
 use crate::people::{PLAYER, Pose, SHIRT, bake};
 use crate::ui::{Hit, Inv, UiFont};
 use crate::theme;
@@ -25,6 +25,7 @@ pub enum NetHit {
     Copy,
     Name,
     Pvp,
+    Report,
 }
 
 fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size: f32, c: Color) {
@@ -54,6 +55,23 @@ fn short(code: &str) -> String {
     let a: String = code.chars().take(18).collect();
     let b: String = code.chars().skip(n - 14).collect();
     format!("{a}…{b}({n} 字)")
+}
+
+/// 房間裡的人:(名字, 顏色, 是不是自己)
+fn people_here(g: &Game) -> Vec<(String, usize, bool)> {
+    let n = &g.net;
+    let mut who = vec![(n.name.clone(), n.col, true)];
+    if n.guest()
+        && let Some(h) = n.links.first()
+    {
+        who.push((h.name.clone(), 0, false));
+    }
+    let mut ps: Vec<&crate::mp::Other> = g.player_q.iter().map(|(_, o)| o).collect();
+    ps.sort_by_key(|o| o.id);
+    for q in ps.into_iter().filter(|q| !(n.guest() && q.id == 1)) {
+        who.push((q.name.clone(), q.col, false));
+    }
+    who
 }
 
 pub fn panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
@@ -88,7 +106,7 @@ pub fn panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
                         btn(r, font, "取消", NetHit::Leave, false);
                     });
                 } else {
-                    text(c, font, "跟朋友一起玩(電腦版、網頁版都可以)", 16.0, theme::GOLD);
+                    text(c, font, "跟朋友一起玩(兩邊都要用電腦版)", 16.0, theme::GOLD);
                     c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
                         btn(r, font, "開房間", NetHit::Open, true);
                         text(r, font, "你當房主,朋友來你的世界", 13.0, theme::DIM);
@@ -130,19 +148,8 @@ pub fn panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
             }
         }
         if n.on() {
-            let mut who = vec![(n.name.clone(), n.col, true)];
-            if n.guest()
-                && let Some(h) = n.links.first()
-            {
-                who.push((h.name.clone(), 0, false));
-            }
-            let mut ps: Vec<&crate::mp::Other> = g.player_q.iter().map(|(_, o)| o).collect();
-            ps.sort_by_key(|o| o.id);
-            for q in ps.into_iter().filter(|q| !(n.guest() && q.id == 1)) {
-                who.push((q.name.clone(), q.col, false));
-            }
             c.spawn(Node { column_gap: px(14), flex_wrap: FlexWrap::Wrap, ..default() }).with_children(|r| {
-                for (name, col, me) in who {
+                for (name, col, me) in people_here(g) {
                     text(r, font, if me { format!("● {name}(你)") } else { format!("● {name}") }, 14.0, shirt(col));
                 }
             });
@@ -151,6 +158,11 @@ pub fn panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
             text(c, font, n.status.clone(), 14.0, if n.bad { theme::MISS } else { theme::OK });
         }
         text(c, font, "連上之後按 Enter 聊天。兩台電腦的網路要能直接互通(大部分家裡、手機熱點都可以;有些公司、學校的網路會擋)。", 13.0, theme::DIM);
+        text(c, font, RULES, 13.0, theme::DIM);
+        c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+            btn(r, font, "檢舉", NetHit::Report, false);
+            text(r, font, "複製最近的聊天,打開回報的網頁", 13.0, theme::DIM);
+        });
     });
 }
 
@@ -178,6 +190,10 @@ pub fn press(h: NetHit, inv: &mut Inv, g: &mut Game, window: &mut Window) {
         NetHit::Pvp => {
             let on = !g.net.pvp;
             g.net.set_pvp(on);
+        }
+        NetHit::Report => {
+            let others: Vec<String> = people_here(g).into_iter().filter(|p| !p.2).map(|p| p.0).collect();
+            g.net.report(&others);
         }
         NetHit::Name => {
             g.net.typing = Some(Typing::Name(g.net.name.clone()));

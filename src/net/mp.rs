@@ -104,6 +104,23 @@ impl Other {
     }
 }
 
+/// 一起玩的守則,寫在連線頁上(商店規定玩家看得到彼此打的字就要有)。完整的在 msix/RULES.md,兩邊要一起改
+pub const RULES: &str = "一起玩請守規矩:不要罵人、騷擾別人,不要傳色情、暴力、違法的內容,也不要說出自己或別人的個人資料。遇到了先按「檢舉」告訴開發者,再離開房間。";
+/// 按「檢舉」打開的網頁
+const REPORT_URL: &str = "https://github.com/chyhhwen/voxel-Bevy/issues/new";
+
+/// 用瀏覽器打開網址
+fn open_url(url: &str) {
+    let app = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(app).arg(url).spawn();
+}
+
 /// 聊天室的一行:誰(系統訊息沒有)、說什麼、過了幾秒
 pub struct Line {
     pub who: Option<(String, usize)>,
@@ -470,6 +487,44 @@ impl Net {
             let ok = self.copy(&c);
             self.say(if ok { "又複製了一次" } else { "複製不了:這台電腦的剪貼簿打不開" }, !ok);
         }
+    }
+
+    // ---- 檢舉 ----
+
+    /// 檢舉要貼的內容:版本、房間裡有誰、最近的聊天(others:其他人的名字)
+    pub fn report_text(&self, others: &[String]) -> String {
+        let role = match self.role {
+            Role::Host => "房主",
+            Role::Guest => "客人",
+            Role::Alone => "一個人",
+        };
+        let mut s = format!(
+            "VOXEL 檢舉\n版本:{}\n我的名字:{}({role})\n房間裡的人:{}\n發生了什麼事:\n\n最近的聊天:\n",
+            env!("CARGO_PKG_VERSION"),
+            self.name,
+            others.join("、")
+        );
+        for l in &self.chat {
+            if let Some((who, _)) = &l.who {
+                s += &format!("{who}:{}\n", l.text);
+            }
+        }
+        s
+    }
+    /// 複製檢舉的內容、打開回報的網頁。要不要貼、貼什麼由玩家決定
+    pub fn report(&mut self, others: &[String]) {
+        let ok = self.copy(&self.report_text(others));
+        if self.test.is_none() {
+            open_url(REPORT_URL);
+        }
+        self.say(
+            if ok {
+                "檢舉的內容複製好了,也打開了回報的網頁:貼上去,寫下發生了什麼事。那裡大家都看得到,不想公開的先刪掉。"
+            } else {
+                "打開了回報的網頁:寫下發生了什麼事(這台電腦的剪貼簿打不開,聊天沒有複製到)。"
+            },
+            !ok,
+        );
     }
 
     // ---- 房主 ----

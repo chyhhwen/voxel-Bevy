@@ -6,6 +6,8 @@
 | --- | --- |
 | `AppxManifest.xml` | 套件資訊:名稱、發行者、權限、圖示。版本號和 exe 檔名由 `build.ps1` 填 |
 | `build.ps1` | 編正式版,從 `icon.png` 產生各種尺寸的圖示,建 `resources.pri`,用 `makeappx` 打包 |
+| `store/` | 商店頁要填的文字、海報和截圖 |
+| `RULES.md` | 連線守則,中文和英文(公開給玩家看的) |
 | `icon.png` | 圖示,遊戲裡石燈籠的圖放大 8 倍(512×512),頂端半透明的珠子補成不透明。要換就放一張邊長 400 以上的正方形 PNG |
 
 ## 產生 .msix
@@ -62,7 +64,7 @@ powershell -ExecutionPolicy Bypass -File msix\build.ps1
 
 自動用 `Cargo.toml` 的版本,後面補一個 `.0`(1.0.0 → 1.0.0.0)。商店的規定:
 
-- 第一段不能是 0:現在是 0.1.0,要升到 1.0.0 以上才能送審
+- 第一段不能是 0(現在是 1.0.0)
 - 第四段要是 0,留給商店用
 - 要比上一次送審的高,已經安裝的人才會收到更新
 
@@ -90,68 +92,11 @@ powershell -ExecutionPolicy Bypass -File msix\build.ps1
 
 想接著玩 `cargo run` 的世界:關掉遊戲,把專案的 `saves` 資料夾整個複製到 `Saved Games\VOXEL`。
 
-## 送審要填的文字
+## 商店頁要填的文字和圖
 
-上傳 .msix 之後 Partner Center 會多問幾件事,下面的可以直接貼。
+全部在 [`store/README.md`](store/README.md),照 Partner Center 的頁面順序:保留名稱、價格、隱私權政策、年齡分級、介紹文字、截圖、runFullTrust 的理由、給審核人員的說明。海報和截圖也在那個資料夾。
 
-**runFullTrust 的理由**(Submission options 頁):
-
-```
-Win32 game written in Rust with the Bevy engine, packaged as MSIX, not UWP. Full trust is needed to run the native desktop executable, which renders with Direct3D 12 or Vulkan, captures the mouse for first-person control, and saves worlds to the user's Saved Games\VOXEL folder so they are kept after uninstalling.
-```
-
-**Notes for certification**(「Additional Testing Information」頁):
-
-```
-VOXEL is a first-person voxel game. The interface is in Traditional Chinese. There is no account or sign-in. The game opens on a title screen: choose "進入遊戲" (or press Enter) to start, or "離開遊戲" to quit. If nearby terrain is still loading, a progress bar is shown and the game starts by itself when it is done. The first time, the game asks the player to pick one of four jobs.
-
-Controls: the mouse is captured while playing; if it is free, click the window to capture it again. WASD to move, mouse to look, Space to jump, left-click to mine or attack, right-click or E to place, use or talk, I or Tab for the bag, Esc to release the mouse and open the menu (settings, achievements, multiplayer). "存檔並離開" in the settings page saves and quits.
-
-Multiplayer is optional and needs two computers. In the Esc menu open "連線" and choose "開房間"; the game copies an invite code to the clipboard, which the player sends to a friend outside the game. The friend chooses "貼上邀請碼" and sends back the reply code. There are no public rooms and no matchmaking. The game uses the network only for this: it asks a public STUN server (stun.l.google.com) for this computer's public address, then connects directly to the friend's computer. Players in the same room can send each other text chat.
-
-Worlds are saved in Saved Games\VOXEL and are kept after uninstalling.
-```
-
-**隱私權政策**(選「Provide privacy policy text」直接貼。這份只存在 Partner Center,連線或存檔的做法改了,兩邊要一起改。最後的回報連結,repo 要是公開的別人才打得開):
-
-```
-VOXEL 隱私權政策
-
-VOXEL 不會把任何個人資料傳給開發者。遊戲沒有帳號、統計、廣告或自動更新功能。
-
-・一個人玩的時候,遊戲不會連上網路。
-・只有你開房間、產生邀請碼或貼上朋友的邀請碼時,遊戲才會連網:先向 Google 的公開 STUN 伺服器(stun.l.google.com)詢問這台電腦對外的網路位址,再跟朋友的電腦直接連線。Google 會看到你的網路位址,依照 Google 的隱私權政策處理。
-・邀請碼和回覆碼裡有你在遊戲裡的名字,以及這台電腦在區域網路和對外的網路位址,朋友的電腦要靠它連上你。請只傳給你信任的人。
-・連線時,同一個房間的人會互相傳送遊戲內容(名字、角色的樣子和動作、聊天、房主的世界)。內容加密,在玩家的電腦之間直接傳送,不經過開發者的伺服器。
-・只有你按「貼上邀請碼」或「貼上回覆碼」時,遊戲才會讀取剪貼簿。
-・世界、設定和你的名字只存在你的電腦上(Saved Games\VOXEL)。解除安裝後會留著,不要的話可以自己刪掉那個資料夾。
-・從 Microsoft Store 下載、更新遊戲的過程,由微軟依照微軟隱私權聲明處理。
-
-有問題請到 https://github.com/chyhhwen/voxel-Bevy/issues 回報。
-最後更新:2026 年 12 月 18 日
-
-VOXEL Privacy Policy
-
-VOXEL does not send any personal information to the developer. The game has no accounts, analytics, ads, or automatic updates of its own.
-
-- When you play alone, the game does not use the network.
-- The game goes online only when you open a room, create an invite code, or paste a friend's invite code. It asks a public STUN server run by Google (stun.l.google.com) for this computer's public network address, then connects directly to your friend's computer. Google can see your network address and handles it under the Google Privacy Policy.
-- Invite and reply codes contain your in-game name and this computer's local and public network addresses, which your friend's computer needs to reach you. Share them only with people you trust.
-- While connected, players in the same room exchange game data (names, character appearance and movement, chat, and the host's world). It is encrypted and sent directly between the players' computers, not through any server run by the developer.
-- The game reads the clipboard only when you press the "貼上邀請碼" (paste invite code) or "貼上回覆碼" (paste reply code) button.
-- Worlds, settings, and your in-game name are stored only on your computer (Saved Games\VOXEL). They are kept after uninstalling; you can delete that folder yourself.
-- Downloading and updating the game through the Microsoft Store is handled by Microsoft under the Microsoft Privacy Statement.
-
-Questions: https://github.com/chyhhwen/voxel-Bevy/issues
-Last updated: December 18, 2026
-```
-
-商店頁另外要準備:
-
-- 至少一張 1366×768 以上的 PNG 截圖。`screenshots/` 裡的是 1280×720,不夠大,把遊戲視窗放到最大再截
-- 年齡分級問卷:有打怪,連線時同一個房間的人可以打字聊天、看得到對方取的名字
-- 介紹文字
-- 商店用的圖(選填):毛球貓的在它的 `src-tauri/msix/store/`,這裡還沒做。不給的話商店會拿套件裡的圖示放大
+商店規定:玩家看得到彼此打的字,遊戲裡和網路上就都要有守則,遊戲裡還要能檢舉。遊戲裡的在連線頁(`src/net/mp.rs` 的 `RULES` 和 `report`),網路上的是 [`RULES.md`](RULES.md),推到 GitHub 別人才看得到。兩邊要一起改。
 
 ## 改程式時要注意
 

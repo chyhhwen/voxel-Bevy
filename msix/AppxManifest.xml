@@ -49,7 +49,7 @@
   </Applications>
 
   <Capabilities>
-    <!-- 一般桌面程式(不是 UWP)都要宣告這個;送審時要填理由,見 README.md -->
+    <!-- 一般桌面程式(不是 UWP)都要宣告這個;送審時要填理由,見 store/README.md -->
     <rescap:Capability Name="runFullTrust" />
   </Capabilities>
 </Package>
