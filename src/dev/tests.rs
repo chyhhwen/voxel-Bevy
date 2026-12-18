@@ -2592,6 +2592,19 @@ fn region_weather_saves_and_loads() {
     assert_eq!(crate::weather_from_text("9 9 9 9 9 1 1 1 1 1").unwrap().0, [5; 5], "不認得的天氣當成最後一種");
 }
 
+/// 裝成 MSIX 的版本(執行檔旁邊有 AppxManifest.xml)存檔放 Saved Games,平常開發照舊放現在的資料夾
+#[test]
+fn packaged_game_saves_to_saved_games() {
+    use crate::savegame::data_dir;
+    let dir = std::env::temp_dir().join(format!("voxel-msix-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (exe, home) = (dir.join("voxel-desktop.exe"), std::path::PathBuf::from("home"));
+    assert_eq!(data_dir(&exe, Some(home.clone())), None, "平常開發");
+    std::fs::write(dir.join("AppxManifest.xml"), "").unwrap();
+    assert_eq!(data_dir(&exe, Some(home.clone())), Some(home.join("Saved Games").join("VOXEL")), "裝起來的版本");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // ---- 第三輪:天氣影響玩法 ----
 
 /// 下雨的晚上地面上的怪物多一半:上限 14 → 21,生的速度也快一半(印出 60 秒後平均幾隻)

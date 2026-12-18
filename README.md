@@ -76,6 +76,17 @@ cargo run
 </details>
 
 <details>
+<summary><b>📦 包成 MSIX(上架 Microsoft Store)</b></summary>
+
+```
+powershell -ExecutionPolicy Bypass -File msix\build.ps1
+```
+
+要有 Windows SDK。產出在 `target\msix`:`.msix` 拿去送審,`test` 資料夾在自己電腦測。送審前要填的值、測試的步驟、送審要貼的文字見 [`msix/README.md`](msix/README.md)。
+
+</details>
+
+<details>
 <summary><b>👥 多人連線怎麼開</b></summary>
 
 1. 房主:Esc 選單 →「連線」→「開房間」。邀請碼會自動複製,傳給朋友。
@@ -92,6 +103,8 @@ cargo run
 <summary><b>💾 存檔存在哪裡、怎麼讀網頁版的舊存檔</b></summary>
 
 每 5 秒和關視窗時自動存在 `saves/main/`:改過的區塊一個一個 `c_x_z.bin`,其他是文字檔(`player.txt`、`bag.txt`、`farm.txt`、`pets.txt`、`quests.txt`…)。成就、新手引導和音量存在上一層 `saves/`,所以開新世界也留著。
+
+`saves/` 在執行遊戲的資料夾裡。裝起來的版本(MSIX)在 `C:\Users\你\Saved Games\VOXEL`,解除安裝也會留著。
 
 讀網頁版的舊存檔:
 
@@ -134,7 +147,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 <details>
 <summary><b>🛠️ 開發:改之前要知道的</b></summary>
 
-- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 72 個檔、36,374 行,`cargo test` 103 個測試(其中 4 個是匯出、量速度用的,要加 `--ignored` 才跑)。
+- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 72 個檔、36,411 行,`cargo test` 104 個測試(其中 4 個是匯出、量速度用的,要加 `--ignored` 才跑)。
 - **`src/` 一個資料夾一類**(下面的表)。程式裡還是寫短名字(`crate::mobs`),由 `main.rs` 轉出。加新檔要改兩個地方:那個資料夾的 `mod.rs` 加 `pub mod`,`main.rs` 的 `use` 加名字。
 
 | 資料夾 | 放什麼 |
@@ -153,6 +166,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 | `dev/` | 截圖示範場景、測試 |
 
 - **`main.rs` 只放開機和共用的東西**:模組清單、資源和 `Game` 的定義、`main()`、`setup`、滑鼠視角。每幀的系統在各自的檔:`play/walk.rs`(移動)、`play/act.rs`(挖、放、打、互動)、`voxel/chunks.rs`(區塊讀寫和網格)、`sky/daynight.rs`(時間、天空、天氣)、`gui/hud.rs`(畫面上的字和條)、`storage/savegame.rs`(存檔)、`play/tutorial.rs`(新手引導、成就)、`dev/demo.rs`(截圖示範場景)。這幾個檔開頭 `use crate::*;`,直接用 `main.rs` 裡的型別。
+- **裝起來的版本(MSIX)換資料夾存檔**:`main()` 第一件事是 `use_data_dir()`(`storage/savegame.rs`),執行檔旁邊有 `AppxManifest.xml` 就把目前的資料夾換到 `Saved Games\VOXEL`,其他地方照舊寫 `saves/…`。開遊戲才讀的檔案要加進 `msix/build.ps1` 才包得到(現在是 `assets/fonts`、`assets/shaders`)。
 - **新系統只拿自己要的資源**。`Game` 是全部資源的組合,只給 `movement`、`interact`、`mp::system` 這些串起整個遊戲的系統用;拿太多 Bevy 就沒辦法讓系統一起跑。
 - **會一次改一整批的實體,用「借成一排」**:`g.herd()`(怪物、箭、召喚的動物)、`g.pets.pen()`(動物)、`drops::pile()`(地上的東西)。新的先放 `born`、拿掉的記在 `gone`,第一串最後的 `sync` 才真的生成、拿掉實體。只看的系統用 `Query<&Mob>` 這類。
 - **動物要拿 `pets::PetsMut` 或 `PetsRef`**,不要只拿 `Res<Pets>`:那裡面已經沒有動物了。
@@ -180,6 +194,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 每一次改動一行,新的在上面。
 
+- 可以包成 MSIX 上架 Microsoft Store(`msix/`):裝起來的版本存檔放 `Saved Games\VOXEL`,解除安裝也留著;正式版不再另外開一個主控台視窗。
 - 晴天不再每幀印一行 `Mesh … contains no vertices` 警告:沒有雨雪在落時把天氣的網格藏起來,不送空的;下雨下雪的樣子沒變。
 - `src/` 的檔案分進 12 個資料夾(方塊世界、天氣、建築、生物、物品、玩法、介面、貼圖、聲音、連線、存檔、開發用),程式內容沒改;刪掉 README 沒用到的 30 張截圖。
 - 新方塊「祠」:石頭底座上的朱紅小屋頂,前面一盞小燈籠。對祠右鍵挑另一座祠傳過去,每次 10 點魔力,被打之後 5 秒內不行;大家共用同一份清單,最多 16 座。

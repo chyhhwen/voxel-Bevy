@@ -23,8 +23,26 @@ pub(crate) fn weather_from_text(t: &str) -> Option<([u8; 5], [f32; 5])> {
     Some((wx, left))
 }
 
+/// 現在的資料夾底下的 saves/main(裝起來的版本,開遊戲時先由 use_data_dir 換過資料夾)
 pub(crate) fn save_dir() -> PathBuf {
     PathBuf::from("saves").join("main")
+}
+
+/// 裝成 MSIX 的版本,存檔放「Saved Games\VOXEL」:程式的資料夾不能寫;AppData 會被 Windows 導到套件自己的資料夾,
+/// 解除安裝就跟著刪掉。執行檔旁邊有 AppxManifest.xml 就是裝起來的;平常 `cargo run` 是 None,照舊放現在的資料夾
+pub(crate) fn data_dir(exe: &std::path::Path, home: Option<PathBuf>) -> Option<PathBuf> {
+    if !exe.with_file_name("AppxManifest.xml").is_file() {
+        return None;
+    }
+    Some(home?.join("Saved Games").join("VOXEL"))
+}
+
+/// 開遊戲第一件事:裝起來的版本換到放存檔的資料夾,其他地方寫的 saves/ 都不用改
+pub(crate) fn use_data_dir() -> Result<(), String> {
+    let Some(dir) = std::env::current_exe().ok().and_then(|exe| data_dir(&exe, std::env::home_dir())) else { return Ok(()) };
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| std::env::set_current_dir(&dir))
+        .map_err(|e| format!("存檔的資料夾打不開,這次玩的不會存下來:{e}"))
 }
 
 /// world.txt:打倒過的 Boss、蓋過的藍圖、和平模式

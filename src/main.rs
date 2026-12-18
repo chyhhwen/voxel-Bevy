@@ -1,6 +1,9 @@
 //! VOXEL 電腦版。遊戲規則(方塊、地形、世界、光、網格、物理、存檔)在其他檔案,不碰畫面;
 //! 遊戲狀態是一份份 Bevy 資源(下面「遊戲狀態」),這裡接上畫面、輸入、日夜和介面。
 
+// 正式版(--release、MSIX)不另外開主控台視窗;開發時留著,看得到印出來的東西
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 // 一個資料夾一類,裡面有哪些檔看各自的 mod.rs
 mod art;
 mod audio;
@@ -57,7 +60,7 @@ use daynight::{new_day, clock, sun_now, bright_fn};
 use walk::movement;
 use act::{interact, give_all, sleep, give_loot, tick_drops, farming, dist3};
 use hud::{hud, combat_ui};
-use savegame::{save_dir, weather_from_text, world_from_text, make_world, save_all, net_leave, autosave, drop_file, save_on_exit};
+use savegame::{save_dir, use_data_dir, weather_from_text, world_from_text, make_world, save_all, net_leave, autosave, drop_file, save_on_exit};
 use tutorial::{prog_ctx, tut_mark, tut_tick, tut_line, prog_tick};
 
 /// 視距(區塊半徑)。8 = 周圍約 200 個區塊、半徑 128 格。網頁版整個世界是 256 × 256。
@@ -383,6 +386,9 @@ struct RespawnButton;
 static START_MSG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 fn main() {
+    if let Err(e) = use_data_dir() {
+        let _ = START_MSG.set(e);
+    }
     if let Some(path) = std::env::args_os().nth(1) {
         let msg = websave::read_file(std::path::Path::new(&path))
             .and_then(|im| websave::install(&im, &save_dir()).map_err(|e| format!("換世界失敗:{e}")))
