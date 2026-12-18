@@ -7,6 +7,7 @@ pub const TEX: usize = 16;
 pub const LAYERS: usize = 264;
 /// 竹子(上下、側)、杉葉:256 層之後新加的
 pub const BAMBOO_L: usize = 256;
+/// 杉葉:258 上、260 側、261 下(259 是竹子下面)
 pub const SUGI_L: usize = 258;
 pub const CRACK0: usize = 96;
 pub const TALL_L: usize = 240;
@@ -61,10 +62,10 @@ pub fn layer(b: u8, f: usize) -> usize {
         return TALL_L;
     }
     if b == BAMBOO {
-        return BAMBOO_L + (f == 1) as usize;
+        return [BAMBOO_L, BAMBOO_L + 1, BAMBOO_L + 3][f.min(2)];
     }
     if b == SUGI {
-        return SUGI_L;
+        return [SUGI_L, SUGI_L + 2, SUGI_L + 3][f.min(2)];
     }
     if b >= CROP0 {
         return PLANT0 + (b - CROP0) as usize;
@@ -334,10 +335,6 @@ fn apply_art(t: &mut Tex) {
     let mut done = [false; LAYERS];
     for r in ART.chunks_exact(rec) {
         let (b, px) = (r[0], &r[1..]);
-        // 80 畫的是以前的仙人掌,這格改成芒草了,先不用
-        if b == SUSUKI {
-            continue;
-        }
         for f in 0..3 {
             let l = layer(b, f);
             if done[l] {
@@ -956,5 +953,9 @@ fn make_forest(t: &mut Tex) {
             return [32., 70., 44., 0.];
         }
         shade(c, 0.9 + r.next() * 0.2)
-    });
+    });    // 竹子下面、杉葉側面和下面:先跟上面一樣(你畫的圖會各自蓋掉)
+    for (from, to) in [(BAMBOO_L, BAMBOO_L + 3), (SUGI_L, SUGI_L + 2), (SUGI_L, SUGI_L + 3)] {
+        let n = TEX * TEX * 4;
+        t.data.copy_within(from * n..(from + 1) * n, to * n);
+    }
 }

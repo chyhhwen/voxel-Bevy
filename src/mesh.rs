@@ -265,6 +265,9 @@ fn flags_for(p: &Pad, b: u8, x: i32, y: i32, z: i32) -> u32 {
 }
 
 fn cube(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
+    if b == BAMBOO {
+        return bamboo(cx, x, y, z);
+    }
     let p = cx.p;
     let blend = draw(b) == Draw::Glass;
     let flags = flags_for(p, b, x, y, z) | if blend { F_GLASS } else { 0 };
@@ -279,6 +282,57 @@ fn cube(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
         let axis = face_axis(d);
         let vs: Vec<V> = box_face(d, [0.0; 3], [1.0; 3]).iter().map(|&q| V { p: q, uv: face_uv(q, axis, n) }).collect();
         cx.face(blend, [x, y, z], &vs, n, layer(b, face_f(d)), flags, [x + s[0], y + s[1], z + s[2]], None, tree);
+    }
+}
+
+/// 竹子:八角柱竹竿,平面離中心 4/16(跟側面貼圖中間 8 欄的竹竿一樣粗)。
+/// 每一面取貼圖竹竿中間 4 欄(兩側畫好的暗邊交給打光),
+/// 上下切口照八角形畫,貼圖中間的圓剛好蓋住八角形;疊起來的竹子中間不畫切口
+fn bamboo(cx: &mut Ctx, x: i32, y: i32, z: i32) {
+    use std::f32::consts::FRAC_PI_4;
+    let p = cx.p;
+    let flags = flags_for(p, BAMBOO, x, y, z);
+    let r = 0.25 / (FRAC_PI_4 / 2.0).cos(); // 八角形頂點離中心的距離
+    let corner = |k: i32| {
+        let a = (k as f32 - 0.5) * FRAC_PI_4;
+        [0.5 + r * a.cos(), 0.5 + r * a.sin()]
+    };
+    let side = layer(BAMBOO, 1);
+    for k in 0..8 {
+        let (c0, c1) = (corner(k), corner(k + 1));
+        let a = k as f32 * FRAC_PI_4;
+        let n = [a.cos(), 0.0, a.sin()];
+        let (u0, u1) = (6.0 / 16.0, 10.0 / 16.0);
+        let vs = [
+            V { p: [c0[0], 0.0, c0[1]], uv: [u0, 1.0] },
+            V { p: [c0[0], 1.0, c0[1]], uv: [u0, 0.0] },
+            V { p: [c1[0], 1.0, c1[1]], uv: [u1, 0.0] },
+            V { p: [c1[0], 0.0, c1[1]], uv: [u1, 1.0] },
+        ];
+        cx.face(false, [x, y, z], &vs, n, side, flags, [x, y, z], Some(0.85), 0.0);
+    }
+    // 貼圖的圓半徑 6/16,對到八角形的頂點
+    let uv = |q: [f32; 2]| [0.5 + (q[0] - 0.5) * 0.375 / r, 0.5 + (q[1] - 0.5) * 0.375 / r];
+    for (d, top) in [(2usize, true), (3, false)] {
+        let s = STEP[d];
+        let nb = p.get(x, y + s[1], z);
+        if nb == BAMBOO || opaque_cube(nb) {
+            continue;
+        }
+        let h = if top { 1.0 } else { 0.0 };
+        let lay = layer(BAMBOO, face_f(d));
+        for k in 0..8 {
+            // 上面從上往下看要逆時針:角度由大到小
+            let (c0, c1) = if top { (corner(k + 1), corner(k)) } else { (corner(k), corner(k + 1)) };
+            let vs = [[0.5, 0.5], c0, c1].map(|q| {
+                let mut t = uv(q);
+                if !top {
+                    t[1] = 1.0 - t[1];
+                }
+                V { p: [q[0], h, q[1]], uv: t }
+            });
+            cx.face(false, [x, y, z], &vs, NORMALS[d], lay, flags, [x, y + s[1], z], Some(0.85), 0.0);
+        }
     }
 }
 
@@ -444,7 +498,9 @@ fn cross(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
     if b != TALL && b != SUSUKI {
         return;
     }
-    let lay = if b == TALL { TALL_L } else { layer(b, 0) };
+    // 芒草有三種樣子(三層),照位置挑一種
+    let pick = ((x.wrapping_mul(73_856_093) ^ z.wrapping_mul(19_349_663) ^ y.wrapping_mul(83_492_791)) as u32 % 3) as usize;
+    let lay = if b == TALL { TALL_L } else { layer(b, pick) };
     let flags = F_PLANT | F_GRASS;
     let planes = [[[0.0, 0.0], [1.0, 1.0]], [[1.0, 0.0], [0.0, 1.0]]];
     for [a, c] in planes {
