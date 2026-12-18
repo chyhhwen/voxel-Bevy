@@ -182,6 +182,56 @@ fn player_lands_steps_and_walls_stop_it() {
         physics::step(&w, &mut p, 0.02, std::f32::consts::FRAC_PI_2, 0.0, 1.0, 5.0, 0.0);
     }
     assert!(p.pos[0] <= 13.0 - physics::PW + 1e-3, "卡在牆前 x={}", p.pos[0]);
+    assert_eq!(p.vx, 0.0, "撞到牆速度歸零");
+}
+
+/// 離原點越遠 f32 誤差越大:平地上不能被當成撞牆,不然速度一直歸零,走路一頓一頓
+#[test]
+fn walking_speed_is_the_same_far_from_the_origin() {
+    for at in [8.5f32, 56.5, 70.5, -70.5, 1000.5] {
+        let c = crate::world::split(at.floor() as i32, at.floor() as i32).0;
+        let mut w = flat_world(1, 5);
+        w.chunks = w.chunks.drain().map(|((x, z), ch)| ((x + c.0, z + c.1), ch)).collect();
+        for fps in [60.0f32, 180.0, 360.0] {
+            let mut p = Player::new([at, 6.0, at]);
+            p.on_ground = true;
+            let run = |p: &mut Player, secs: f32| {
+                for _ in 0..(secs * fps) as i32 {
+                    physics::step(&w, p, 1.0 / fps, 0.9, 0.0, 1.0, 5.0, 0.0);
+                }
+            };
+            run(&mut p, 0.5); // 先加速到全速
+            let from = p.pos;
+            run(&mut p, 1.0);
+            let far = (p.pos[0] - from[0]).hypot(p.pos[2] - from[2]);
+            assert!((far - 5.0).abs() < 0.1, "x=z={at}、每秒 {fps} 幀:1 秒走了 {far} 格");
+        }
+    }
+}
+
+/// 貼著牆斜斜地走:不管牆在哪一格都要順順地滑過去,不能被彈到牆頂上
+#[test]
+fn sliding_along_a_wall_stays_on_the_ground() {
+    for bx in [-17, -16, -1, 0, 3, 15] {
+        for side in [1.0f32, -1.0] {
+            let mut w = flat_world(2, 5);
+            for z in -32..48 {
+                for y in 6..8 {
+                    w.set(bx, y, z, STONE);
+                }
+            }
+            let mut p = Player::new([bx as f32 + 0.5 + side, 6.0, 0.5]);
+            let a = (-side).atan2(1.0);
+            for _ in 0..200 {
+                let z = p.pos[2];
+                physics::step(&w, &mut p, 0.01, a, 0.0, 1.0, 5.0, 0.0);
+                let dz = p.pos[2] - z;
+                assert!((0.0..0.1).contains(&dz), "牆在 x={bx}、人在 {side} 那邊:一步走了 {dz}");
+                assert_eq!(p.pos[1], 6.0, "牆在 x={bx}、人在 {side} 那邊:離開地面");
+            }
+            assert!(p.pos[2] > 6.0, "牆在 x={bx}、人在 {side} 那邊:只走到 z={}", p.pos[2]);
+        }
+    }
 }
 
 #[test]

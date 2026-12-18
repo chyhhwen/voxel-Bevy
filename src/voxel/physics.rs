@@ -80,6 +80,18 @@ fn body(p: &Player) -> (f32, f32, f32, f32, f32, f32) {
     (x - PW, x + PW, y, y + PH, z - PW, z + PW)
 }
 
+/// 往 v 的方向撞到第 c 格:身體中心要退到哪。f32 捨入後可能還碰到牆一點點(1 + 0.3 − 0.3 < 1),
+/// 那樣處理上下時會把牆當成地板、把人彈到牆頂上,所以再多退一點點
+fn beside(c: i32, v: f32) -> f32 {
+    if v > 0.0 {
+        let (wall, at) = (c as f32, c as f32 - PW);
+        if at + PW > wall { at.next_down() } else { at }
+    } else {
+        let (wall, at) = (c as f32 + 1.0, c as f32 + 1.0 + PW);
+        if at - PW < wall { at.next_up() } else { at }
+    }
+}
+
 /// 這一軸撞到東西就推出去。往旁邊撞到夠矮的(半磚、斜坡)就踩上去
 fn collide(w: &World, p: &mut Player, axis: usize, v: f32) {
     let bx = body(p);
@@ -115,9 +127,9 @@ fn collide(w: &World, p: &mut Player, axis: usize, v: f32) {
     let mut pos = p.pos;
     for_overlaps(w, bx, |x, _, z, _, _, _| {
         if axis == 0 {
-            pos[0] = if v > 0.0 { x as f32 - PW } else { x as f32 + 1.0 + PW };
+            pos[0] = beside(x, v);
         } else {
-            pos[2] = if v > 0.0 { z as f32 - PW } else { z as f32 + 1.0 + PW };
+            pos[2] = beside(z, v);
         }
         true
     });
@@ -200,15 +212,19 @@ pub fn step(w: &World, p: &mut Player, h: f32, a: f32, mu: f32, mv: f32, speed: 
     .min(1.0);
     p.vx += (tx - p.vx) * k;
     p.vz += (tz - p.vz) * k;
-    let (vx, vz, x0, z0) = (p.vx * h, p.vz * h, p.pos[0], p.pos[2]);
+    // 被推開才算撞到牆,所以直接比推之前的位置。不能算「走了多少 − 該走多少」:
+    // 離原點幾十格 f32 的誤差就超過容許值,平地也會被當成牆,速度一直歸零
+    let (vx, vz) = (p.vx * h, p.vz * h);
     p.pos[0] += vx;
+    let x = p.pos[0];
     collide(w, p, 0, vx);
-    if (p.pos[0] - x0 - vx).abs() > 1e-6 {
+    if p.pos[0] != x {
         p.vx = 0.0;
     }
     p.pos[2] += vz;
+    let z = p.pos[2];
     collide(w, p, 2, vz);
-    if (p.pos[2] - z0 - vz).abs() > 1e-6 {
+    if p.pos[2] != z {
         p.vz = 0.0;
     }
     p.landed = false;
