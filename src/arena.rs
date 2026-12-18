@@ -182,7 +182,45 @@ pub fn build(w: &mut World, tg: &Gen, seed: u32, avoid: &[(i32, i32)]) -> Vec<Ar
                 break;
             }
         }
-        let Some((cx, cz, _, mut hs)) = best else { continue };
+        let Some((cx, cz, _, hs)) = best else { continue };
+        out.push(raise(w, r, cx, cz, hs));
+    }
+    out
+}
+
+/// 新世界:在 (x, z) 附近(40 格內)蓋地區 r 的場地,挑最平的地方。w 要有 (x, z) 周圍 REACH 格的區塊
+pub const REACH: i32 = 64;
+pub fn build_at(w: &mut World, tg: &Gen, seed: u32, r: usize, x: i32, z: i32) -> Option<Arena> {
+    let mut st = (seed ^ 0x2545_f491 ^ (r as u32).wrapping_mul(0x9e37_79b9)) | 1;
+    let mut rnd = move || {
+        st ^= st << 13;
+        st ^= st >> 17;
+        st ^= st << 5;
+        (st >> 8) as f32 / (1u32 << 24) as f32
+    };
+    let mut best: Option<(i32, i32, i32, Vec<i32>)> = None;
+    for k in 0..1500 {
+        // 先試正中間
+        let (cx, cz) = if k == 0 { (x, z) } else { (x + (rnd() * 80.0) as i32 - 40, z + (rnd() * 80.0) as i32 - 40) };
+        let (rr, t, _) = tg.region_info(cx + OFF, cz + OFF);
+        if rr as usize != r || t < 0.5 {
+            continue;
+        }
+        let Some((lo, hi, hs)) = fit(w, tg, r, cx, cz) else { continue };
+        if best.as_ref().is_none_or(|b| hi - lo < b.2) {
+            best = Some((cx, cz, hi - lo, hs));
+        }
+        if hi - lo <= 3 {
+            break;
+        }
+    }
+    let (cx, cz, _, hs) = best?;
+    Some(raise(w, r, cx, cz, hs))
+}
+
+/// 在 (cx, cz) 蓋起來:石台、圍牆、柱子、祭壇、朝出生點的鳥居
+fn raise(w: &mut World, r: usize, cx: i32, cz: i32, mut hs: Vec<i32>) -> Arena {
+    {
         // 地板高度:欄的中位數(挖掉的和填起來的差不多)
         hs.sort_unstable();
         let f = hs[hs.len() / 2].min(CH - 16);
@@ -258,9 +296,8 @@ pub fn build(w: &mut World, tg: &Gen, seed: u32, avoid: &[(i32, i32)]) -> Vec<Ar
             let (x, z) = at(k);
             w.set(x, f + 7, z, SLAB_ROOF);
         }
-        out.push(Arena { r, a: [cx, f + 2, cz] });
+        Arena { r, a: [cx, f + 2, cz] }
     }
-    out
 }
 
 /// 祭壇挖不壞:台子、柱子、燈籠,和台子底下那層地板
@@ -269,9 +306,18 @@ pub fn locked(list: &[Arena], [x, y, z]: [i32; 3]) -> bool {
 }
 
 /// 拿地區 r 的召喚石站在 p 時:Some(石台中心) = Boss 從這裡出來、也待在這座石台;Err:為什麼不行。
-/// 這個地區沒有場地(找不到地方蓋)就照舊:None = 在那一區哪裡都行
-pub fn summon_at(list: &[Arena], r: usize, n: &str, p: [f32; 3]) -> Result<Option<[f32; 3]>, String> {
-    let Some(o) = list.iter().find(|o| o.r == r) else { return Ok(None) };
+/// 這個地區沒有場地(找不到地方蓋)就照舊:None = 在那一區哪裡都行。
+/// plan:新世界還沒蓋好的場地會在哪(走近了才蓋)
+pub fn summon_at(list: &[Arena], plan: &[Option<[i32; 2]>; 5], r: usize, n: &str, p: [f32; 3]) -> Result<Option<[f32; 3]>, String> {
+    let Some(o) = list.iter().find(|o| o.r == r) else {
+        return match plan[r] {
+            Some([x, z]) => {
+                let (dx, dz) = (x as f32 - p[0], z as f32 - p[2]);
+                Err(format!("{n}要在{}的祭壇叫出來:往{}走約 {} 格", REGION_NAMES[r], dir8(dx, dz), dx.hypot(dz).round() as i32))
+            }
+            None => Ok(None),
+        };
+    };
     let b = o.base();
     let (dx, dz) = (b[0] - p[0], b[2] - p[2]);
     let d = (dx * dx + dz * dz).sqrt();
@@ -284,10 +330,12 @@ pub fn summon_at(list: &[Arena], r: usize, n: &str, p: [f32; 3]) -> Result<Optio
     Err(format!("{n}要在{}的祭壇叫出來:往{}走約 {} 格(小地圖上的紅色記號)", REGION_NAMES[r], dir8(dx, dz), d.round() as i32))
 }
 
-/// 村民用:這個地區的祭壇在出生點(村子中間)的哪個方向
-pub fn hint(list: &[Arena], r: usize) -> String {
+/// 村民用:這個地區的祭壇在出生點(村子中間)的哪個方向(還沒蓋的照預定的地方說)
+pub fn hint(list: &[Arena], plan: &[Option<[i32; 2]>; 5], r: usize) -> String {
     list.iter()
         .find(|o| o.r == r)
-        .map(|o| format!("祭壇在出生點往{}約 {} 格。", dir8(o.a[0] as f32, o.a[2] as f32), ((o.a[0] * o.a[0] + o.a[2] * o.a[2]) as f32).sqrt().round() as i32))
+        .map(|o| [o.a[0], o.a[2]])
+        .or(plan[r])
+        .map(|[x, z]| format!("祭壇在出生點往{}約 {} 格。", dir8(x as f32, z as f32), ((x * x + z * z) as f32).sqrt().round() as i32))
         .unwrap_or_default()
 }

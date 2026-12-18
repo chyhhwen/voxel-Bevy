@@ -2,6 +2,7 @@
 //! 只挖沒動過的地:那裡有蓋過、挖過東西就換地方)。都是普通方塊:房間是暗的,所以那個地區的怪物
 //! 會像在地道裡一樣跑來;最後一間有燈,一個裝了地區寶物的箱子(只裝一次)。走進那間算數(成就)。
 //! 照網頁版 dunPlan / dunBuild / dunTick 移過來。座標是世界座標(出生點 0, 0)。
+//! 新世界的地城不在出生點附近:第一次走近時才挖(見 sites.rs),離出生點越遠房間越多、寶箱越好、裡面的怪越強。
 
 use crate::block::*;
 use crate::gear::{self, Src};
@@ -95,7 +96,14 @@ fn ground(w: &World, x: i32, z: i32) -> i32 {
     -1
 }
 
-fn plan(w: &World, tg: &Gen, r: usize, ex: i32, ez: i32, d: usize, rnd: &mut dyn FnMut() -> f32) -> Option<Plan> {
+/// 離出生點多遠算第幾級(0–3):越遠的地城越難、東西越好
+pub fn tier(x: f32, z: f32) -> u8 {
+    ((x.hypot(z) - 200.0) / 400.0).floor().clamp(0.0, 3.0) as u8
+}
+
+/// lim:整座地城(含殼)要在這個範圍裡(世界座標 x0, z0, x1, z1)
+#[allow(clippy::too_many_arguments)]
+fn plan(w: &World, tg: &Gen, r: usize, ex: i32, ez: i32, d: usize, rooms: usize, lim: (i32, i32, i32, i32), rnd: &mut dyn FnMut() -> f32) -> Option<Plan> {
     let g = ground(w, ex, ez);
     let ys = g - DEEP;
     if g <= WATER_LVL || ys < 3 {
@@ -121,9 +129,9 @@ fn plan(w: &World, tg: &Gen, r: usize, ex: i32, ez: i32, d: usize, rnd: &mut dyn
     }
     let (mut cx, mut cz, mut dir) = (ex + DX[d] * DEEP, ez + DZ[d] * DEEP, d);
     let mut t = None;
-    // 走道接房間,三次,然後寶箱房
-    for n in 0..4 {
-        let big = n == 3;
+    // 走道接房間(rooms 次),然後寶箱房
+    for n in 0..=rooms {
+        let big = n == rooms;
         let half = if big { 4 } else { 3 };
         let l = 3 + (rnd() * 3.0) as i32;
         let (qx, qz) = (DX[(dir + 1) & 3], DZ[(dir + 1) & 3]);
@@ -150,7 +158,7 @@ fn plan(w: &World, tg: &Gen, r: usize, ex: i32, ez: i32, d: usize, rnd: &mut dyn
             cz = mz + DZ[dir] * (half + 1);
         }
     }
-    if b.iter().any(|o| o.x0 < 4 - HALF || o.z0 < 4 - HALF || o.x1 > HALF - 5 || o.z1 > HALF - 5) {
+    if b.iter().any(|o| o.x0 < lim.0 || o.z0 < lim.1 || o.x1 > lim.2 || o.z1 > lim.3) {
         return None;
     }
     // 入口:跟最上面那階一樣高(或低一格),站得下
@@ -204,15 +212,29 @@ fn plan(w: &World, tg: &Gen, r: usize, ex: i32, ez: i32, d: usize, rnd: &mut dyn
     Some(Plan { b, air, g, ys, t: t?, top })
 }
 
-/// 這個世界的地城,每個找得到地方的地區一座。w 要有 −HALF..HALF 那一整塊的區塊
-pub fn build(w: &mut World, tg: &Gen, seed: u32) -> Vec<Dun> {
-    let mut st = seed ^ 0x9e37_79b9;
-    let mut rnd = move || {
+fn xorshift(mut st: u32) -> impl FnMut() -> f32 {
+    st |= 1;
+    move || {
         st ^= st << 13;
         st ^= st >> 17;
         st ^= st << 5;
         (st >> 8) as f32 / (1u32 << 24) as f32
-    };
+    }
+}
+
+/// 往哪邊挖:大多往 (vx, vz) 那邊
+fn pick_dir(vx: i32, vz: i32, rnd: &mut dyn FnMut() -> f32) -> usize {
+    if rnd() < 0.6 {
+        if vx.abs() > vz.abs() { if vx > 0 { 0 } else { 2 } } else if vz > 0 { 1 } else { 3 }
+    } else {
+        ((rnd() * 4.0) as usize).min(3)
+    }
+}
+
+/// 舊世界:每個找得到地方的地區一座,都在出生點附近。w 要有 −HALF..HALF 那一整塊的區塊
+pub fn build(w: &mut World, tg: &Gen, seed: u32) -> Vec<Dun> {
+    let mut rnd = xorshift(seed ^ 0x9e37_79b9);
+    let lim = (4 - HALF, 4 - HALF, HALF - 5, HALF - 5);
     let mut out = Vec::new();
     for r in 0..REGION_NAMES.len() {
         let mut found = None;
@@ -232,18 +254,45 @@ pub fn build(w: &mut World, tg: &Gen, seed: u32) -> Vec<Dun> {
             };
             // 大多往地區外面走(草原:往裡面)
             let s = if r == 0 { -1 } else { 1 };
-            let (vx, vz) = (ex * s, ez * s);
-            let d = if rnd() < 0.6 {
-                if vx.abs() > vz.abs() { if vx > 0 { 0 } else { 2 } } else if vz > 0 { 1 } else { 3 }
-            } else {
-                ((rnd() * 4.0) as usize).min(3)
-            };
-            if let Some(p) = plan(w, tg, r, ex, ez, d, &mut rnd) {
+            let d = pick_dir(ex * s, ez * s, &mut rnd);
+            if let Some(p) = plan(w, tg, r, ex, ez, d, 3, lim, &mut rnd) {
                 found = Some((p, ex, ez, d));
                 break;
             }
         }
         let Some((p, ex, ez, d)) = found else { continue };
+        out.push(dig(w, r, p, ex, ez, d, 0, &mut rnd));
+    }
+    out
+}
+
+/// 地城最遠挖到離 (x, z) 幾格(蓋之前要載入這麼大一塊,再多 3 格)
+pub const REACH: i32 = 100;
+
+/// 新世界:在 (x, z) 附近挖一座,哪個地區就是那一區的地城。w 要有 (x, z) 周圍 REACH + 3 格的區塊
+pub fn build_near(w: &mut World, tg: &Gen, seed: u32, x: i32, z: i32) -> Option<Dun> {
+    let mut rnd = xorshift(seed ^ 0x9e37_79b9 ^ (x as u32).wrapping_mul(0x27d4_eb2f) ^ (z as u32).wrapping_mul(0x1656_67b1));
+    let tier = tier(x as f32, z as f32);
+    let lim = (x - REACH, z - REACH, x + REACH, z + REACH);
+    for _ in 0..3000 {
+        let ex = x + (rnd() * 48.0) as i32 - 24;
+        let ez = z + (rnd() * 48.0) as i32 - 24;
+        let (r, t, _) = tg.region_info(ex + OFF, ez + OFF);
+        if t < 0.6 {
+            continue;
+        }
+        let d = ((rnd() * 4.0) as usize).min(3);
+        if let Some(p) = plan(w, tg, r as usize, ex, ez, d, 3 + (tier as usize).min(2), lim, &mut rnd) {
+            return Some(dig(w, r as usize, p, ex, ez, d, tier, &mut rnd));
+        }
+    }
+    None
+}
+
+/// 照計畫挖下去:殼、空氣、燈、寶箱(tier 越高東西越多越好)、入口的石柱和燈籠
+#[allow(clippy::too_many_arguments)]
+fn dig(w: &mut World, r: usize, p: Plan, ex: i32, ez: i32, d: usize, tier: u8, rnd: &mut dyn FnMut() -> f32) -> Dun {
+    {
         let [wall, wall2, floor, ceil, accent] = PAL[r];
         let mut put = Vec::new();
         for o in &p.b {
@@ -291,14 +340,17 @@ pub fn build(w: &mut World, tg: &Gen, seed: u32) -> Vec<Dun> {
         // 箱子面向你走進來的方向
         w.set(tx, ty, tz, CHEST0 + ((tdir + 2) & 3) as u8);
         let set = 2 + r;
-        let mut rolls = [(0usize, 0u32); 2];
+        let tier = tier as usize;
+        let mut rolls = vec![(0usize, 0u32); 2 + tier];
         for k in &mut rolls {
-            *k = (((rnd() * 5.0) as usize).min(4), gear::roll(Src::Dungeon, &mut rnd));
+            // 越遠的地城擲越多次,留最好的那件
+            let g = (0..=tier).map(|_| gear::roll(Src::Dungeon, &mut *rnd)).max().unwrap_or(0);
+            *k = (((rnd() * 5.0) as usize).min(4), g);
         }
         if let Some(c) = w.chest_mut(tx, ty, tz) {
             c[0] = Slot::new(BOSS0 + r as Id, 1);
-            c[1] = Slot::new(MAT0 + r as Id, 10);
-            c[2] = Slot::new(DARK_CORE, 6);
+            c[1] = Slot::new(MAT0 + r as Id, 10 + 5 * tier as u16);
+            c[2] = Slot::new(DARK_CORE, 6 + 3 * tier as u16);
             for (k, &(part, g)) in rolls.iter().enumerate() {
                 let mut s = Slot::new(gear::id(set, part), 1);
                 s.g = g;
@@ -328,9 +380,8 @@ pub fn build(w: &mut World, tg: &Gen, seed: u32) -> Vec<Dun> {
                 w.set(x, y, z, TOURO);
             }
         }
-        out.push(Dun { r, e: [ex, p.g + 1, ez], t: [tx, ty, tz] });
+        Dun { r, e: [ex, p.g + 1, ez], t: [tx, ty, tz] }
     }
-    out
 }
 
 /// 走進寶箱房了嗎(回傳那座的地區)
@@ -345,11 +396,7 @@ pub fn in_treasure(list: &[Dun], p: [f32; 3]) -> Option<usize> {
         .map(|o| o.r)
 }
 
-/// 村民用:這個地區有地城就提一句
-pub fn hint(list: &[Dun], r: usize) -> String {
-    if list.iter().any(|o| o.r == r) {
-        format!("{}的地底下有座地城,最深處的寶箱裡也有一顆召喚石。", REGION_NAMES[r])
-    } else {
-        String::new()
-    }
+/// 村民用:地城在哪裡
+pub fn hint(r: usize) -> String {
+    format!("{}的地底下有地城,最深處的寶箱裡也有一顆召喚石;離出生點越遠的地城越難,東西也越好。", REGION_NAMES[r])
 }

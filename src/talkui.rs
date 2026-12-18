@@ -45,7 +45,7 @@ fn talk_of(g: &Game, inv: &Inv, i: usize) -> (String, Vec<village::Card>) {
     let (found, tk) = crate::people::now(&g.farm, &g.pets);
     let w = Now { day: g.clock.day, found: &found, peace: g.story.peace, reg: g.prog.reg, tamed_kinds: tk };
     let count = |id: Id| inv.bag.count(id);
-    let hint = |r: usize| format!("{}{}", crate::arena::hint(&g.story.arenas, r), crate::dungeon::hint(&g.story.dungeons, r));
+    let hint = |r: usize| format!("{}{}", crate::arena::hint(&g.story.arenas, &g.story.plan, r), crate::dungeon::hint(r));
     village::talk(&g.quests, i, &w, inv.creative, g.rpg.job.is_some(), &count, &hint)
 }
 

@@ -222,7 +222,7 @@ pub(crate) fn interact(
                 inv.swing = 0.18;
                 return;
             }
-            let (p, home) = match arena::summon_at(&g.story.arenas, r, items::BOSS_N[r], p) {
+            let (p, home) = match arena::summon_at(&g.story.arenas, &g.story.plan, r, items::BOSS_N[r], p) {
                 Ok(Some(c)) => (c, Some(c)),
                 Ok(None) => (p, None),
                 Err(why) => {

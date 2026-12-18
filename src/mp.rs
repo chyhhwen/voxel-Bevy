@@ -19,7 +19,7 @@ use crate::world::{CH, CW, Chunk, ChunkPos, World};
 use crate::{Game, Me};
 
 /// 連線的版本:不一樣就不讓連(訊息的意思可能變了)
-pub const VER: i64 = 8;
+pub const VER: i64 = 9;
 /// 一個房間最多幾個人(連房主)
 pub const MAX: usize = 8;
 /// 一則方塊變更最多幾格(訊息要小於 64 KB)
@@ -168,6 +168,8 @@ pub struct Net {
     fx_in: Vec<(u32, crate::fx::Sent)>,
     /// 地形的指紋(照種子生出來的一塊):兩邊不一樣就不能「照種子自己生」
     gh: Option<u32>,
+    /// 地城、場地、村子的清單送到第幾版了(Story::ver)
+    lst_ver: u32,
     /// 客人:正打開的箱子、收到一半的區塊
     gchest: Option<GChest>,
     part: Option<Part>,
@@ -309,10 +311,12 @@ fn feed(part: &mut Option<Part>, b: &[u8]) -> Result<Option<(ChunkPos, Vec<u8>)>
 
 /// 地形的指紋:照種子生出原點那一塊,算它的方塊
 fn gen_hash(t: &crate::Terrain) -> u32 {
-    let c = t.0.generate((0, 0));
     let mut h: u32 = 0x811c_9dc5;
-    for &b in c.blocks.iter() {
-        h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+    // 出生點一塊、遠一點一塊(兩種地區排法在出生點長得一樣)
+    for cp in [(0, 0), (24, 2)] {
+        for &b in t.0.generate(cp).blocks.iter() {
+            h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+        }
     }
     h
 }
@@ -921,6 +925,11 @@ fn host_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32) {
         return;
     }
     stream(net, g);
+    // 走到哪蓋到哪:清單變了就再送一次
+    if net.lst_ver != g.story.ver {
+        net.lst_ver = g.story.ver;
+        net.all(&json!({"t": "lst", "f": lists(g)}), None, false);
+    }
     net.tick += dt;
     if net.tick >= 0.1 {
         net.tick = 0.0;
@@ -1129,10 +1138,12 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             let (wx, wy, wz) = (r2(s[0]), r2(s[1]), r2(s[2]));
             let gh = *net.gh.get_or_insert_with(|| gen_hash(&g.terrain));
             let npc: Vec<Value> = crate::people::spots(&g.story, &g.npc_q).iter().map(|s| json!([r2(s.x), r2(s.y), r2(s.z), r2(s.a)])).collect();
-            let f = json!({"disc": disc_list(g), "day": g.clock.day, "tod": g.clock.tod, "wxr": g.clock.wx, "npc": npc,
-                           "dun": crate::dungeon::to_text(&g.story.dungeons), "alt": crate::arena::to_json(&g.story.arenas)});
+            let mut f = json!({"disc": disc_list(g), "day": g.clock.day, "tod": g.clock.tod, "wxr": g.clock.wx, "npc": npc});
+            if let (Some(f), Value::Object(l)) = (f.as_object_mut(), lists(g)) {
+                f.extend(l);
+            }
             send(&net.links[k], &json!({"t": "wel", "id": id, "col": col, "name": name, "host": net.name, "pvp": net.pvp, "players": roster,
-                                        "x": wx, "y": wy, "z": wz, "gh": gh, "f": f}), false);
+                                        "x": wx, "y": wy, "z": wz, "gh": gh, "lay": g.terrain.0.layout().name(), "f": f}), false);
             net.players.push(Other::new(id, &name, col, s));
             net.links[k].ready = true;
             net.all(&json!({"t": "join", "id": id, "n": name, "c": col, "x": wx, "y": wy, "z": wz}), Some(id), false);
@@ -1259,7 +1270,7 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
                 let p = if ok { said } else { q.p };
                 let a = if m["pa"].is_number() { num(&m["pa"]) } else { q.a };
                 // 要站在那一區的祭壇旁邊(Boss 在石台上出來)
-                match crate::arena::summon_at(&g.story.arenas, r as usize, items::BOSS_N[r as usize], p) {
+                match crate::arena::summon_at(&g.story.arenas, &g.story.plan, r as usize, items::BOSS_N[r as usize], p) {
                     Err(why) => Some(why),
                     Ok(home) => {
                         let p = home.unwrap_or(p);
@@ -1652,6 +1663,10 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
             }
             net.spawn = pt(m).unwrap_or_default();
             net.code = None;
+            // 地區照房主的世界排(房主的世界可能是舊的排法)
+            if let Some(l) = m["lay"].as_str().and_then(crate::terrain::Layout::from_name) {
+                g.terrain.0.set_layout(l);
+            }
             if m["gh"].as_u64() != Some(gen_hash(&g.terrain) as u64) {
                 if let Some(h) = net.links.first() {
                     send(h, &json!({"t": "bye"}), false);
@@ -1666,6 +1681,7 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
                 net.leave = Some("房主關了房間".into());
             }
         }
+        "lst" => set_lists(g, &m["f"]),
         "gen" => {
             let c = row(&m["c"]);
             if c.len() == 2 && c.iter().all(Value::is_i64) {
@@ -2077,6 +2093,23 @@ fn ent(net: &mut Net, g: &mut Game, m: &Value) {
 }
 
 /// 房主歡迎了:換掉畫面上的世界(只在記憶體裡,自己的存檔不動),站到房主旁邊。區塊接著照站的地方送來
+/// 地城、Boss 場地(蓋好的和預定的)、村子:房主送給客人的
+fn lists(g: &Game) -> Value {
+    let plan: Vec<Value> = g.story.plan.iter().map(|p| p.map_or(Value::Null, |[x, z]| json!([x, z]))).collect();
+    json!({"dun": crate::dungeon::to_text(&g.story.dungeons), "alt": crate::arena::to_json(&g.story.arenas), "plan": plan,
+           "vil": crate::sites::villages_text(&g.story.villages)})
+}
+fn set_lists(g: &mut Game, f: &Value) {
+    g.story.dungeons = crate::dungeon::from_text(f["dun"].as_str().unwrap_or(""));
+    g.story.arenas = crate::arena::from_json(&f["alt"]);
+    g.story.villages = crate::sites::villages_from(f["vil"].as_str().unwrap_or(""));
+    let p = row(&f["plan"]);
+    for (k, v) in g.story.plan.iter_mut().enumerate() {
+        let q = p.get(k).map(row).unwrap_or_default();
+        *v = (q.len() == 2 && q.iter().all(Value::is_i64)).then(|| [int(&q[0]) as i32, int(&q[1]) as i32]);
+    }
+}
+
 fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, f: &Value, wipe: &mut Vec<bevy::prelude::Entity>) {
     for (_, es) in g.chunks.entities.drain() {
         wipe.extend(es.into_iter().flatten());
@@ -2120,8 +2153,7 @@ fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, f: &Value, wi
             g.story.born_npcs.push(crate::village::Spot { x: num(&s[0]), y: num(&s[1]), z: num(&s[2]), a: num(&s[3]) });
         }
     }
-    g.story.dungeons = crate::dungeon::from_text(f["dun"].as_str().unwrap_or(""));
-    g.story.arenas = crate::arena::from_json(&f["alt"]);
+    set_lists(g, f);
     g.mining.at = None;
     inv.chest = None;
     me.body = crate::physics::Player::new(net.spawn);

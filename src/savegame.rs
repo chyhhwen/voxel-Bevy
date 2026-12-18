@@ -48,7 +48,21 @@ pub(crate) fn world_from_text(t: &str) -> (u8, [u16; 5], bool) {
     (bb, built, l.next().is_some_and(|v| v.trim() == "1"))
 }
 
-/// 世界第一次開:蓋村子(只有新世界)、挖地城、蓋 Boss 場地、放村民。舊存檔第一次開也補上地城、場地和村民
+/// 這個世界的地區怎麼排(layout.txt):新世界一塊一塊;之前就有的世界照舊(四個方向),走過的地方才不會變
+pub(crate) fn world_layout(dir: &std::path::Path, fresh: bool) -> terrain::Layout {
+    if let Some(l) = save::load_text(dir, "layout.txt").and_then(|t| terrain::Layout::from_name(&t)) {
+        return l;
+    }
+    let old = !fresh || save::load_text(dir, "dungeons.txt").is_some();
+    let l = if old { terrain::Layout::Wedge } else { terrain::Layout::Patch };
+    if let Err(e) = save::save_text(dir, "layout.txt", l.name()) {
+        error!("地區排法存檔失敗: {e}");
+    }
+    l
+}
+
+/// 世界第一次開:蓋村子(只有新世界)、挖地城、蓋 Boss 場地、放村民。舊存檔第一次開也補上地城、場地和村民。
+/// 新排法的世界只在出生點蓋起始村子;地城和場地走近了才蓋(sites.rs)
 pub(crate) fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) -> (Vec<dungeon::Dun>, Vec<village::Spot>, Vec<arena::Arena>) {
     let dun = save::load_text(dir, "dungeons.txt").map(|t| dungeon::from_text(&t));
     let npcs = save::load_text(dir, "npcs.txt").map(|t| village::spots_from(&t)).filter(|l| !l.is_empty());
@@ -58,7 +72,8 @@ pub(crate) fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) 
     }
     let t0 = std::time::Instant::now();
     let mut w = World::default();
-    let r = dungeon::HALF / CW;
+    let patch = tg.layout() == terrain::Layout::Patch;
+    let r = if patch { build::VILLAGE_R / CW + 1 } else { dungeon::HALF / CW };
     for cz in -r - 1..=r {
         for cx in -r - 1..=r {
             let c = save::load_chunk(dir, (cx, cz)).unwrap_or_else(|| tg.generate((cx, cz)));
@@ -68,6 +83,7 @@ pub(crate) fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) 
     let n = if fresh && dun.is_none() { build::village(&mut w) } else { 0 };
     let list = match dun {
         Some(d) => d,
+        None if patch => Vec::new(),
         None => dungeon::build(&mut w, tg, SEED),
     };
     let spots = npcs.unwrap_or_else(|| village::place(&w));
@@ -75,6 +91,9 @@ pub(crate) fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) 
         error!("村民存檔失敗: {e}");
     }
     let ars = ars.unwrap_or_else(|| {
+        if patch {
+            return Vec::new();
+        }
         let avoid: Vec<(i32, i32)> = list.iter().map(|d| (d.e[0], d.e[2])).chain(spots.iter().map(|s| (s.x.floor() as i32, s.z.floor() as i32))).collect();
         arena::build(&mut w, tg, SEED, &avoid)
     });

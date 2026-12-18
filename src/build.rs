@@ -406,22 +406,28 @@ pub fn blueprint_plan(w: &World, o: Option<&RayHit>, k: usize, face: u8, me: [f3
 /// 蓋之前先把地整平。要的區塊都載入了才蓋(見 VILLAGE_R)
 pub const VILLAGE_R: i32 = 76;
 pub fn village(w: &mut World) -> usize {
+    village_at(w, 0, 0, &[3, 4, 2, 2, 1], GRASS)
+}
+
+/// 在 (ox, oz) 周圍蓋一個村子:kinds 是要蓋哪幾棟(照 builds() 的編號,先列的先挑地方),
+/// top 是整平的地面鋪什麼。w 要有 (ox, oz) 周圍 VILLAGE_R 格的區塊
+pub fn village_at(w: &mut World, ox: i32, oz: i32, kinds: &[usize], top: u8) -> usize {
     // 每一欄的地面高度(樹和雜草看穿)和那格是不是水,先算好整片
     let s = 2 * VILLAGE_R + 1;
     let mut gh = vec![(0i32, false); (s * s) as usize];
     for z in -VILLAGE_R..=VILLAGE_R {
         for x in -VILLAGE_R..=VILLAGE_R {
             let mut y = CH - 1;
-            while y > 0 && matches!(w.get(x, y, z), AIR | WOOD | LEAF | TALL | SUSUKI | SUGI | BAMBOO) {
+            while y > 0 && matches!(w.get(ox + x, y, oz + z), AIR | WOOD | LEAF | TALL | SUSUKI | SUGI | BAMBOO) {
                 y -= 1;
             }
-            gh[((z + VILLAGE_R) * s + x + VILLAGE_R) as usize] = (y, w.get(x, y, z) == WATER);
+            gh[((z + VILLAGE_R) * s + x + VILLAGE_R) as usize] = (y, matches!(w.get(ox + x, y, oz + z), WATER | LAVA | ICE));
         }
     }
     let ground = |x: i32, z: i32| gh[((z + VILLAGE_R) * s + x + VILLAGE_R) as usize];
     let mut taken: Vec<(i32, i32, i32, i32)> = Vec::new();
     let mut n = 0;
-    for k in [3usize, 4, 2, 2, 1] {
+    for &k in kinds {
         let b = &builds()[k];
         let mut best: Option<(f32, (i32, i32, i32, i32), i32, i32, i32, u8)> = None;
         for cz in (-60i32..=60).step_by(2) {
@@ -484,8 +490,8 @@ pub fn village(w: &mut World) -> usize {
             }
         }
         let Some((_, p, l, ax, az, r)) = best else { continue };
-        level_site(w, p, l);
-        for (x, y, z, id) in build_plan(k, ax, l + 1, az, r).cells {
+        level_site(w, (p.0 + ox, p.1 + ox, p.2 + oz, p.3 + oz), l, top);
+        for (x, y, z, id) in build_plan(k, ax + ox, l + 1, az + oz, r).cells {
             w.set(x, y, z, id);
         }
         taken.push(p);
@@ -495,7 +501,7 @@ pub fn village(w: &mut World) -> usize {
 }
 
 /// 建築下面和周圍兩格整平到高度 l,最外圈往外斜下去
-fn level_site(w: &mut World, p: (i32, i32, i32, i32), l: i32) {
+fn level_site(w: &mut World, p: (i32, i32, i32, i32), l: i32, top: u8) {
     let m = 2;
     fell_trees(w, p.0 - m - 1, p.2 - m - 1, p.1 + m + 1, p.3 + m + 1);
     for z in p.2 - m..=p.3 + m {
@@ -516,7 +522,7 @@ fn level_site(w: &mut World, p: (i32, i32, i32, i32), l: i32) {
                 w.set(x, y, z, DIRT);
                 y -= 1;
             }
-            w.set(x, goal, z, GRASS);
+            w.set(x, goal, z, top);
         }
     }
 }

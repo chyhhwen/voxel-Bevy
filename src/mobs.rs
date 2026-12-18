@@ -375,6 +375,8 @@ pub struct Mob {
     pub mv: u8,
     /// 面向(0 朝 +z);NaN = 沒算過(連線的客人那邊),畫的時候面向自己
     pub yw: f32,
+    /// 打人的力道倍數(離出生點越遠的地底下越強,見 dungeon::tier)
+    pub pw: f32,
     /// 找到的路(每個轉彎的腳底中心),和幾秒後重找
     pub wp: Vec<[f32; 3]>,
     pub pt: f32,
@@ -392,7 +394,11 @@ impl Mob {
     }
     pub fn new(id: u32, k: usize, x: f32, y: f32, z: f32) -> Mob {
         let hp = KINDS[k].hp;
-        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, rh: 0.0 }
+        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, rh: 0.0, pw: 1.0 }
+    }
+    /// 打人一下多痛
+    pub fn dmg(&self, base: i32) -> i32 {
+        (base as f32 * self.pw).round() as i32
     }
 }
 
@@ -1236,7 +1242,15 @@ impl<'a> Herd<'a> {
             if k == KINDS.len() {
                 k = 0;
             }
-            self.add(k, [x as f32 + 0.5, y as f32, z as f32 + 0.5]);
+            let i = self.add(k, [x as f32 + 0.5, y as f32, z as f32 + 0.5]);
+            // 地底下(地城、地道):離出生點越遠越硬、越痛
+            let t = crate::dungeon::tier(x as f32, z as f32);
+            if under && t > 0 {
+                let m: &mut Mob = &mut self.list[i];
+                m.mx = (m.mx as f32 * (1.0 + 0.5 * t as f32)).round() as i32;
+                m.hp = m.mx;
+                m.pw = 1.0 + 0.35 * t as f32;
+            }
             return true;
         }
         false
@@ -1683,14 +1697,14 @@ impl<'a> Herd<'a> {
                     if d < 14.0 && m.ck == 0.0 && los {
                         m.ck = 2.2;
                         m.at = 0.35;
-                        shot = Some((eye, aim, kd.shoot));
+                        shot = Some((eye, aim, m.dmg(kd.shoot)));
                     }
                 } else if d < 1.5 * kd.sx && dy.abs() < 2.0 && m.ck == 0.0 && m.rr <= 0.0 {
                     m.ck = 1.0;
                     m.at = 0.35;
                     match ti {
-                        Some(Some(k)) => out.hit_others.push((k, kd.dmg, m.x, m.z)),
-                        _ => hp.hurt(kd.dmg, None, me, env.creative),
+                        Some(Some(k)) => out.hit_others.push((k, m.dmg(kd.dmg), m.x, m.z)),
+                        _ => hp.hurt(m.dmg(kd.dmg), None, me, env.creative),
                     }
                 }
             } else {

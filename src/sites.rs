@@ -1,0 +1,408 @@
+//! 走到哪蓋到哪:新世界的村子、地城和 Boss 場地不擠在出生點旁邊,散在整個世界,第一次有人走近時才在背景蓋。
+//!
+//! 世界切成 CELL × CELL 的格子,每一格有兩個地方:格子中間附近一個村子(出生點那格是起始村子,開世界時就蓋好),
+//! 格子角落附近一座地城。新世界的五座 Boss 場地各在自己地區的一塊裡,離出生點 400–800 格(那格就不蓋村子或地城)。
+//! 位置只看種子和格子編號,蓋的時候先把那一大片地照種子生出來(改過存檔的照存檔),在一個暫用的世界裡蓋好,
+//! 再把改到的方塊放進真的世界(沒載入的直接存檔)。蓋過的記在 sites.txt,舊存檔也一樣往外長(地區照舊)。
+
+use crate::block::*;
+use crate::terrain::{Gen, Layout, PATCH};
+use crate::world::{CH, CW, ChunkPos, World};
+use crate::{arena, build, dungeon, save};
+use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// 格子大小:村子大約隔這麼遠
+pub const CELL: i32 = 384;
+/// 每個地方從格子上的點偏多少(兩邊各這麼多)
+const JIT: f32 = 40.0;
+/// Boss 場地附近這麼近的村子、地城不蓋
+const CLEAR: f32 = 230.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Village,
+    Dungeon,
+    Arena(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Site {
+    pub kind: Kind,
+    pub cell: (i32, i32),
+    pub x: i32,
+    pub z: i32,
+}
+
+impl Site {
+    /// 記在 sites.txt 的名字
+    pub fn key(&self) -> String {
+        match self.kind {
+            Kind::Village => format!("v {} {}", self.cell.0, self.cell.1),
+            Kind::Dungeon => format!("d {} {}", self.cell.0, self.cell.1),
+            Kind::Arena(r) => format!("a {r}"),
+        }
+    }
+    /// 蓋的時候會動到離 (x, z) 多遠
+    pub fn reach(&self) -> i32 {
+        match self.kind {
+            Kind::Village => build::VILLAGE_R,
+            Kind::Dungeon => dungeon::REACH + 3,
+            Kind::Arena(_) => arena::REACH,
+        }
+    }
+}
+
+fn h01(i: i32, j: i32, salt: u32, seed: u32) -> f32 {
+    let mut h = (i as u32).wrapping_mul(0x8da6_b343) ^ (j as u32).wrapping_mul(0xd816_3841) ^ salt.wrapping_mul(0x9e37_79b9) ^ seed.wrapping_mul(0xcb1a_b31f);
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x7feb_352d);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x846c_a68b);
+    h ^= h >> 16;
+    (h >> 8) as f32 / 16_777_216.0
+}
+
+/// 舊世界:出生點這麼近的地方不再多蓋(原本的地城在 ±128 格裡,房間會往外伸)
+pub const OLD_KEEP: f32 = 300.0;
+
+/// 新世界五座 Boss 場地預定的地方:每種地區挑一塊中心離出生點 400–800 格、最近的那塊。舊世界沒有(場地已經在出生點附近)
+pub fn arena_targets(tg: &Gen) -> [Option<[i32; 2]>; 5] {
+    let mut out = [None; 5];
+    if tg.layout() != Layout::Patch {
+        return out;
+    }
+    let n = 800 / PATCH + 2;
+    for (lo, hi) in [(400.0, 800.0), (300.0, 1200.0)] {
+        let mut best: [Option<(f32, [i32; 2])>; 5] = [None; 5];
+        for j in -n..=n {
+            for i in -n..=n {
+                let (cx, cz, r) = tg.patch(i, j);
+                let d = cx.hypot(cz);
+                // 中心真的在這塊的深處(邊界彎彎曲曲,偶爾會被隔壁吃掉)
+                let (rr, t, _) = tg.patch_at(cx, cz);
+                if d < lo || d > hi || rr != r || t < 0.9 {
+                    continue;
+                }
+                let k = r as usize;
+                if best[k].is_none_or(|b| d < b.0) {
+                    best[k] = Some((d, [cx.round() as i32, cz.round() as i32]));
+                }
+            }
+        }
+        for k in 0..5 {
+            if out[k].is_none() {
+                out[k] = best[k].map(|b| b.1);
+            }
+        }
+    }
+    out
+}
+
+/// 格子 (i, j) 裡的村子和地城(靠近 Boss 場地的不算)
+pub fn in_cell(seed: u32, targets: &[Option<[i32; 2]>; 5], i: i32, j: i32) -> Vec<Site> {
+    let mut out = Vec::new();
+    let clear = |x: f32, z: f32| targets.iter().flatten().all(|t| (t[0] as f32 - x).hypot(t[1] as f32 - z) >= CLEAR);
+    let jit = |salt: u32| (h01(i, j, salt, seed) - 0.5) * 2.0 * JIT;
+    if (i, j) != (0, 0) {
+        let (x, z) = ((i * CELL) as f32 + jit(1), (j * CELL) as f32 + jit(2));
+        if clear(x, z) {
+            out.push(Site { kind: Kind::Village, cell: (i, j), x: x.round() as i32, z: z.round() as i32 });
+        }
+    }
+    let (x, z) = ((i * CELL + CELL / 2) as f32 + jit(3), (j * CELL + CELL / 2) as f32 + jit(4));
+    if clear(x, z) {
+        out.push(Site { kind: Kind::Dungeon, cell: (i, j), x: x.round() as i32, z: z.round() as i32 });
+    }
+    out
+}
+
+/// 離 (x, z) dist 格內的地方,近的先
+pub fn near(seed: u32, targets: &[Option<[i32; 2]>; 5], x: f32, z: f32, dist: f32) -> Vec<Site> {
+    let mut out: Vec<(f32, Site)> = Vec::new();
+    let c = CELL as f32;
+    for j in ((z - dist) / c).floor() as i32 - 1..=((z + dist) / c).floor() as i32 + 1 {
+        for i in ((x - dist) / c).floor() as i32 - 1..=((x + dist) / c).floor() as i32 + 1 {
+            for s in in_cell(seed, targets, i, j) {
+                out.push(((s.x as f32 - x).hypot(s.z as f32 - z), s));
+            }
+        }
+    }
+    for (r, t) in targets.iter().enumerate() {
+        if let Some([tx, tz]) = *t {
+            out.push(((tx as f32 - x).hypot(tz as f32 - z), Site { kind: Kind::Arena(r as u8), cell: (0, 0), x: tx, z: tz }));
+        }
+    }
+    out.retain(|o| o.0 <= dist);
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out.into_iter().map(|o| o.1).collect()
+}
+
+/// 村子蓋哪幾棟(先列的先挑地方):一定有神社和兩間民家,有時再加五重塔、庭園
+fn village_kinds(seed: u32, cell: (i32, i32)) -> Vec<usize> {
+    let mut k = vec![3];
+    if h01(cell.0, cell.1, 5, seed) < 0.4 {
+        k.push(4);
+    }
+    k.extend([2, 2]);
+    if h01(cell.0, cell.1, 6, seed) < 0.5 {
+        k.push(1);
+    }
+    k
+}
+
+/// 蓋好的結果:記下什麼(村子 x, y, z 和棟數 · 地城 · 場地;None = 找不到地方)
+#[derive(Clone, Debug)]
+pub enum Made {
+    Village([i32; 3], usize),
+    Dungeon(Option<dungeon::Dun>),
+    Arena(Option<arena::Arena>),
+}
+
+/// 背景蓋完交回來的:改到的方塊(每個區塊:格子編號 → 方塊)和箱子
+pub struct Out {
+    pub site: Site,
+    pub made: Made,
+    pub edits: Vec<(ChunkPos, Vec<(u32, u8)>)>,
+    pub chests: Vec<([i32; 3], Box<[crate::items::Slot; crate::items::CHEST_SLOTS]>)>,
+    pub ms: f32,
+}
+
+/// 在暫用的世界裡蓋一個地方(背景執行緒用)。dir:存檔資料夾(改過的區塊照存檔)
+pub fn make(site: Site, tg: &Gen, seed: u32, dir: &Path) -> Out {
+    let t0 = std::time::Instant::now();
+    let mut w = World::default();
+    let rr = site.reach() + 3;
+    let (c0, c1) = ((site.x - rr).div_euclid(CW), (site.x + rr).div_euclid(CW));
+    let (d0, d1) = ((site.z - rr).div_euclid(CW), (site.z + rr).div_euclid(CW));
+    let mut before: HashMap<ChunkPos, Vec<u8>> = HashMap::new();
+    for cz in d0..=d1 {
+        for cx in c0..=c1 {
+            let c = save::load_chunk(dir, (cx, cz)).unwrap_or_else(|| tg.generate((cx, cz)));
+            before.insert((cx, cz), c.blocks.clone());
+            w.chunks.insert((cx, cz), c);
+        }
+    }
+    let made = match site.kind {
+        Kind::Village => {
+            let r = tg.region_at_world(site.x, site.z);
+            let top = match r {
+                2 => SAND,
+                3 => BASALT,
+                4 => SNOWB,
+                _ => GRASS,
+            };
+            let n = build::village_at(&mut w, site.x, site.z, &village_kinds(seed, site.cell), top);
+            let mut y = CH - 1;
+            while y > 0 && !solid(w.get(site.x, y, site.z)) {
+                y -= 1;
+            }
+            Made::Village([site.x, y + 1, site.z], n)
+        }
+        Kind::Dungeon => Made::Dungeon(dungeon::build_near(&mut w, tg, seed, site.x, site.z)),
+        Kind::Arena(r) => Made::Arena(arena::build_at(&mut w, tg, seed, r as usize, site.x, site.z)),
+    };
+    let mut edits = Vec::new();
+    let mut chests = Vec::new();
+    for (cp, c) in &w.chunks {
+        let old = &before[cp];
+        let e: Vec<(u32, u8)> = c.blocks.iter().zip(old.iter()).enumerate().filter(|(_, (a, b))| a != b).map(|(i, (a, _))| (i as u32, *a)).collect();
+        if !e.is_empty() {
+            edits.push((*cp, e));
+        }
+        for (i, s) in &c.chests {
+            let i = *i as i32;
+            let (lx, y, lz) = (i % CW, i / (CW * CW), (i / CW) % CW);
+            chests.push(([cp.0 * CW + lx, y, cp.1 * CW + lz], s.clone()));
+        }
+    }
+    edits.sort_by_key(|e| e.0);
+    chests.sort_by_key(|c| c.0);
+    Out { site, made, edits, chests, ms: t0.elapsed().as_secs_f32() * 1000.0 }
+}
+
+/// 蓋過的地方、村子的位置、正在背景蓋的那一個
+#[derive(bevy::prelude::Resource, Default)]
+pub struct Sites {
+    pub done: HashSet<String>,
+    pub villages: Vec<[i32; 3]>,
+    pub job: Option<Task<Out>>,
+    pub wait: f32,
+}
+
+impl Sites {
+    pub fn load(dir: &Path) -> Sites {
+        let done = save::load_text(dir, "sites.txt").map(|t| t.lines().skip(1).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default();
+        let villages = save::load_text(dir, "villages.txt").map(|t| villages_from(&t)).unwrap_or_default();
+        Sites { done, villages, job: None, wait: 0.0 }
+    }
+    fn save(&self, dir: &Path) {
+        let mut keys: Vec<&String> = self.done.iter().collect();
+        keys.sort();
+        let t = std::iter::once("sites1".to_string()).chain(keys.into_iter().cloned()).collect::<Vec<_>>().join("\n") + "\n";
+        if let Err(e) = save::save_text(dir, "sites.txt", &t) {
+            bevy::log::error!("蓋過的地方存檔失敗: {e}");
+        }
+        if let Err(e) = save::save_text(dir, "villages.txt", &villages_text(&self.villages)) {
+            bevy::log::error!("村子存檔失敗: {e}");
+        }
+    }
+}
+
+pub fn villages_text(l: &[[i32; 3]]) -> String {
+    l.iter().map(|v| format!("{} {} {}\n", v[0], v[1], v[2])).collect()
+}
+pub fn villages_from(t: &str) -> Vec<[i32; 3]> {
+    t.lines()
+        .filter_map(|l| {
+            let v: Vec<i32> = l.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+            (v.len() == 3).then(|| [v[0], v[1], v[2]])
+        })
+        .collect()
+}
+
+/// 有人(自己或客人)離還沒蓋的地方這麼近就開始蓋:看得到的範圍再多一個地方的大小,再多一點跑過去的時間
+pub fn trigger(site: &Site) -> f32 {
+    (crate::VIEW * CW + site.reach() + 96) as f32
+}
+
+/// 下一個要蓋的:離 who 裡任何一個人夠近、還沒蓋的,最近的那個
+/// keep:離出生點這麼近的不蓋(舊世界出生點附近已經有地城了,別挖到一起)
+pub fn next(done: &HashSet<String>, seed: u32, targets: &[Option<[i32; 2]>; 5], who: &[[f32; 3]], keep: f32) -> Option<Site> {
+    let mut best: Option<(f32, Site)> = None;
+    for p in who {
+        for s in near(seed, targets, p[0], p[2], (crate::VIEW * CW + 200) as f32) {
+            let d = (s.x as f32 - p[0]).hypot(s.z as f32 - p[2]);
+            if d > trigger(&s) || done.contains(&s.key()) || (s.x as f32).hypot(s.z as f32) < keep {
+                continue;
+            }
+            if best.as_ref().is_none_or(|b| d < b.0) {
+                best = Some((d, s));
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// 每一幀:蓋好的放進世界;沒在蓋就看看附近有沒有該蓋的
+pub fn tick(
+    time: bevy::prelude::Res<bevy::prelude::Time>,
+    mut sites: bevy::prelude::ResMut<Sites>,
+    mut world: bevy::prelude::ResMut<World>,
+    mut story: bevy::prelude::ResMut<crate::Story>,
+    saves: bevy::prelude::Res<crate::Saves>,
+    terrain: bevy::prelude::Res<crate::Terrain>,
+    net: bevy::prelude::Res<crate::mp::Net>,
+    me: bevy::prelude::Single<&crate::Me>,
+) {
+    if net.guest() || saves.frozen {
+        return;
+    }
+    if let Some(task) = sites.job.as_mut() {
+        let Some(out) = block_on(poll_once(task)) else { return };
+        sites.job = None;
+        put(&mut sites, &mut world, &mut story, &saves.dir, &terrain.0, out);
+        return;
+    }
+    sites.wait -= time.delta_secs();
+    if sites.wait > 0.0 || !me.ready {
+        return;
+    }
+    sites.wait = 0.5;
+    let mut who = vec![me.body.pos];
+    who.extend(net.players.iter().map(|o| o.p));
+    let keep = if terrain.0.layout() == Layout::Patch { 0.0 } else { OLD_KEEP };
+    let Some(site) = next(&sites.done, crate::SEED, &story.plan, &who, keep) else { return };
+    let tg: Arc<Gen> = terrain.0.clone();
+    let dir: PathBuf = saves.dir.clone();
+    sites.job = Some(AsyncComputeTaskPool::get().spawn(async move { make(site, &tg, crate::SEED, &dir) }));
+}
+
+/// 把背景蓋好的放進世界:載入的區塊直接改(會重畫),沒載入的照存檔(或種子)讀出來、改好、存檔
+pub fn put(sites: &mut Sites, world: &mut World, story: &mut crate::Story, dir: &Path, tg: &Gen, out: Out) {
+    let t0 = std::time::Instant::now();
+    let mut saved = 0;
+    for (cp, e) in &out.edits {
+        if world.chunks.contains_key(cp) {
+            for &(i, b) in e {
+                let i = i as i32;
+                let (lx, y, lz) = (i % CW, i / (CW * CW), (i / CW) % CW);
+                world.set(cp.0 * CW + lx, y, cp.1 * CW + lz, b);
+            }
+            world.wake_chunk(*cp);
+            continue;
+        }
+        let mut c = save::load_chunk(dir, *cp).unwrap_or_else(|| tg.generate(*cp));
+        for &(i, b) in e {
+            c.blocks[i as usize] = b;
+            c.flow[i as usize] = 0;
+        }
+        c.dirty = true;
+        for (p, s) in &out.chests {
+            let (q, lx, lz) = crate::world::split(p[0], p[2]);
+            if q == *cp {
+                c.chests.insert(crate::world::Chunk::idx(lx, p[1], lz) as u16, s.clone());
+            }
+        }
+        match save::save_chunk(dir, *cp, &c) {
+            Ok(()) => saved += 1,
+            Err(e) => bevy::log::error!("存檔失敗 {cp:?}: {e}"),
+        }
+    }
+    for (p, s) in &out.chests {
+        if world.loaded(p[0], p[2])
+            && let Some(c) = world.chest_mut(p[0], p[1], p[2])
+        {
+            *c = **s;
+            world.chest_changed(p[0], p[1], p[2]);
+        }
+    }
+    // 載入中的區塊也馬上存:下面會記成「蓋過了」,不能等自動存檔(中途當掉就變成記了卻沒蓋)
+    for (cp, _) in &out.edits {
+        if let Some(c) = world.chunks.get(cp) {
+            match save::save_chunk(dir, *cp, c) {
+                Ok(()) => saved += 1,
+                Err(e) => bevy::log::error!("存檔失敗 {cp:?}: {e}"),
+            }
+        }
+    }
+    sites.done.insert(out.site.key());
+    let what = match &out.made {
+        Made::Village(v, n) => {
+            if *n > 0 {
+                sites.villages.push(*v);
+            }
+            format!("村子 {n} 棟 {v:?}")
+        }
+        Made::Dungeon(d) => {
+            if let Some(d) = d {
+                story.dungeons.push(*d);
+                if let Err(e) = save::save_text(dir, "dungeons.txt", &dungeon::to_text(&story.dungeons)) {
+                    bevy::log::error!("地城存檔失敗: {e}");
+                }
+            }
+            format!("地城 {d:?}")
+        }
+        Made::Arena(a) => {
+            if let Some(a) = a {
+                story.arenas.push(*a);
+                if let Err(e) = save::save_text(dir, "arenas.txt", &arena::to_text(&story.arenas)) {
+                    bevy::log::error!("Boss 場地存檔失敗: {e}");
+                }
+            }
+            format!("Boss 場地 {a:?}")
+        }
+    };
+    story.villages = sites.villages.clone();
+    story.ver += 1;
+    sites.save(dir);
+    bevy::log::info!(
+        "蓋好了 {}:{what},背景 {:.0} ms,放進世界 {:.0} ms(改了 {} 個區塊,存了 {saved} 個)",
+        out.site.key(),
+        out.ms,
+        t0.elapsed().as_secs_f32() * 1000.0,
+        out.edits.len()
+    );
+}

@@ -57,6 +57,7 @@ mod walk;
 mod act;
 mod hud;
 mod savegame;
+mod sites;
 mod tutorial;
 
 use std::collections::{HashMap, HashSet};
@@ -91,12 +92,12 @@ use savegame::{save_dir, weather_from_text, world_from_text, make_world, save_al
 use tutorial::{prog_ctx, tut_mark, tut_tick, tut_line, prog_tick};
 
 /// 視距(區塊半徑)。8 = 周圍約 200 個區塊、半徑 128 格。網頁版整個世界是 256 × 256。
-const VIEW: i32 = 8;
+pub(crate) const VIEW: i32 = 8;
 /// 每幀最多生成或讀入幾個區塊,避免一次全做卡住畫面
 const LOAD_PER_FRAME: usize = 4;
 /// 同時在背景畫幾個區塊
 const MESH_TASKS: usize = 12;
-const SEED: u32 = 20_261_216;
+pub(crate) const SEED: u32 = 20_261_216;
 const MOUSE_SENS: f32 = 0.0025;
 use farm::{DAYS_PER_SEASON, SEASONS};
 /// 雲層的高度(著色器 voxel.wesl 的 CLOUD_Y 要一樣)
@@ -277,6 +278,12 @@ pub struct Story {
     pub wipe_npcs: bool,
     /// 下次看地區、地城、成就的倒數(秒)
     pub prog_t: f32,
+    /// 新世界還沒蓋的 Boss 場地預定在哪(走近了才蓋)
+    pub plan: [Option<[i32; 2]>; 5],
+    /// 蓋好的村子(出生點的不算)
+    pub villages: Vec<[i32; 3]>,
+    /// 地城、場地、村子的清單改了就加一(房主再送給客人)
+    pub ver: u32,
 }
 
 impl Story {
@@ -484,6 +491,7 @@ fn main() {
             )
                 .chain(),
         )
+        .add_systems(Update, sites::tick.after(stream_chunks).before(simulate))
         .add_systems(Update, drop_file.before(ui::draw))
         .add_systems(Last, save_on_exit)
         .add_systems(Update, screenshot_and_quit.after(interact).before(mobview::sync).run_if(|| std::env::var_os("VOXEL_SHOT").is_some()))
@@ -622,8 +630,13 @@ fn setup(
     let solid = materials.add(VoxelMaterial { u: VoxelUniform::default(), tex: tex.clone(), blend: false });
     let blend = materials.add(VoxelMaterial { u: VoxelUniform::default(), tex, blend: true });
     let saved = save::load_player(&dir);
-    let terrain_gen0 = Arc::new(terrain::Gen::new(SEED));
+    let layout = savegame::world_layout(&dir, saved.is_none());
+    let terrain_gen0 = Arc::new(terrain::Gen::with_layout(SEED, layout));
     let (dungeons, npcs, arenas) = make_world(&dir, &terrain_gen0, saved.is_none());
+    let sites0 = sites::Sites::load(&dir);
+    let plan = sites::arena_targets(&terrain_gen0);
+    let villages = sites0.villages.clone();
+    commands.insert_resource(sites0);
     let prog = save::load_text(dir.parent().unwrap_or(&dir), "achievements.txt").map_or_else(prog::Prog::new, |t| prog::Prog::from_text(&t));
     let quests = save::load_text(&dir, "quests.txt").map(|t| village::Quests::from_text(&t)).unwrap_or_default();
     let tut = match save::load_text(dir.parent().unwrap_or(&dir), "tut.txt") {
@@ -683,7 +696,7 @@ fn setup(
     commands.insert_resource(pets);
     commands.insert_resource(worn);
     commands.insert_resource(Wallet { coins });
-    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, born_npcs: npcs, wipe_npcs: false, prog_t: 1.0 });
+    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, born_npcs: npcs, wipe_npcs: false, prog_t: 1.0, plan, villages, ver: 0 });
     commands.insert_resource(prog);
     commands.insert_resource(quests);
     commands.insert_resource(Tut { on: tut, ..default() });

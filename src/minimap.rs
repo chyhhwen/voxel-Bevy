@@ -223,6 +223,16 @@ pub fn draw(time: Res<Time>, world: Res<crate::world::World>, clock: Res<crate::
             }
         }
     }
+    // 外面的村子:朱紅的小方塊
+    for v in &story.villages {
+        let (cx, cz) = (sx(v[0] as f32 + 0.5), (v[2] as f32 + 0.5 - z0 as f32) * PX as f32);
+        for dz in -3i32..=3 {
+            for dx in -3i32..=3 {
+                let edge = dx.abs() == 3 || dz.abs() == 3;
+                put(data, cx + dx as f32, cz + dz as f32, if edge { [60, 30, 20] } else { [215, 80, 50] });
+            }
+        }
+    }
     // Boss 祭壇:紅色的菱形,金邊
     for a in &story.arenas {
         let (cx, cz) = (sx(a.a[0] as f32 + 0.5), (a.a[2] as f32 + 0.5 - z0 as f32) * PX as f32);
