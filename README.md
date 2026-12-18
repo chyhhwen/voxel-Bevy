@@ -32,7 +32,7 @@
 <table>
 <tr>
 <td width="50%"><img src="screenshots/village.png" alt="村長揮手打招呼"><br><sub>村長看到你會揮手</sub></td>
-<td width="50%"><img src="screenshots/mobs.png" alt="石燈籠守衛、霧影、凝膠、樹精"><br><sub>石燈籠守衛、霧影、凝膠、樹精</sub></td>
+<td width="50%"><img src="screenshots/mobs.png" alt="天狗、唐傘小僧、幽靈、石燈籠守衛"><br><sub>天狗、唐傘小僧、幽靈、石燈籠守衛</sub></td>
 </tr>
 <tr>
 <td><img src="screenshots/farm.png" alt="田和作物"><br><sub>種田</sub></td>

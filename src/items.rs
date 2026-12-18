@@ -33,7 +33,7 @@ pub const SCROLL: Id = 820;
 pub const SCROLL2: Id = 821;
 /// Boss 召喚石(860 + 區域):在那一區的祭壇旁邊右鍵叫出牠的 Boss(arena.rs)
 pub const BOSS0: Id = 860;
-pub const BOSS_N: [&str; 5] = ["凝膠王", "古樹王", "沙漠法老", "熔岩巨獸", "冰霜巨人"];
+pub const BOSS_N: [&str; 5] = ["大唐傘", "大天狗", "土蜘蛛", "輪入道", "雪女"];
 /// 藍圖(700 + k):一次蓋好一棟建築;名字和市集價格
 pub const BP0: Id = 700;
 /// 藍圖是第幾種
@@ -793,7 +793,7 @@ fn how0(id: Id) -> String {
     }
     if (MAT0..MAT0 + 5).contains(&id) {
         let k = (id - MAT0) as usize;
-        let mob = ["凝膠", "樹精", "木乃伊", "熔岩怪", "雪怪"][k];
+        let mob = ["唐傘小僧", "天狗", "砂婆", "火車", "雪入道"][k];
         return format!("{}的{}掉的素材,可以賣錢", crate::terrain::REGION_NAMES[k], mob);
     }
     let b = id as u8;

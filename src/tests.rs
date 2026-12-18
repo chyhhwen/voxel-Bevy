@@ -1488,17 +1488,17 @@ fn boss_only_comes_out_at_its_altar() {
     use crate::arena::{Arena, summon_at};
     let list = [Arena { r: 0, a: [40, 23, -10] }, Arena { r: 2, a: [-90, 30, 60] }];
     // 祭壇旁邊:Boss 從石台中間出來
-    assert_eq!(summon_at(&list, 0, "凝膠王", [42.0, 21.0, -10.5]), Ok(Some([40.5, 22.0, -9.5])));
+    assert_eq!(summon_at(&list, 0, "大唐傘", [42.0, 21.0, -10.5]), Ok(Some([40.5, 22.0, -9.5])));
     // 在石台上但離祭壇太遠
-    let e = summon_at(&list, 0, "凝膠王", [48.0, 21.0, -10.0]).unwrap_err();
+    let e = summon_at(&list, 0, "大唐傘", [48.0, 21.0, -10.0]).unwrap_err();
     assert!(e.contains("走到中間的祭壇"), "{e}");
     // 在別的地方:說往哪裡走、多遠
-    let e = summon_at(&list, 0, "凝膠王", [0.5, 21.0, -10.5]).unwrap_err();
+    let e = summon_at(&list, 0, "大唐傘", [0.5, 21.0, -10.5]).unwrap_err();
     assert!(e.contains("往東走約 40 格"), "{e}");
-    let e = summon_at(&list, 2, "沙漠法老", [-90.5, 30.0, 0.5]).unwrap_err();
+    let e = summon_at(&list, 2, "土蜘蛛", [-90.5, 30.0, 0.5]).unwrap_err();
     assert!(e.contains("往南走約 60 格"), "{e}");
     // 這一區沒有場地:照舊在原地
-    assert_eq!(summon_at(&list, 1, "古樹王", [1.0, 2.0, 3.0]), Ok(None));
+    assert_eq!(summon_at(&list, 1, "大天狗", [1.0, 2.0, 3.0]), Ok(None));
     // 祭壇挖不壞:台子、柱子、燈籠、台子底下的地板;旁邊的石台可以挖
     assert!(crate::arena::locked(&list, [40, 23, -10]) && crate::arena::locked(&list, [41, 22, -9]) && crate::arena::locked(&list, [39, 21, -11]));
     assert!(!crate::arena::locked(&list, [42, 21, -10]) && !crate::arena::locked(&list, [40, 25, -10]));
@@ -1734,7 +1734,7 @@ fn web_save_imports_world_bag_job_and_more() {
     let d = crate::dungeon::from_text(&file("dungeons.txt"));
     assert_eq!((d.len(), d[0].e, d[1].t), (2, [22, 20, 22], [-98, 6, 0]));
     assert_eq!(crate::village::spots_from(&file("npcs.txt")).len(), 4);
-    assert!(file("world.txt").starts_with("w7\n1\n") && file("world.txt").ends_with("1\n"), "打倒過凝膠王、和平模式");
+    assert!(file("world.txt").starts_with("w7\n1\n") && file("world.txt").ends_with("1\n"), "打倒過大唐傘、和平模式");
     let a = crate::prog::Prog::from_text(&std::fs::read_to_string(t.join("achievements.txt")).unwrap());
     assert_eq!((a.kill, a.reg, a.boss[0], a.kk[4], a.gr), (33, 3, 1, 10, 2));
     assert_eq!(std::fs::read_to_string(t.join("tut.txt")).unwrap(), "7");
@@ -2238,7 +2238,7 @@ fn altar_boss_stays_on_its_arena() {
 
 #[test]
 fn altar_boss_heals_only_when_nobody_is_on_its_arena() {
-    // 冰霜巨人剩 3/4 血,過 5 秒:你在圍牆外 14 格 → 回血;你在石台上 3 格 → 不回;沒有 home 的不回
+    // 雪女剩 3/4 血,過 5 秒:你在圍牆外 14 格 → 回血;你在石台上 3 格 → 不回;沒有 home 的不回
     let w = flat_world(3, 10);
     let e = env(&w, false, false, &dark);
     let home = [0.5, 11.0, 0.5];
@@ -2284,9 +2284,9 @@ fn boss_roars_at_half_and_uses_a_second_move() {
     assert!(out.say.iter().any(|s| s.contains("怒吼")), "{:?}", out.say);
     assert!(m.list[i].rr > 0.0 && m.list[i].rg);
     assert_eq!(hp.hp, mobs::HP_MAX - 2, "吼叫扣 1 顆心");
-    // 第二階段:凝膠王除了砸地,也會叫凝膠
+    // 第二階段:大唐傘除了砸地,也會叫唐傘小僧
     hp.wall = 999.0;
-    // 第二階段:凝膠王除了砸地,也會在身邊叫凝膠(晚上自己生的怪在 10 格外,不算)
+    // 第二階段:大唐傘除了砸地,也會在身邊叫唐傘小僧(晚上自己生的怪在 10 格外,不算)
     let mut seen: Vec<u32> = m.list.iter().map(|x| x.id).collect();
     let (mut called, mut slams) = (0, 0);
     for _ in 0..1000 {
@@ -2304,7 +2304,7 @@ fn boss_roars_at_half_and_uses_a_second_move() {
             }
         }
     }
-    println!("第二階段 20 秒:砸地 {slams} 次、叫出 {called} 隻凝膠");
+    println!("第二階段 20 秒:砸地 {slams} 次、叫出 {called} 隻唐傘小僧");
     assert!(called > 0 && slams > 0, "兩招都用了:砸地 {slams}、叫 {called}");
 }
 
