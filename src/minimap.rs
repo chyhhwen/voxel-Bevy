@@ -146,6 +146,11 @@ pub fn toggle(keys: Res<ButtonInput<KeyCode>>, inv: Res<Inv>, mut mini: ResMut<M
         node.height = px(n * PX);
         mini.at = (i32::MIN, 0, 0);
     }
+    // 面板開著時收起來(很寬的頁面,旁邊那排圓形按鈕會蓋到小地圖)
+    let d = if inv.open { Display::None } else { Display::Flex };
+    if node.display != d {
+        node.display = d;
+    }
 }
 
 pub fn draw(time: Res<Time>, world: Res<crate::world::World>, clock: Res<crate::Clock>, mobs: Query<&crate::mobs::Mob>, farm: Res<crate::farm::Farm>, pets: crate::pets::PetsRef, story: Res<crate::Story>, folk: crate::people::Folk, prog: Res<crate::prog::Prog>, quests: Res<crate::village::Quests>, inv: Res<Inv>, me: Single<&Me>, mut mini: ResMut<Mini>, mut images: ResMut<Assets<Image>>) {

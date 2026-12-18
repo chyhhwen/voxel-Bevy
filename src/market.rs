@@ -7,9 +7,9 @@ use crate::block;
 use crate::farm::{self, CROPS, DISHES, Farm, SEED0};
 use crate::gear;
 use crate::items::{self, BP_LIST, BP0, Bag, Id};
-use crate::ui::{DIM, Hit, Icons, Inv, UiFont, icon};
+use crate::ui::{Hit, Icons, Inv, UiFont, icon};
+use crate::theme;
 
-const GOLD: Color = Color::srgb(1.0, 0.85, 0.4);
 
 /// 一定買得到的東西 [編號, 價錢](藍圖接在後面,種子看發現了哪些)
 const SHOP: [(Id, u32); 17] = [
@@ -98,11 +98,11 @@ fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size:
 fn btn(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, h: ShopHit, ok: bool) {
     p.spawn((
         Node { padding: UiRect::axes(px(9), px(3)), border_radius: BorderRadius::all(px(5)), flex_shrink: 0.0, ..default() },
-        BackgroundColor(if ok { Color::srgba(0.35, 0.55, 0.85, 0.9) } else { Color::srgba(1.0, 1.0, 1.0, 0.08) }),
+        BackgroundColor(if ok { theme::ACCENT } else { theme::BTN_OFF }),
         Hit::Shop(h),
     ))
     .with_children(|c| {
-        text(c, font, label, 13.0, if ok { Color::WHITE } else { Color::srgba(1.0, 1.0, 1.0, 0.3) });
+        text(c, font, label, 13.0, if ok { theme::ON_ACCENT } else { theme::FAINT });
     });
 }
 
@@ -110,8 +110,8 @@ fn row(p: &mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, id: Id, name:
     p.spawn(Node { column_gap: px(8), align_items: AlignItems::Center, flex_shrink: 0.0, padding: UiRect::axes(px(4), px(2)), ..default() })
         .with_children(|r| {
             r.spawn((icon(icons, id), Node { width: px(28), height: px(28), flex_shrink: 0.0, ..default() }));
-            r.spawn((Text::new(name), font.tf(13.0), Node { flex_grow: 1.0, ..default() }));
-            text(r, font, price, 13.0, GOLD);
+            r.spawn((Text::new(name), font.tf(13.0), TextColor(theme::INK), Node { flex_grow: 1.0, ..default() }));
+            text(r, font, price, 13.0, theme::GOLD);
             f(r);
         });
 }
@@ -127,10 +127,10 @@ fn column(p: &mut ChildSpawnerCommands, scroll: f32, f: impl FnOnce(&mut ChildSp
 }
 
 pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, coins: u32, season: usize, icons: &Icons, font: &UiFont) {
-    text(p, font, format!("金幣 {coins}"), 16.0, GOLD);
+    text(p, font, format!("金幣 {coins}"), 16.0, theme::GOLD);
     p.spawn(Node { column_gap: px(20), ..default() }).with_children(|cols| {
         cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }).with_children(|c| {
-            text(c, font, "賣出", 15.0, Color::srgb(1.0, 0.92, 0.7));
+            text(c, font, "賣出", 15.0, theme::INK);
             c.spawn((
                 Node { flex_direction: FlexDirection::Column, row_gap: px(3), width: px(400), height: px(400), overflow: Overflow::scroll_y(), ..default() },
                 ScrollPosition(Vec2::new(0.0, inv.scroll2)),
@@ -153,13 +153,13 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, coins: u32, seas
                     });
                 }
                 if !any {
-                    text(l, font, "背包裡沒有能賣的東西", 13.0, DIM);
+                    text(l, font, "背包裡沒有能賣的東西", 13.0, theme::DIM);
                 }
             });
-            text(c, font, "不合季節的作物賣價多 30%", 12.0, DIM);
+            text(c, font, "不合季節的作物賣價多 30%", 12.0, theme::DIM);
         });
         cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }).with_children(|c| {
-            text(c, font, "購買", 15.0, Color::srgb(1.0, 0.92, 0.7));
+            text(c, font, "購買", 15.0, theme::INK);
             column(c, inv.craft_scroll, |l| {
                 for (id, price) in shop_list(f) {
                     row(l, icons, font, id, items::name(id).to_string(), format!("{price} 元"), |r| {
@@ -168,7 +168,7 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, coins: u32, seas
                     });
                 }
             });
-            text(c, font, "發現新品種後,這裡就能買到它的種子", 12.0, DIM);
+            text(c, font, "發現新品種後,這裡就能買到它的種子", 12.0, theme::DIM);
         });
     });
 }

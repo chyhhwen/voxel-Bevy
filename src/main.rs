@@ -44,6 +44,7 @@ mod talkui;
 mod ui;
 mod village;
 mod weather;
+mod theme;
 mod websave;
 mod world;
 #[cfg(test)]
@@ -435,6 +436,7 @@ fn main() {
         .init_resource::<wings::Cam3>()
         .init_resource::<wings::SelfLook>()
         .add_systems(Update, ui::pause.after(ui::keys))
+        .add_systems(Update, theme::bright)
         .add_systems(PreUpdate, wings::cam_restore)
         .add_systems(PostUpdate, wings::cam_apply.before(bevy::transform::TransformSystems::Propagate))
         .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup, weather::setup))
@@ -608,6 +610,18 @@ fn setup(
         img.sampler = ImageSampler::nearest();
         icon_set.cube.insert(id, ic.size == 32);
         icon_set.img.insert(id, images.add(img));
+    }
+    for k in 0..theme::GLYPH_COUNT {
+        let ic = theme::glyph(k);
+        let mut img = Image::new(
+            Extent3d { width: ic.size, height: ic.size, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            ic.rgba,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        img.sampler = ImageSampler::nearest();
+        icon_set.glyph.push(images.add(img));
     }
     commands.insert_resource(icon_set);
     minimap::setup(&mut commands, &mut images, &pixels);
@@ -2909,6 +2923,30 @@ fn screenshot_and_quit(
                     g.worn.s[5] = Slot::new(gear::id(set, 4), 1);
                 }
                 g.worn.changed();
+            }
+            // VOXEL_MENU=i:點開背包第 i 格的選單;VOXEL_EQ=k:點開身上第 k 格(拍彈出來的選單)
+            if let Some(i) = std::env::var("VOXEL_MENU").ok().and_then(|s| s.parse::<usize>().ok()) {
+                inv.menu = Some(i);
+                inv.info = Some(i);
+                inv.dirty = true;
+            }
+            if let Some(k) = std::env::var("VOXEL_EQ").ok().and_then(|s| s.parse::<usize>().ok()) {
+                inv.eq_sel = Some(k);
+                inv.dirty = true;
+            }
+            // snowy:腳下附近鋪成雪地(拍很亮的地方面板變灰)
+            if want.split(',').any(|x| x == "snowy") {
+                let p = me.body.pos.map(|v| v.floor() as i32);
+                for dz in -14..=14 {
+                    for dx in -14..=14 {
+                        let (x, z) = (p[0] + dx, p[2] + dz);
+                        let mut y = world::CH - 1;
+                        while y > 0 && !block::solid(g.world.get(x, y, z)) {
+                            y -= 1;
+                        }
+                        g.world.set(x, y, z, block::SNOWB);
+                    }
+                }
             }
             // fly:用翅膀飛起來(第三人稱)
             if want.split(',').any(|x| x == "fly") {

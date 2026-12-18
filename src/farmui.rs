@@ -5,9 +5,9 @@ use bevy::prelude::*;
 use crate::farm::{self, CROP_ITEM0, CROPS, DISH0, DISHES, Farm, SEASONS};
 use crate::items::{self, Bag};
 use crate::jobs::Page;
-use crate::ui::{CraftScroll, DIM, Hit, Icons, Inv, MISS, UiFont, icon};
+use crate::ui::{CraftScroll, Hit, Icons, Inv, UiFont, icon};
+use crate::theme;
 
-const GOLD: Color = Color::srgb(1.0, 0.92, 0.7);
 
 /// 料理頁、品種圖上按得到的東西
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -35,19 +35,25 @@ pub fn job_page(p: Page) -> bool {
     matches!(p, Page::Job | Page::PickJob | Page::PickFac)
 }
 
-/// 標題列的分頁按鈕:背包那一組,或 Esc 選單那一組。job:選過職業了沒(沒有就點「職業」去選)
-pub fn tabs(p: &mut ChildSpawnerCommands, inv: &Inv, font: &UiFont, job: bool) {
+/// 面板旁邊那排圓形按鈕:背包那一組,或 Esc 選單那一組。job:選過職業了沒(沒有就點「職業」去選)
+pub fn tabs(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFont, job: bool) {
+    use crate::theme::*;
     let list: &[(Page, &str)] = if esc_page(inv.page) { &ESC_TABS } else { &BAG_TABS };
     for &(page, label) in list {
         let (page, on) = if page == Page::Job { (if job { Page::Job } else { Page::PickJob }, job_page(inv.page)) } else { (page, inv.page == page) };
-        p.spawn((
-            Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
-            BackgroundColor(if on { Color::srgba(0.35, 0.55, 0.85, 0.9) } else { Color::srgba(1.0, 1.0, 1.0, 0.12) }),
-            Hit::Farm(FarmHit::Tab(page)),
-        ))
-        .with_children(|c| {
-            text(c, font, label, 13.0, if on { Color::WHITE } else { DIM });
-        });
+        let g = match page {
+            Page::Bag => G_BAG,
+            Page::Craft => G_CRAFT,
+            Page::Cook => G_COOK,
+            Page::Tree => G_TREE,
+            Page::Pets => G_PETS,
+            Page::Shop => G_SHOP,
+            Page::Menu => G_MENU,
+            Page::Prog => G_PROG,
+            Page::Net => G_NET,
+            _ => G_JOB,
+        };
+        round(p, icons, font, g, label, on, Hit::Farm(FarmHit::Tab(page)));
     }
 }
 
@@ -63,7 +69,7 @@ fn have(bag: &Bag, id: items::Id) -> u32 {
 }
 
 fn cook_page(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, icons: &Icons, font: &UiFont) {
-    text(p, font, "材料夠了就能煮。拿著料理右鍵吃掉,會回血並得到效果。", 13.0, DIM);
+    text(p, font, "材料夠了就能煮。拿著料理右鍵吃掉,會回血並得到效果。", 13.0, theme::DIM);
     p.spawn((
         Node {
             display: Display::Grid,
@@ -90,13 +96,13 @@ fn cook_page(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, icons: &Icons, f
                     align_items: AlignItems::Center,
                     ..default()
                 },
-                BackgroundColor(if ok { Color::srgba(1.0, 1.0, 1.0, 0.1) } else { Color::srgba(1.0, 1.0, 1.0, 0.04) }),
+                BackgroundColor(if ok { theme::BTN } else { theme::BTN_OFF }),
             ))
             .with_children(|c| {
                 c.spawn((icon(icons, DISH0 + j as items::Id), Node { width: px(36), height: px(36), flex_shrink: 0.0, ..default() }));
                 c.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, row_gap: px(2), ..default() }).with_children(|x| {
-                    text(x, font, d.n, 14.0, if ok { Color::WHITE } else { DIM });
-                    text(x, font, farm::fx_text(d), 11.0, Color::srgb(0.6, 0.85, 1.0));
+                    text(x, font, d.n, 14.0, if ok { theme::INK } else { theme::DIM });
+                    text(x, font, farm::fx_text(d), 11.0, theme::BLUE);
                     x.spawn(Node { column_gap: px(8), flex_wrap: FlexWrap::Wrap, ..default() }).with_children(|g| {
                         for &(cr, k) in d.i {
                             let id = farm::ing_id(cr);
@@ -104,9 +110,9 @@ fn cook_page(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, icons: &Icons, f
                             g.spawn(Node { column_gap: px(2), align_items: AlignItems::Center, ..default() }).with_children(|q| {
                                 if f.known(cr) {
                                     q.spawn((icon(icons, id), Node { width: px(16), height: px(16), ..default() }));
-                                    text(q, font, format!("{} {}/{}", items::name(id), n, k), 11.0, if n >= k as u32 { DIM } else { MISS });
+                                    text(q, font, format!("{} {}/{}", items::name(id), n, k), 11.0, if n >= k as u32 { theme::DIM } else { theme::MISS });
                                 } else {
-                                    text(q, font, format!("? 未發現 ×{k}"), 11.0, MISS);
+                                    text(q, font, format!("? 未發現 ×{k}"), 11.0, theme::MISS);
                                 }
                             });
                         }
@@ -114,11 +120,11 @@ fn cook_page(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, icons: &Icons, f
                 });
                 c.spawn((
                     Node { padding: UiRect::axes(px(12), px(5)), border_radius: BorderRadius::all(px(5)), flex_shrink: 0.0, ..default() },
-                    BackgroundColor(if ok { Color::srgba(0.35, 0.55, 0.85, 0.95) } else { Color::srgba(1.0, 1.0, 1.0, 0.08) }),
+                    BackgroundColor(if ok { theme::ACCENT } else { theme::BTN_OFF }),
                     Hit::Farm(FarmHit::Cook(j)),
                 ))
                 .with_children(|b| {
-                    text(b, font, "煮", 14.0, if ok { Color::WHITE } else { Color::srgba(1.0, 1.0, 1.0, 0.3) });
+                    text(b, font, "煮", 14.0, if ok { theme::ON_ACCENT } else { theme::FAINT });
                 });
             });
         }
@@ -161,7 +167,7 @@ fn columns() -> Vec<Vec<usize>> {
 }
 
 fn tree_page(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, icons: &Icons, font: &UiFont) {
-    text(p, font, format!("已發現 {} / {} 種", f.known_count(), CROPS.len()), 13.0, DIM);
+    text(p, font, format!("已發現 {} / {} 種", f.known_count(), CROPS.len()), 13.0, theme::DIM);
     p.spawn(Node { column_gap: px(14), ..default() }).with_children(|row| {
         row.spawn(Node { column_gap: px(8), ..default() }).with_children(|cols| {
             for (t, col) in columns().into_iter().enumerate() {
@@ -173,7 +179,7 @@ fn tree_page(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, icons: &Icons, f
                     ..default()
                 })
                 .with_children(|c| {
-                    text(c, font, format!("第 {} 階", t + 1), 12.0, GOLD);
+                    text(c, font, format!("第 {} 階", t + 1), 12.0, theme::GOLD);
                     for cr in col {
                         node(c, inv, f, icons, font, cr);
                     }
@@ -199,13 +205,13 @@ fn node(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, icons: &Icons, font: 
             height: px(40),
             ..default()
         },
-        BackgroundColor(if known { Color::srgba(1.0, 1.0, 1.0, 0.1) } else { Color::srgba(1.0, 1.0, 1.0, 0.03) }),
+        BackgroundColor(if known { theme::BTN } else { theme::BTN_OFF }),
         BorderColor::all(if sel {
-            Color::WHITE
+            theme::INK
         } else if hot {
-            Color::srgb(0.55, 0.85, 1.0)
+            theme::BLUE
         } else {
-            Color::srgba(1.0, 1.0, 1.0, 0.15)
+            theme::BTN
         }),
         Hit::Farm(FarmHit::Pick(c)),
     ))
@@ -213,14 +219,14 @@ fn node(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, icons: &Icons, font: 
         if known {
             n.spawn((icon(icons, CROP_ITEM0 + c as items::Id), Node { width: px(28), height: px(28), flex_shrink: 0.0, ..default() }));
             n.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|t| {
-                text(t, font, CROPS[c].n, 12.0, Color::WHITE);
-                text(t, font, farm::season_text(CROPS[c].s), 10.0, DIM);
+                text(t, font, CROPS[c].n, 12.0, theme::INK);
+                text(t, font, farm::season_text(CROPS[c].s), 10.0, theme::DIM);
             });
         } else {
-            text(n, font, "?", 18.0, DIM);
+            text(n, font, "?", 18.0, theme::DIM);
             n.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|t| {
-                text(t, font, "未發現", 11.0, DIM);
-                text(t, font, parents_hint(f, c), 10.0, DIM);
+                text(t, font, "未發現", 11.0, theme::DIM);
+                text(t, font, parents_hint(f, c), 10.0, theme::DIM);
             });
         }
     });
@@ -228,26 +234,26 @@ fn node(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, icons: &Icons, font: 
 
 fn info(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, icons: &Icons, font: &UiFont) {
     let Some(c) = inv.tree_sel else {
-        text(p, font, "點一個作物看詳細資料。兩株成熟的不同作物中間留一格空耕地,就有機會長出新品種。", 13.0, DIM);
+        text(p, font, "點一個作物看詳細資料。兩株成熟的不同作物中間留一格空耕地,就有機會長出新品種。", 13.0, theme::DIM);
         return;
     };
     let cr = &CROPS[c];
     let tier = farm::tier(c);
     if !f.known(c) {
-        text(p, font, format!("? 未發現的第 {tier} 階作物"), 15.0, GOLD);
+        text(p, font, format!("? 未發現的第 {tier} 階作物"), 15.0, theme::GOLD);
         let (a, b) = (cr.a as usize, cr.b as usize);
         let s = if f.known(a) && f.known(b) {
             format!("試試把{}和{}種成熟,中間留一格空耕地。", CROPS[a].n, CROPS[b].n)
         } else {
             "先發現它的親代作物。".into()
         };
-        text(p, font, s, 13.0, DIM);
+        text(p, font, s, 13.0, theme::DIM);
         return;
     }
     p.spawn(Node { column_gap: px(8), align_items: AlignItems::Center, ..default() }).with_children(|t| {
         t.spawn((icon(icons, CROP_ITEM0 + c as items::Id), Node { width: px(36), height: px(36), ..default() }));
-        text(t, font, cr.n, 16.0, Color::WHITE);
-        text(t, font, format!("第 {tier} 階"), 12.0, DIM);
+        text(t, font, cr.n, 16.0, theme::INK);
+        text(t, font, format!("第 {tier} 階"), 12.0, theme::DIM);
     });
     let seasons: Vec<&str> = (0..4).filter(|k| cr.s >> k & 1 == 1).map(|k| SEASONS[k]).collect();
     let mut s = format!("季節:{} · 成熟 {} 小時", seasons.join(""), cr.g);
@@ -260,14 +266,14 @@ fn info(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, icons: &Icons, font: 
     if cr.glow {
         s += " · 會發光";
     }
-    text(p, font, s, 13.0, DIM);
-    text(p, font, format!("收成過 {} 次", f.harvested[c]), 13.0, DIM);
+    text(p, font, s, 13.0, theme::DIM);
+    text(p, font, format!("收成過 {} 次", f.harvested[c]), 13.0, theme::DIM);
     text(
         p,
         font,
         if cr.a >= 0 { format!("來源:{} × {}", CROPS[cr.a as usize].n, CROPS[cr.b as usize].n) } else { "來源:一開始的種子、拔雜草".into() },
         13.0,
-        DIM,
+        theme::DIM,
     );
     let kids: Vec<String> = CROPS
         .iter()
@@ -279,7 +285,7 @@ fn info(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, icons: &Icons, font: 
         })
         .collect();
     if !kids.is_empty() {
-        text(p, font, format!("可以培育出:{}", kids.join("、")), 13.0, DIM);
+        text(p, font, format!("可以培育出:{}", kids.join("、")), 13.0, theme::DIM);
     }
 }
 
@@ -289,6 +295,8 @@ pub fn press(h: FarmHit, inv: &mut Inv) {
     match h {
         FarmHit::Tab(p) => {
             inv.page = p;
+            inv.menu = None;
+            inv.eq_sel = None;
             inv.craft_scroll = 0.0;
             inv.scroll2 = 0.0;
         }

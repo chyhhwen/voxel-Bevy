@@ -9,7 +9,8 @@ use crate::farm::{CROP_ITEM0, CROPS, DISH0, DISHES, SEED0};
 use crate::gear;
 use crate::items::{self, BOSS_N, BOSS0, BP_LIST, BP0, GENTLE, Id, STEEP};
 use crate::pets;
-use crate::ui::{DIM, Hit, Icons, Inv, UiFont, icon};
+use crate::ui::{Hit, Icons, Inv, UiFont, icon};
+use crate::theme;
 
 /// 目錄:分類名稱和裡面的物品
 pub fn catalog() -> Vec<(&'static str, Vec<Id>)> {
@@ -62,7 +63,7 @@ pub fn from_text(t: &str) -> (bool, [Id; 6]) {
 /// 背包頁(創造模式):上面是創造快捷欄,下面是全部物品
 pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFont) {
     p.spawn(Node { column_gap: px(4), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-        r.spawn((Text::new("快捷欄"), font.tf(13.0), TextColor(DIM), Node { margin: UiRect::right(px(6)), ..default() }));
+        r.spawn((Text::new("快捷欄"), font.tf(13.0), TextColor(theme::DIM), Node { margin: UiRect::right(px(6)), ..default() }));
         for (i, &id) in inv.cinv.iter().enumerate() {
             r.spawn((
                 Node {
@@ -74,8 +75,8 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFo
                     align_items: AlignItems::Center,
                     ..default()
                 },
-                BackgroundColor(crate::ui::SLOT_BG),
-                BorderColor::all(if i == inv.sel { Color::WHITE } else { crate::ui::GOLD }),
+                BackgroundColor(theme::WELL),
+                BorderColor::all(if i == inv.sel { theme::INK } else { theme::GOLD }),
                 Hit::Cat(true, i as Id),
             ))
             .with_children(|c| {
@@ -93,7 +94,7 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFo
     ))
     .with_children(|l| {
         for (h, ids) in catalog() {
-            l.spawn((Text::new(format!("{h}  {}", ids.len())), font.tf(14.0), TextColor(Color::srgb(1.0, 0.92, 0.7)), Node { flex_shrink: 0.0, ..default() }));
+            l.spawn((Text::new(format!("{h}  {}", ids.len())), font.tf(14.0), TextColor(theme::INK), Node { flex_shrink: 0.0, ..default() }));
             l.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: px(3), row_gap: px(3), flex_shrink: 0.0, ..default() }).with_children(|g| {
                 for id in ids {
                     g.spawn((
@@ -105,7 +106,7 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFo
                             align_items: AlignItems::Center,
                             ..default()
                         },
-                        BackgroundColor(if inv.info_id == id { Color::srgba(0.35, 0.55, 0.85, 0.6) } else { crate::ui::SLOT_BG }),
+                        BackgroundColor(if inv.info_id == id { theme::ACCENT } else { theme::WELL }),
                         Hit::Cat(false, id),
                     ))
                     .with_children(|c| {
@@ -121,7 +122,7 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFo
     } else {
         "點一個物品放進選中的快捷欄格子(1–6 換格子),全部無限;生存背包原封不動".to_string()
     };
-    p.spawn((Text::new(s), font.tf(13.0), TextColor(DIM), Node { max_width: px(720), ..default() }));
+    p.spawn((Text::new(s), font.tf(13.0), TextColor(theme::DIM), Node { max_width: px(720), ..default() }));
 }
 
 /// 按目錄裡的東西:放進選中的快捷欄格子;按快捷欄:選那格

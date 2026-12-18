@@ -2829,3 +2829,26 @@ fn tabs_split_into_bag_and_esc_menu() {
         assert!(job_page(p) && !esc_page(p));
     }
 }
+
+/// 面板的樣子:雪地大白天面板變灰一點、晚上不變;圓形按鈕的 11 個小圖都是 16×16、都有畫東西
+#[test]
+fn theme_grays_in_bright_places_and_glyphs_are_drawn() {
+    use crate::theme::*;
+    assert_eq!(brightness(0.0, false, 1.0), 0.0);
+    assert_eq!(brightness(1.0, false, 1.0), 1.0);
+    assert_eq!(brightness(1.0, true, 0.0), 0.0, "晚上的雪地不算亮");
+    assert!((brightness(0.0, true, 1.0) - 0.35).abs() < 1e-6, "下雪加一些");
+    let lum = |c: bevy::prelude::Color| {
+        let s = c.to_srgba();
+        s.red + s.green + s.blue
+    };
+    let (a, b) = (lum(panel(0.0)), lum(panel(1.0)));
+    assert!(b < a && a - b < 0.6, "亮的地方灰一點點:{a} → {b}");
+    assert_eq!(GLYPH_COUNT, 11);
+    for k in 0..GLYPH_COUNT {
+        let ic = glyph(k);
+        assert_eq!((ic.size, ic.rgba.len()), (16, 16 * 16 * 4));
+        let n = ic.rgba.chunks(4).filter(|p| p[3] > 0).count();
+        assert!(n > 20, "第 {k} 個小圖只畫了 {n} 點");
+    }
+}

@@ -7,7 +7,8 @@ use bevy::window::CursorOptions;
 use crate::items::{Id, Slot};
 use crate::jobs::Page;
 use crate::prog::{ACH, CATS, Ev};
-use crate::ui::{DIM, GOLD, Hit, Inv, UiFont};
+use crate::ui::{Hit, Inv, UiFont};
+use crate::theme;
 use crate::village::{self, NPCS, Now};
 use crate::Game;
 
@@ -33,10 +34,10 @@ fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size:
 fn btn(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, h: TalkHit, on: bool) {
     p.spawn((
         Node { padding: UiRect::axes(px(12), px(5)), border_radius: BorderRadius::all(px(5)), flex_shrink: 0.0, ..default() },
-        BackgroundColor(if on { Color::srgba(0.35, 0.55, 0.85, 0.9) } else { Color::srgba(1.0, 1.0, 1.0, 0.12) }),
+        BackgroundColor(if on { theme::ACCENT } else { theme::BTN }),
         Hit::Talk(h),
     ))
-    .with_children(|c| text(c, font, label, 14.0, Color::WHITE));
+    .with_children(|c| text(c, font, label, 14.0, theme::INK));
 }
 
 /// 跟村民說話要的:對話、卡片
@@ -51,22 +52,22 @@ fn talk_of(g: &Game, inv: &Inv, i: usize) -> (String, Vec<village::Card>) {
 pub fn talk_panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, i: usize, font: &UiFont) {
     let (say, cards) = talk_of(g, inv, i);
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(10), width: px(640), ..default() }).with_children(|c| {
-        text(c, font, NPCS[i].n, 18.0, GOLD);
-        text(c, font, say, 15.0, Color::WHITE);
+        text(c, font, NPCS[i].n, 18.0, theme::GOLD);
+        text(c, font, say, 15.0, theme::INK);
         for (k, cd) in cards.iter().enumerate() {
             c.spawn((
                 Node { flex_direction: FlexDirection::Column, row_gap: px(4), padding: UiRect::all(px(10)), border_radius: BorderRadius::all(px(8)), ..default() },
-                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.07)),
+                BackgroundColor(theme::BTN_OFF),
             ))
             .with_children(|b| {
-                text(b, font, format!("{} {}", if cd.act == 'i' { "✓" } else { "◆" }, cd.title), 15.0, Color::srgb(1.0, 0.92, 0.7));
+                text(b, font, format!("{} {}", if cd.act == 'i' { "✓" } else { "◆" }, cd.title), 15.0, theme::INK);
                 for s in &cd.steps {
-                    text(b, font, s, 13.0, Color::WHITE);
+                    text(b, font, s, 13.0, theme::INK);
                 }
-                text(b, font, format!("獎勵:{}", cd.reward), 13.0, GOLD);
+                text(b, font, format!("獎勵:{}", cd.reward), 13.0, theme::GOLD);
                 b.spawn(Node { margin: UiRect::top(px(4)), ..default() }).with_children(|r| {
                     if cd.act == ' ' {
-                        text(r, font, &cd.verb, 13.0, DIM);
+                        text(r, font, &cd.verb, 13.0, theme::DIM);
                     } else {
                         btn(r, font, &cd.verb, TalkHit::Card(k), cd.act != 'n');
                     }
@@ -141,9 +142,9 @@ pub fn prog_panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, font: &UiFo
         font,
         format!("成就 {} / {} · 地區 {} / 5 · Boss {} / 5 · 打倒怪物 {} · 收成 {} · 賣出 {} 金幣", pr.got_n(), ACH.len(), pr.regions(), pr.bosses(), pr.kill, pr.harv, pr.sold),
         14.0,
-        GOLD,
+        theme::GOLD,
     );
-    text(p, font, "成就不跟著世界存,刪掉世界也還在(創造模式不算)", 12.0, DIM);
+    text(p, font, "成就不跟著世界存,刪掉世界也還在(創造模式不算)", 12.0, theme::DIM);
     p.spawn((
         Node { flex_direction: FlexDirection::Column, row_gap: px(4), width: px(760), height: px(440), overflow: Overflow::scroll_y(), ..default() },
         ScrollPosition(Vec2::new(0.0, inv.craft_scroll)),
@@ -152,17 +153,17 @@ pub fn prog_panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, font: &UiFo
     ))
     .with_children(|l| {
         for (ci, cat) in CATS.iter().enumerate() {
-            text(l, font, *cat, 15.0, Color::srgb(1.0, 0.92, 0.7));
+            text(l, font, *cat, 15.0, theme::INK);
             for (k, a) in ACH.iter().enumerate().filter(|(_, a)| a.cat == ci) {
                 let got = pr.got[k] > 0;
                 let (v, goal) = ((a.v)(pr, &c), (a.goal)(&c));
                 l.spawn(Node { column_gap: px(10), padding: UiRect::axes(px(6), px(2)), flex_shrink: 0.0, ..default() }).with_children(|r| {
-                    let col = if got { Color::WHITE } else { DIM };
-                    r.spawn((Text::new(if got { "★" } else { "☆" }), font.tf(15.0), TextColor(if got { GOLD } else { DIM })));
+                    let col = if got { theme::INK } else { theme::DIM };
+                    r.spawn((Text::new(if got { "★" } else { "☆" }), font.tf(15.0), TextColor(if got { theme::GOLD } else { theme::DIM })));
                     r.spawn((Text::new(a.n), font.tf(14.0), TextColor(col), Node { width: px(110), ..default() }));
                     r.spawn((Text::new(a.d), font.tf(13.0), TextColor(col), Node { flex_grow: 1.0, ..default() }));
                     let right = if got { format!("第 {} 天", pr.got[k]) } else { format!("{} / {}", v.min(goal), goal) };
-                    r.spawn((Text::new(right), font.tf(13.0), TextColor(if got { GOLD } else { DIM })));
+                    r.spawn((Text::new(right), font.tf(13.0), TextColor(if got { theme::GOLD } else { theme::DIM })));
                 });
             }
         }
@@ -181,23 +182,23 @@ pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
         }
         c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
             btn(r, font, if g.story.peace { "和平模式:開" } else { "和平模式:關" }, TalkHit::Peace, g.story.peace);
-            text(r, font, "開著時不會生怪物,也叫不出 Boss", 13.0, DIM);
+            text(r, font, "開著時不會生怪物,也叫不出 Boss", 13.0, theme::DIM);
         });
         c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
             let v = (g.sfx.vol * 10.0).round() as i32;
-            text(r, font, "音量", 14.0, Color::WHITE);
+            text(r, font, "音量", 14.0, theme::INK);
             btn(r, font, "−", TalkHit::Vol(-1), false);
-            text(r, font, if v == 0 { "靜音".to_string() } else { format!("{}%", v * 10) }, 14.0, Color::WHITE);
+            text(r, font, if v == 0 { "靜音".to_string() } else { format!("{}%", v * 10) }, 14.0, theme::INK);
             btn(r, font, "+", TalkHit::Vol(1), false);
-            text(r, font, "全部聲音都是史坦威鋼琴", 13.0, DIM);
+            text(r, font, "全部聲音都是史坦威鋼琴", 13.0, theme::DIM);
         });
         c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
             btn(r, font, "重新看新手引導", TalkHit::Tut, false);
-            text(r, font, if g.tut.on.is_some() { "引導正在進行(畫面上方)" } else { "" }, 13.0, DIM);
+            text(r, font, if g.tut.on.is_some() { "引導正在進行(畫面上方)" } else { "" }, 13.0, theme::DIM);
         });
-        text(c, font, "網頁版的舊存檔:在網頁版匯出 voxel-save.json,拖進這個視窗就能換過來。做法寫在 README", 13.0, DIM);
-        text(c, font, "操作", 15.0, Color::srgb(1.0, 0.92, 0.7));
-        text(c, font, HELP, 13.0, Color::WHITE);
+        text(c, font, "網頁版的舊存檔:在網頁版匯出 voxel-save.json,拖進這個視窗就能換過來。做法寫在 README", 13.0, theme::DIM);
+        text(c, font, "操作", 15.0, theme::INK);
+        text(c, font, HELP, 13.0, theme::INK);
         c.spawn(Node { margin: UiRect::top(px(8)), ..default() }).with_children(|r| btn(r, font, "存檔並離開", TalkHit::Quit, false));
     });
 }
@@ -206,19 +207,19 @@ pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
 fn import_box(c: &mut ChildSpawnerCommands, font: &UiFont, im: &crate::websave::Import, going: bool) {
     c.spawn((
         Node { flex_direction: FlexDirection::Column, row_gap: px(8), padding: UiRect::all(px(12)), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(6)), ..default() },
-        BorderColor::all(GOLD),
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
+        BorderColor::all(theme::GOLD),
+        BackgroundColor(theme::WELL),
     ))
     .with_children(|b| {
-        text(b, font, "要換成網頁版的世界嗎?", 16.0, GOLD);
+        text(b, font, "要換成網頁版的世界嗎?", 16.0, theme::GOLD);
         let who = if im.name.is_empty() { String::new() } else { format!("{}:", im.name) };
-        text(b, font, format!("{who}{}", im.sum), 13.0, Color::WHITE);
+        text(b, font, format!("{who}{}", im.sum), 13.0, theme::INK);
         let keep = crate::websave::free_backup(std::path::Path::new("saves"));
         let keep = keep.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        text(b, font, format!("現在這個世界會整個留在 saves/{keep},成就和新手引導會合在一起。換好遊戲會自己重開。"), 13.0, DIM);
+        text(b, font, format!("現在這個世界會整個留在 saves/{keep},成就和新手引導會合在一起。換好遊戲會自己重開。"), 13.0, theme::DIM);
         b.spawn(Node { column_gap: px(12), ..default() }).with_children(|r| {
             if going {
-                text(r, font, "換世界中…", 14.0, GOLD);
+                text(r, font, "換世界中…", 14.0, theme::GOLD);
             } else {
                 btn(r, font, "換成這個世界", TalkHit::Import, true);
                 btn(r, font, "取消", TalkHit::NoImport, false);
