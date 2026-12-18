@@ -39,8 +39,8 @@ pub struct Tier {
 
 pub static TIERS: [Tier; 6] = [
     Tier { n: "雛翼", speed: 5.0, up: 4.0, col: [[0.93, 0.91, 0.86], [0.76, 0.82, 0.92]], feathers: 3, len: 0.42, sell: 0 },
-    Tier { n: "傘紙之翼", speed: 6.0, up: 8.0, col: [[0.3, 0.68, 0.36], [0.66, 0.96, 0.58]], feathers: 4, len: 0.56, sell: 60 },
-    Tier { n: "天狗之翼", speed: 7.0, up: 14.0, col: [[0.38, 0.26, 0.13], [0.5, 0.78, 0.3]], feathers: 5, len: 0.7, sell: 90 },
+    Tier { n: "傘紙之翼", speed: 6.0, up: 8.0, col: [[0.6, 0.18, 0.16], [0.94, 0.46, 0.36]], feathers: 4, len: 0.56, sell: 60 },
+    Tier { n: "天狗之翼", speed: 7.0, up: 14.0, col: [[0.1, 0.1, 0.13], [0.34, 0.38, 0.54]], feathers: 5, len: 0.7, sell: 90 },
     Tier { n: "琥珀之翼", speed: 8.0, up: 22.0, col: [[0.72, 0.42, 0.1], [1.0, 0.84, 0.38]], feathers: 5, len: 0.82, sell: 120 },
     Tier { n: "熔岩之翼", speed: 10.0, up: 32.0, col: [[0.22, 0.1, 0.09], [1.0, 0.5, 0.1]], feathers: 6, len: 0.94, sell: 160 },
     Tier { n: "寒冰之翼", speed: 12.0, up: 0.0, col: [[0.5, 0.72, 0.95], [0.93, 0.98, 1.0]], feathers: 7, len: 1.08, sell: 200 },

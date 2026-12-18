@@ -78,8 +78,8 @@ pub struct Set {
 pub static SETS: [Set; 7] = [
     Set { n: "銅", t: 1.0, col: [200.0, 128.0, 80.0], acc: Stat::Crit, mat: 105, reg: None },
     Set { n: "翠玉", t: 1.6, col: [96.0, 196.0, 138.0], acc: Stat::Cdr, mat: 106, reg: None },
-    Set { n: "傘紙", t: 1.3, col: [110.0, 206.0, 94.0], acc: Stat::Hp, mat: 850, reg: Some(0) },
-    Set { n: "天狗", t: 1.8, col: [112.0, 150.0, 60.0], acc: Stat::Mp, mat: 851, reg: Some(1) },
+    Set { n: "傘紙", t: 1.3, col: [212.0, 72.0, 66.0], acc: Stat::Hp, mat: 850, reg: Some(0) },
+    Set { n: "天狗", t: 1.8, col: [78.0, 80.0, 102.0], acc: Stat::Mp, mat: 851, reg: Some(1) },
     Set { n: "琥珀", t: 1.8, col: [236.0, 164.0, 56.0], acc: Stat::Spd, mat: 852, reg: Some(2) },
     Set { n: "熔岩", t: 2.2, col: [255.0, 110.0, 32.0], acc: Stat::Atk, mat: 853, reg: Some(3) },
     Set { n: "寒冰", t: 2.2, col: [150.0, 214.0, 255.0], acc: Stat::Def, mat: 854, reg: Some(4) },
