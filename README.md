@@ -134,26 +134,42 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 <details>
 <summary><b>🛠️ 開發:改之前要知道的</b></summary>
 
-- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 60 個檔、36,287 行,`cargo test` 102 個測試(其中 4 個是匯出、量速度用的,要加 `--ignored` 才跑)。
+- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 72 個檔、36,339 行,`cargo test` 102 個測試(其中 4 個是匯出、量速度用的,要加 `--ignored` 才跑)。
+- **`src/` 一個資料夾一類**(下面的表)。程式裡還是寫短名字(`crate::mobs`),由 `main.rs` 轉出。加新檔要改兩個地方:那個資料夾的 `mod.rs` 加 `pub mod`,`main.rs` 的 `use` 加名字。
 
-- **`main.rs` 只放開機和共用的東西**:模組清單、資源和 `Game` 的定義、`main()`、`setup`、滑鼠視角。每幀的系統在各自的檔:`walk.rs`(移動)、`act.rs`(挖、放、打、互動)、`chunks.rs`(區塊讀寫和網格)、`daynight.rs`(時間、天空、天氣)、`hud.rs`(畫面上的字和條)、`savegame.rs`(存檔)、`tutorial.rs`(新手引導、成就)、`demo.rs`(截圖示範場景)。這幾個檔開頭 `use super::*;`,直接用 `main.rs` 裡的型別。
+| 資料夾 | 放什麼 |
+| --- | --- |
+| `voxel/` | 方塊種類、世界、地形、光、網格、區塊讀寫、挖和放、物理、找路 |
+| `sky/` | 時間、季節的顏色、天空、天氣 |
+| `place/` | 建築和村子、地城、Boss 石台、祠,和走近才蓋的安排 |
+| `mob/` | 怪物和 Boss、寵物和野生動物、村民,和牠們畫在畫面上的樣子 |
+| `item/` | 物品和合成、裝備、職業道具、翅膀、地上的東西、市集 |
+| `play/` | 移動、動手、職業和技能、技能特效、種田、村民任務、成就、新手引導、創造模式 |
+| `gui/` | 背包面板和各個分頁、畫面上的字和條、Boss 血條、小地圖 |
+| `art/` | 方塊材質、物品圖示、作物的圖 |
+| `audio/` | 聲音的譜和播放 |
+| `net/` | 連線的規則和傳輸層(連線頁在 `gui/netui.rs`) |
+| `storage/` | 存檔格式、存和讀、讀網頁版的存檔(不叫 `saves/`:那個名字會被 `.gitignore` 忽略) |
+| `dev/` | 截圖示範場景、測試 |
+
+- **`main.rs` 只放開機和共用的東西**:模組清單、資源和 `Game` 的定義、`main()`、`setup`、滑鼠視角。每幀的系統在各自的檔:`play/walk.rs`(移動)、`play/act.rs`(挖、放、打、互動)、`voxel/chunks.rs`(區塊讀寫和網格)、`sky/daynight.rs`(時間、天空、天氣)、`gui/hud.rs`(畫面上的字和條)、`storage/savegame.rs`(存檔)、`play/tutorial.rs`(新手引導、成就)、`dev/demo.rs`(截圖示範場景)。這幾個檔開頭 `use crate::*;`,直接用 `main.rs` 裡的型別。
 - **新系統只拿自己要的資源**。`Game` 是全部資源的組合,只給 `movement`、`interact`、`mp::system` 這些串起整個遊戲的系統用;拿太多 Bevy 就沒辦法讓系統一起跑。
 - **會一次改一整批的實體,用「借成一排」**:`g.herd()`(怪物、箭、召喚的動物)、`g.pets.pen()`(動物)、`drops::pile()`(地上的東西)。新的先放 `born`、拿掉的記在 `gone`,第一串最後的 `sync` 才真的生成、拿掉實體。只看的系統用 `Query<&Mob>` 這類。
 - **動物要拿 `pets::PetsMut` 或 `PetsRef`**,不要只拿 `Res<Pets>`:那裡面已經沒有動物了。
 - **村民用 `people::spots(&story, &folk)` 看**(照編號排)。進朋友的世界用 `story.clear_npcs()`。
 - **村民和玩家的身體零件,第 8 個數字是部位**:0 身體、1/2 腳、3/4 手、5 頭。動作用 `people::Pose` 繞關節轉,一起玩的人的動作只從現有的連線資料算,沒有多傳東西。
 - **怪物找路用 `path::find`**(格子 A*,1 格寬 2 格高、能跳上 1 格、往下掉 3 格內)。一次約 1.6 毫秒,所以每幀最多找 3 次,能直直走過去就不找。新的轉身、怒吼、寵物坐下沒有放進連線資料,朋友看到的還是舊的樣子。
-- **聲音分兩半**:`sound.rs` 是譜(每種聲音哪個時間彈哪個音、多大力),`sfx.rs` 負責播。加一種聲音:在 `snds!` 加名字和音量、在 `score` 寫譜,再從遊戲裡 `g.sfx.at(聲音, 位置)`(自己的聲音用 `play`);只看得到狀態的(受傷、怪物被打、動物叫)寫在 `sfx::watch`,跟上一幀比。`VOXEL_SFX_LOG=1` 印出播了什麼;`VOXEL_SFX_OUT=資料夾 cargo test -- --ignored sound_dump` 匯出每種聲音的 wav 試聽。
+- **聲音分兩半**:`audio/sound.rs` 是譜(每種聲音哪個時間彈哪個音、多大力),`audio/sfx.rs` 負責播。加一種聲音:在 `snds!` 加名字和音量、在 `score` 寫譜,再從遊戲裡 `g.sfx.at(聲音, 位置)`(自己的聲音用 `play`);只看得到狀態的(受傷、怪物被打、動物叫)寫在 `sfx::watch`,跟上一幀比。`VOXEL_SFX_LOG=1` 印出播了什麼;`VOXEL_SFX_OUT=資料夾 cargo test -- --ignored sound_dump` 匯出每種聲音的 wav 試聽。
 - **鋼琴錄音在 `assets/piano/`**:22 個中等力道的音(C1–C8 每隔大三度一個),檔名是 MIDI 音高,剪成 3 秒,編進執行檔。中間的音從最近的錄音升降調。錄音來自愛荷華大學的 [Musical Instrument Samples](https://theremin.music.uiowa.edu/MISpiano.html)(Steinway Model B),[網站寫明](https://theremin.music.uiowa.edu/MIS.html)可以用在任何專案,沒有限制。
 - **一起玩的人在 `mp::system` 外面要看 `Game.player_q`**。`Net.players` 只在 `mp::system` 裡面有東西:開頭從實體抄進來,最後寫回去。
-- **規則檔不碰畫面**(`world.rs`、`mobs.rs`、`farm.rs`、`pets.rs`、`rpg.rs` 這些),`cargo test` 不用開視窗;系統可以用 `run_system_once` 測(`tests.rs` 最後的 `ecs_` 測試)。
+- **規則檔不碰畫面**(`voxel/world.rs`、`mob/mobs.rs`、`play/farm.rs`、`mob/pets.rs`、`play/rpg.rs` 這些),`cargo test` 不用開視窗;系統可以用 `run_system_once` 測(`dev/tests.rs` 最後的 `ecs_` 測試)。
 - **方塊和物品編號跟網頁版一樣,只能往後加**:存檔和讀網頁版存檔都靠它。竹子(86)、杉葉(87)之後是電腦版自己的編號。
 - **自己畫的圖在 `assets/art/`**:`blocks.bin` 每塊 1 byte 方塊編號 + 上、側、下三面(16×16 RGBA 橫排成 48×16),`icons.bin` 每個 1 byte 編號 + 64×64 RGBA,編進執行檔、蓋掉程式畫的。要拿現在的樣子來畫:`VOXEL_ART_DIR=資料夾 cargo test export_art -- --ignored`。
-- **竹子不是整格方塊**:`mesh.rs` 的 `bamboo()` 畫成八角柱,側面取貼圖中間 4 欄,上下的圓縮到竿頂;碰撞還是整格。
+- **竹子不是整格方塊**:`voxel/mesh.rs` 的 `bamboo()` 畫成八角柱,側面取貼圖中間 4 欄,上下的圓縮到竿頂;碰撞還是整格。
 - **中文字型是子集**:畫面要加不常用的字,要重做 `assets/fonts/voxel-tc.otf` 的子集,不然會顯示空白。
-- **出生點外的村子、地城、Boss 石台在 `sites.rs`**:世界切成 384 格一格,每格一座村子、一座地城的位置照種子算。有人走近才在背景執行緒的暫用世界裡蓋(約 50 毫秒),蓋好的方塊再放進世界(約 3 毫秒),改到的區塊馬上存檔,蓋過的記在存檔的 `sites.txt`。
+- **出生點外的村子、地城、Boss 石台在 `place/sites.rs`**:世界切成 384 格一格,每格一座村子、一座地城的位置照種子算。有人走近才在背景執行緒的暫用世界裡蓋(約 50 毫秒),蓋好的方塊再放進世界(約 3 毫秒),改到的區塊馬上存檔,蓋過的記在存檔的 `sites.txt`。
 - **以前開的世界**:地區原本是從出生點往四個方向切,現在跟新世界一樣一塊一塊。沒改過的區塊不存檔、每次照種子重生,所以沒挖過、沒蓋過的地方換成新地形,跟存過的區塊交界會有斷層。出生點附近原本的地城和 Boss 石台留著(石台不再另外蓋,出生點 300 格內不再多挖地城)。
-- **祠的清單在 `shrine.rs`**:`World::set` 放下或拿掉祠會記一筆,`shrine::tick` 拿去改清單、存成 `shrines.txt`;客人不改,用房主送來的。傳過去時先把人移到那裡,等區塊載入了才找站的地方(`shrine::land`)。
+- **祠的清單在 `place/shrine.rs`**:`World::set` 放下或拿掉祠會記一筆,`shrine::tick` 拿去改清單、存成 `shrines.txt`;客人不改,用房主送來的。傳過去時先把人移到那裡,等區塊載入了才找站的地方(`shrine::land`)。
 - **連線版本 `mp::VER = 11`**:訊息的意思改了就加一,兩邊不一樣不讓連。地形也要一樣(房主送「照種子自己生」的區塊),不一樣也不讓連。
 - **連線測試**:兩個電腦版各在自己的資料夾跑,設 `VOXEL_NET_TEST=資料夾`:碼寫到裡面的 `out.txt`、從 `in.txt` 讀對方的碼,放一個空檔 `open` 就開房間。
 - **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`、`wall`、`flank`、`roar`、`boss`、`petplay`、`shots`、`fly`、`wings`、`blocks`、`shrine`、`shrines`…),`VOXEL_WX=0..5` 指定天氣,`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。拍怪物用 `VOXEL_TOD=0.268`,太陽太高會把怪物曬死。
@@ -164,6 +180,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 每一次改動一行,新的在上面。
 
+- `src/` 的檔案分進 12 個資料夾(方塊世界、天氣、建築、生物、物品、玩法、介面、貼圖、聲音、連線、存檔、開發用),程式內容沒改;刪掉 README 沒用到的 30 張截圖。
 - 新方塊「祠」:石頭底座上的朱紅小屋頂,前面一盞小燈籠。對祠右鍵挑另一座祠傳過去,每次 10 點魔力,被打之後 5 秒內不行;大家共用同一份清單,最多 16 座。
 - 世界往外鋪開:五種地區改成一塊一塊交錯,村子和地城散在世界各處、走近才蓋,越遠的地城越難、寶箱越好,五座 Boss 石台移到離出生點 500 到 650 格;之前開的世界沒動過的地方也換成新地形,原本的地城和石台留著。
 - 連線改成只連電腦版:世界跟一個人玩一樣大,客人看得到地上的東西、動物、箭、技能特效、村民和地城,能開房主的箱子(東西留在房主的世界)、丟和撿東西、餵和收養動物;不再跟網頁版連。
