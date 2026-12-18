@@ -2549,7 +2549,7 @@ fn region_weather_saves_and_loads() {
     let mut c = crate::Clock::new(3, 0.5, 1);
     c.wx = [3, 0, 1, 5, 2];
     c.wx_left = [1.5, 2.0, 0.25, 4.0, 6.0];
-    assert_eq!(crate::weather_from_text(&crate::weather_to_text(&c)), Some((c.wx, c.wx_left)));
+    assert_eq!(crate::weather_from_text(&crate::savegame::weather_to_text(&c)), Some((c.wx, c.wx_left)));
     assert_eq!(crate::weather_from_text("1 2 3"), None);
     assert_eq!(crate::weather_from_text("9 9 9 9 9 1 1 1 1 1").unwrap().0, [5; 5], "不認得的天氣當成最後一種");
 }
@@ -2639,15 +2639,15 @@ fn snow_slows_walking_outside() {
     let mut w = flat_world(1, 10);
     let mut c = crate::Clock::new(1, 0.4, SNOW);
     let mut me = Player::new([8.5, 11.0, 8.5]);
-    assert!(crate::snow_slows(&w, &c, &me));
+    assert!(crate::walk::snow_slows(&w, &c, &me));
     me.flying = true;
-    assert!(!crate::snow_slows(&w, &c, &me), "飛行");
+    assert!(!crate::walk::snow_slows(&w, &c, &me), "飛行");
     me.flying = false;
     c.weather = RAIN;
-    assert!(!crate::snow_slows(&w, &c, &me), "下雨");
+    assert!(!crate::walk::snow_slows(&w, &c, &me), "下雨");
     c.weather = SNOW;
     w.set(8, 14, 8, STONE);
-    assert!(!crate::snow_slows(&w, &c, &me), "屋簷下");
+    assert!(!crate::walk::snow_slows(&w, &c, &me), "屋簷下");
 }
 
 #[test]
