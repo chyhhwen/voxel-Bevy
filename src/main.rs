@@ -4,6 +4,7 @@
 mod arena;
 mod block;
 mod bossbar;
+mod wings;
 mod drops;
 mod dropview;
 mod edit;
@@ -431,6 +432,10 @@ fn main() {
         .init_resource::<people::People>()
         .init_resource::<netui::Buddies>()
         .init_resource::<bossbar::Seen>()
+        .init_resource::<wings::Cam3>()
+        .init_resource::<wings::SelfLook>()
+        .add_systems(PreUpdate, wings::cam_restore)
+        .add_systems(PostUpdate, wings::cam_apply.before(bevy::transform::TransformSystems::Propagate))
         .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup, weather::setup))
         .add_systems(
             Update,
@@ -466,6 +471,8 @@ fn main() {
                 mobview::sun_light,
                 petui::name_tags,
                 people::draw,
+                wings::self_body,
+                wings::portrait,
                 minimap::toggle,
                 minimap::draw,
                 jobs::draw_fx,
@@ -1100,26 +1107,57 @@ fn movement(
             inv.creative = !inv.creative;
             inv.dirty = true;
             if !inv.creative {
+                if me.body.flying {
+                    me.body.glide = true;
+                }
                 me.body.flying = false;
                 inv.show_hint("生存模式", 1.2);
             } else {
                 inv.toast("創造模式:背包裡有全部物品(無限),連按兩下空白鍵飛行");
             }
         }
-        if keys.just_pressed(KeyCode::Space) && inv.creative && !dead {
+        // 翅膀(生存模式):戴著就能飛,跟創造模式一樣連按兩下空白鍵
+        let wing = if inv.creative { None } else { wings::worn_tier(&g.worn) };
+        if keys.just_pressed(KeyCode::Space) && (inv.creative || wing.is_some()) && !dead {
             let now = inv.clock_now();
             if now - me.space_t < 0.3 {
-                me.body.flying = !me.body.flying;
-                me.body.g = if me.body.flying { 3.0 } else { 0.0 };
-                inv.show_hint(if me.body.flying { "飛行中 · 空白鍵上升 · Shift 下降 · 連按兩下空白鍵落下" } else { "停止飛行" }, 2.0);
+                if !me.body.flying && !inv.creative && wings::no_fly(&g.story, me.body.pos) {
+                    inv.show_hint("這裡不能飛", 1.5);
+                } else {
+                    me.body.flying = !me.body.flying;
+                    me.body.g = if me.body.flying { 3.0 } else { 0.0 };
+                    me.body.glide = !me.body.flying && !inv.creative;
+                    inv.show_hint(if me.body.flying { "飛行中 · 空白鍵上升 · Shift 下降 · 連按兩下空白鍵落下" } else { "停止飛行" }, 2.0);
+                }
                 me.space_t = -9.0;
             } else {
                 me.space_t = now;
             }
         }
+        if me.body.flying && !inv.creative {
+            match wing {
+                // 拿下翅膀、飛進石台或地下城:滑翔下去
+                Some(_) if wings::no_fly(&g.story, me.body.pos) => {
+                    me.body.flying = false;
+                    me.body.glide = true;
+                    inv.show_hint("這裡不能飛,慢慢滑下去", 2.0);
+                }
+                None => {
+                    me.body.flying = false;
+                    me.body.glide = true;
+                }
+                Some(_) => {}
+            }
+        }
+        me.body.ceil = match wing {
+            Some(t) if me.body.flying => wings::ceil(&g.world, me.body.pos, t),
+            _ => f32::MAX,
+        };
         let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
         let run = (shift && !me.body.flying) || keys.pressed(KeyCode::ControlLeft);
         let speed = match (me.body.flying, run) {
+            // 翅膀:那一級的速度,按 Ctrl 快 1.4 倍
+            (true, r) if wing.is_some() => wings::TIERS[wing.unwrap_or(0)].speed * if r { 1.4 } else { 1.0 },
             (true, true) => 14.0,
             (true, false) => 8.0,
             (false, true) => 7.0,
@@ -1387,7 +1425,7 @@ fn interact(
         return;
     }
     // 裝備:右鍵穿上(原本穿的換到手上這格)
-    if gear::of(held).is_some() && !inv.creative {
+    if gear::part_of(held).is_some() && !inv.creative {
         if once {
             let sel = inv.sel;
             let Game { worn, rpg, .. } = &mut g;
@@ -2651,7 +2689,7 @@ fn screenshot_and_quit(
                 inv.chest = Some([x, y, z]);
             }
             // mobs:清出一塊平地(只在示範用的世界)
-            if want.contains("mobs") || want.contains("fight") || want.split(',').any(|x| matches!(x, "pets" | "petfeed" | "eggs" | "poses" | "crowd" | "wall" | "flank" | "roar" | "petplay")) {
+            if want.contains("mobs") || want.contains("fight") || want.split(',').any(|x| matches!(x, "pets" | "petfeed" | "eggs" | "poses" | "crowd" | "wings" | "fly" | "wall" | "flank" | "roar" | "petplay")) {
                 let p = me.body.pos.map(|v| v.floor() as i32);
                 for x in p[0] - 10..=p[0] + 10 {
                     for z in p[2] - 10..=p[2] + 10 {
@@ -2844,9 +2882,38 @@ fn screenshot_and_quit(
             }
             // talk:接了村長第一章、打了 2 隻;ach:一些進度和成就;menu:設定頁
             if want.split(',').any(|x| x == "talk") {
+                g.quests.gift = true;
                 g.quests.list.push(village::Quest { id: "m0".into(), step: 0, n: 2 });
                 set_open_demo(&mut inv, &mut cursor);
                 inv.page = jobs::Page::Talk(0);
+            }
+            // gift:第一次跟村長說話(身世和見面禮);craft:合成分頁
+            if want.split(',').any(|x| x == "gift") {
+                set_open_demo(&mut inv, &mut cursor);
+                inv.page = jobs::Page::Talk(0);
+            }
+            if want.split(',').any(|x| x == "craft") {
+                set_open_demo(&mut inv, &mut cursor);
+                inv.page = jobs::Page::Craft;
+            }
+            // gear:穿上第 VOXEL_WING 級翅膀(預設 4)和第 VOXEL_SET 套整套(預設 5 熔岩)
+            if want.split(',').any(|x| x == "gear" || x == "fly") {
+                let t: Id = std::env::var("VOXEL_WING").ok().and_then(|s| s.parse().ok()).unwrap_or(4);
+                let set: usize = std::env::var("VOXEL_SET").ok().and_then(|s| s.parse().ok()).unwrap_or(5);
+                g.worn.s[4] = Slot::new(wings::WING0 + t, 1);
+                if set < gear::SETS.len() {
+                    for k in 0..4 {
+                        g.worn.s[k] = Slot::new(gear::id(set, k), 1);
+                    }
+                    g.worn.s[5] = Slot::new(gear::id(set, 4), 1);
+                }
+                g.worn.changed();
+            }
+            // fly:用翅膀飛起來(第三人稱)
+            if want.split(',').any(|x| x == "fly") {
+                me.body.flying = true;
+                me.body.g = 0.0;
+                me.body.pos[1] += 3.0;
             }
             if want.split(',').any(|x| x == "talk1") {
                 set_open_demo(&mut inv, &mut cursor);
@@ -2989,6 +3056,38 @@ fn screenshot_and_quit(
             }
         }
         // crowd:八個一起玩的人排一排(衣服八種顏色),各做一種動作:走路、站著、拿東西、拿東西走、抬頭低頭轉身、飛、被打、轉一圈
+        // wings:六個一起玩的人飛在前面,背對你,翅膀從雛翼排到寒冰之翼(穿那一區的盔甲,雛翼穿鐵)
+        if want.split(',').any(|x| x == "wings") {
+            let (c, _fwd, right, yaw) = *crowd.get_or_insert_with(|| {
+                let f = Vec3::new(-me.yaw.sin(), 0.0, -me.yaw.cos());
+                let r = Vec3::new(me.yaw.cos(), 0.0, -me.yaw.sin());
+                let p = Vec3::from_array(me.body.pos);
+                let mut at = p + f * 10.0;
+                let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
+                let mut y = world::CH as i32 - 1;
+                while y > 0 && g.world.get(x, y, z) == block::AIR {
+                    y -= 1;
+                }
+                at.y = y as f32 + 4.0;
+                (at, f, r, me.yaw)
+            });
+            if g.player_q.is_empty() {
+                for k in 0..6u32 {
+                    let at = c + right * (k as f32 - 2.5) * 1.9;
+                    commands.spawn((Transform::from_translation(at), Visibility::Hidden, mp::Other::new(100 + k, wings::TIERS[k as usize].n, k as usize, at.to_array())));
+                }
+            }
+            let turn: f32 = std::env::var("VOXEL_TURN").ok().and_then(|s| s.parse().ok()).unwrap_or(0.5);
+            for (_, mut o) in g.player_q.iter_mut() {
+                let k = o.id.wrapping_sub(100) as usize;
+                let home = c + right * (k as f32 - 2.5) * 1.9 + Vec3::Y * (t * 1.5 + k as f32).sin() * 0.15;
+                let side = if k < 3 { -turn } else { turn };
+                o.steer(home.to_array(), yaw + std::f32::consts::PI + side, 0.0);
+                o.fly = true;
+                let a = [0u16, 2, 3, 4, 5, 6][k.min(5)] + 1;
+                o.lk = (k as u16 + 1) | (a << 4) | (a << 8) | (a << 12);
+            }
+        }
         if want.split(',').any(|x| x == "crowd") {
             let (c, fwd, right, yaw) = *crowd.get_or_insert_with(|| {
                 let f = Vec3::new(-me.yaw.sin(), 0.0, -me.yaw.cos());

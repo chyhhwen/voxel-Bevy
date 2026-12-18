@@ -177,7 +177,14 @@ pub struct Quests {
     pub ch: u32,
     /// 村民 1–3 的事做完的那天
     pub day: [Option<u32>; 4],
+    /// 村長的見面禮(雛翼)拿過了
+    pub gift: bool,
 }
+
+/// 第一次跟村長說話:你的身世
+pub const STORY: &str = "你終於醒了。三天前的夜裡,一道光落在村子外的草原上,我們趕過去,只看到你躺在那裡,手裡握著這對小小的翅膀。\n\n這片大陸以前有五道風,從草原、森林、沙漠、火山、雪原吹上天空。守著這五道風的,是住在雲上的風羽族。後來地底冒出暗核,五個地區的守護獸被它吞掉,變成現在的五隻 Boss,風就斷了,風羽族也再沒人見過。\n\n你背上的印記,跟村裡古書畫的一模一樣。這對雛翼是你的族人留下的,現在只飛得起來一點點。每打倒一隻 Boss 就能取回一道風,用牠留下的素材把翅膀重新鍛造,你就能飛得更快、更高。\n\n收下吧,這是村子給你的見面禮。";
+/// 見面禮那張卡片的編號
+pub const GIFT: &str = "gift";
 
 impl Quests {
     /// 村民 i 現在有什麼任務給你(空字串:沒有)
@@ -202,7 +209,7 @@ impl Quests {
     pub fn mark(&self, i: usize, w: &Now, count: &dyn Fn(Id) -> u32) -> char {
         if self.list.iter().any(|q| def(&q.id).is_some_and(|d| d.npc == i) && Self::ready(q, count)) {
             '✓'
-        } else if !self.offer(i, w).is_empty() {
+        } else if (i == 0 && !self.gift) || !self.offer(i, w).is_empty() {
             '!'
         } else {
             ' '
@@ -308,6 +315,9 @@ impl Quests {
         for q in &self.list {
             s += &format!("{} {} {}\n", q.id, q.step, q.n);
         }
+        if self.gift {
+            s += "gift\n";
+        }
         s
     }
     pub fn from_text(t: &str) -> Quests {
@@ -323,6 +333,10 @@ impl Quests {
             }
         }
         for line in l {
+            if line.trim() == GIFT {
+                out.gift = true;
+                continue;
+            }
             let v: Vec<&str> = line.split_whitespace().collect();
             if v.len() == 3
                 && let Some(d) = def(v[0])
@@ -370,6 +384,22 @@ pub fn reward_text(r: (u32, u32, Id, u16), job: bool) -> String {
 /// 跟村民 i 說話:(他說的話, 卡片)
 pub fn talk(q: &Quests, i: usize, w: &Now, creative: bool, job: bool, count: &dyn Fn(Id) -> u32, dun_hint: &dyn Fn(usize) -> String) -> (String, Vec<Card>) {
     let nn = &NPCS[i];
+    // 第一次跟村長說話:講你的身世,送你雛翼
+    if i == 0 && !creative && !q.gift {
+        let w = &crate::wings::TIERS[0];
+        let card = Card {
+            id: GIFT.into(),
+            act: 'o',
+            title: "村長的見面禮".into(),
+            steps: vec![
+                format!("{}:戴在飾品格,連按兩下空白鍵起飛,空白鍵往上、Shift 往下", w.n),
+                format!("速度 {},最高離地 {} 格。打倒 Boss 後用牠的素材鍛造更好的翅膀", w.speed, w.up),
+            ],
+            reward: format!("{} ×1", w.n),
+            verb: "收下".into(),
+        };
+        return (STORY.into(), vec![card]);
+    }
     let mut say = nn.hi.to_string();
     let mut cards = Vec::new();
     let mine: Vec<&Quest> = q.list.iter().filter(|o| def(&o.id).is_some_and(|d| d.npc == i)).collect();

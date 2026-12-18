@@ -128,6 +128,13 @@ const STRAW: [f32; 3] = [0.88, 0.74, 0.4];
 
 /// 一格的顏色。c 是方塊的顏色欄,part 是身體哪一塊,p 這格的中間,n 朝哪邊,a、b 方塊的兩個角
 fn paint(c: usize, look: u8, shirt: usize, part: usize, p: Vec3, n: Vec3, a: Vec3, b: Vec3) -> [f32; 3] {
+    // 翅膀(20 + 級數)、盔甲(10 + 套裝)
+    if c >= 20 {
+        return crate::wings::wing_paint(c - 20, p, n, a, b);
+    }
+    if c >= 10 {
+        return crate::wings::armor_paint(c - 10, p, n, a, b);
+    }
     let size = b - a;
     let f = (p - a) / size.max(Vec3::splat(1e-4));
     let front = n.z > 0.5;
@@ -468,6 +475,8 @@ pub(crate) struct Pose {
     pub head: [f32; 3],
     /// 上半身往上(呼吸)
     pub bob: f32,
+    /// 翅膀(6、7 組):[往後摺, 往上拍];都是 0 = 往兩邊張開
+    pub wing: [f32; 2],
 }
 
 impl Pose {
@@ -484,6 +493,9 @@ impl Pose {
             f(&mut self.head[i], o.head[i]);
         }
         f(&mut self.bob, o.bob);
+        for i in 0..2 {
+            f(&mut self.wing[i], o.wing[i]);
+        }
     }
 
     /// 第 g 組方塊對身體原點的位置和轉向
@@ -498,6 +510,11 @@ impl Pose {
                 (Vec3::new(0.355 * s, 1.34, 0.0), Quat::from_rotation_x(th) * Quat::from_rotation_z(out * s), up)
             }
             5 => (Vec3::new(0.0, 1.36, 0.0), Quat::from_rotation_y(self.head[0]) * Quat::from_rotation_x(-self.head[1]) * Quat::from_rotation_z(self.head[2]), up),
+            6 | 7 => {
+                let s = if g == 7 { 1.0 } else { -1.0 };
+                let [fold, flap] = self.wing;
+                (Vec3::new(0.06 * s, 1.42, -0.18), Quat::from_rotation_y(fold * s) * Quat::from_rotation_z(flap * s), up)
+            }
             _ => (Vec3::ZERO, Quat::IDENTITY, up),
         };
         Transform { translation: pivot + rot * -pivot + lift, rotation: rot, ..default() }
@@ -766,4 +783,45 @@ pub fn draw(
         node.top = px(sp.y - 10.0);
         *vis = Visibility::Visible;
     }
+}
+
+/// 背包左邊的角色圖:從正前方看(沒有透視),一格一格照 paint 上色。後面的先畫,前面的蓋上去
+pub(crate) fn portrait(boxes: &[[f32; 8]], shirt: usize) -> Image {
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    const W: usize = 220;
+    const H: usize = 230;
+    const S: f32 = 90.0;
+    // 畫面中間是 x = 0,腳在下面留一點
+    let (cx, base) = (W as f32 / 2.0, H as f32 - 8.0);
+    let mut px = vec![0u8; W * H * 4];
+    let mut list: Vec<&[f32; 8]> = boxes.iter().collect();
+    list.sort_by(|a, b| a[5].total_cmp(&b[5]));
+    let n = Vec3::Z;
+    for q in list {
+        let part = which(q);
+        let (a, b) = (Vec3::new(q[0], q[1], q[2]), Vec3::new(q[3], q[4], q[5]));
+        let (x0, x1) = ((cx + a.x * S).round() as i32, (cx + b.x * S).round() as i32);
+        let (y0, y1) = ((base - b.y * S).round() as i32, (base - a.y * S).round() as i32);
+        for py in y0.max(0)..y1.min(H as i32) {
+            for pxx in x0.max(0)..x1.min(W as i32) {
+                let p = Vec3::new((pxx as f32 + 0.5 - cx) / S, (base - py as f32 - 0.5) / S, b.z);
+                let k = paint(q[6] as usize, PLAYER, shirt, part, p, n, a, b);
+                // 邊上暗一點,像描邊
+                let edge = pxx == x0 || pxx == x1 - 1 || py == y0 || py == y1 - 1;
+                let sh = 0.95 * if edge && (x1 - x0) > 3 && (y1 - y0) > 3 { 0.78 } else { 1.0 };
+                let i = (py as usize * W + pxx as usize) * 4;
+                for (j, v) in k.iter().enumerate() {
+                    px[i + j] = ((v * sh).clamp(0.0, 1.0) * 255.0).round() as u8;
+                }
+                px[i + 3] = 255;
+            }
+        }
+    }
+    Image::new(
+        Extent3d { width: W as u32, height: H as u32, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        px,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
+    )
 }

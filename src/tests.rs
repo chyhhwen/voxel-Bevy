@@ -2671,3 +2671,147 @@ fn boss_bar_turns_deep_red_under_half_and_glows_when_healing() {
     assert_eq!(s.step(Some((8, 500)), 0.02), 0.0, "換一隻 Boss 不算回血");
     assert_eq!(s.step(None, 0.02), 0.0);
 }
+
+/// 套裝:同一套不同部位才算;3 件加一次戒指的屬性,5 件再加 1.5 倍;兩個同套戒指只算一件
+#[test]
+fn set_bonus_counts_distinct_parts() {
+    use crate::gear::{Stat, Worn, id};
+    let ice = 6; // 寒冰:防禦
+    let put = |parts: &[(usize, usize)]| {
+        let mut w = Worn::default();
+        for (k, &(slot, part)) in parts.iter().enumerate() {
+            let _ = k;
+            w.s[slot] = Slot::new(id(ice, part), 1);
+        }
+        w.changed();
+        w
+    };
+    // 確認過的那張表:3 件 / 5 件
+    let want3 = [4, 6, 1, 11, 7, 13, 11];
+    let want5 = [10, 16, 3, 27, 18, 33, 27];
+    for si in 0..7 {
+        assert_eq!((crate::gear::set_value(si, 3), crate::gear::set_value(si, 5)), (want3[si], want5[si]), "第 {si} 套");
+        assert_eq!(crate::gear::set_value(si, 2), 0);
+    }
+    let two = put(&[(0, 0), (1, 1)]);
+    assert!(two.set_bonus().is_empty(), "2 件沒有");
+    let rings = put(&[(0, 0), (4, 4), (5, 4)]);
+    assert_eq!(rings.set_count(ice), 2, "兩個戒指只算一件");
+    assert!(rings.set_bonus().is_empty());
+    let three = put(&[(0, 0), (1, 1), (2, 2)]);
+    assert_eq!(three.set_bonus(), vec![(ice, Stat::Def, 11)]);
+    let five = put(&[(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)]);
+    assert_eq!(five.set_bonus(), vec![(ice, Stat::Def, 27)]);
+    // 套裝效果有算進總和
+    let mut bare = five.clone();
+    bare.sum = [0; 7];
+    for q in &bare.s {
+        if q.id != 0 {
+            for (k, v) in crate::gear::stats(q.id, q.g) {
+                bare.sum[k as usize] += v;
+            }
+        }
+    }
+    assert_eq!(five.sum[Stat::Def as usize] - bare.sum[Stat::Def as usize], 27);
+}
+
+/// 翅膀:戴在配件格,只能戴一對(第二對換掉第一對),樣子編號傳得回來
+#[test]
+fn wings_equip_and_look() {
+    use crate::gear::{Worn, id};
+    use crate::wings::{WING0, look, look_armor, look_wing, worn_tier};
+    let mut w = Worn::default();
+    let mut bag = Bag::new_kit();
+    for q in bag.s.iter_mut() {
+        *q = Slot::EMPTY;
+    }
+    bag.s[0] = Slot::new(WING0, 1);
+    bag.s[1] = Slot::new(WING0 + 3, 1);
+    bag.s[2] = Slot::new(id(2, 4), 1);
+    assert_eq!(w.equip(&mut bag, 0, None), Some(4));
+    assert_eq!(worn_tier(&w), Some(0));
+    assert_eq!(w.equip(&mut bag, 2, None), Some(5), "戒指放另一格");
+    assert_eq!(w.equip(&mut bag, 1, None), Some(4), "第二對換掉第一對");
+    assert_eq!(bag.s[1].id, WING0, "雛翼回到背包");
+    assert_eq!(worn_tier(&w), Some(3));
+    w.s[1] = Slot::new(id(5, 1), 1);
+    w.changed();
+    let v = look(&w);
+    assert_eq!(look_wing(v), Some(3));
+    assert_eq!(look_armor(v), [None, Some(5), None]);
+    assert_eq!(look_wing(0), None);
+    // 存檔讀回來翅膀還在
+    let back = Worn::from_text(&w.to_text());
+    assert_eq!(worn_tier(&back), Some(3));
+    // 五種都合得出來:上一對 + 那區素材 ×6 + 暗核 ×4
+    for t in 1..6 {
+        let r = items::RECIPES.iter().find(|r| r.out.0 == WING0 + t as Id).expect("翅膀配方");
+        assert!(r.ins.contains(&(WING0 + t as Id - 1, 1)));
+        assert!(r.ins.contains(&(items::MAT0 + t as Id - 1, 6)));
+        assert!(r.ins.contains(&(items::DARK_CORE, 4)));
+    }
+}
+
+/// 飛的高度上限和滑翔:雛翼離地 4 格就停;滑下來不會摔傷,沒滑翔會
+#[test]
+fn wing_ceiling_and_glide() {
+    use crate::wings::{TIERS, ceil};
+    let w = flat_world(1, 10);
+    assert_eq!(ceil(&w, [8.5, 30.0, 8.5], 0), 11.0 + TIERS[0].up);
+    assert_eq!(ceil(&w, [8.5, 30.0, 8.5], 5), f32::MAX, "寒冰之翼不限");
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    me.flying = true;
+    me.ceil = ceil(&w, me.pos, 0);
+    for _ in 0..300 {
+        physics::step(&w, &mut me, 0.02, 0.0, 0.0, 0.0, 5.0, 1.0);
+    }
+    assert!(me.pos[1] <= me.ceil + 0.3 && me.pos[1] > me.ceil - 0.5, "停在上限:{}", me.pos[1]);
+    let fall = |glide: bool| {
+        let mut p = Player::new([8.5, 60.0, 8.5]);
+        p.glide = glide;
+        let mut hurt = 0;
+        for _ in 0..2000 {
+            hurt += physics::step(&w, &mut p, 0.02, 0.0, 0.0, 0.0, 4.0, 0.0);
+        }
+        (hurt, p.glide, p.pos[1])
+    };
+    assert!(fall(false).0 > 0, "沒滑翔摔很痛");
+    let (hurt, glide, y) = fall(true);
+    assert_eq!((hurt, glide), (0, false), "滑下來沒事,落地就不滑了");
+    assert!((y - 11.0).abs() < 0.01);
+}
+
+/// Boss 石台上空和地下城裡不能飛
+#[test]
+fn no_flying_over_arenas() {
+    use crate::wings::no_fly;
+    let a = crate::arena::Arena { r: 0, a: [100, 40, 100] };
+    let s = crate::Story { boss_beaten: 0, built: [0; 5], dungeons: vec![], arenas: vec![a], peace: false, born_npcs: vec![], wipe_npcs: false, prog_t: 1.0 };
+    assert!(no_fly(&s, [100.5, 45.0, 100.5]));
+    assert!(no_fly(&s, [100.5, 200.0, 105.0]), "多高都算");
+    assert!(no_fly(&s, [111.5, 45.0, 100.5]), "圍牆外 1 格也算");
+    assert!(!no_fly(&s, [114.0, 45.0, 100.5]), "外面可以飛");
+    assert!(!no_fly(&s, [100.5, 20.0, 100.5]), "地底下不算");
+}
+
+/// 村長:第一次說話先講身世、送雛翼;拿過就回到主線,存檔記得
+#[test]
+fn chief_gives_the_gift_once() {
+    use crate::village::{GIFT, Now, Quests, STORY, talk};
+    let w = Now { day: 1, found: &[], peace: false, reg: 1, tamed_kinds: 0 };
+    let none = |_| 0u32;
+    let hint = |_| String::new();
+    let mut q = Quests::default();
+    let (say, cards) = talk(&q, 0, &w, false, false, &none, &hint);
+    assert_eq!(say, STORY);
+    assert_eq!(cards.len(), 1);
+    assert_eq!((cards[0].id.as_str(), cards[0].act), (GIFT, 'o'));
+    let (_, c) = talk(&q, 0, &w, true, false, &none, &hint);
+    assert!(c.iter().all(|c| c.id != GIFT), "創造模式不送");
+    q.gift = true;
+    let back = Quests::from_text(&q.to_text());
+    assert!(back.gift);
+    let (say, cards) = talk(&back, 0, &w, false, false, &none, &hint);
+    assert_ne!(say, STORY);
+    assert!(cards.iter().all(|c| c.id != GIFT));
+}

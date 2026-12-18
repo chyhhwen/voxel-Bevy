@@ -29,11 +29,15 @@ pub struct Player {
     pub on_ground: bool,
     pub flying: bool,
     landed: bool,
+    /// 翅膀:停止飛行後慢慢滑翔到地上(往下最快 wings::GLIDE,不摔傷),落地就沒了
+    pub glide: bool,
+    /// 飛的時候腳最高到哪(翅膀的離地高度;沒限制 = f32::MAX)
+    pub ceil: f32,
 }
 
 impl Player {
     pub fn new(pos: [f32; 3]) -> Self {
-        Player { pos, vx: 0.0, vz: 0.0, g: 0.0, on_ground: false, flying: false, landed: false }
+        Player { pos, vx: 0.0, vz: 0.0, g: 0.0, on_ground: false, flying: false, landed: false, glide: false, ceil: f32::MAX }
     }
 }
 
@@ -155,6 +159,10 @@ pub fn step(w: &World, p: &mut Player, h: f32, a: f32, mu: f32, mv: f32, speed: 
         let s = speed * h;
         let (vx, vz) = ((mu * cx + mv * sx) * s, (-mu * sx + mv * cx) * s);
         p.g += (lift * 7.0 - p.g) * (h * 10.0).min(1.0);
+        // 翅膀的高度上限:到了就不再往上,超過(例如飛出懸崖)就慢慢降下來
+        if p.pos[1] >= p.ceil {
+            p.g = p.g.min(if p.pos[1] > p.ceil + 0.6 { -crate::wings::GLIDE } else { 0.0 });
+        }
         let vy = p.g * h;
         p.pos[0] += vx;
         collide(w, p, 0, vx);
@@ -174,6 +182,9 @@ pub fn step(w: &World, p: &mut Player, h: f32, a: f32, mu: f32, mv: f32, speed: 
     let wet = in_water(w, p);
     let s = speed * if wet { 0.55 } else { 1.0 };
     p.g = if wet { (p.g - 6.0 * h).max(-2.5) } else { fall_v(p.g, h) };
+    if p.glide && !wet {
+        p.g = p.g.max(-crate::wings::GLIDE);
+    }
     // 速度往想要的速度靠:地上很快、空中很慢(跳起來保留助跑),冰上起步慢、停也慢
     let on_ice = p.on_ground && w.get(cell(p.pos[0]), cell(p.pos[1] - 0.1), cell(p.pos[2])) == ICE;
     let (tx, tz) = ((mu * cx + mv * sx) * s, (-mu * sx + mv * cx) * s);
@@ -215,6 +226,9 @@ pub fn step(w: &World, p: &mut Player, h: f32, a: f32, mu: f32, mv: f32, speed: 
         snap_down(w, p);
     }
     p.on_ground = p.landed;
+    if p.landed || wet {
+        p.glide = false;
+    }
     hurt
 }
 

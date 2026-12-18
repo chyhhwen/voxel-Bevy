@@ -176,6 +176,9 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     for (k, (name, sell)) in MATS.iter().enumerate() {
         it.insert(MAT0 + k as Id, m(name, 0, *sell));
     }
+    for (t, k) in crate::wings::TIERS.iter().enumerate() {
+        it.insert(crate::wings::WING0 + t as Id, m(k.n, 1, k.sell));
+    }
     it.insert(STAFF, Info { dmg: 3, ..m("法杖", 1, 0) });
     for (i, sk) in ["戰吼", "鷹眼", "治療術", "召喚狐狸"].iter().enumerate() {
         it.insert(BOOK0 + i as Id, m(&format!("{sk}之書"), 16, 0));
@@ -532,6 +535,10 @@ pub static RECIPES: LazyLock<Vec<Recipe>> = LazyLock::new(|| {
         }
         v.push(r(&ing, (BOSS0 + k, 1)));
     }
+    // 翅膀:前一級翅膀 + 那區 Boss 的素材 + 暗核(照村長主線的順序)
+    for t in 1..crate::wings::TIERS.len() {
+        v.push(r(&crate::wings::recipe(t), (crate::wings::WING0 + t as Id, 1)));
+    }
     v
 });
 
@@ -728,6 +735,9 @@ fn how0(id: Id) -> String {
         SCROLL2 => "右鍵讀:經驗 +200",
         _ => "",
     };
+    if let Some(t) = crate::wings::tier_of(id) {
+        return crate::wings::how(t);
+    }
     if (BOOK0..BOOK0 + 4).contains(&id) {
         let job = ["劍士", "弓手", "魔法師", "召喚師"][(id - BOOK0) as usize];
         return format!("右鍵讀:{job}學會「{}」", it.name.trim_end_matches("之書"));

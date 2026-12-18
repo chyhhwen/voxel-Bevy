@@ -174,6 +174,30 @@ pub fn slot_name(id: Id, g: u32) -> String {
     if of(id).is_some() { format!("{n}({})", RARITY[rarity(g)].n) } else { n.to_string() }
 }
 
+/// 套裝效果要穿幾件:3 件一段、5 件(全套)一段
+pub const SET_FULL: [usize; 2] = [3, 5];
+/// 這一套穿了 n 件加多少(戒指的屬性):3 件 = 一件普通裝備的量,5 件再加 1.5 倍
+pub fn set_value(set: usize, n: usize) -> i32 {
+    let b = stat(SETS[set].acc).b * SETS[set].t;
+    let one = (b.round() as i32).max(1);
+    // 剛好 .5 取偶數(寒冰 16.5 → 16),跟確認過的數字表一樣
+    let more = ((b * 1.5).round_ties_even() as i32).max(1);
+    if n >= SET_FULL[1] {
+        one + more
+    } else if n >= SET_FULL[0] {
+        one
+    } else {
+        0
+    }
+}
+/// 能穿在哪個部位(裝備照套裝;翅膀是飾品)
+pub fn part_of(id: Id) -> Option<usize> {
+    if crate::wings::tier_of(id).is_some() {
+        return Some(4);
+    }
+    of(id).map(|(_, p)| p)
+}
+
 /// 穿在身上的 6 格:頭、身體、腳、武器、飾品、飾品
 pub const EQ_PART: [usize; 6] = [0, 1, 2, 3, 4, 4];
 
@@ -194,6 +218,24 @@ impl Worn {
                 }
             }
         }
+        for (_, k, v) in self.set_bonus() {
+            self.sum[k as usize] += v;
+        }
+    }
+    /// 每一套穿了幾件(不同部位才算,兩個同套的戒指算 1 件)
+    pub fn set_count(&self, set: usize) -> usize {
+        (0..PARTS.len()).filter(|&p| self.s.iter().any(|q| of(q.id) == Some((set, p)))).count()
+    }
+    /// 套裝效果:(哪一套, 加什麼, 加多少)。3 件加一次戒指的屬性,5 件再加 1.5 倍
+    pub fn set_bonus(&self) -> Vec<(usize, Stat, i32)> {
+        let mut out = Vec::new();
+        for (si, set) in SETS.iter().enumerate() {
+            let n = self.set_count(si);
+            if n >= SET_FULL[0] {
+                out.push((si, set.acc, set_value(si, n)));
+            }
+        }
+        out
     }
     /// 有上限的屬性取上限
     pub fn eff(&self, k: Stat) -> f32 {
@@ -206,13 +248,19 @@ impl Worn {
     /// 背包第 i 格穿上去(原本那格的換回背包)· want:想穿在哪一格(合的話)。回傳穿在第幾格
     pub fn equip(&mut self, bag: &mut crate::items::Bag, i: usize, want: Option<usize>) -> Option<usize> {
         let q = bag.s[i];
-        let (_, p) = of(q.id)?;
+        let p = part_of(q.id)?;
         let mut k = match want {
             Some(w) if EQ_PART[w] == p => w,
             _ => EQ_PART.iter().position(|&x| x == p).unwrap(),
         };
         if want.is_none() && p == 4 && self.s[4].id != 0 && self.s[5].id == 0 {
             k = 5;
+        }
+        // 翅膀只能戴一對:已經戴著翅膀就換掉那一格
+        if crate::wings::tier_of(q.id).is_some()
+            && let Some(w) = [4, 5].into_iter().find(|&j| crate::wings::tier_of(self.s[j].id).is_some())
+        {
+            k = w;
         }
         bag.s[i] = self.s[k];
         self.s[k] = q;
@@ -239,7 +287,7 @@ impl Worn {
             let v: Vec<u32> = line.split_whitespace().filter_map(|x| x.parse().ok()).collect();
             let (Some(&id), g) = (v.first(), v.get(1).copied().unwrap_or(0)) else { continue };
             let id = id as Id;
-            if of(id).is_some_and(|(_, p)| p == EQ_PART[k]) {
+            if part_of(id) == Some(EQ_PART[k]) {
                 w.s[k] = crate::items::Slot { id, n: 1, g: clean(id, g) };
             }
         }

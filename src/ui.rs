@@ -77,6 +77,8 @@ pub struct Inv {
     pub free_arm: (u32, f32),
     /// 這一格發生、成就和任務要算的事(遊戲每格拿走)
     pub notes: Vec<crate::prog::Ev>,
+    /// 背包左邊的角色圖(wings::portrait 畫)
+    pub portrait: Handle<Image>,
 }
 
 pub struct Press {
@@ -119,6 +121,7 @@ impl Inv {
             rename: None,
             free_arm: (0, -9.0),
             notes: Vec::new(),
+            portrait: Handle::default(),
         }
     }
     pub fn clock_now(&self) -> f32 {
@@ -481,34 +484,60 @@ fn grid(p: &mut ChildSpawnerCommands, f: impl FnOnce(&mut ChildSpawnerCommands))
     .with_children(f);
 }
 
-/// 背包第 i 格的說明(網頁版 drawItemInfo)
-/// 穿在身上的 6 格,和加起來的屬性(網頁版 drawEq)
-fn eq_row(p: &mut ChildSpawnerCommands, inv: &Inv, worn: &gear::Worn, icons: &Icons, font: &UiFont) {
-    p.spawn(Node { column_gap: px(4), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-        for (k, &q) in worn.s.iter().enumerate() {
-            let on = inv.eq_sel == Some(k);
-            r.spawn((
-                Node {
-                    width: px(46),
-                    height: px(46),
-                    border: UiRect::all(px(2)),
-                    border_radius: BorderRadius::all(px(5)),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.15, 0.13, 0.1, 0.9)),
-                BorderColor::all(if on { Color::WHITE } else if q.id != 0 { rarity_color(q.g) } else { SLOT_EDGE }),
-                Hit::Eq(k),
-            ))
-            .with_children(|c| {
-                if q.id != 0 {
-                    c.spawn((icon(icons, q.id), Node { width: px(32), height: px(32), ..default() }));
-                } else {
-                    c.spawn((Text::new(gear::PARTS[gear::EQ_PART[k]].s), font.tf(12.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.3))));
-                }
-            });
+/// 一格穿在身上的(空的寫部位)
+fn eq_slot(p: &mut ChildSpawnerCommands, inv: &Inv, worn: &gear::Worn, icons: &Icons, font: &UiFont, k: usize) {
+    let q = worn.s[k];
+    let on = inv.eq_sel == Some(k);
+    let edge = if on {
+        Color::WHITE
+    } else if q.id != 0 && gear::of(q.id).is_some() {
+        rarity_color(q.g)
+    } else if q.id != 0 {
+        Color::srgb(0.55, 0.85, 1.0)
+    } else {
+        SLOT_EDGE
+    };
+    p.spawn((
+        Node {
+            width: px(46),
+            height: px(46),
+            border: UiRect::all(px(2)),
+            border_radius: BorderRadius::all(px(5)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.15, 0.13, 0.1, 0.9)),
+        BorderColor::all(edge),
+        Hit::Eq(k),
+    ))
+    .with_children(|c| {
+        if q.id != 0 {
+            c.spawn((icon(icons, q.id), Node { width: px(32), height: px(32), ..default() }));
+        } else {
+            c.spawn((Text::new(gear::PARTS[gear::EQ_PART[k]].s), font.tf(12.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.3))));
         }
+    });
+}
+
+/// 背包左邊:自己的樣子(正面,跟著穿的盔甲和翅膀變),兩邊是穿在身上的 6 格,下面是加起來的屬性和套裝效果
+fn body_pane(p: &mut ChildSpawnerCommands, inv: &Inv, worn: &gear::Worn, icons: &Icons, font: &UiFont) {
+    p.spawn(Node { column_gap: px(8), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+        r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(10), ..default() }).with_children(|c| {
+            for k in 0..3 {
+                eq_slot(c, inv, worn, icons, font, k);
+            }
+        });
+        r.spawn((
+            ImageNode::new(inv.portrait.clone()),
+            Node { width: px(220), height: px(230), border_radius: BorderRadius::all(px(8)), ..default() },
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.05)),
+        ));
+        r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(10), ..default() }).with_children(|c| {
+            for k in 3..6 {
+                eq_slot(c, inv, worn, icons, font, k);
+            }
+        });
     });
     let l: Vec<String> = gear::STATS
         .iter()
@@ -519,7 +548,32 @@ fn eq_row(p: &mut ChildSpawnerCommands, inv: &Inv, worn: &gear::Worn, icons: &Ic
         })
         .collect();
     let s = if l.is_empty() { "還沒穿裝備:合成或打怪拿到後,點它按「穿上」".to_string() } else { format!("裝備:{}", l.join(" · ")) };
-    p.spawn((Text::new(s), font.tf(12.0), TextColor(DIM), Node { max_width: px(300), ..default() }));
+    p.spawn((Text::new(s), font.tf(12.0), TextColor(DIM), Node { max_width: px(330), ..default() }));
+    for line in set_lines(worn) {
+        p.spawn((Text::new(line.0), font.tf(12.0), TextColor(if line.1 { GOLD } else { DIM }), Node { max_width: px(330), ..default() }));
+    }
+    if let Some(t) = crate::wings::worn_tier(worn) {
+        let w = &crate::wings::TIERS[t];
+        let up = if w.up > 0.0 { format!("最高離地 {} 格", w.up) } else { "能飛到最高處".into() };
+        p.spawn((Text::new(format!("{}:連按兩下空白鍵起飛 · 速度 {} · {up}", w.n, w.speed)), font.tf(12.0), TextColor(Color::srgb(0.55, 0.85, 1.0)), Node { max_width: px(330), ..default() }));
+    }
+}
+
+/// 套裝:穿了 2 件以上的每一套一行(有效果的亮)
+fn set_lines(worn: &gear::Worn) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    for (si, set) in gear::SETS.iter().enumerate() {
+        let n = worn.set_count(si);
+        if n < 2 {
+            continue;
+        }
+        let st = gear::stat(set.acc);
+        let three = gear::set_value(si, 3);
+        let five = gear::set_value(si, 5);
+        let s = format!("套裝 {} {n}/5:3 件 {} +{three}{} · 5 件 共 +{five}{}", set.n, st.n, st.u, st.u);
+        out.push((s, n >= gear::SET_FULL[0]));
+    }
+    out
 }
 
 fn rarity_color(g: u32) -> Color {
@@ -529,10 +583,23 @@ fn rarity_color(g: u32) -> Color {
 
 /// 裝備的稀有度、部位和屬性(網頁版 gearHTML)
 fn gear_lines(c: &mut ChildSpawnerCommands, font: &UiFont, id: Id, g: u32) {
-    let Some((_, part)) = gear::of(id) else { return };
+    if let Some(t) = crate::wings::tier_of(id) {
+        let w = &crate::wings::TIERS[t];
+        let up = if w.up > 0.0 { format!("最高離地 {} 格", w.up) } else { "能飛到最高處".into() };
+        c.spawn((Text::new(format!("翅膀 · 飾品 · 第 {} 級", t + 1)), font.tf(13.0), TextColor(Color::srgb(0.55, 0.85, 1.0))));
+        c.spawn((Text::new(format!("飛行速度 {}\n{up}", w.speed)), font.tf(12.0)));
+        return;
+    }
+    let Some((set, part)) = gear::of(id) else { return };
     c.spawn((Text::new(format!("{} · {}", gear::RARITY[gear::rarity(g)].n, gear::PARTS[part].s)), font.tf(13.0), TextColor(rarity_color(g))));
     let st: Vec<String> = gear::stats(id, g).into_iter().map(gear::stat_text).collect();
     c.spawn((Text::new(st.join("\n")), font.tf(12.0)));
+    let k = gear::stat(gear::SETS[set].acc);
+    c.spawn((
+        Text::new(format!("{}套裝:3 件 {} +{}{} · 5 件 共 +{}{}", gear::SETS[set].n, k.n, gear::set_value(set, 3), k.u, gear::set_value(set, 5), k.u)),
+        font.tf(12.0),
+        TextColor(GOLD),
+    ));
 }
 
 /// 背包第 i 格的說明(網頁版 drawItemInfo)
@@ -574,7 +641,7 @@ fn info_pane(p: &mut ChildSpawnerCommands, inv: &Inv, worn: &gear::Worn, season:
                 c.spawn((Text::new(format!("市集收購 {sell} 元")), font.tf(12.0), TextColor(DIM)));
             }
             c.spawn(Node { column_gap: px(6), flex_wrap: FlexWrap::Wrap, row_gap: px(4), ..default() }).with_children(|b| {
-                if gear::of(s.id).is_some() {
+                if gear::part_of(s.id).is_some() {
                     button(b, font, "穿上", Btn::Equip, true);
                 }
                 if inv.info == Some(inv.sel) {
@@ -600,8 +667,8 @@ fn craft_list(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiF
         Node {
             flex_direction: FlexDirection::Column,
             row_gap: px(4),
-            width: px(330),
-            height: px(430),
+            width: px(620),
+            height: px(460),
             overflow: Overflow::scroll_y(),
             ..default()
         },
@@ -686,6 +753,7 @@ fn draw_panel(
                     (true, _) => "箱子",
                     (false, Page::Bag) if inv.creative => "創造模式 · 全部物品",
                     (false, Page::Bag) => "背包 · 金框的第一排是快捷欄",
+                    (false, Page::Craft) => "合成 · 材料夠的排在前面",
                     (false, Page::Job) => "職業頁(J)",
                     (false, Page::Cook) => "料理",
                     (false, Page::Tree) => "品種圖",
@@ -699,7 +767,7 @@ fn draw_panel(
                 };
                 heading(t, font, title);
                 t.spawn(Node { column_gap: px(8), ..default() }).with_children(|b| {
-                    if inv.chest.is_none() && matches!(inv.page, Page::Bag | Page::Cook | Page::Tree | Page::Pets | Page::Shop | Page::Prog | Page::Menu | Page::Net) {
+                    if inv.chest.is_none() && matches!(inv.page, Page::Bag | Page::Craft | Page::Cook | Page::Tree | Page::Pets | Page::Shop | Page::Prog | Page::Menu | Page::Net) {
                         crate::farmui::tabs(b, inv, font);
                     }
                     if inv.chest.is_none() && inv.page == Page::Bag && rpg.job.is_some() {
@@ -734,6 +802,10 @@ fn draw_panel(
             }
             if inv.chest.is_none() && matches!(inv.page, Page::Cook | Page::Tree) {
                 crate::farmui::panel(p, inv, &g.farm, icons, font);
+                return;
+            }
+            if inv.chest.is_none() && inv.page == Page::Craft {
+                craft_list(p, inv, icons, font);
                 return;
             }
             if inv.chest.is_none() && inv.page != Page::Bag {
@@ -773,7 +845,11 @@ fn draw_panel(
                     p.spawn((Text::new("點一下:整組搬到另一邊 · 拖曳:放到想要的格子 · 拖到面板外面:丟出去"), font.tf(13.0), TextColor(DIM)));
                 }
                 None => {
+                    // 左邊:自己和穿在身上的;右邊:背包和說明(合成在「合成」分頁)
                     p.spawn(Node { column_gap: px(24), ..default() }).with_children(|cols| {
+                        cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(10), width: px(340), ..default() }).with_children(|c| {
+                            body_pane(c, inv, &g.worn, icons, font);
+                        });
                         cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(12), ..default() }).with_children(|c| {
                             grid(c, |g| {
                                 for (i, &q) in inv.bag.s.iter().enumerate() {
@@ -781,12 +857,7 @@ fn draw_panel(
                                     slot_node(g, icons, font, q, Hit::Slot(Area::Bag, i), i < HOT, i == inv.sel, inv.info == Some(i), s);
                                 }
                             });
-                            eq_row(c, inv, &g.worn, icons, font);
                             info_pane(c, inv, &g.worn, g.season(), icons, font);
-                        });
-                        cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(8), ..default() }).with_children(|c| {
-                            heading(c, font, "合成");
-                            craft_list(c, inv, icons, font);
                         });
                     });
                 }

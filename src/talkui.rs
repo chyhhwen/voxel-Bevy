@@ -85,6 +85,15 @@ fn act(g: &mut Game, inv: &mut Inv, i: usize, k: usize, feet: [f32; 3]) {
     let (_, cards) = talk_of(g, inv, i);
     let Some(cd) = cards.get(k) else { return };
     match cd.act {
+        // 村長的見面禮:雛翼
+        'o' if cd.id == village::GIFT => {
+            g.quests.gift = true;
+            let left = inv.give(crate::wings::WING0, 1, 0);
+            if left > 0 {
+                g.drops.at_feet(feet, Slot::new(crate::wings::WING0, left));
+            }
+            inv.toast(format!("拿到了 {}!打開背包,戴在飾品格,連按兩下空白鍵起飛", crate::wings::TIERS[0].n));
+        }
         'o' => {
             if let Some(t) = g.quests.accept(&cd.id) {
                 inv.toast(t);

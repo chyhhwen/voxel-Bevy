@@ -1437,6 +1437,37 @@ fn summon_icon(k: usize) -> Icon {
     })
 }
 
+/// 一對翅膀:中間一小段,兩邊往上斜張開,羽毛一層一層;根部到尖端照那一級的顏色
+fn wing_icon(t: usize) -> Icon {
+    let k = &crate::wings::TIERS[t];
+    let [r, tip] = k.col;
+    let span = 3.0 + t as f32 * 0.8;
+    sprite(|s| {
+        for y in 0..16 {
+            for x in 0..16 {
+                let (xf, yf) = (x as f32, y as f32);
+                let d = (xf - 7.5).abs();
+                if d < 1.0 {
+                    if (5.0..11.0).contains(&yf) {
+                        s.set(xf, yf, [120.0, 96.0, 70.0]);
+                    }
+                    continue;
+                }
+                // 翅膀上緣:越往外越高;下緣:一片一片羽毛的鋸齒
+                let f = ((d - 1.0) / span).min(1.0);
+                let top = 6.0 - f * 4.5;
+                let bottom = 7.0 + (1.0 - f) * 5.5 + if (d as i32) % 2 == 0 { 0.6 } else { 0.0 };
+                if d - 1.0 > span + 0.5 || yf < top || yf > bottom {
+                    continue;
+                }
+                let c = [0, 1, 2].map(|i| (r[i] + (tip[i] - r[i]) * f) * 255.0);
+                let shade = if yf - top < 1.0 { 1.12 } else if (yf as i32 + d as i32) % 3 == 0 { 0.86 } else { 1.0 };
+                s.set(xf, yf, c.map(|v| (v * shade).min(255.0)));
+            }
+        }
+    })
+}
+
 /// 頭盔 · 胸甲 · 靴子 · 戰刃 · 戒指,套裝的顏色
 fn gear_icon(p: usize, col: C) -> Icon {
     let inside = |x: f32, y: f32| -> bool {
@@ -1564,6 +1595,9 @@ fn stage7_icons(m: &mut HashMap<Id, Icon>) {
     for id in crate::gear::all() {
         let (s, p) = crate::gear::of(id).unwrap();
         m.insert(id, gear_icon(p, crate::gear::SETS[s].col));
+    }
+    for t in 0..crate::wings::TIERS.len() {
+        m.insert(crate::wings::WING0 + t as Id, wing_icon(t));
     }
     for k in 0..5 {
         m.insert(items::BOSS0 + k as Id, summon_icon(k));

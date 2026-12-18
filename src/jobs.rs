@@ -36,6 +36,8 @@ const GOLD: Color = Color::srgb(0.95, 0.78, 0.3);
 pub enum Page {
     #[default]
     Bag,
+    /// 合成(背包旁邊的分頁)
+    Craft,
     Job,
     PickJob,
     PickFac,

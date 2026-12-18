@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use bevy::window::{Ime, PrimaryWindow};
 
 use crate::mp::{MAX, Other, Role, Typing};
-use crate::people::{BODY, EYES, PLAYER, Pose, SHIRT, bake};
+use crate::people::{PLAYER, Pose, SHIRT, bake};
 use crate::ui::{DIM, GOLD, Hit, Inv, UiFont};
 use crate::{Game, Me};
 
@@ -305,6 +305,8 @@ pub struct Buddies {
     mats: HashMap<u32, Handle<crate::mobview::CharMaterial>>,
     /// 每個人現在的擺法,和慢慢變的「拿著東西」「在飛」(0..1)
     poses: HashMap<u32, (Pose, f32, f32)>,
+    /// 每個人的身體是照哪個樣子(翅膀、盔甲)做的;樣子變了就重做
+    baked: HashMap<u32, u16>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -320,24 +322,14 @@ pub fn draw_players(
     cam: Single<(&Camera, &GlobalTransform), With<Me>>,
     fresh: Query<(Entity, &Other), Added<Other>>,
     all: Query<&Other>,
-    mut bodies: Query<(&Other, &mut Transform, &mut Visibility), (Without<BuddyLimb>, Without<Me>)>,
+    mut bodies: Query<(Entity, &Other, &mut Transform, &mut Visibility), (Without<BuddyLimb>, Without<Me>)>,
     mut limbs: Query<(&BuddyLimb, &mut Transform), (Without<Other>, Without<Me>)>,
     mut tags: Query<(Entity, &BuddyTag, &mut Node, &mut Text, &mut TextColor, &mut Visibility), Without<Other>>,
 ) {
     let others: Vec<&Other> = all.iter().collect();
-    // 新來的:做身體和名牌
-    for (e, q) in &fresh {
-        let mat = mats.add(crate::mobview::CharMaterial::new(false));
-        b.mats.insert(q.id, mat.clone());
-        let mut all: Vec<[f32; 8]> = BODY.to_vec();
-        all.extend_from_slice(&EYES);
-        commands.entity(e).with_children(|c| {
-            for k in 0..6u8 {
-                if let Some(m) = bake(&all, PLAYER, q.col, k as f32) {
-                    c.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), Transform::default(), BuddyLimb(q.id, k)));
-                }
-            }
-        });
+    // 新來的:名牌(身體在下面照樣子做)
+    for (_, q) in &fresh {
+        b.baked.remove(&q.id);
         commands.spawn((
             Text::new(""),
             font.tf(14.0),
@@ -354,6 +346,24 @@ pub fn draw_players(
     for id in gone {
         b.mats.remove(&id);
         b.poses.remove(&id);
+        b.baked.remove(&id);
+    }
+    // 身體:第一次、或翅膀和盔甲換了,重做
+    for (e, q, ..) in &bodies {
+        if b.baked.get(&q.id) == Some(&q.lk) {
+            continue;
+        }
+        let mat = b.mats.entry(q.id).or_insert_with(|| mats.add(crate::mobview::CharMaterial::new(false))).clone();
+        let all = crate::wings::player_boxes(q.lk);
+        commands.entity(e).despawn_children();
+        commands.entity(e).with_children(|c| {
+            for k in 0..8u8 {
+                if let Some(m) = bake(&all, PLAYER, q.col, k as f32) {
+                    c.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), Transform::default(), BuddyLimb(q.id, k)));
+                }
+            }
+        });
+        b.baked.insert(q.id, q.lk);
     }
     let (camera, ctf) = cam.into_inner();
     let eye = ctf.translation();
@@ -363,8 +373,8 @@ pub fn draw_players(
     let sky = (light * 0.7 + dayf * 0.4).min(1.0);
     let t = time.elapsed_secs() % 3600.0;
     let k = (time.delta_secs() * 8.0).min(1.0);
-    let Buddies { mats: bm, poses } = &mut *b;
-    for (q, mut tf, mut vis) in &mut bodies {
+    let Buddies { mats: bm, poses, .. } = &mut *b;
+    for (_, q, mut tf, mut vis) in &mut bodies {
         // 走路:腳前後、手反著擺;站著:呼吸、手輕輕晃;拿著東西:右手舉在前面;飛:腳往後、手張開;被打:往後仰
         let st = poses.entry(q.id).or_insert((Pose::default(), 0.0, 0.0));
         st.1 += ((q.held != 0) as u8 as f32 - st.1) * k;
@@ -379,6 +389,7 @@ pub fn draw_players(
             arms: [[-s * 0.6 + br, 0.05], [s * 0.6 - br, 0.05]],
             head: [0.0, q.b.clamp(-1.0, 1.0), 0.0],
             bob: (t * 1.8 + ph).sin() * 0.01 * still,
+            wing: [0.0; 2],
         };
         // 右手拿著東西:舉在前面,走路只擺一點
         p.arms[0][0] = p.arms[0][0] * (1.0 - hold * 0.7) - 0.45 * hold;
@@ -386,6 +397,10 @@ pub fn draw_players(
             p.legs[i] += (0.3 + 0.1 * i as f32 - p.legs[i]) * fly;
             p.arms[i][1] += 0.3 * fly;
         }
+        // 翅膀:飛的時候張開拍,平常摺在背上
+        let tier = crate::wings::look_wing(q.lk).unwrap_or(0);
+        let (fw, ff) = (crate::wings::folded(t + ph), crate::wings::flapping(t + ph, tier));
+        p.wing = [fw[0] + (ff[0] - fw[0]) * fly, fw[1] + (ff[1] - fw[1]) * fly];
         let hurt = (q.ht / 0.25).clamp(0.0, 1.0);
         p.arms[0][1] += 0.5 * hurt;
         p.arms[1][1] += 0.5 * hurt;
