@@ -58,7 +58,7 @@ use world::{CW, ChunkPos, World};
 
 use demo::screenshot_and_quit;
 use chunks::{load_chunk_now, stream_chunks, simulate, start_meshing, finish_meshing};
-use daynight::{new_day, clock, sun_now, bright_fn};
+use daynight::{new_day, clock, sun_now};
 use walk::movement;
 use act::{interact, give_all, sleep, give_loot, tick_drops, farming, dist3};
 use hud::{hud, combat_ui};
@@ -491,7 +491,24 @@ fn main() {
         .add_systems(Update, drop_file.before(ui::draw))
         .add_systems(Last, save_on_exit)
         .add_systems(Update, screenshot_and_quit.after(interact).before(mobview::sync).run_if(|| std::env::var_os("VOXEL_SHOT").is_some()))
+        .add_systems(Last, fps_log.run_if(|| std::env::var_os("VOXEL_FPS").is_some()))
         .run();
+}
+
+/// 查卡頓用:設了 VOXEL_FPS 就每秒在主控台印一行幀數、平均和最慢一幀,
+/// 超過 33 毫秒(低於 30 幀)的幀數也算出來:一直慢是整體慢,偶爾一頓是有東西突然很花時間
+fn fps_log(time: Res<Time<Real>>, mut acc: Local<(u32, f32, f32, u32, f32)>) {
+    let ms = time.delta_secs() * 1000.0;
+    let (n, sum, worst, slow, t) = &mut *acc;
+    *n += 1;
+    *sum += ms;
+    *worst = worst.max(ms);
+    *slow += (ms > 33.3) as u32;
+    *t += time.delta_secs();
+    if *t >= 1.0 {
+        println!("[fps] {:.0} 幀/秒 平均 {:.1} ms 最慢 {:.1} ms 超過 33 ms 的 {} 幀", *n as f32 / *t, *sum / *n as f32, *worst, *slow);
+        *acc = default();
+    }
 }
 
 /// 256 層 16×16 材質,加上 8、4、2、1 像素的縮小版(遠處才不會閃)
@@ -624,7 +641,8 @@ fn setup(
     commands.insert_resource(icon_set);
     minimap::setup(&mut commands, &mut images, &pixels);
     let tex = images.add(texture_array(&pixels));
-    let u = VoxelUniform::default();
+    // 沒在挖:裂痕那一層是 -1(0 會在 (0,0,0) 那格畫出第一層裂痕)
+    let u = VoxelUniform { mine: Vec4::new(0.0, 0.0, 0.0, -1.0), ..default() };
     let buf = buffers.add(ShaderBuffer::new(u.words().to_vec(), RenderAssetUsages::default()));
     let solid = materials.add(VoxelMaterial { u: buf.clone(), tex: tex.clone(), blend: false });
     let blend = materials.add(VoxelMaterial { u: buf.clone(), tex, blend: true });

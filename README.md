@@ -172,6 +172,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **遊戲中存檔用 `save::chunk_later`、`save::text_later`**,由背景的一條執行緒照順序寫,還沒寫完的也讀得到。不要在每幀的系統裡用 `save_chunk`、`save_text`,會卡住畫面。要等檔案真的寫完才能做的事(重開遊戲、換世界)先呼叫 `save::flush()`。
 - **新系統只拿自己要的資源**。`Game` 是全部資源的組合,只給 `movement`、`interact`、`mp::system` 這些串起整個遊戲的系統用;拿太多 Bevy 就沒辦法讓系統一起跑。
 - **方塊著色器每幀的參數(天空、太陽、霧、挖的裂痕)在 `VoxelParams`**(`main.rs`):改 `params.u` 再呼叫 `upload`,寫進兩份方塊材質共用的 storage buffer。不要每幀 `get_mut` 方塊的材質:一改,所有區塊網格每幀都要重新準備一次。
+- **角色(怪物、動物、村民、自己、其他玩家)的材質只放顏色和這格的火把**(`mobview::CharUniform`),用 `mobview::set_char` 寫,有變才改。太陽和天光放在共用的 `CHAR_SKY`,`sun_light` 每幀寫。不要每幀 `get_mut` 材質,那隻的每一塊每幀都要重新準備。
 - **會一次改一整批的實體,用「借成一排」**:`g.herd()`(怪物、箭、召喚的動物)、`g.pets.pen()`(動物)、`drops::pile()`(地上的東西)。新的先放 `born`、拿掉的記在 `gone`,第一串最後的 `sync` 才真的生成、拿掉實體。只看的系統用 `Query<&Mob>` 這類。
 - **動物要拿 `pets::PetsMut` 或 `PetsRef`**,不要只拿 `Res<Pets>`:那裡面已經沒有動物了。
 - **村民用 `people::spots(&story, &folk)` 看**(照編號排)。進朋友的世界用 `story.clear_npcs()`。
@@ -191,6 +192,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **連線版本 `mp::VER = 12`**:訊息的意思改了就加一,兩邊不一樣不讓連。地形也要一樣(房主送「照種子自己生」的區塊),不一樣也不讓連。
 - **客人的任務存在房主世界的 `guest_quests.txt`**:「@名字」一行,接著那人的 `Quests::to_text`。客人的任務一改就送 `qs` 給房主;進來時房主在 `wel` 帶上那人的任務(沒來過是 null)。客人自己世界的 `quests.txt` 在 `wel` 前存好,客人不存任務,離開重開時讀回來。
 - **連線測試**:兩個電腦版各在自己的資料夾跑,設 `VOXEL_NET_TEST=資料夾`:碼寫到裡面的 `out.txt`、從 `in.txt` 讀對方的碼,放一個空檔 `open` 就開房間。
+- **查卡頓**:`VOXEL_FPS=1 cargo run`,主控台每秒印一行幀數、平均、最慢一幀、超過 33 ms 的幀數。啟動時 `AdapterInfo` 那行是用哪張顯示卡、哪種繪圖介面。
 - **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`title` 主畫面、`loading` 載入中、`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`、`wall`、`flank`、`roar`、`boss`、`petplay`、`shots`、`fly`、`wings`、`blocks`、`shrine`、`shrines`…),`VOXEL_WX=0..5` 指定天氣,`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。拍怪物用 `VOXEL_TOD=0.268`,太陽太高會把怪物曬死。
 
 </details>
@@ -199,6 +201,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 每一次改動一行,新的在上面。
 
+- 角色和掉落物的材質不再每幀被當成改過:太陽和天光改放所有角色共用的 storage buffer(`CHAR_SKY`),材質只在火把亮度、受傷、發怒變紅時才改;畫出來的顏色跟原本一樣。主畫面上 (0,0,0) 那格不再出現挖到一半的裂痕。
 - 方塊材質不再每幀被當成改過:天空、太陽、霧、挖的裂痕改放在兩份材質共用的 storage buffer(`VoxelParams`),三百多個區塊網格不用每幀重新準備。
 - 連線補齊:召喚的狗和狐狸大家都看得到;陰陽師「聖光」也補到 6 格內一起玩的人;怪物轉身、出手、Boss 怒吼和砸地朋友也看得到;寵物照自己主人有沒有站著不動決定坐下;客人的村民任務由房主照名字各存一份;房主可以打開玩家互打(揮劍)。連線版本升到 12,舊版連不上。
 - 推 `v` 開頭的標籤,GitHub Actions 會自動打包 MSIX;也可以在 Actions 頁手動執行。

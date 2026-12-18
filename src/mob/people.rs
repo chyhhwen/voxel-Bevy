@@ -649,10 +649,6 @@ pub fn draw(
     let (camera, ctf) = cam.into_inner();
     let eye = ctf.translation();
     let t = time.elapsed_secs() % 3600.0;
-    let (sun_el, dayf, _) = crate::sun_now(clock.tod);
-    let sun = crate::mobview::sun_vec(&clock);
-    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * clock.dim();
-    let sky = (light * 0.7 + dayf * 0.4).min(1.0);
     let mut at: Vec<Option<Spot>> = vec![None; NPCS.len()];
     let dt = time.delta_secs().min(0.1);
     let People { mats: pm, anim } = &mut *look;
@@ -738,10 +734,9 @@ pub fn draw(
             }
         }
         an.pose.toward(&tg, (dt * 7.0).min(1.0));
-        let tq = chunks.torch_at(s.x.floor() as i32, s.y as i32 + 1, s.z.floor() as i32) as f32 / 14.0;
-        let b = sky.max((sky + tq * tq * 0.9).min(1.0));
-        if let Some(mut m) = pm.get(&i).and_then(|h| mats.get_mut(h)) {
-            m.u = crate::mobview::CharUniform { tint: Vec4::new(b, b, b, 1.0), sun };
+        if let Some(h) = pm.get(&i) {
+            let tq = crate::mobview::torch_add(&chunks, s.x.floor() as i32, s.y as i32 + 1, s.z.floor() as i32);
+            crate::mobview::set_char(&mut mats, h, crate::mobview::CharUniform::lit(tq));
         }
     }
     for (l, mut tf) in &mut limbs {

@@ -161,13 +161,9 @@ pub(crate) fn sun_now(tod: f32) -> (f32, f32, [f32; 3]) {
     (sun_el, dayf, Vec3::new(sun_a.cos(), sun_el, 0.15).normalize().to_array())
 }
 
-/// 跟方塊的打光一樣:天光 × 0.7 + 白天的太陽,火把旁邊再亮起來
-pub(crate) fn bright_fn<'a>(chunks: &'a Chunks, clock: &Clock) -> impl Fn(Vec3) -> f32 + 'a {
+/// 角色的天光(跟方塊的打光一樣:天光 × 0.7 + 白天的太陽);火把另外加,見 `mobview::torch_add`
+pub(crate) fn sky_light(clock: &Clock) -> f32 {
     let (sun_el, dayf, _) = sun_now(clock.tod);
     let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * clock.dim();
-    let sky = (light * 0.7 + dayf * 0.4).min(1.0);
-    move |p: Vec3| -> f32 {
-        let t = chunks.torch_at(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32) as f32 / 14.0;
-        sky.max((sky + t * t * 0.9).min(1.0))
-    }
+    (light * 0.7 + dayf * 0.4).min(1.0)
 }

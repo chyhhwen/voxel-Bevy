@@ -1,16 +1,22 @@
 // 角色(怪物、動物、村民、其他玩家)的打光:頂點顏色是本來的顏色(已經畫好每面的明暗),
-// 再加上太陽照到的那一面變亮、被擋住(影子)的地方不加。tint 是周圍的亮度(天光 + 火把,跟方塊一樣算)。
+// 再加上太陽照到的那一面變亮、被擋住(影子)的地方不加。周圍的亮度 = min(天光 + 這格火把, 1)(跟方塊一樣算),再乘上 tint.rgb。
 
 import bevy_pbr::render::mesh_view_bindings as view_bindings;
 import bevy_pbr::render::mesh_view_types;
 import bevy_pbr::render::shadows;
 
 struct Char {
-    tint: vec4<f32>, // 周圍的亮度(發怒的 Boss 綠藍變少 = 變紅)
+    tint: vec4<f32>, // rgb 乘上亮度的顏色(發怒的 Boss 綠藍變少 = 變紅),w 這格火把加的亮度
+};
+
+// 所有角色共用,每幀寫:太陽、天光
+struct Sky {
     sun: vec4<f32>,  // xyz 往太陽的方向,w 太陽的強度(白天 × 晴天)
+    sky: vec4<f32>,  // x 天光
 };
 
 @group(3) @binding(0) var<uniform> u: Char;
+@group(3) @binding(1) var<storage, read> s: Sky;
 
 struct In {
     @builtin(position) frag: vec4<f32>,
@@ -35,12 +41,13 @@ fn sun_shadow(wp: vec4<f32>, n: vec3<f32>, frag: vec2<f32>) -> f32 {
 @fragment
 fn fragment(in: In) -> @location(0) vec4<f32> {
     let n = normalize(in.world_normal);
-    var diff = max(dot(n, u.sun.xyz), 0.0) * u.sun.w;
+    var diff = max(dot(n, s.sun.xyz), 0.0) * s.sun.w;
     if (diff > 0.0) {
         diff = diff * sun_shadow(in.world_position, n, in.frag.xy);
     }
     // 背光的一面暗一點、照到的一面亮一點(在網頁的色彩空間算,再轉回線性)
-    let k = u.tint.rgb * (0.72 + 0.5 * diff);
+    let br = min(s.sky.x + u.tint.w, 1.0);
+    let k = u.tint.rgb * br * (0.72 + 0.5 * diff);
     let c = pow(clamp(in.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2)) * k;
     return vec4<f32>(pow(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2)), in.color.a);
 }

@@ -91,9 +91,13 @@ pub fn place(
     let dayf = (sun_el * 1.6 + 0.5).clamp(0.0, 1.0);
     let lv = (((light * 0.85 + dayf * 0.3).min(1.0) - 0.3) / 0.1).round().clamp(0.0, 7.0);
     let bright = 0.3 + 0.1 * lv;
-    for m in look.mats.values() {
-        if let Some(mut m) = mats.get_mut(m) {
-            m.base_color = Color::srgb(bright, bright, bright);
+    // 亮度只有 8 級,有變才寫:`get_mut` 就算值一樣也會讓材質算改過
+    let c = Color::srgb(bright, bright, bright);
+    for h in look.mats.values() {
+        if mats.get(h).is_some_and(|m| m.base_color != c)
+            && let Some(mut m) = mats.get_mut(h)
+        {
+            m.base_color = c;
         }
     }
     let eye = cam.translation;

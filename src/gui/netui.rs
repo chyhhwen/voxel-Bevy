@@ -324,7 +324,7 @@ pub struct Buddies {
 pub fn draw_players(
     mut commands: Commands,
     time: Res<Time>,
-    world: Res<crate::world::World>, chunks: Res<crate::Chunks>, clock: Res<crate::Clock>,
+    world: Res<crate::world::World>, chunks: Res<crate::Chunks>,
     inv: Res<Inv>,
     font: Res<UiFont>,
     mut b: ResMut<Buddies>,
@@ -378,10 +378,6 @@ pub fn draw_players(
     }
     let (camera, ctf) = cam.into_inner();
     let eye = ctf.translation();
-    let (sun_el, dayf, _) = crate::sun_now(clock.tod);
-    let sun = crate::mobview::sun_vec(&clock);
-    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * clock.dim();
-    let sky = (light * 0.7 + dayf * 0.4).min(1.0);
     let t = time.elapsed_secs() % 3600.0;
     let k = (time.delta_secs() * 8.0).min(1.0);
     let Buddies { mats: bm, poses, .. } = &mut *b;
@@ -422,11 +418,14 @@ pub fn draw_players(
         tf.translation = Vec3::from_array(q.p) + Vec3::Y * (float - drop);
         tf.rotation = Quat::from_rotation_y(q.a) * Quat::from_rotation_x(-0.35 * hurt);
         *vis = if q.dead { Visibility::Hidden } else { Visibility::Visible };
-        let tq = chunks.torch_at(q.p[0].floor() as i32, q.p[1] as i32 + 1, q.p[2].floor() as i32) as f32 / 14.0;
-        let br = sky.max((sky + tq * tq * 0.9).min(1.0));
-        if let Some(mut m) = bm.get(&q.id).and_then(|h| mats.get_mut(h)) {
-            let tint = if q.ht > 0.0 { Vec4::new(1.0, 0.45, 0.45, 1.0) } else { Vec4::new(br, br, br, 1.0) };
-            m.u = crate::mobview::CharUniform { tint, sun };
+        if let Some(h) = bm.get(&q.id) {
+            // 被打:不管天光火把,直接紅(火把加 1,亮度就是 1)
+            let u = if q.ht > 0.0 {
+                crate::mobview::CharUniform { tint: Vec4::new(1.0, 0.45, 0.45, 1.0) }
+            } else {
+                crate::mobview::CharUniform::lit(crate::mobview::torch_add(&chunks, q.p[0].floor() as i32, q.p[1] as i32 + 1, q.p[2].floor() as i32))
+            };
+            crate::mobview::set_char(&mut mats, h, u);
         }
     }
     for (l, mut tf) in &mut limbs {

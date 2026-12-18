@@ -314,7 +314,6 @@ pub struct SelfLook {
 pub fn self_body(
     mut commands: Commands,
     time: Res<Time>,
-    clock: Res<crate::Clock>,
     chunks: Res<crate::Chunks>,
     cam: Res<Cam3>,
     worn: Res<Worn>,
@@ -381,14 +380,10 @@ pub fn self_body(
     for (l, mut tf) in &mut limbs {
         *tf = st.pose.tf(l.0);
     }
-    let (sun_el, dayf, _) = crate::sun_now(clock.tod);
-    let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * clock.dim();
-    let sky = (light * 0.7 + dayf * 0.4).min(1.0);
     let b = me.body.pos;
-    let tq = chunks.torch_at(b[0].floor() as i32, b[1] as i32 + 1, b[2].floor() as i32) as f32 / 14.0;
-    let br = sky.max((sky + tq * tq * 0.9).min(1.0));
-    if let Some(mut m) = st.mat.as_ref().and_then(|h| mats.get_mut(h)) {
-        m.u = crate::mobview::CharUniform { tint: Vec4::new(br, br, br, 1.0), sun: crate::mobview::sun_vec(&clock) };
+    if let Some(h) = st.mat.as_ref() {
+        let tq = crate::mobview::torch_add(&chunks, b[0].floor() as i32, b[1] as i32 + 1, b[2].floor() as i32);
+        crate::mobview::set_char(&mut mats, h, crate::mobview::CharUniform::lit(tq));
     }
 }
 

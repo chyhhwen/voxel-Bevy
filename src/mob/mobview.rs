@@ -11,6 +11,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
 use crate::mobs::{self, ALLY_KINDS, KINDS, Kind};
@@ -25,26 +26,53 @@ const CLEAR: u8 = 64;
 /// 旗標 128:黏在前一個會擺的方塊上一起動(手上垂下來的繃帶、腳邊的樹根、拳頭)
 const STICK: u8 = 128;
 
-/// 角色的材質:頂點顏色當本來的顏色,著色器(assets/shaders/char.wesl)加上太陽和影子
-#[derive(ShaderType, Clone, Copy, Default, Debug)]
+/// 角色的材質:頂點顏色當本來的顏色,著色器(assets/shaders/char.wesl)加上太陽和影子。
+/// 每隻自己的只有顏色和火把;天光、太陽放在所有角色共用的 `CHAR_SKY`,
+/// 每幀改的是那個 buffer,不是材質:改材質會讓那隻的每一塊每幀重新準備一次
+#[derive(ShaderType, Clone, Copy, Default, Debug, PartialEq)]
 pub struct CharUniform {
-    /// 周圍的亮度(天光 + 火把);發怒的 Boss 綠藍少一點
+    /// rgb 乘上亮度的顏色(發怒的 Boss 綠藍少一點);w 火把加的亮度,亮度 = min(天光 + w, 1)
     pub tint: Vec4,
-    /// 往太陽的方向,w 太陽多強(白天 × 晴天)
-    pub sun: Vec4,
+}
+
+impl CharUniform {
+    /// 白色,加上這格的火把(`torch_add`)
+    pub fn lit(torch: f32) -> Self {
+        CharUniform { tint: Vec4::new(1.0, 1.0, 1.0, torch) }
+    }
+}
+
+/// 所有角色共用的天光和太陽:`sun_light` 每幀寫([太陽, (天光, 0, 0, 0)])
+pub const CHAR_SKY: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("6f1c2a54-93d8-4b7e-a0e1-5c2f8d47b913");
+
+/// 這格的火把讓角色亮多少(跟方塊一樣算)
+pub fn torch_add(chunks: &crate::Chunks, x: i32, y: i32, z: i32) -> f32 {
+    let t = chunks.torch_at(x, y, z) as f32 / 14.0;
+    t * t * 0.9
+}
+
+/// 有變才寫:`get_mut` 就算值一樣也會讓材質算改過
+pub fn set_char(mats: &mut Assets<CharMaterial>, h: &Handle<CharMaterial>, u: CharUniform) {
+    if mats.get(h).is_some_and(|m| m.u != u)
+        && let Some(mut m) = mats.get_mut(h)
+    {
+        m.u = u;
+    }
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct CharMaterial {
     #[uniform(0)]
     pub u: CharUniform,
+    #[storage(1, read_only)]
+    sky: Handle<ShaderBuffer>,
     /// 半透明的那一份(幽靈的下半身、鬼火)
     pub blend: bool,
 }
 
 impl CharMaterial {
     pub fn new(blend: bool) -> Self {
-        CharMaterial { u: CharUniform { tint: Vec4::ONE, sun: Vec4::ZERO }, blend }
+        CharMaterial { u: CharUniform::lit(0.0), sky: CHAR_SKY, blend }
     }
 }
 
@@ -67,17 +95,26 @@ impl Material for CharMaterial {
 #[derive(Component)]
 pub struct SunLight;
 
-/// 這時候的太陽:方向、強度(角色的材質用)。陰天、晚上沒有影子
-pub fn sun_vec(clock: &crate::Clock) -> Vec4 {
+/// 這時候的太陽:方向、強度(寫進 `CHAR_SKY`、擺投影子的燈)。陰天、晚上沒有影子
+fn sun_vec(clock: &crate::Clock) -> Vec4 {
     let (sun_el, dayf, sun) = crate::sun_now(clock.tod);
     let k = (1.0 - clock.look.ov) * dayf * (sun_el * 4.0).clamp(0.0, 1.0);
     Vec3::from_array(sun).extend(k)
 }
 
 /// 每幀把太陽擺到現在的方向;太陽在地平線下或陰天就不投影子
-pub fn sun_light(clock: Res<crate::Clock>, sun: Single<(&mut Transform, &mut DirectionalLight), With<SunLight>>) {
+/// 也寫角色共用的天光和太陽(`CHAR_SKY`)
+pub fn sun_light(
+    clock: Res<crate::Clock>,
+    sun: Single<(&mut Transform, &mut DirectionalLight), With<SunLight>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+) {
     let (mut tf, mut dl) = sun.into_inner();
     let s = sun_vec(&clock);
+    if let Some(mut b) = buffers.get_mut(&CHAR_SKY) {
+        b.clear();
+        b.extend_from_slice(&[s, Vec4::new(crate::daynight::sky_light(&clock), 0.0, 0.0, 0.0)]);
+    }
     let on = s.w > 0.02;
     if dl.shadow_maps_enabled != on {
         dl.shadow_maps_enabled = on;
@@ -1015,7 +1052,14 @@ fn wheel_mesh() -> Mesh {
     m
 }
 
-pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
+pub fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+) {
+    // 固定 id 的資產,插入不會失敗
+    let _ = buffers.insert(CHAR_SKY.id(), ShaderBuffer::new(vec![Vec4::ZERO; 2], RenderAssetUsages::default()));
     let mut look = MobLook::default();
     for (i, kd) in KINDS.iter().chain(ALLY_KINDS.iter()).chain(crate::pets::LOOKS.iter()).enumerate() {
         let groups = bake(kd, i >= KINDS.len()).into_iter().map(|(f, ms)| (f, ms.map(|m| m.map(|m| meshes.add(m))))).collect();
@@ -1078,8 +1122,7 @@ fn pose<F: bevy::ecs::query::QueryFilter>(
     root: Entity,
     m: &Body,
     t: f32,
-    br: f32,
-    sun: Vec4,
+    torch: f32,
     mats: &mut Assets<CharMaterial>,
     children: &Query<&Children>,
     parts: &mut Query<(&MobPart, &mut Transform), F>,
@@ -1103,11 +1146,9 @@ fn pose<F: bevy::ecs::query::QueryFilter>(
     }
     // 發怒的 Boss 一閃一闪變紅
     let red = if m.rage { 0.3 * (0.5 + 0.5 * (t * 6.0).sin()) } else { 0.0 };
-    let tint = Vec4::new(br, br * (1.0 - red), br * (1.0 - red), 1.0);
+    let u = CharUniform { tint: Vec4::new(1.0, 1.0 - red, 1.0 - red, torch) };
     for h in std::iter::once(&l.lit).chain(l.clear.as_ref()) {
-        if let Some(mut mm) = mats.get_mut(h) {
-            mm.u = CharUniform { tint, sun };
-        }
+        set_char(mats, h, u);
     }
     if m.hurt != l.hurt {
         l.hurt = m.hurt;
@@ -1275,7 +1316,6 @@ pub fn place(
     mut commands: Commands,
     time: Res<Time>,
     chunks: Res<crate::Chunks>,
-    clock: Res<crate::Clock>,
     ml: Res<MobLook>,
     cam: Single<&Transform, With<crate::Me>>,
     me: Single<&crate::Me>,
@@ -1288,8 +1328,7 @@ pub fn place(
     mut mesh_q: Query<&mut Mesh3d, With<MobMesh>>,
 ) {
     let t = time.elapsed_secs() % 3600.0;
-    let bright = crate::bright_fn(&chunks, &clock);
-    let sun = sun_vec(&clock);
+    let torch = |p: Vec3| torch_add(&chunks, p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
     let p = me.body.pos;
     let mev = Vec3::new(p[0], p[1], p[2]);
     let eye: &Transform = &cam;
@@ -1307,7 +1346,7 @@ pub fn place(
             (_, _, Some(p)) => Body::of_pet(p),
             _ => continue,
         };
-        *tf = pose(&mut v.look, e, &b, t, bright(b.p + Vec3::Y), sun, &mut mats, &children, &mut parts, &mut mesh_q);
+        *tf = pose(&mut v.look, e, &b, t, torch(b.p + Vec3::Y), &mut mats, &children, &mut parts, &mut mesh_q);
         let Some(m) = m else { continue };
         let full = (m.hp < m.mx).then(|| (m.hp.max(0) as f32 / m.mx as f32).clamp(0.0, 1.0));
         match (full, v.bar) {
