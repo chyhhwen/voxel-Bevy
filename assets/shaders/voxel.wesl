@@ -32,7 +32,7 @@ struct Voxel {
     mine: vec4<f32>,  // 正在挖的格子 xyz,w 裂痕那一層(沒在挖是 -1)
 };
 
-@group(3) @binding(0) var<uniform> u: Voxel;
+@group(3) @binding(0) var<storage, read> u: Voxel;
 @group(3) @binding(1) var tex: texture_2d_array<f32>;
 @group(3) @binding(2) var samp: sampler;
 

@@ -42,8 +42,9 @@ use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerD
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use bevy::render::storage::ShaderBuffer;
 use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+    AsBindGroup, Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
 };
 use bevy::shader::ShaderRef;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
@@ -78,8 +79,8 @@ pub const CLOUD_Y: f32 = 104.0;
 
 // ---- 方塊的材質:自己寫的著色器 ----
 
-#[derive(ShaderType, Clone, Copy, Default, Debug)]
-struct VoxelUniform {
+#[derive(Clone, Copy, Default, Debug)]
+pub struct VoxelUniform {
     sun: Vec4,
     zen: Vec4,
     hor: Vec4,
@@ -95,10 +96,35 @@ struct VoxelUniform {
     mine: Vec4,
 }
 
+impl VoxelUniform {
+    /// 照欄位順序排成 11 個 vec4(著色器的 Voxel 也是這個順序)
+    fn words(&self) -> [Vec4; 11] {
+        [self.sun, self.zen, self.hor, self.fog, self.grass, self.leaf, self.leaf2, self.eye, self.cloud, self.wx, self.mine]
+    }
+}
+
+/// 方塊著色器的參數:天空、太陽、霧每幀由 `daynight::clock` 算,正在挖的那格由 `hud` 寫。
+/// 放在兩份材質共用的 storage buffer,不放進材質:改材質會讓所有區塊網格每幀重新準備一次
+#[derive(Resource)]
+pub struct VoxelParams {
+    pub u: VoxelUniform,
+    pub buf: Handle<ShaderBuffer>,
+}
+
+impl VoxelParams {
+    /// 寫進 GPU(大小不變,Bevy 沿用同一個 buffer,材質不算改過)
+    pub fn upload(&self, buffers: &mut Assets<ShaderBuffer>) {
+        if let Some(mut b) = buffers.get_mut(&self.buf) {
+            b.clear();
+            b.extend_from_slice(&self.u.words());
+        }
+    }
+}
+
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct VoxelMaterial {
-    #[uniform(0)]
-    u: VoxelUniform,
+    #[storage(0, read_only)]
+    u: Handle<ShaderBuffer>,
     #[texture(1, dimension = "2d_array")]
     #[sampler(2)]
     tex: Handle<Image>,
@@ -563,6 +589,7 @@ fn setup(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<VoxelMaterial>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut meshes: ResMut<Assets<Mesh>>,
     assets: Res<AssetServer>,
 ) {
@@ -597,8 +624,11 @@ fn setup(
     commands.insert_resource(icon_set);
     minimap::setup(&mut commands, &mut images, &pixels);
     let tex = images.add(texture_array(&pixels));
-    let solid = materials.add(VoxelMaterial { u: VoxelUniform::default(), tex: tex.clone(), blend: false });
-    let blend = materials.add(VoxelMaterial { u: VoxelUniform::default(), tex, blend: true });
+    let u = VoxelUniform::default();
+    let buf = buffers.add(ShaderBuffer::new(u.words().to_vec(), RenderAssetUsages::default()));
+    let solid = materials.add(VoxelMaterial { u: buf.clone(), tex: tex.clone(), blend: false });
+    let blend = materials.add(VoxelMaterial { u: buf.clone(), tex, blend: true });
+    commands.insert_resource(VoxelParams { u, buf });
     let saved = save::load_player(&dir);
     let terrain_gen0 = Arc::new(terrain::Gen::new(SEED));
     let (dungeons, npcs, arenas) = make_world(&dir, &terrain_gen0, saved.is_none());

@@ -9,7 +9,7 @@ pub(crate) fn hud(
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     me: Single<(&Me, &Transform)>,
     inv: Res<Inv>,
-    mut materials: ResMut<Assets<VoxelMaterial>>,
+    (mut params, mut buffers): (ResMut<VoxelParams>, ResMut<Assets<ShaderBuffer>>),
     (mini, mut parts, mut spans): (Option<Res<crate::minimap::Mini>>, Query<(&Hud, &mut Text, &mut Node, Option<&Children>), Without<HudAim>>, Query<&mut TextSpan>),
     mut aim: Single<(&mut Text, &mut Node), (With<HudAim>, Without<Hud>)>,
 ) {
@@ -101,13 +101,9 @@ pub(crate) fn hud(
         }
         _ => Vec4::new(0.0, 0.0, 0.0, -1.0),
     };
-    for h in [chunks.solid.clone(), chunks.blend.clone()] {
-        if let Some(m) = materials.get(&h)
-            && m.u.mine != mine
-            && let Some(mut m) = materials.get_mut(&h)
-        {
-            m.u.mine = mine;
-        }
+    if params.u.mine != mine {
+        params.u.mine = mine;
+        params.upload(&mut buffers);
     }
     let look = tf.forward().to_array();
     let eye = tf.translation.to_array();

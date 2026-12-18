@@ -39,8 +39,8 @@ pub(crate) fn season_look(c: &Clock) -> ([f32; 3], [f32; 3], [f32; 3], f32, f32)
 pub(crate) fn clock(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
-    world: Res<crate::world::World>, chunks: Res<crate::Chunks>, mut clock: ResMut<crate::Clock>, mut farm: ResMut<crate::farm::Farm>, mut pets: crate::pets::PetsMut, mut say: ResMut<crate::Says>, net: Res<crate::mp::Net>,
-    mut materials: ResMut<Assets<VoxelMaterial>>,
+    world: Res<crate::world::World>, mut clock: ResMut<crate::Clock>, mut farm: ResMut<crate::farm::Farm>, mut pets: crate::pets::PetsMut, mut say: ResMut<crate::Says>, net: Res<crate::mp::Net>,
+    (mut params, mut buffers): (ResMut<VoxelParams>, ResMut<Assets<ShaderBuffer>>),
     me: Single<(&Me, &Transform)>,
     mut sky: Single<&mut Transform, (With<SkyBox>, Without<Me>)>,
     mut clear: ResMut<ClearColor>,
@@ -145,11 +145,9 @@ pub(crate) fn clock(
         wx: Vec4::new(ov, look.dark, 0.0, 0.0),
         mine: Vec4::ZERO,
     };
-    for h in [chunks.solid.clone(), chunks.blend.clone()] {
-        if let Some(mut m) = materials.get_mut(&h) {
-            m.u = VoxelUniform { mine: m.u.mine, ..u };
-        }
-    }
+    // 只寫共用的 buffer,不碰材質(改材質會讓所有區塊網格每幀重新準備)
+    params.u = VoxelUniform { mine: params.u.mine, ..u };
+    params.upload(&mut buffers);
     sky.translation = eye;
     let h = hor / 255.0;
     clear.0 = Color::srgb(h.x, h.y, h.z);
