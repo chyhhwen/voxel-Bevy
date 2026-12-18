@@ -51,17 +51,27 @@ pub(crate) fn interact(
 
     // ---- 打怪:準心附近有怪物就打牠(按一下打一下),沒有才挖 ----
     let p = me.body.pos;
-    let aimed = g.herd().under_aim(p, look).is_some();
+    let mob_d = {
+        let h = g.herd();
+        h.under_aim(p, look).map(|i| (h.list[i].x - p[0]).hypot(h.list[i].z - p[2]))
+    };
+    // 玩家互打開著:準心對著一起玩的人,比怪物近就打他
+    let foe = crate::mp::pvp_aim(&g, p, look).filter(|f| mob_d.is_none_or(|m| f.1 < m));
+    let aimed = mob_d.is_some() || foe.is_some();
     if aimed && mouse.just_pressed(MouseButton::Left) {
         let it = items::info(held);
         let sword = matches!(it.tool, Some((items::Tool::Sword, _)));
         let r = g.rnd();
         let dmg = g.rpg.melee(it.dmg.max(1), sword, r);
-        let mut out = mobs::Out::default();
-        g.herd().melee(p, look, dmg, &mut out);
         g.sfx.play(sound::Snd::Swing);
         inv.swing = 0.18;
-        give_loot(&mut g, &mut inv, p, out);
+        if let Some((to, _)) = foe {
+            g.net.pvp_hit(to, dmg);
+        } else {
+            let mut out = mobs::Out::default();
+            g.herd().melee(p, look, dmg, &mut out);
+            give_loot(&mut g, &mut inv, p, out);
+        }
     }
     // ---- 挖 ----
     if aimed {

@@ -611,6 +611,8 @@ pub struct Pets {
     /// 你站著不動幾秒了、上一步在哪
     still: f32,
     last: [f32; 2],
+    /// 連線時一起玩的人各自站著不動幾秒了、上一步在哪(他們的寵物照他們坐下)
+    still_o: std::collections::HashMap<String, (f32, [f32; 2])>,
     /// 自己的名字(寵物的 o 跟它一樣才是「你的」);自己的世界是空的,在朋友的世界是連線的名字
     pub me: String,
     /// 在朋友的世界:動物是房主的,寵物頁按的(哪隻、做什麼、字)記在這裡給房主
@@ -620,7 +622,7 @@ pub struct Pets {
 
 impl Pets {
     pub fn new(seed: u32) -> Pets {
-        Pets { born: Vec::new(), gone: Vec::new(), wipe: false, seen: 0, tamed: 0, coins: 0, seq: 0, spawn_t: 2.0, think_t: 0.0, rng: Rng(seed.max(1)), calls: Vec::new(), still: 0.0, last: [0.0, 0.0], me: String::new(), remote: false, asks: Vec::new() }
+        Pets { born: Vec::new(), gone: Vec::new(), wipe: false, seen: 0, tamed: 0, coins: 0, seq: 0, spawn_t: 2.0, think_t: 0.0, rng: Rng(seed.max(1)), calls: Vec::new(), still: 0.0, last: [0.0, 0.0], still_o: Default::default(), me: String::new(), remote: false, asks: Vec::new() }
     }
     /// 在朋友的世界:寵物頁按的事也告訴房主
     pub fn ask(&mut self, id: u32, a: &'static str, v: &str) {
@@ -1210,6 +1212,16 @@ impl Pen<'_> {
         self.st.still = if mv < 0.02 && !l.dead { self.st.still + h } else { 0.0 };
         self.st.last = [l.x, l.z];
         let still = self.st.still;
+        for (n, o) in others {
+            let e = self.st.still_o.entry(n.clone()).or_insert((0.0, [o.x, o.z]));
+            let mv = (o.x - e.1[0]).hypot(o.z - e.1[1]);
+            e.0 = if mv < 0.02 && !o.dead { e.0 + h } else { 0.0 };
+            e.1 = [o.x, o.z];
+        }
+        self.st.still_o.retain(|n, _| others.iter().any(|o| &o.0 == n));
+        // 每隻看的是自己跟著的人站著多久(野生的、房主的看房主)
+        let still_o: std::collections::HashMap<String, f32> = self.st.still_o.iter().map(|(n, e)| (n.clone(), e.0)).collect();
+        let still_of = |p: &Pet| if p.wild || p.o.is_empty() { still } else { still_o.get(&p.o).copied().unwrap_or(0.0) };
         self.st.think_t -= h;
         let think = self.st.think_t <= 0.0;
         if think {
@@ -1229,12 +1241,15 @@ impl Pen<'_> {
         let mut fan_j = 0;
         let spots: Vec<(u32, f32, f32)> = list.iter().filter(|p| !p.wild).map(|p| (p.id, p.x, p.z)).collect();
         let rng = &mut self.st.rng;
-        // 兩隻跟著你、閒著的寵物,偶爾繞著你追著玩(平均二十幾秒找一次)
-        if think && still > 2.0 && rng.f() < 0.012 {
+        // 同一個主人的兩隻、閒著的寵物,主人站著不動時偶爾繞著他追著玩(平均二十幾秒找一次)
+        let mut calm: Vec<&str> = std::iter::once("").filter(|_| still > 2.0).chain(still_o.iter().filter(|e| *e.1 > 2.0).map(|e| e.0.as_str())).collect();
+        calm.sort();
+        if think && !calm.is_empty() && rng.f() < 0.012 {
+            let who = calm[rng.pick(calm.len())];
             let idle: Vec<usize> = (0..list.len())
                 .filter(|&i| {
                     let p = &list[i];
-                    !p.wild && p.mode == 0 && p.mood == 0 && p.fun <= 0.0 && p.foe.is_none() && PETS[p.s].fly == 0.0
+                    !p.wild && p.o == who && p.mode == 0 && p.mood == 0 && p.fun <= 0.0 && p.foe.is_none() && PETS[p.s].fly == 0.0
                 })
                 .collect();
             if idle.len() >= 2 {
@@ -1262,6 +1277,7 @@ impl Pen<'_> {
                 continue;
             };
             let l = &lead;
+            let still = still_of(p);
             if pet_hits(w, p) {
                 // 有方塊放在牠站的地方:爬上去,不然離開那裡
                 let y0 = p.y;

@@ -368,7 +368,11 @@ pub fn cast_now(g: &mut Game, inv: &mut Inv, me: &mut Me, look: [f32; 3], i: usi
         g.sfx.play(crate::sound::Snd::Cast);
     }
     let p = me.body.pos;
+    let heals = std::mem::take(&mut out.heals);
     crate::give_loot(g, inv, p, out);
+    for (at, n) in heals {
+        crate::mp::heal_friends(g, at, n);
+    }
 }
 
 pub fn open_page(inv: &mut Inv, cursor: &mut CursorOptions, page: Page) {

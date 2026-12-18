@@ -781,6 +781,9 @@ impl Rpg {
             HEAL => {
                 let n = (8.0 * pw * (1.0 + self.eff(Hl))).round() as i32;
                 c.hp.hp = (c.hp.hp + n).min(c.hp.max);
+                if self.eff(Hf) > 0.0 {
+                    c.out.heals.push((p, n));
+                }
                 ring(c, "heal", p);
                 c.out.puffs.push(Puff::glyph([p[0], p[1] + 0.6, p[2]], 0x8fe0a0, 10, 1.1, 1.6));
             }

@@ -24,6 +24,7 @@ pub enum NetHit {
     Close,
     Copy,
     Name,
+    Pvp,
 }
 
 fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size: f32, c: Color) {
@@ -115,11 +116,16 @@ pub fn panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
                     btn(r, font, "關房間", NetHit::Close, false);
                 });
                 text(c, font, "一個邀請碼只能給一個人;每多邀一個人,按一次「產生邀請碼」。一起玩的世界跟一個人玩一樣大。", 13.0, theme::DIM);
+                c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+                    btn(r, font, if n.pvp { "玩家互打:開著" } else { "玩家互打:關著" }, NetHit::Pvp, n.pvp);
+                    text(r, font, "開著時,大家揮劍可以打到彼此", 13.0, theme::DIM);
+                });
             }
             Role::Guest => {
                 let host = n.links.first().map(|h| h.name.clone()).unwrap_or_default();
                 text(c, font, format!("在 {host} 的世界"), 16.0, theme::GOLD);
                 text(c, font, "背包、金幣、職業、裝備跟著你;這個世界是房主的,離開後回到自己的世界(自己的世界沒有動過)。", 13.0, theme::DIM);
+                text(c, font, if n.pvp { "⚔ 房主開著玩家互打:揮劍可以打到彼此" } else { "🕊 玩家互打關著(房主決定)" }, 13.0, theme::DIM);
                 c.spawn(Node { column_gap: px(12), ..default() }).with_children(|r| btn(r, font, "離開", NetHit::Leave, false));
             }
         }
@@ -169,6 +175,10 @@ pub fn press(h: NetHit, inv: &mut Inv, g: &mut Game, window: &mut Window) {
         NetHit::Leave => g.net.leave_room(),
         NetHit::Close => g.net.close_room(),
         NetHit::Copy => g.net.copy_again(),
+        NetHit::Pvp => {
+            let on = !g.net.pvp;
+            g.net.set_pvp(on);
+        }
         NetHit::Name => {
             g.net.typing = Some(Typing::Name(g.net.name.clone()));
             window.ime_enabled = true;

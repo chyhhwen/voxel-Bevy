@@ -683,6 +683,8 @@ pub struct Out {
     pub say: Vec<String>,
     /// 一起玩的人被打到:第幾個(Env.others 的順序)、幾點、從哪裡打來
     pub hit_others: Vec<(usize, i32, f32, f32)>,
+    /// 治療術也要補朋友(派系「聖光」):放的地方、幾點
+    pub heals: Vec<([f32; 3], i32)>,
 }
 
 /// 召喚出來的動物(順序:狗、狐狸、小龍)。半徑、身高、飛多高照網頁版 PETS
@@ -793,6 +795,8 @@ pub struct Ally {
     gr: bool,
     pub ws: f32,
     pub moving: bool,
+    /// 連線:別人叫出來的(主人的連線編號, 主人那邊的編號),只照傳來的位置畫,不打怪、不跟著你
+    pub ghost: Option<(u32, u32)>,
 }
 
 #[derive(Default)]
@@ -1041,6 +1045,9 @@ impl Mobs {
     }
     pub fn all_arrows<'a>(&'a self, q: impl IntoIterator<Item = &'a Arrow>) -> impl Iterator<Item = &'a Arrow> {
         q.into_iter().filter(|a| !self.wipe && !self.gone_arrows.contains(&a.id)).chain(self.born_arrows.iter())
+    }
+    pub fn all_allies<'a>(&'a self, q: impl IntoIterator<Item = &'a Ally>) -> impl Iterator<Item = &'a Ally> {
+        q.into_iter().filter(|a| !self.wipe_allies && !self.gone_allies.contains(&a.id)).chain(self.born_allies.iter())
     }
     /// 區域 r 的 Boss 是第幾種
     pub fn boss_kind(r: usize) -> usize {
@@ -1409,13 +1416,43 @@ impl<'a> Herd<'a> {
                 dm,
                 fm,
                 el,
-                row: self.allies.len(),
+                row: self.allies.iter().filter(|a| a.ghost.is_none()).count(),
                 go: false,
                 gr: false,
                 ws: 0.0,
                 moving: false,
+                ghost: None,
             }));
         }
+    }
+
+    /// 連線:放一隻別人叫出來的(key = 主人的連線編號、主人那邊的編號),之後照傳來的位置畫
+    pub fn ghost_ally(&mut self, key: (u32, u32), k: usize, p: [f32; 3], yaw: f32) {
+        self.st.seq += 1;
+        self.allies.push(Held::New(Ally {
+            id: self.st.seq,
+            sk: usize::MAX,
+            k: k.min(ALLY_KINDS.len() - 1),
+            x: p[0],
+            y: p[1],
+            z: p[2],
+            vy: 0.0,
+            yaw,
+            life: f32::INFINITY,
+            cd: 0.0,
+            at: 0.0,
+            think: 0.0,
+            foe: None,
+            dm: 1.0,
+            fm: 1.0,
+            el: false,
+            row: 0,
+            go: false,
+            gr: false,
+            ws: 0.0,
+            moving: false,
+            ghost: Some(key),
+        }));
     }
 
     /// 召喚的動物:時間到就走;找附近的怪咬(小龍吐火球),沒有就跟著你
@@ -1424,6 +1461,11 @@ impl<'a> Herd<'a> {
         while i > 0 {
             i -= 1;
             let a = &mut self.allies[i];
+            if a.ghost.is_some() {
+                // 別人的:位置、面向由連線那邊滑過去,這裡只讓出手的動畫走完
+                a.at = (a.at - h).max(0.0);
+                continue;
+            }
             a.life -= h;
             if a.life <= 0.0 {
                 out.puffs.push(Puff::new([a.x, a.y + 0.4, a.z], 0xc58cff, 12, 0.6, 1.6));

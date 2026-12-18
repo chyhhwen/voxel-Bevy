@@ -140,6 +140,9 @@ pub(crate) fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
         save::text_later(&dir, "pets.txt", g.pets.pen().to_text());
         save::text_later(&dir, "world.txt", world_text(g));
         save::text_later(&dir, "quests.txt", g.quests.to_text());
+        if let Some(t) = g.net.guest_quests_text() {
+            save::text_later(&dir, "guest_quests.txt", t);
+        }
         let tut = g.tut.on.map_or("done".to_string(), |v| v.to_string());
         save::text_later(dir.parent().unwrap_or(&dir), "tut.txt", tut);
         save_pockets(g, inv);

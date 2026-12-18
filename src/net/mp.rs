@@ -19,7 +19,7 @@ use crate::world::{CH, CW, Chunk, ChunkPos, World};
 use crate::{Game, Me};
 
 /// 連線的版本:不一樣就不讓連(訊息的意思可能變了)
-pub const VER: i64 = 11;
+pub const VER: i64 = 12;
 /// 一個房間最多幾個人(連房主)
 pub const MAX: usize = 8;
 /// 一則方塊變更最多幾格(訊息要小於 64 KB)
@@ -30,6 +30,9 @@ const SEND_PER_FRAME: usize = 4;
 const BUF_MAX: usize = 1 << 20;
 /// 看得到的範圍(怪物、動物、箭、地上的東西、特效):64 格
 const NEAR2: f32 = 64.0 * 64.0;
+/// 治療術補到朋友(派系「聖光」):幾格內、一次最多幾點
+const HEAL_R: f32 = 6.0;
+const HEAL_MAX: i32 = 60;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Role {
@@ -173,8 +176,21 @@ pub struct Net {
     /// 客人:正打開的箱子、收到一半的區塊
     gchest: Option<GChest>,
     part: Option<Part>,
-    /// 客人:房主的怪物、動物、地上的東西要滑到哪裡
-    mob_to: HashMap<u32, [f32; 3]>,
+    /// 客人:房主的怪物(位置、面向;面向 NaN = 沒傳)、動物、地上的東西要滑到哪裡
+    mob_to: HashMap<u32, ([f32; 3], f32)>,
+    /// 別人叫出來的動物(主人的連線編號, 主人那邊的編號)要滑到哪裡、面向
+    ally_to: HashMap<(u32, u32), ([f32; 3], f32)>,
+    /// 客人:上次送給房主的自己叫出來的動物不是空的(變空了要再說一次)
+    al_sent: bool,
+    /// 房主:每個客人(照名字)在這個世界的任務,存在 guest_quests.txt;None = 還沒讀
+    gq: Option<std::collections::BTreeMap<String, String>>,
+    gq_dirty: bool,
+    /// 客人:上次送給房主的任務
+    q_sent: String,
+    /// 互打:這一格自己揮劍打到的人(連線編號、傷害),mp::system 裡送出去
+    pvp_out: Vec<(u32, i32)>,
+    /// 互打:最近一次被誰打(幾秒內倒下就算他打倒的)
+    hit_by: Option<(String, f32)>,
     pet_to: HashMap<u32, ([f32; 3], f32)>,
     drop_to: HashMap<u32, [f32; 3]>,
     /// 客人:撿東西問過房主了(哪一個、幾秒後可以再問)
@@ -230,6 +246,34 @@ fn ang(a: f32, b: f32, k: f32) -> f32 {
 }
 fn d2(a: [f32; 3], b: [f32; 3]) -> f32 {
     (a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)
+}
+/// a、b 在 r 格內(上下也算)
+/// 互打開著時,準心對著的一起玩的人:(連線編號, 水平距離)。距離、角度跟打怪一樣
+pub fn pvp_aim(g: &Game, me: [f32; 3], look: [f32; 3]) -> Option<(u32, f32)> {
+    if !g.net.pvp || !g.net.on() {
+        return None;
+    }
+    let ey = me[1] + crate::physics::EYE;
+    let mut best: Option<(u32, f32)> = None;
+    for (_, o) in g.player_q.iter() {
+        if o.dead || o.id == g.net.id {
+            continue;
+        }
+        let (dx, dy, dz) = (o.p[0] - me[0], o.p[1] + 0.9 - ey, o.p[2] - me[2]);
+        let d = (dx * dx + dy * dy + dz * dz).sqrt();
+        if d > crate::mobs::REACH || (dx * look[0] + dy * look[1] + dz * look[2]) / d.max(1e-6) < 0.55 {
+            continue;
+        }
+        let h = dx.hypot(dz);
+        if best.is_none_or(|b| h < b.1) {
+            best = Some((o.id, h));
+        }
+    }
+    best
+}
+
+fn near3(a: [f32; 3], b: [f32; 3], r: f32) -> bool {
+    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>() <= r * r
 }
 
 // ---- 箱子的格子 ----
@@ -329,6 +373,37 @@ impl Net {
 
     pub fn guest(&self) -> bool {
         self.role == Role::Guest
+    }
+    /// 房主:打開、關掉玩家互打,告訴所有客人
+    pub fn set_pvp(&mut self, on: bool) {
+        if !self.host() || self.pvp == on {
+            return;
+        }
+        self.pvp = on;
+        self.all(&json!({"t": "set", "pvp": on}), None, false);
+        self.sys(if on { "⚔ 你打開了玩家互打" } else { "🕊 你關掉了玩家互打" });
+    }
+    /// 互打:揮劍打到一起玩的人(mp::system 裡才送出去)
+    pub fn pvp_hit(&mut self, to: u32, d: i32) {
+        if self.pvp {
+            self.pvp_out.push((to, d));
+        }
+    }
+    /// 房主:互打打到客人,那人記得是誰打的
+    fn pvp_hurt(&mut self, id: u32, d: i32, fx: f32, fz: f32, by: &str) {
+        if let Some(l) = self.links.iter().find(|l| l.id == id && l.ready) {
+            send(l, &json!({"t": "hurt", "d": d, "fx": r2(fx), "fz": r2(fz), "by": by, "pv": 1}), false);
+        }
+        if let Some(q) = self.players.iter_mut().find(|q| q.id == id) {
+            q.ht = 0.25;
+        }
+    }
+    /// 房主:客人的任務改過了才給存檔的文字
+    pub fn guest_quests_text(&mut self) -> Option<String> {
+        if !std::mem::take(&mut self.gq_dirty) {
+            return None;
+        }
+        self.gq.as_ref().map(|m| m.iter().map(|(n, q)| format!("@{n}\n{q}")).collect())
     }
     pub fn host(&self) -> bool {
         self.role == Role::Host
@@ -588,8 +663,53 @@ impl Net {
     }
 }
 
+/// 自己放了治療術,而且學了「聖光」:補到 6 格內一起玩的人(房主直接告訴客人;客人請房主轉)
+pub fn heal_friends(g: &mut Game, at: [f32; 3], n: i32) {
+    let n = n.clamp(1, HEAL_MAX);
+    if g.net.host() {
+        let ps: Vec<(u32, [f32; 3], bool)> = g.player_q.iter().map(|(_, o)| (o.id, o.p, o.dead)).collect();
+        let crate::Game { net, fx, .. } = g;
+        let by = net.name.clone();
+        heal_guests(net, fx, &ps, at, n, &by, None);
+    } else if g.net.guest() {
+        g.net.to_host(&json!({"t": "heal", "n": n, "x": r2(at[0]), "y": r2(at[1]), "z": r2(at[2])}));
+    }
+}
+
+/// 房主:at 旁邊 6 格內、還站著的客人各補 n 點(except:放的人自己)
+fn heal_guests(net: &Net, fx: &mut crate::fx::Fx, players: &[(u32, [f32; 3], bool)], at: [f32; 3], n: i32, by: &str, except: Option<u32>) {
+    for &(id, p, dead) in players {
+        if dead || Some(id) == except || !near3(p, at, HEAL_R) {
+            continue;
+        }
+        if let Some(l) = net.links.iter().find(|l| l.id == id && l.ready) {
+            send(l, &json!({"t": "heal", "n": n, "by": by}), false);
+            fx.puff(&crate::mobs::Puff::glyph([p[0], p[1] + 0.6, p[2]], 0x8fe0a0, 6, 0.8, 1.4));
+        }
+    }
+}
+
 fn send(l: &Link, m: &Value, fast: bool) {
     l.peer.send(&m.to_string(), fast);
+}
+
+/// 房主:每個客人在這個世界的任務。guest_quests.txt 是「@名字」一行,接著那人的任務(Quests::to_text)
+fn guest_quests<'a>(net: &'a mut Net, dir: &std::path::Path) -> &'a mut std::collections::BTreeMap<String, String> {
+    net.gq.get_or_insert_with(|| crate::save::load_text(dir, "guest_quests.txt").map(|t| gq_from(&t)).unwrap_or_default())
+}
+fn gq_from(t: &str) -> std::collections::BTreeMap<String, String> {
+    let mut m = std::collections::BTreeMap::new();
+    let mut cur: Option<String> = None;
+    for line in t.lines() {
+        if let Some(n) = line.strip_prefix('@') {
+            cur = Some(n.to_string());
+            m.insert(n.to_string(), String::new());
+        } else if let Some(q) = cur.as_ref().and_then(|n| m.get_mut(n)) {
+            q.push_str(line);
+            q.push('\n');
+        }
+    }
+    m
 }
 
 fn clean_name(s: &str) -> String {
@@ -703,17 +823,38 @@ pub fn run(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, wip
         Role::Host => host_tick(net, g, inv, me, dt),
         Role::Guest => guest_tick(net, g, inv, me, dt, wipe),
     }
+    // 互打:自己揮劍打到的人(房主直接算,客人請房主算)
+    for (to, d) in std::mem::take(&mut net.pvp_out) {
+        if !net.pvp {
+            continue;
+        }
+        if net.host() {
+            let (p, by) = (me.body.pos, net.name.clone());
+            net.pvp_hurt(to, d.clamp(1, 20), p[0], p[2], &by);
+        } else if let Some(h) = net.links.first() {
+            send(h, &json!({"t": "pvp", "to": to, "d": d}), false);
+        }
+    }
+    if let Some(b) = &mut net.hit_by {
+        b.1 -= dt;
+        if b.1 <= 0.0 {
+            net.hit_by = None;
+        }
+    }
+    prune_ghosts(net, g);
     smooth(net, g, dt);
 
     // 倒下了:告訴大家
     let dead = g.health.dead;
     if dead && !net.was_dead && net.on() {
-        let s = format!("💀 {} 倒下了", net.name);
+        // 剛被一起玩的人打過:算他打倒的
+        let by = net.hit_by.take().map(|b| b.0).unwrap_or_default();
+        let s = if by.is_empty() { format!("💀 {} 倒下了", net.name) } else { format!("💀 {by} 打倒了 {}", net.name) };
         net.sys(s.clone());
         if net.host() {
             net.all(&json!({"t": "sys", "m": s}), None, false);
         } else if let Some(h) = net.links.first() {
-            send(h, &json!({"t": "dead", "by": ""}), false);
+            send(h, &json!({"t": "dead", "by": by}), false);
         }
     }
     net.was_dead = dead;
@@ -866,6 +1007,55 @@ fn fx_of(m: &Value) -> Vec<crate::fx::Sent> {
     }
     out
 }
+/// 別人叫出來的一隻:(主人, 主人那邊的編號, 種類, 位置, 面向, 剛出手)
+type AllyRow = (u32, u32, usize, [f32; 3], f32, f32);
+
+/// [主人, 編號, 種類, x, y, z, 面向, 剛出手]
+fn ally_row(v: &Value) -> Option<AllyRow> {
+    let r = row(v);
+    (r.len() >= 8 && r.iter().all(Value::is_number)).then(|| {
+        let k = (int(&r[2]).max(0) as usize).min(crate::mobs::ALLY_KINDS.len() - 1);
+        (int(&r[0]) as u32, int(&r[1]) as u32, k, [num(&r[3]), num(&r[4]), num(&r[5])], num(&r[6]), num(&r[7]).clamp(0.0, 1.0))
+    })
+}
+
+/// 自己叫出來的動物(送給房主 / 客人):[主人, 編號, 種類, x, y, z, 面向, 剛出手]
+fn own_allies(g: &Game, owner: u32) -> Vec<Value> {
+    g.mobs.all_allies(&g.ally_q).filter(|a| a.ghost.is_none()).take(30)
+        .map(|a| json!([owner, a.id, a.k, r2(a.x), r2(a.y), r2(a.z), r2(a.yaw), r2(a.at)])).collect()
+}
+
+/// 別人叫出來的動物照傳來的放:有的滑過去、新的放一隻、mine(主人) 範圍裡沒傳來的拿掉
+fn put_allies(herd: &mut crate::mobs::Herd, to: &mut HashMap<(u32, u32), ([f32; 3], f32)>, rows: &[AllyRow], mine: impl Fn(u32) -> bool) {
+    let mut seen: HashSet<(u32, u32)> = HashSet::new();
+    for &(o, id, k, p, yaw, at) in rows {
+        let key = (o, id);
+        seen.insert(key);
+        match herd.allies.iter().position(|a| a.ghost == Some(key)) {
+            Some(i) if herd.allies[i].k == k => {
+                let a = &mut herd.allies[i];
+                a.at = a.at.max(at);
+            }
+            Some(i) => {
+                // 種類變了(不會發生,保險):換一隻
+                herd.kill_ally(i);
+                herd.ghost_ally(key, k, p, yaw);
+            }
+            None => herd.ghost_ally(key, k, p, yaw),
+        }
+        to.insert(key, (p, yaw));
+    }
+    for i in (0..herd.allies.len()).rev() {
+        if let Some(key) = herd.allies[i].ghost
+            && mine(key.0)
+            && !seen.contains(&key)
+        {
+            herd.kill_ally(i);
+            to.remove(&key);
+        }
+    }
+}
+
 fn sent_at(s: &crate::fx::Sent) -> [f32; 3] {
     match s {
         crate::fx::Sent::Puff(f) => f.p,
@@ -1069,19 +1259,27 @@ fn chests(net: &mut Net, g: &mut Game) {
 /// 一個客人看到的(64 格內):怪物、動物(他自己的寵物不管多遠)、箭、地上的東西、其他玩家
 fn entities(net: &Net, g: &Game, l: &Link, at: [f32; 3], me_row: &Value) -> Value {
     let near = |x: f32, z: f32| (x - at[0]).powi(2) + (z - at[2]).powi(2) < NEAR2;
+    // 後面是動作:面向(沒算過是 null)、剛出手、Boss 吼叫、發怒、砸地、出招倒數、站在地上
     let m: Vec<Value> = g.mobs.all(&g.mob_q).filter(|o| near(o.x, o.z)).take(100)
-        .map(|o| json!([o.id, r2(o.x), r2(o.y), r2(o.z), (o.ht > 0.0) as u8, o.hp, o.k, o.mx])).collect();
+        .map(|o| json!([o.id, r2(o.x), r2(o.y), r2(o.z), (o.ht > 0.0) as u8, o.hp, o.k, o.mx,
+                        if o.yw.is_nan() { Value::Null } else { json!(r2(o.yw)) }, r2(o.at), r2(o.rr), o.rg as u8, o.sl, r2(o.sc), o.gr as u8])).collect();
     let p: Vec<Value> = g.pets.view().0.into_iter().filter(|o| near(o.x, o.z) || (!o.wild && o.o == l.name))
         .map(|o| json!([o.id, o.s, r2(o.x), r2(o.y), r2(o.z), r2(o.a), r2(o.amp), r2(o.grown), o.wild as u8, r2(o.hit), r2(o.rest)])).collect();
     let ar: Vec<Value> = g.mobs.all_arrows(&g.arrow_q).filter(|a| a.id > 0 && a.ghost != Some(l.id) && near(a.x, a.z)).take(60)
         .map(|a| json!([a.id, r2(a.x), r2(a.y), r2(a.z), r2(a.vx), r2(a.vy), r2(a.vz), a.k])).collect();
     let dr: Vec<Value> = g.drops.all(&g.drop_q).filter(|d| near(d.p[0], d.p[2])).take(120)
         .map(|d| json!([d.id, d.s.id, d.s.n, d.s.g, r2(d.p[0]), r2(d.p[1]), r2(d.p[2])])).collect();
+    // 叫出來的動物:房主的、其他客人的(這個客人自己的不送回去)。[主人, 主人那邊的編號, 種類, x, y, z, 面向, 剛出手]
+    let al: Vec<Value> = g.mobs.all_allies(&g.ally_q).filter(|a| near(a.x, a.z) && a.ghost.is_none_or(|k| k.0 != l.id)).take(30)
+        .map(|a| {
+            let (o, id) = a.ghost.unwrap_or((1, a.id));
+            json!([o, id, a.k, r2(a.x), r2(a.y), r2(a.z), r2(a.yaw), r2(a.at)])
+        }).collect();
     let mut pl = vec![me_row.clone()];
     for q in net.players.iter().filter(|q| q.id != l.id) {
         pl.push(json!([q.id, r2(q.p[0]), r2(q.p[1]), r2(q.p[2]), r2(q.a), r2(q.b), q.fly as u8, q.dead as u8, q.held, (q.ht > 0.0) as u8, q.cr as u8, q.j, q.lv, q.lk]));
     }
-    json!({"t": "ent", "m": m, "p": p, "ar": ar, "pl": pl, "dr": dr})
+    json!({"t": "ent", "m": m, "p": p, "ar": ar, "pl": pl, "dr": dr, "al": al})
 }
 
 fn drop_link(net: &mut Net, id: u32, why: &str) {
@@ -1142,6 +1340,8 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             if let (Some(f), Value::Object(l)) = (f.as_object_mut(), lists(g)) {
                 f.extend(l);
             }
+            // 這個客人上次在這個世界的任務(沒來過:null)
+            f["q"] = guest_quests(net, &g.saves.dir).get(&name).cloned().map_or(Value::Null, Value::String);
             send(&net.links[k], &json!({"t": "wel", "id": id, "col": col, "name": name, "host": net.name, "pvp": net.pvp, "players": roster,
                                         "x": wx, "y": wy, "z": wz, "gh": gh, "f": f}), false);
             net.players.push(Other::new(id, &name, col, s));
@@ -1150,6 +1350,15 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             net.sys(format!("👋 {name} 加入了"));
             bevy::log::info!("連線:{name} 加入了");
             net.say(format!("{name} 加入了"), false);
+        }
+        "qs" => {
+            // 客人在這個世界的任務改了:照他的名字記著,存檔時一起存
+            let t = txt(&m["q"]);
+            if t.len() <= 8000 {
+                let q = crate::village::Quests::from_text(&t).to_text();
+                guest_quests(net, &g.saves.dir).insert(name.clone(), q);
+                net.gq_dirty = true;
+            }
         }
         "me" => {
             let Some(q) = q else { return };
@@ -1225,11 +1434,18 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             }
             let to = int(&m["to"]) as u32;
             let d = (int(&m["d"]) as i32).clamp(1, 20);
+            // 房主看到的位置打得到才算(跟揮劍一樣遠,多留一點給延遲)
+            let at = if to == 1 { (!g.health.dead).then_some(me.body.pos) } else { net.players.iter().find(|o| o.id == to && !o.dead).map(|o| o.p) };
+            let Some(at) = at else { return };
+            if to == id || !near3(qp, at, crate::mobs::REACH + 2.0) {
+                return;
+            }
             if to == 1 {
                 let c = inv.creative;
                 g.health.hurt(d, Some((qp[0], qp[2])), &mut me.body, c);
+                net.hit_by = Some((name.clone(), 5.0));
             } else {
-                net.hurt(to, d, qp[0], qp[2], &name);
+                net.pvp_hurt(to, d, qp[0], qp[2], &name);
             }
         }
         "sleep" => {
@@ -1444,6 +1660,26 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
                 _ => {}
             }
         }
+        // 客人叫出來的動物:房主這邊照著畫,再轉給看得到的其他客人(entities)
+        "al" => {
+            let rows: Vec<AllyRow> = row(&m["l"]).iter().take(30).filter_map(ally_row).map(|a| (id, a.1, a.2, a.3, a.4, a.5)).collect();
+            let mut herd = g.herd();
+            put_allies(&mut herd, &mut net.ally_to, &rows, |o| o == id);
+        }
+        // 客人放了治療術(派系「聖光」):補到 6 格內的房主和其他客人
+        "heal" => {
+            let Some(qp) = qp else { return };
+            let n = (int(&m["n"]) as i32).clamp(1, HEAL_MAX);
+            let said = pt(m).filter(|p| (0..3).map(|i| (p[i] - qp[i]).powi(2)).sum::<f32>() < 16.0).unwrap_or(qp);
+            if !g.health.dead && near3(me.body.pos, said, HEAL_R) {
+                g.health.hp = (g.health.hp + n).min(g.health.max);
+                inv.show_hint(format!("{name} 的治療術補了 {n} 點血"), 1.5);
+                let p = me.body.pos;
+                g.fx.puff(&crate::mobs::Puff::glyph([p[0], p[1] + 0.6, p[2]], 0x8fe0a0, 6, 0.8, 1.4));
+            }
+            let ps: Vec<(u32, [f32; 3], bool)> = net.players.iter().map(|q| (q.id, q.p, q.dead)).collect();
+            heal_guests(net, &mut g.fx, &ps, said, n, &name, Some(id));
+        }
         // 客人那邊的特效:房主這邊也放,再轉給其他人
         "fx" => {
             for s in fx_of(m) {
@@ -1545,6 +1781,23 @@ fn guest_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, 
         {
             let (pu, ri) = fx_rows(&sent.iter().collect::<Vec<_>>());
             send(h, &json!({"t": "fx", "pu": pu, "ri": ri}), true);
+        }
+        // 自己叫出來的動物:給房主和其他人看(都走了再說一次,這次不能掉)
+        let al = own_allies(g, net.id);
+        if (!al.is_empty() || net.al_sent)
+            && let Some(h) = net.links.first()
+        {
+            let gone = al.is_empty();
+            send(h, &json!({"t": "al", "l": al}), !gone);
+            net.al_sent = !gone;
+        }
+        // 任務改了:告訴房主,他照你的名字存在他的世界
+        let qt = g.quests.to_text();
+        if qt != net.q_sent
+            && let Some(h) = net.links.first()
+        {
+            send(h, &json!({"t": "qs", "q": qt}), false);
+            net.q_sent = qt;
         }
         let e: Vec<i32> = scan(net, &g.world).into_iter().flat_map(|(_, v)| v).collect();
         let Some(h) = net.links.first() else { return };
@@ -1669,6 +1922,16 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
                 }
                 net.leave = Some("兩邊的地形不一樣(遊戲版本不同),連不起來".into());
                 return;
+            }
+            // 任務用房主幫你存的那份(自己世界的剛剛存好了,回去時讀回來)。
+            // 第一次來:主線、見面禮照自己的帶進來,村民每天的任務從頭開始
+            if let Some(t) = m["f"]["q"].as_str() {
+                *g.quests = crate::village::Quests::from_text(t);
+                net.q_sent = g.quests.to_text();
+            } else {
+                g.quests.list.retain(|q| !q.id.starts_with('d'));
+                g.quests.day = [None; 4];
+                net.q_sent = String::new();
             }
             arrive(net, g, inv, me, &m["f"], wipe);
         }
@@ -1796,10 +2059,21 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
             let from = (m["fx"].is_number() && m["fz"].is_number()).then(|| (num(&m["fx"]), num(&m["fz"])));
             let c = inv.creative;
             g.health.hurt(d, from, &mut me.body, c);
+            if int(&m["pv"]) == 1 {
+                let by: String = txt(&m["by"]).chars().take(10).collect();
+                if !by.is_empty() {
+                    net.hit_by = Some((by, 5.0));
+                }
+            }
         }
         "heal" => {
             if !g.health.dead {
-                g.health.hp = (g.health.hp + (int(&m["n"]) as i32).clamp(1, 20)).min(g.health.max);
+                let n = (int(&m["n"]) as i32).clamp(1, HEAL_MAX);
+                g.health.hp = (g.health.hp + n).min(g.health.max);
+                let by: String = txt(&m["by"]).chars().take(10).collect();
+                if !by.is_empty() {
+                    inv.show_hint(format!("{by} 的治療術補了 {n} 點血"), 1.5);
+                }
             }
         }
         "give" => {
@@ -1963,7 +2237,17 @@ fn ent(net: &mut Net, g: &mut Game, m: &Value) {
         if int(&r[7]) > 0 {
             o.mx = int(&r[7]) as i32;
         }
-        net.mob_to.insert(id, p);
+        let mut yw = f32::NAN;
+        if r.len() >= 15 {
+            yw = r[8].as_f64().map_or(f32::NAN, |v| v as f32);
+            o.at = num(&r[9]).clamp(0.0, 1.0);
+            o.rr = num(&r[10]).clamp(0.0, 5.0);
+            o.rg = int(&r[11]) != 0;
+            o.sl = int(&r[12]).clamp(0, 2) as u8;
+            o.sc = num(&r[13]).clamp(-1.0, 30.0);
+            o.gr = int(&r[14]) != 0;
+        }
+        net.mob_to.insert(id, (p, yw));
     }
     for i in (0..herd.list.len()).rev() {
         if !seen.contains(&herd.list[i].id) {
@@ -1998,6 +2282,10 @@ fn ent(net: &mut Net, g: &mut Game, m: &Value) {
             herd.kill_arrow(i);
         }
     }
+    // 房主和其他客人叫出來的動物(自己叫的不動)
+    let me_id = net.id;
+    let rows: Vec<AllyRow> = row(&m["al"]).iter().take(60).filter_map(|r| ally_row(r)).filter(|a| a.0 != me_id).collect();
+    put_allies(&mut herd, &mut net.ally_to, &rows, |o| o != me_id);
     drop(herd);
     // 動物
     seen.clear();
@@ -2167,6 +2455,34 @@ fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, f: &Value, wi
     inv.toast(format!("來到了 {host} 的世界"));
 }
 
+/// 別人叫出來的動物:主人已經不在了(離開、關了房間)就拿掉
+fn prune_ghosts(net: &mut Net, g: &mut Game) {
+    let role = net.role;
+    let links = &net.links;
+    let gone = |o: u32| match role {
+        Role::Alone => true,
+        Role::Host => !links.iter().any(|l| l.ready && l.id == o),
+        Role::Guest => false,
+    };
+    if !g.mobs.all_allies(&g.ally_q).any(|a| a.ghost.is_some_and(|k| gone(k.0))) {
+        return;
+    }
+    let mut herd = g.herd();
+    let mut keys = Vec::new();
+    for i in (0..herd.allies.len()).rev() {
+        if let Some(k) = herd.allies[i].ghost
+            && gone(k.0)
+        {
+            herd.kill_ally(i);
+            keys.push(k);
+        }
+    }
+    drop(herd);
+    for k in keys {
+        net.ally_to.remove(&k);
+    }
+}
+
 /// 其他人、客人那邊的怪物、動物、地上的東西:滑到最後看到的地方(太遠就直接過去)
 fn smooth(net: &mut Net, g: &mut Game, dt: f32) {
     let k = (dt * 12.0).min(1.0);
@@ -2186,16 +2502,40 @@ fn smooth(net: &mut Net, g: &mut Game, dt: f32) {
         q.t = (q.t + mv * 4.5) % 6283.185;
         q.ht = (q.ht - dt).max(0.0);
     }
+    // 別人叫出來的動物(房主、客人都有)
+    if !net.ally_to.is_empty() {
+        for mut a in g.ally_q.iter_mut() {
+            let Some(key) = a.ghost else { continue };
+            let Some(&(t, yaw)) = net.ally_to.get(&key) else { continue };
+            let (ox, oz) = (a.x, a.z);
+            if (t[0] - a.x).hypot(t[2] - a.z) > 8.0 {
+                (a.x, a.y, a.z) = (t[0], t[1], t[2]);
+            } else {
+                a.x += (t[0] - a.x) * k;
+                a.y += (t[1] - a.y) * k;
+                a.z += (t[2] - a.z) * k;
+            }
+            a.yaw = ang(a.yaw, yaw, k);
+            let mv = (a.x - ox).hypot(a.z - oz);
+            a.ws += mv * 5.0;
+            a.moving = mv > 1e-4;
+        }
+    }
     if !net.guest() {
         return;
     }
     for o in g.herd().list.iter_mut() {
-        let Some(t) = net.mob_to.get(&o.id) else { continue };
+        let Some(&(t, yw)) = net.mob_to.get(&o.id) else { continue };
         let (ox, oz) = (o.x, o.z);
         o.x += (t[0] - o.x) * k;
         o.y += (t[1] - o.y) * k;
         o.z += (t[2] - o.z) * k;
         o.ht = (o.ht - dt).max(0.0);
+        // 動作:房主 0.1 秒傳一次,中間自己倒數
+        o.at = (o.at - dt).max(0.0);
+        o.rr = (o.rr - dt).max(0.0);
+        o.sc -= dt;
+        o.yw = if yw.is_nan() { f32::NAN } else if o.yw.is_nan() { yw } else { ang(o.yw, yw, k) };
         let mv = (o.x - ox).hypot(o.z - oz);
         o.ws += mv * 5.0;
         o.moving = mv > 1e-4;
@@ -2308,6 +2648,25 @@ mod tests {
         let b = [Slot::new(5, 20), Slot::new(8, 2), Slot::EMPTY, Slot::EMPTY];
         assert_eq!(delta(&a, &b), vec![(5, 0, -7), (8, 0, -2), (9, 4, 1)]);
         assert!(delta(&a, &a).is_empty());
+    }
+
+    /// 客人的任務存檔:寫出去再讀回來一樣;名字開頭是 @ 也不會亂
+    #[test]
+    fn guest_quests_roundtrip() {
+        let mut a = crate::village::Quests::default();
+        a.ch = 2;
+        a.gift = true;
+        a.day[1] = Some(7);
+        a.accept("m2");
+        let mut net = Net::default();
+        net.gq = Some([("小明".to_string(), a.to_text()), ("@阿花".to_string(), crate::village::Quests::default().to_text())].into());
+        net.gq_dirty = true;
+        let t = net.guest_quests_text().unwrap();
+        assert!(net.guest_quests_text().is_none());
+        let m = gq_from(&t);
+        assert_eq!(m.len(), 2);
+        assert_eq!(crate::village::Quests::from_text(&m["小明"]), a);
+        assert_eq!(crate::village::Quests::from_text(&m["@阿花"]), crate::village::Quests::default());
     }
 }
 
