@@ -356,26 +356,44 @@ fn tool_sprite(kind: items::Tool, col: C) -> Icon {
 }
 
 fn pail(fill: u8) -> Icon {
+    // 銅壺:圓肚子、短脖子,肩上接一條竹提把;壺口看得到裝了什麼
     sprite(|s| {
-        for y in 6..14 {
-            for x in 3..13 {
-                let w = 5.0 - (y - 6) as f32 * 0.25;
-                if (x as f32 - 7.5).abs() <= w {
-                    s.set(x as f32, y as f32, if x < 6 { [200.0, 204.0, 210.0] } else { [150.0, 154.0, 162.0] });
+        // 提把先畫,壺身蓋在上面
+        for q in 0..=24 {
+            let a = std::f32::consts::PI * (1.0 + q as f32 / 24.0);
+            s.set((7.5 + a.cos() * 5.2).round(), (8.0 + a.sin() * 7.0).round(), [176.0, 150.0, 84.0]);
+        }
+        for y in 7..15 {
+            for x in 2..14 {
+                let (xf, yf) = (x as f32, y as f32);
+                if ((xf - 7.5) / 5.6).hypot((yf - 10.8) / 4.0) >= 1.0 {
+                    continue;
                 }
+                let l = (xf - 4.5).hypot(yf - 8.5);
+                let c = if l < 1.6 { [240.0, 186.0, 132.0] } else if xf < 7.0 { [214.0, 140.0, 86.0] } else if xf < 11.0 { [184.0, 108.0, 64.0] } else { [138.0, 76.0, 46.0] };
+                s.set(xf, yf, c);
             }
         }
+        // 肚子上一圈箍
         for x in 3..13 {
-            let c = match fill {
-                1 => if x % 3 != 0 { [60.0, 120.0, 220.0] } else { [120.0, 180.0, 250.0] },
-                2 => if x % 3 != 0 { [236.0, 88.0, 22.0] } else { [255.0, 196.0, 70.0] },
-                _ => [90.0, 94.0, 100.0],
-            };
-            s.set(x as f32, 6.0, c);
+            s.set(x as f32, 11.0, [120.0, 66.0, 40.0]);
         }
-        for q in 0..9 {
-            let q = q as f32;
-            s.set(3.5 + q, 5.0 - (q / 8.0 * std::f32::consts::PI).sin() * 3.0, [120.0, 124.0, 130.0]);
+        // 脖子和壺口
+        for y in 5..7 {
+            for x in 6..10 {
+                s.set(x as f32, y as f32, if x < 8 { [214.0, 140.0, 86.0] } else { [162.0, 94.0, 56.0] });
+            }
+        }
+        for x in 5..11 {
+            s.set(x as f32, 4.0, [196.0, 122.0, 74.0]);
+        }
+        for x in 6..10 {
+            let c = match fill {
+                1 => if x % 2 == 0 { [60.0, 120.0, 220.0] } else { [120.0, 180.0, 250.0] },
+                2 => if x % 2 == 0 { [236.0, 88.0, 22.0] } else { [255.0, 196.0, 70.0] },
+                _ => [70.0, 40.0, 26.0],
+            };
+            s.set(x as f32, 4.0, c);
         }
     })
 }
@@ -535,21 +553,29 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
     );
     m.insert(
         items::DIAMOND_ITEM,
+        // 翠玉:一顆勾玉(大圓的一半 + 上面的頭 - 下面挖掉),頭上有穿繩的洞
         sprite(|s| {
-            for y in 2..14 {
-                for x in 2..14 {
-                    let (xf, yf) = (x as f32, y as f32);
-                    let d = (xf - 7.5).abs() + (yf - 6.0).abs() * if y < 6 { 2.2 } else { 1.1 };
-                    if d < 6.0 {
-                        let c = if y < 6 {
-                            [200.0, 255.0, 250.0]
-                        } else if x < 7 {
-                            [110.0, 236.0, 228.0]
-                        } else {
-                            [60.0, 190.0, 190.0]
-                        };
-                        s.set(xf, yf, c);
+            let (r, hr, br) = (6.8f32, 6.8 * 0.58, 6.8 * 0.44);
+            let (ca, sa) = ((-0.35f32).cos(), (-0.35f32).sin());
+            for y in 0..16 {
+                for x in 0..16 {
+                    let (xf, yf) = (x as f32 + 0.5 - 8.0, y as f32 + 0.5 - 8.0);
+                    let (u, v) = (xf * ca + yf * sa, -xf * sa + yf * ca);
+                    let head = (u + 0.3).hypot(v + r - hr);
+                    let inside = (u.hypot(v) < r && u < 0.4 && u.hypot(v - (r - br)) >= br) || head < hr;
+                    if !inside || head < 1.0 {
+                        continue;
                     }
+                    let c = if (u + 2.2).hypot(v + r - hr + 1.4) < 1.2 {
+                        [184.0, 240.0, 202.0]
+                    } else if x + y < 14 {
+                        [112.0, 208.0, 148.0]
+                    } else if x + y < 20 {
+                        [80.0, 172.0, 118.0]
+                    } else {
+                        [48.0, 130.0, 90.0]
+                    };
+                    s.set(x as f32, y as f32, c);
                 }
             }
         }),
@@ -581,7 +607,7 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
     for k in 0..5 {
         m.insert(items::MAT0 + k as Id, mat_icon(k));
     }
-    const TIER_C: [C; 5] = [[0.0; 3], [168.0, 128.0, 76.0], [140.0, 140.0, 140.0], [226.0, 226.0, 226.0], [96.0, 226.0, 216.0]];
+    const TIER_C: [C; 5] = [[0.0; 3], [168.0, 128.0, 76.0], [140.0, 140.0, 140.0], [226.0, 226.0, 226.0], [96.0, 196.0, 138.0]];
     for id in items::all() {
         if let Some((k, t)) = items::info(id).tool {
             m.insert(id, tool_sprite(k, TIER_C[t as usize]));
@@ -777,12 +803,17 @@ fn art_icons(m: &mut HashMap<Id, Icon>) {
             continue;
         }
         if let Some(ic) = m.get_mut(&id) {
-            *ic = Icon { size: ART_SIZE, rgba: r[1..].to_vec() };
+            let mut rgba = r[1..].to_vec();
+            if id == DIAMOND as Id {
+                crate::textures::jade_px(&mut rgba);
+            }
+            *ic = Icon { size: ART_SIZE, rgba };
         }
     }
 }
 
-const MAT_COL: [C; 5] = [[110.0, 206.0, 94.0], [112.0, 150.0, 60.0], [236.0, 164.0, 56.0], [255.0, 110.0, 32.0], [150.0, 214.0, 255.0]];
+/// 各區的顏色(召喚石中間透出來的光):傘紙紅、天狗靛藍、砂丘金、火山橘、雪山冰藍
+const MAT_COL: [C; 5] = [[212.0, 72.0, 66.0], [88.0, 104.0, 190.0], [236.0, 164.0, 56.0], [255.0, 110.0, 32.0], [150.0, 214.0, 255.0]];
 
 /// 網頁版 matIcon
 fn mat_icon(k: usize) -> Icon {

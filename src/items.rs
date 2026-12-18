@@ -171,10 +171,10 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
         }
     }
     it.insert(CAN, m("澆水壺", 1, 0));
-    it.insert(BUCKET, m("竹筒", 1, 0));
-    it.insert(WATER_BUCKET, m("裝水的竹筒", 1, 0));
+    it.insert(BUCKET, m("銅壺", 1, 0));
+    it.insert(WATER_BUCKET, m("裝水的銅壺", 1, 0));
     it.insert(FERT, m("肥料", 0, 4));
-    it.insert(LAVA_BUCKET, m("岩漿陶壺", 1, 0));
+    it.insert(LAVA_BUCKET, m("裝岩漿的銅壺", 1, 0));
     for (k, (name, sell)) in MATS.iter().enumerate() {
         it.insert(MAT0 + k as Id, m(name, 0, *sell));
     }
@@ -745,7 +745,7 @@ fn how0(id: Id) -> String {
         DARK_CORE => "怪物掉的,可以做竹燈籠和肥料",
         STICK => "做工具和竹燈籠的材料",
         COAL_ITEM => "做竹燈籠的材料",
-        IRON_INGOT => "做銅工具、竹筒、澆水壺、灑水器",
+        IRON_INGOT => "做銅工具、銅壺、澆水壺、灑水器",
         DIAMOND_ITEM => "做翠玉工具和高級灑水器,也很值錢",
         STAFF => "陰陽師的錫杖:近戰每下 3 點傷害",
         SCROLL => "右鍵讀:經驗 +40",

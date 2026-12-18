@@ -1228,7 +1228,11 @@ fn movement(
             (false, false) => 5.0,
         } * if me.body.flying { 1.0 } else { 1.0 + g.rpg.eff(rpg::Ef::Ms) + g.rpg.g(gear::Stat::Spd) / 100.0 }
             * if g.farm.buff(farm::Fx::Run) { 1.35 } else { 1.0 }
-            * if snow_slows(&g.world, &g.clock, &me.body) { weather::SNOW_WALK } else { 1.0 };
+            * if snow_slows(&g.world, &g.clock, &me.body) { weather::SNOW_WALK } else { 1.0 }
+            * if g.health.web > 0.0 && !me.body.flying { 0.45 } else { 1.0 };
+        if g.health.web > 2.4 {
+            inv.show_hint("被蛛絲黏住了,走不快", 1.5);
+        }
         let lift = if !me.body.flying || dead {
             0.0
         } else if keys.pressed(KeyCode::Space) {
@@ -2801,7 +2805,7 @@ fn screenshot_and_quit(
                 inv.chest = Some([x, y, z]);
             }
             // mobs:清出一塊平地(只在示範用的世界)
-            if want.contains("mobs") || want.contains("fight") || want.split(',').any(|x| matches!(x, "pets" | "petfeed" | "eggs" | "poses" | "crowd" | "wings" | "fly" | "wall" | "flank" | "roar" | "petplay" | "blocks" | "lantern")) {
+            if want.contains("mobs") || want.contains("fight") || want.split(',').any(|x| matches!(x, "pets" | "petfeed" | "eggs" | "poses" | "crowd" | "wings" | "fly" | "wall" | "flank" | "roar" | "boss" | "shots" | "petplay" | "blocks" | "lantern")) {
                 let p = me.body.pos.map(|v| v.floor() as i32);
                 for x in p[0] - 10..=p[0] + 10 {
                     for z in p[2] - 10..=p[2] + 10 {
@@ -3185,6 +3189,28 @@ fn screenshot_and_quit(
                 m.ht = if k == 4 { 0.2 } else { 0.0 };
                 m.moving = k % 2 == 0;
                 m.ws += 0.05;
+            }
+        }
+        // shots:輪入道的火輪(下排,往旁邊滾)和土蜘蛛的蛛絲(上排)擺在前面,每幀放回原位
+        if want.split(',').any(|x| x == "shots") {
+            let base = me.yaw + std::f32::consts::PI;
+            let p = me.body.pos;
+            let Game { mobs, mob_q, arrow_q, ally_q, .. } = &mut g;
+            let mut herd = mobs::herd(mobs, mob_q, arrow_q, ally_q);
+            while herd.arrows.len() < 6 {
+                let mut a = mobs::Arrow::new(p, [0.0; 3], 999.0, 0);
+                a.mob = true;
+                a.k = if herd.arrows.len() < 3 { 4 } else { 3 };
+                herd.arrows.push(mobs::Held::New(a));
+            }
+            for (i, a) in herd.arrows.iter_mut().enumerate() {
+                let o = (i % 3) as f32 - 1.0;
+                let (d, ang) = (4.5, base + o * 0.35);
+                (a.x, a.z) = (p[0] + ang.sin() * d, p[2] + ang.cos() * d);
+                a.y = if a.k == 4 { p[1] + 0.45 } else { p[1] + 1.8 };
+                // 火輪往旁邊滾(看得到整個環),蛛絲朝你飛
+                (a.vx, a.vy, a.vz) = if a.k == 4 { (ang.cos() * 0.01, 0.0, -ang.sin() * 0.01) } else { (-ang.sin() * 0.01, 0.0, -ang.cos() * 0.01) };
+                a.life = 999.0;
             }
         }
         // poses:四隻同一種怪物(VOXEL_POSE_K,預設 0)排一排:走路、出手、剛被打、截圖前 0.45 秒打倒(倒下中)

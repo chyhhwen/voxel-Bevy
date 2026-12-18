@@ -211,7 +211,7 @@ pub fn make() -> Vec<u8> {
     for (id, seed, col, hi, lo) in [
         (COAL, 51, rgb(40., 40., 42.), rgb(70., 70., 74.), rgb(24., 24., 26.)),
         (IRON, 52, rgb(214., 172., 142.), rgb(236., 204., 178.), rgb(168., 124., 96.)),
-        (DIAMOND, 53, rgb(92., 226., 220.), rgb(196., 255., 250.), rgb(36., 160., 164.)),
+        (DIAMOND, 53, rgb(84., 184., 120.), rgb(176., 236., 190.), rgb(40., 122., 82.)),
     ] {
         let mut rr = Rng::new(seed);
         // 網頁版的順序:先決定石頭斑和礦點,再畫像素
@@ -318,6 +318,17 @@ pub fn make() -> Vec<u8> {
 /// 玩家自己畫的方塊貼圖(assets/art/blocks.bin):每塊 1 byte 方塊編號 + 上、側、下三面(各 16×16 RGBA,橫排成 48×16)。
 /// 蓋過上面程式畫的;同一層被兩面共用時只寫第一次(例如火山岩三面同一層)。
 const ART: &[u8] = include_bytes!("../assets/art/blocks.bin");
+/// 你畫的翠玉礦是青色的寶石;這裡把青色的點換成翠玉的綠(綠不變,藍往紅靠),石頭不動
+pub fn jade_px(px: &mut [u8]) {
+    for p in px.chunks_exact_mut(4) {
+        let (r, g, b) = (p[0] as f32, p[1] as f32, p[2] as f32);
+        if p[3] > 0 && b > r + 30.0 && g > r + 30.0 {
+            p[0] = (r * 0.9) as u8;
+            p[2] = (r + (g - r) * 0.45) as u8;
+        }
+    }
+}
+
 fn apply_art(t: &mut Tex) {
     let rec = 1 + 48 * 16 * 4;
     let mut done = [false; LAYERS];
@@ -338,6 +349,9 @@ fn apply_art(t: &mut Tex) {
                     let s = (y * 48 + f * 16 + x) * 4;
                     let d = (l * TEX * TEX + y * TEX + x) * 4;
                     t.data[d..d + 4].copy_from_slice(&px[s..s + 4]);
+                    if b == DIAMOND {
+                        jade_px(&mut t.data[d..d + 4]);
+                    }
                 }
             }
         }

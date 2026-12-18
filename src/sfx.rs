@@ -347,7 +347,7 @@ pub fn watch(
     for a in &arrow_q {
         let p = [a.x, a.y, a.z];
         if !s.arrows.contains_key(&a.id) {
-            sfx.at(if a.k > 0 { Snd::Cast } else { Snd::Bow }, p);
+            sfx.at(if matches!(a.k, 1 | 2 | 4) { Snd::Cast } else { Snd::Bow }, p);
         }
         arrows.insert(a.id, p);
     }

@@ -2974,3 +2974,43 @@ fn dump_block_textures() {
     }
     std::fs::write(format!("{dir}/list.tsv"), list).unwrap();
 }
+
+#[test]
+fn spider_spits_silk_and_wheel_rolls_on_the_ground() {
+    let w = flat_world(2, 10);
+    let e = env(&w, false, false, &dark);
+    // 土蜘蛛:吐蛛絲,打到會黏住(走路變慢)
+    let mut mm = Mobs::new(5);
+    let mut m = mobs::Herd::alone(&mut mm);
+    m.add(Mobs::boss_kind(2), [16.5, 11.0, 8.5]);
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let mut hp = Health::default();
+    let (mut silk, mut stuck) = (0, false);
+    for _ in 0..800 {
+        hp.hp = mobs::HP_MAX;
+        let mut o = Out::default();
+        physics::step(e.world, &mut me, 0.02, 0.0, 0.0, 0.0, 4.3, 0.0);
+        m.tick(&e, &mut me, &mut hp, 0.02, &mut o);
+        silk = silk.max(m.arrows.iter().filter(|a| a.k == 3).count());
+        stuck |= hp.web > 0.0;
+    }
+    assert!(silk > 0 && stuck, "吐了 {silk} 團蛛絲,黏住 {stuck}");
+    // 輪入道:火輪貼著地滾(中心離地 0.45),一路滾過來
+    let mut mm = Mobs::new(6);
+    let mut m = mobs::Herd::alone(&mut mm);
+    m.add(Mobs::boss_kind(3), [22.5, 11.0, 8.5]);
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let mut hp = Health::default();
+    let (mut n, mut far) = (0, 0.0f32);
+    for _ in 0..800 {
+        hp.hp = mobs::HP_MAX;
+        let mut o = Out::default();
+        m.tick(&e, &mut me, &mut hp, 0.02, &mut o);
+        for a in m.arrows.iter().filter(|a| a.k == 4) {
+            n += 1;
+            assert!((a.y - 11.45).abs() < 0.05, "火輪貼著地:y {}", a.y);
+            far = far.max(22.5 - a.x);
+        }
+    }
+    assert!(n > 0 && far > 3.0, "火輪 {n} 幀,滾了 {far} 格");
+}

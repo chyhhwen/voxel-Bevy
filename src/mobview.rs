@@ -988,6 +988,31 @@ pub struct MobLook {
     glow: Handle<StandardMaterial>,
     fire_mesh: Handle<Mesh>,
     fire_mat: Handle<StandardMaterial>,
+    /// 土蜘蛛的蛛絲球、輪入道的火輪
+    silk_mesh: Handle<Mesh>,
+    silk_mat: Handle<StandardMaterial>,
+    wheel_mesh: Handle<Mesh>,
+    wheel_mat: Handle<StandardMaterial>,
+}
+
+/// 火輪:外圈橘紅、裡圈黃的兩個八角方環。顏色畫在頂點上,朝前後的面亮、朝外和朝裡的面暗(不受光也看得出一面一面)
+fn wheel_mesh() -> Mesh {
+    let ring = |inner: f32, outer: f32, c: [f32; 3]| {
+        let mut m = Torus::new(inner, outer).mesh().minor_resolution(4).major_resolution(8).build();
+        let cols: Vec<[f32; 4]> = match m.attribute(Mesh::ATTRIBUTE_NORMAL) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x3(ns)) => ns.iter().map(|n| {
+                let k = 0.62 + 0.38 * n[1].abs();
+                // 頂點顏色是線性的,換算一下才不會變淡
+                [(c[0] * k).powf(2.2), (c[1] * k).powf(2.2), (c[2] * k).powf(2.2), 1.0]
+            }).collect(),
+            _ => vec![],
+        };
+        m.insert_attribute(Mesh::ATTRIBUTE_COLOR, cols);
+        m
+    };
+    let mut m = ring(0.3, 0.46, [1.0, 0.4, 0.1]);
+    let _ = m.merge(&ring(0.18, 0.3, [1.0, 0.82, 0.3]));
+    m
 }
 
 pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
@@ -1004,6 +1029,11 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
     look.arrow_mat = mats.add(StandardMaterial { base_color: Color::srgb_u8(0xd9, 0xd2, 0xc0), unlit: true, ..default() });
     look.fire_mesh = meshes.add(Cuboid::new(0.32, 0.32, 0.32));
     look.fire_mat = mats.add(StandardMaterial { base_color: Color::srgb(1.0, 0.62, 0.2), unlit: true, ..default() });
+    look.silk_mesh = meshes.add(Cuboid::new(0.26, 0.26, 0.26));
+    look.silk_mat = mats.add(StandardMaterial { base_color: Color::srgb_u8(0xf4, 0xf2, 0xea), unlit: true, ..default() });
+    // 八角形的方環(跟方塊世界搭)
+    look.wheel_mesh = meshes.add(wheel_mesh());
+    look.wheel_mat = mats.add(StandardMaterial { unlit: true, ..default() });
     commands.insert_resource(look);
     commands.spawn((
         DirectionalLight { shadow_maps_enabled: true, illuminance: 0.0, ..default() },
@@ -1219,7 +1249,12 @@ pub fn sync(
     for mut a in st.born_arrows.drain(..) {
         st.aseq += 1;
         a.id = st.aseq;
-        let (mesh, mat) = if a.k > 0 { (&ml.fire_mesh, &ml.fire_mat) } else { (&ml.arrow_mesh, &ml.arrow_mat) };
+        let (mesh, mat) = match a.k {
+            0 => (&ml.arrow_mesh, &ml.arrow_mat),
+            3 => (&ml.silk_mesh, &ml.silk_mat),
+            4 => (&ml.wheel_mesh, &ml.wheel_mat),
+            _ => (&ml.fire_mesh, &ml.fire_mat),
+        };
         commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), Transform::from_xyz(a.x, a.y, a.z), Visibility::Hidden, ArrowView, a));
     }
 }
@@ -1303,8 +1338,15 @@ pub fn place(
     }
     for (a, mut t0, mut vis) in &mut arrow_q {
         let pos = Vec3::new(a.x, a.y, a.z);
-        if a.k > 0 {
-            // 火球、流星:發光的橘色方塊(會轉)
+        if a.k == 4 {
+            // 火輪:直立的環,朝前進方向滾
+            let dir = Vec3::new(a.vx, 0.0, a.vz).normalize_or(Vec3::Z);
+            let look = Transform::IDENTITY.looking_to(dir, Vec3::Y).rotation;
+            let rot = look * Quat::from_rotation_x(-t * 20.0) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+            *t0 = Transform { translation: pos, rotation: rot, scale: Vec3::ONE };
+            *vis = Visibility::Visible;
+        } else if a.k > 0 {
+            // 火球、流星、蛛絲球:發光的方塊(會轉)
             let sc = if a.k == 2 { 2.2 } else { 1.0 };
             *t0 = Transform { translation: pos, rotation: Quat::from_euler(EulerRot::XYZ, t * 7.0, t * 5.0, 0.0), scale: Vec3::splat(sc) };
             *vis = Visibility::Visible;

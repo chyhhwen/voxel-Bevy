@@ -811,7 +811,7 @@ fn entities(net: &Net, g: &Game, who: u32, at: [f32; 3], me_row: &Value) -> Valu
     let p: Vec<Value> = g.pets.view().0.into_iter().filter(|o| near(o.x, o.z))
         .map(|o| json!([o.id, o.s, r2(o.x + OFF), r2(o.y), r2(o.z + OFF), r2(o.a), r2(o.amp), r2(o.grown), o.wild as u8, 0])).collect();
     let ar: Vec<Value> = g.mobs.all_arrows(&g.arrow_q).filter(|a| near(a.x, a.z))
-        .map(|a| json!([r2(a.x + OFF), r2(a.y), r2(a.z + OFF), r2(a.vx), r2(a.vy), r2(a.vz), (a.k > 0) as u8])).collect();
+        .map(|a| json!([r2(a.x + OFF), r2(a.y), r2(a.z + OFF), r2(a.vx), r2(a.vy), r2(a.vz), matches!(a.k, 1 | 2 | 4) as u8])).collect();
     let mut pl = vec![me_row.clone()];
     for q in net.players.iter().filter(|q| q.id != who) {
         pl.push(json!([q.id, r2(q.p[0] + OFF), r2(q.p[1]), r2(q.p[2] + OFF), r2(q.a), r2(q.b), q.fly as u8, q.dead as u8, q.held, (q.ht > 0.0) as u8, q.cr as u8, q.j, q.lv, q.lk]));

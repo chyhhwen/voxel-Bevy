@@ -138,7 +138,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **中文字型是子集**:畫面要加不常用的字,要重做 `assets/fonts/voxel-tc.otf` 的子集,不然會顯示空白。
 - **連線版本 `NET_VER = 7`**:網頁版改版本號,`mp.rs` 也要改。
 - **連線測試**:`tests/net/` 是假的網頁版玩家。先在那裡 `npm install`,再 `bash tests/net/run.sh host` 或 `guest`。
-- **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`、`wall`、`flank`、`roar`、`petplay`…),`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。拍怪物用 `VOXEL_TOD=0.268`,太陽太高會把怪物曬死。
+- **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`、`wall`、`flank`、`roar`、`petplay`、`shots`…),`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。拍怪物用 `VOXEL_TOD=0.268`,太陽太高會把怪物曬死。
 
 </details>
 

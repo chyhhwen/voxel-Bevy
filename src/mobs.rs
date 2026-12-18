@@ -43,7 +43,7 @@ pub struct Kind {
     pub boss: Option<Boss>,
 }
 
-/// Boss 的招式。sk:1 跳起來砸地(sd 傷害,落地 4.5 格內)· 2 叫兩隻地區的怪物 · 3 一排箭(an 支、ad 傷害)
+/// Boss 的招式。sk:1 跳起來砸地(sd 傷害,落地 4.5 格內)· 2 叫兩隻地區的怪物 · 3 射一排(an 個、ad 傷害;土蜘蛛吐絲、輪入道滾火輪、其他射冰柱)
 #[derive(Clone, Copy, Debug)]
 pub struct Boss {
     pub sk: u8,
@@ -410,7 +410,7 @@ pub struct Arrow {
     pub d: i32,
     /// 稻草弓手射的(穿過怪物、打你)
     pub mob: bool,
-    /// 0 箭 · 1 火球 · 2 流星(火球不會掉、碰到東西就爆開)
+    /// 0 箭 · 1 火球 · 2 流星(火球不會掉、碰到東西就爆開)· 3 蛛絲(打到會黏住變慢)· 4 火輪(貼著地滾)
     pub k: u8,
     /// 爆炸範圍
     pub br: f32,
@@ -474,6 +474,8 @@ pub struct Health {
     pub saved: bool,
     /// 盾牆、光盾擋下來了:要冒的粒子顏色(main 拿去畫)
     pub guard: Option<u32>,
+    /// 被土蜘蛛的蛛絲黏住還剩幾秒(走路變慢)
+    pub web: f32,
 }
 
 impl Default for Health {
@@ -495,6 +497,7 @@ impl Default for Health {
             ud_cd: 0.0,
             saved: false,
             guard: None,
+            web: 0.0,
         }
     }
 }
@@ -567,6 +570,7 @@ impl Health {
         self.hurt_t = (self.hurt_t - h).max(0.0);
         self.shake_t = (self.shake_t - h).max(0.0);
         self.wall = (self.wall - h).max(0.0);
+        self.web = (self.web - h).max(0.0);
         self.ud_cd = (self.ud_cd - h).max(0.0);
         if self.ward > 0.0 {
             self.ward = (self.ward - h).max(0.0);
@@ -1749,17 +1753,26 @@ impl<'a> Herd<'a> {
                     }
                 }
                 Some(BossDo::Volley(b)) => {
-                    // 一排箭,射向你
-                    let y0 = my_ + 0.7 * kd.h() * kd.sy;
+                    // 射向你的一排:土蜘蛛吐蛛絲(黏住變慢)、輪入道滾火輪(貼著地滾)、其他射冰柱
+                    let ak = match kd.reg { 2 => 3, 3 => 4, _ => 0 };
+                    let y0 = if ak == 4 { my_ + 0.45 } else { my_ + 0.7 * kd.h() * kd.sy };
                     let (dx, dy, dz) = (tp[0] - mx_, tp[1] + 1.2 - y0, tp[2] - mz_);
                     let dd = dx.hypot(dz).max(1e-6);
-                    let (v, t) = (18.0, dd / 18.0);
                     let (ux, uz) = (dx / dd, dz / dd);
+                    // 速度、往上拋(重力不同:箭 16、蛛絲 8、火輪貼地)、散開的角度、飛多久
+                    let (v, g, spread, life) = match ak {
+                        3 => (14.0, 8.0, 0.16, 3.0),
+                        4 => (9.0, 0.0, 0.35, 4.5),
+                        _ => (18.0, 16.0, 0.2, 3.0),
+                    };
+                    let t = dd / v;
+                    let vy = if ak == 4 { 0.0 } else { dy / t + g * 0.5 * t };
                     for j in 0..b.an {
-                        let o = (j as f32 - (b.an as f32 - 1.0) / 2.0) * 0.2;
+                        let o = (j as f32 - (b.an as f32 - 1.0) / 2.0) * spread;
                         let (c, s) = (o.cos(), o.sin());
-                        let mut a = Arrow::new([mx_, y0, mz_], [(ux * c - uz * s) * v, dy / t + 8.0 * t, (ux * s + uz * c) * v], 3.0, b.ad);
+                        let mut a = Arrow::new([mx_, y0, mz_], [(ux * c - uz * s) * v, vy, (ux * s + uz * c) * v], life, b.ad);
                         a.mob = true;
+                        a.k = ak;
                         self.arrows.push(Held::New(a));
                     }
                     out.puffs.push(Puff::new([mx_, y0, mz_], b.fx, 10, 0.9, 2.0));
@@ -1822,14 +1835,30 @@ impl<'a> Herd<'a> {
                 self.kill_arrow(i);
                 continue;
             }
-            if a.k == 0 {
-                a.vy -= 16.0 * h;
+            match a.k {
+                0 => a.vy -= 16.0 * h,
+                3 => a.vy -= 8.0 * h,
+                4 => a.vy -= 20.0 * h,
+                _ => {}
             }
-            let (nx, ny, nz) = (a.x + a.vx * h, a.y + a.vy * h, a.z + a.vz * h);
+            let (nx, mut ny, nz) = (a.x + a.vx * h, a.y + a.vy * h, a.z + a.vz * h);
+            if a.k == 4 && ny >= 0.0 {
+                // 火輪:落到地上就貼著地滾(中心離地 0.45),前面一格高的爬上去,兩格高就撞碎
+                if solid_at(w, nx, ny - 0.45, nz) {
+                    ny = (ny - 0.45).floor() + 1.45;
+                    a.vy = 0.0;
+                }
+                if solid_at(w, nx, ny, nz) && !solid_at(w, nx, ny + 1.0, nz) && !solid_at(w, a.x, ny + 1.0, a.z) {
+                    ny += 1.0;
+                }
+            }
             if ny < 0.0 || solid_at(w, nx, ny, nz) {
                 let a = self.kill_arrow(i);
-                if a.k > 0 {
-                    self.boom([a.x, a.y, a.z], a.d, a.br, out);
+                match a.k {
+                    1 | 2 => self.boom([a.x, a.y, a.z], a.d, a.br, out),
+                    3 => out.puffs.push(Puff::new([a.x, a.y, a.z], 0xf4f2ea, 4, 0.3, 0.4)),
+                    4 => out.puffs.push(Puff::new([a.x, a.y, a.z], 0xff7a2a, 8, 0.5, 1.2)),
+                    _ => {}
                 }
                 continue;
             }
@@ -1864,6 +1893,10 @@ impl<'a> Herd<'a> {
                 let on = |p: &[f32; 3]| (p[0] - nx).abs() < 0.4 && (p[2] - nz).abs() < 0.4 && ny > p[1] - 0.1 && ny < p[1] + 1.9;
                 if !hp.dead && !env.creative && on(&p) {
                     hp.hurt(a.d, Some((a.x - a.vx, a.z - a.vz)), me, env.creative);
+                    if a.k == 3 && hp.wall <= 0.0 {
+                        hp.web = 2.5;
+                        out.puffs.push(Puff::new([nx, ny, nz], 0xf4f2ea, 6, 0.4, 0.3));
+                    }
                     hit = true;
                 } else if let Some(k) = env.others.iter().position(on) {
                     out.hit_others.push((k, a.d, a.x - a.vx, a.z - a.vz));
@@ -1874,10 +1907,15 @@ impl<'a> Herd<'a> {
                 self.kill_arrow(i);
                 continue;
             }
+            // 火輪一路掉火星
+            let spark = a.k == 4 && self.rnd() < h * 8.0;
             let b = &mut self.arrows[i];
             b.x = nx;
             b.y = ny;
             b.z = nz;
+            if spark {
+                out.puffs.push(Puff::new([nx, ny - 0.3, nz], 0xff7a2a, 2, 0.2, 0.6));
+            }
         }
 
         hp.tick(h, env.creative);
