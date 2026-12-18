@@ -205,6 +205,8 @@ fn model_boxes(b: u8) -> Vec<[u8; 6]> {
         TORCH => vec![[7, 0, 7, 9, 9, 9], [5, 9, 5, 11, 14, 11], [4, 14, 4, 12, 15, 12], [7, 15, 7, 9, 16, 9]],
         LANTERN => vec![[4, 3, 4, 12, 13, 12], [5, 13, 5, 11, 16, 11], [5, 1, 5, 11, 3, 11]],
         TOURO => vec![[3, 0, 3, 13, 3, 13], [6, 3, 6, 10, 8, 10], [4, 8, 4, 12, 12, 12], [2, 12, 2, 14, 14, 14], [7, 14, 7, 9, 16, 9]],
+        // 祠:石頭底座、木頭小屋、朱紅屋頂和屋脊,前面一盞小燈籠
+        SHRINE => vec![[2, 0, 2, 14, 3, 14], [4, 3, 4, 12, 10, 11], [7, 3, 12, 9, 6, 14], [1, 10, 2, 15, 12, 14], [3, 12, 4, 13, 14, 12]],
         BED => vec![[0, 0, 0, 16, 9, 16]],
         SPRINK => vec![[6, 0, 6, 10, 9, 10], [4, 9, 4, 12, 12, 12], [7, 12, 7, 9, 14, 9]],
         SPRINK2 => vec![[6, 0, 6, 10, 9, 10], [3, 9, 3, 13, 12, 13], [7, 12, 7, 9, 15, 9]],
@@ -258,7 +260,7 @@ fn flags_for(p: &Pad, b: u8, x: i32, y: i32, z: i32) -> u32 {
     if snowy && y >= p.top_at(x, z) {
         f |= F_SNOW;
     }
-    if matches!(b, LANTERN | TOURO | EGG3 | TORCH) {
+    if matches!(b, LANTERN | TOURO | SHRINE | EGG3 | TORCH) {
         f |= F_GLOW_A;
     }
     f
@@ -479,6 +481,10 @@ fn model(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
                 })
                 .collect();
             let mut lay = layer(b, face_f(d));
+            // 祠的石頭底座:上面也是石頭(屋頂那層只給屋頂)
+            if b == SHRINE && bi == 0 && face_f(d) == 0 {
+                lay = layer(STONE, 0);
+            }
             if let Some(cd) = chest {
                 // 箱子正面(鎖扣那面)用往後兩層的材質
                 let fd = [0usize, 4, 1, 5][cd as usize];

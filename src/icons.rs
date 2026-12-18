@@ -91,6 +91,7 @@ fn model_boxes(id: u8) -> Option<Vec<[f32; 6]>> {
             [2., 12., 2., 14., 14., 14.],
             [7., 14., 7., 9., 16., 9.],
         ],
+        SHRINE => vec![[2., 0., 2., 14., 3., 14.], [4., 3., 4., 12., 10., 11.], [7., 3., 12., 9., 6., 14.], [1., 10., 2., 15., 12., 14.], [3., 12., 4., 13., 14., 12.]],
         _ if is_chest(id) => {
             let latch = [[15., 7., 7., 16., 11., 9.], [7., 7., 15., 9., 11., 16.], [0., 7., 7., 1., 11., 9.], [7., 7., 0., 9., 11., 1.]];
             vec![[1., 0., 1., 15., 14., 15.], latch[(id - CHEST0) as usize]]
@@ -124,7 +125,6 @@ fn face_uv(n: [f32; 3], f: [f32; 3]) -> (f32, f32) {
 
 /// 半磚、斜坡、燈籠、箱子:用跟立體小方塊一樣的角度,一個像素一條射線打過去
 fn shape_icon(tex: &[u8], id: u8) -> Icon {
-    let base = textures::base(id);
     let boxes = model_boxes(id);
     let mut out = vec![0u8; 32 * 32 * 4];
     for py in 0..32 {
@@ -173,7 +173,7 @@ fn shape_icon(tex: &[u8], id: u8) -> Icon {
             let (tu, tv) = face_uv(n, f);
             let front = if is_chest(id) && n[0] * DX[(id - CHEST0) as usize] as f32 + n[2] * DZ[(id - CHEST0) as usize] as f32 > 0.5 { 2 } else { 0 };
             let face = if n[1] > 0.5 { 0 } else if n[1] < -0.5 { 2 } else { 1 };
-            let layer = base + face + front;
+            let layer = textures::layer(id, face) + front;
             let k = layer * 1024 + (((tv * 16.0) as usize).min(15) * 16 + ((tu * 16.0) as usize).min(15)) * 4;
             let dark = 1.0 - 0.22 * n[2].max(0.0) - 0.4 * n[0].max(0.0);
             let o = (py * 32 + px) * 4;
@@ -436,6 +436,7 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
         (items::GENTLE, slope_id(1, 0, 2)),
         (LANTERN as Id, LANTERN),
         (TOURO as Id, TOURO),
+        (SHRINE as Id, SHRINE),
         (CHEST0 as Id, CHEST0 + 1),
     ] {
         m.insert(item, shape_icon(tex, id));

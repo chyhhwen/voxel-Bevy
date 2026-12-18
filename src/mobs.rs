@@ -484,6 +484,8 @@ pub struct Health {
     pub guard: Option<u32>,
     /// 被土蜘蛛的蛛絲黏住還剩幾秒(走路變慢)
     pub web: f32,
+    /// 上次受傷到現在幾秒(祠:剛被打不能傳送)
+    pub calm: f32,
 }
 
 impl Default for Health {
@@ -506,6 +508,7 @@ impl Default for Health {
             saved: false,
             guard: None,
             web: 0.0,
+            calm: 99.0,
         }
     }
 }
@@ -550,6 +553,7 @@ impl Health {
             }
         }
         self.hp -= n;
+        self.calm = 0.0;
         self.hurt_t = 0.35;
         self.regen_t = 0.0;
         self.shake_t = 0.3;
@@ -579,6 +583,7 @@ impl Health {
         self.shake_t = (self.shake_t - h).max(0.0);
         self.wall = (self.wall - h).max(0.0);
         self.web = (self.web - h).max(0.0);
+        self.calm += h;
         self.ud_cd = (self.ud_cd - h).max(0.0);
         if self.ward > 0.0 {
             self.ward = (self.ward - h).max(0.0);

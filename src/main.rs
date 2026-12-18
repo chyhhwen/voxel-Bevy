@@ -58,6 +58,7 @@ mod act;
 mod hud;
 mod savegame;
 mod sites;
+mod shrine;
 mod tutorial;
 
 use std::collections::{HashMap, HashSet};
@@ -282,8 +283,12 @@ pub struct Story {
     pub plan: [Option<[i32; 2]>; 5],
     /// 蓋好的村子(出生點的不算)
     pub villages: Vec<[i32; 3]>,
-    /// 地城、場地、村子的清單改了就加一(房主再送給客人)
+    /// 地城、場地、村子、祠的清單改了就加一(房主再送給客人)
     pub ver: u32,
+    /// 祠(大家共用的傳送清單)
+    pub shrines: Vec<shrine::Shrine>,
+    /// 要傳到哪一座祠、人移過去了沒(shrine::land)
+    pub warp: Option<([i32; 3], bool)>,
 }
 
 impl Story {
@@ -492,6 +497,7 @@ fn main() {
                 .chain(),
         )
         .add_systems(Update, sites::tick.after(stream_chunks).before(simulate))
+        .add_systems(Update, (shrine::tick, shrine::land).chain().after(stream_chunks).before(movement))
         .add_systems(Update, drop_file.before(ui::draw))
         .add_systems(Last, save_on_exit)
         .add_systems(Update, screenshot_and_quit.after(interact).before(mobview::sync).run_if(|| std::env::var_os("VOXEL_SHOT").is_some()))
@@ -639,6 +645,7 @@ fn setup(
         plan[a.r] = None;
     }
     let villages = sites0.villages.clone();
+    let shrines = save::load_text(&dir, "shrines.txt").map(|t| shrine::from_text(&t)).unwrap_or_default();
     commands.insert_resource(sites0);
     let prog = save::load_text(dir.parent().unwrap_or(&dir), "achievements.txt").map_or_else(prog::Prog::new, |t| prog::Prog::from_text(&t));
     let quests = save::load_text(&dir, "quests.txt").map(|t| village::Quests::from_text(&t)).unwrap_or_default();
@@ -699,7 +706,7 @@ fn setup(
     commands.insert_resource(pets);
     commands.insert_resource(worn);
     commands.insert_resource(Wallet { coins });
-    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, born_npcs: npcs, wipe_npcs: false, prog_t: 1.0, plan, villages, ver: 0 });
+    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, born_npcs: npcs, wipe_npcs: false, prog_t: 1.0, plan, villages, ver: 0, shrines, warp: None });
     commands.insert_resource(prog);
     commands.insert_resource(quests);
     commands.insert_resource(Tut { on: tut, ..default() });

@@ -341,6 +341,35 @@ pub(crate) fn screenshot_and_quit(
                 set_open_demo(&mut inv, &mut cursor);
                 inv.page = jobs::Page::Talk(0);
             }
+            // shrine:面前和左右遠一點各擺一座祠;shrines:再打開面前那座的清單
+            if want.split(',').any(|x| x == "shrine" || x == "shrines") {
+                let p = me.body.pos;
+                let f = [look[0] / look[0].hypot(look[2]).max(1e-6), look[2] / look[0].hypot(look[2]).max(1e-6)];
+                let spots = [(f[0] * 4.0, f[1] * 4.0), (60.0, -20.0), (-45.0, 70.0)];
+                let mut first = None;
+                for (dx, dz) in spots {
+                    let (x, z) = ((p[0] + dx).floor() as i32, (p[2] + dz).floor() as i32);
+                    let mut y = world::CH - 2;
+                    while y > 0 && !block::solid(g.world.get(x, y, z)) {
+                        y -= 1;
+                    }
+                    if g.world.set(x, y + 1, z, block::SHRINE) {
+                        first.get_or_insert([x, y + 1, z]);
+                    }
+                }
+                let ev = std::mem::take(&mut g.world.shrine_ev);
+                let tg = g.terrain.0.clone();
+                if shrine::note(&mut g.story.shrines, &ev, |x, z| tg.region_at_world(x, z) as usize) {
+                    g.story.ver += 1;
+                    let _ = save::save_text(&g.saves.dir, "shrines.txt", &shrine::to_text(&g.story.shrines));
+                }
+                if let Some(at) = first
+                    && want.split(',').any(|x| x == "shrines")
+                {
+                    set_open_demo(&mut inv, &mut cursor);
+                    inv.page = jobs::Page::Shrine(at);
+                }
+            }
             // gift:第一次跟村長說話(身世和見面禮);craft:合成分頁
             if want.split(',').any(|x| x == "gift") {
                 set_open_demo(&mut inv, &mut cursor);

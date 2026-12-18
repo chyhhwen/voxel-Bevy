@@ -51,6 +51,8 @@ pub enum Page {
     Shop,
     /// 跟第幾個村民說話、成就、設定(talkui.rs)
     Talk(usize),
+    /// 祠的清單(對著哪一座祠打開的,shrine.rs)
+    Shrine([i32; 3]),
     Prog,
     Menu,
     /// 連線(netui.rs)

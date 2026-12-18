@@ -1,5 +1,5 @@
 //! 16×16 像素材質,照網頁版 makeTextures / pxTextures 一筆一筆搬過來(同樣的亂數種子,同樣的圖)。
-//! 264 層:第 L 層在 data[L*1024 ..],每格 RGBA。哪個方塊哪一面用哪一層見 `layer()`。
+//! 264 層(262、263 是祠):第 L 層在 data[L*1024 ..],每格 RGBA。哪個方塊哪一面用哪一層見 `layer()`。
 
 use crate::block::*;
 
@@ -9,6 +9,8 @@ pub const LAYERS: usize = 264;
 pub const BAMBOO_L: usize = 256;
 /// 杉葉:258 上、260 側、261 下(259 是竹子下面)
 pub const SUGI_L: usize = 258;
+/// 祠:262 上(屋頂)、263 側;下面用石頭的
+pub const SHRINE_L: usize = 262;
 pub const CRACK0: usize = 96;
 pub const TALL_L: usize = 240;
 pub const EGG_L: usize = 241;
@@ -66,6 +68,9 @@ pub fn layer(b: u8, f: usize) -> usize {
     }
     if b == SUGI {
         return [SUGI_L, SUGI_L + 2, SUGI_L + 3][f.min(2)];
+    }
+    if b == SHRINE {
+        return [SHRINE_L, SHRINE_L + 1, STONE as usize * 3 + 2][f.min(2)];
     }
     if b >= CROP0 {
         return PLANT0 + (b - CROP0) as usize;
@@ -697,6 +702,20 @@ fn make_japan(t: &mut Tex) {
         lay(t, TOURO, 2, &mut |_, _| stone(&mut r));
         lay(t, TOURO, 1, &mut |x, y| {
             if (5..=7).contains(&y) && (6..=9).contains(&x) { [255., 206., 120., 236.] } else { stone(&mut r) }
+        });
+        // 祠:上面是朱紅屋頂(一排排瓦);側面由上往下是屋脊、屋簷、木頭小屋(中間的門、燈籠的光)、石頭底座
+        let red = |r: &mut Rng, row: usize| jit(r, if row % 2 == 0 { rgb(206., 62., 40.) } else { rgb(178., 48., 34.) }, 0.05);
+        t.paint(SHRINE_L, |_, y| red(&mut r, y));
+        t.paint(SHRINE_L + 1, |x, y| match y {
+            0..=1 => rgb(120., 40., 30.),
+            2..=3 => red(&mut r, y),
+            4 => red(&mut r, 0),
+            5 => rgb(140., 38., 28.),
+            6..=12 if (7..=8).contains(&x) && (10..=11).contains(&y) => [255., 214., 130., 236.],
+            6..=12 if (6..=9).contains(&x) && y >= 8 => rgb(58., 40., 30.),
+            6..=12 if x == 4 || x == 11 || y == 6 => rgb(96., 62., 40.),
+            6..=12 => jit(&mut r, rgb(150., 106., 66.), 0.05),
+            _ => stone(&mut r),
         });
     }
 }

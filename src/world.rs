@@ -77,6 +77,8 @@ pub struct World {
     tl: f32,
     tf: f32,
     rng: u32,
+    /// 放下(true)或拿掉(false)的祠:shrine::tick 拿去改清單
+    pub shrine_ev: Vec<([i32; 3], bool)>,
 }
 
 const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -128,6 +130,10 @@ impl World {
         let Some(c) = self.chunks.get_mut(&cp) else { return false };
         let i = Chunk::idx(lx, y, lz);
         let old = c.blocks[i];
+        if old != id && (old == SHRINE || id == SHRINE) {
+            self.shrine_ev.push(([x, y, z], id == SHRINE));
+        }
+        let Some(c) = self.chunks.get_mut(&cp) else { return false };
         c.blocks[i] = id;
         c.flow[i] = 0;
         c.dirty = true;

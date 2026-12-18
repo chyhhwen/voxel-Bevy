@@ -24,7 +24,7 @@ pub fn catalog() -> Vec<(&'static str, Vec<Id>)> {
             v
         }),
         ("藍圖", (0..BP_LIST.len()).map(|k| BP0 + k as Id).collect()),
-        ("裝置", b(&[SPRINK, SPRINK2, BED, CHEST0])),
+        ("裝置", b(&[SPRINK, SPRINK2, BED, CHEST0, SHRINE])),
         ("工具", vec![110, 111, 112, 113, 130, 131, 132, 140, 141, 142]),
         ("武器", vec![120, 121, 122, 123, 100, 101]),
         ("裝備", gear::all()),

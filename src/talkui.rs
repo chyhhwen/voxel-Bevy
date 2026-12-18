@@ -25,6 +25,8 @@ pub enum TalkHit {
     /// 換成拖進來的網頁版世界 / 不換
     Import,
     NoImport,
+    /// 祠的清單:傳到第幾座
+    Warp(usize),
 }
 
 fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size: f32, c: Color) {
@@ -260,5 +262,6 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
         }
         TalkHit::Import => g.saves.import_go = g.saves.import.is_some(),
         TalkHit::NoImport => g.saves.import = None,
+        TalkHit::Warp(k) => crate::shrine::go(k, inv, g, cursor),
     }
 }

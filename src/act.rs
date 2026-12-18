@@ -139,6 +139,17 @@ pub(crate) fn interact(
         }
         return;
     }
+    // 祠:打開清單,挑一座傳過去
+    if let Some(o) = &o
+        && b == block::SHRINE
+    {
+        if once {
+            inv.chest = None;
+            ui::set_open(&mut inv, &mut cursor, true);
+            inv.page = jobs::Page::Shrine(o.block);
+        }
+        return;
+    }
     if let Some(o) = &o
         && block::is_chest(b)
     {
@@ -349,6 +360,10 @@ pub(crate) fn interact(
         } else {
             inv.show_hint("對著還沒施肥的耕地", 1.5);
         }
+        return;
+    }
+    if held == block::SHRINE as Id && g.story.shrines.len() >= shrine::MAX {
+        inv.show_hint(format!("祠最多 {} 座,先拆掉一座再放", shrine::MAX), 2.0);
         return;
     }
     if items::placeable(held) && edit::place(&mut g.world, &me.body, &o, held as u8, look) {

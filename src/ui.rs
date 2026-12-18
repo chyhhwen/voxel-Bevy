@@ -899,6 +899,7 @@ fn draw_panel(
                 (false, Page::Pets) => "寵物(P)· 點名字可以改名",
                 (false, Page::Shop) => "市集",
                 (false, Page::Talk(_)) => "村民",
+                (false, Page::Shrine(_)) => "祠 · 傳送",
                 (false, Page::Prog | Page::Menu | Page::Net) if inv.paused => "選單 · 遊戲暫停中",
                 (false, Page::Prog | Page::Menu | Page::Net) => "選單 · 連線中不會暫停",
             };
@@ -910,6 +911,7 @@ fn draw_panel(
             if inv.chest.is_none() {
                 match inv.page {
                     Page::Talk(i) => return crate::talkui::talk_panel(p, inv, g, i, font),
+                    Page::Shrine(at) => return crate::shrine::panel(p, at, g, font),
                     Page::Prog => return crate::talkui::prog_panel(p, inv, g, font),
                     Page::Menu => return crate::talkui::menu_panel(p, g, font),
                     Page::Net => return crate::netui::panel(p, g, font),
@@ -1018,7 +1020,7 @@ fn draw_panel(
             TabCol,
         ))
         .with_children(|c| {
-            if inv.chest.is_none() && !matches!(inv.page, Page::Talk(_)) {
+            if inv.chest.is_none() && !matches!(inv.page, Page::Talk(_) | Page::Shrine(_)) {
                 crate::farmui::tabs(c, inv, icons, font, rpg.job.is_some());
                 c.spawn((Node { width: px(30), height: px(1), margin: UiRect::axes(px(8), px(2)), ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.6))));
             }

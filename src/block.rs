@@ -55,8 +55,10 @@ pub const ICE: u8 = 85;
 pub const BAMBOO: u8 = 86;
 /// 杉葉:杉木、雪松的深綠針葉(四季不變色、不開花)
 pub const SUGI: u8 = 87;
+/// 祠:石頭底座上的朱紅小屋頂,對它右鍵傳送到另一座祠(shrine.rs)
+pub const SHRINE: u8 = 88;
 /// 最後一個方塊編號(之後到作物之前的編號都當空氣)
-pub const LAST: u8 = SUGI;
+pub const LAST: u8 = SHRINE;
 /// 作物格:128 + 作物*4 + 階段(第 5 段才會用到)
 pub const CROP0: u8 = 128;
 
@@ -130,7 +132,7 @@ pub fn pass(b: u8) -> u8 {
     match shape(b) {
         3 => 3,
         1 | 2 => 2,
-        _ if !solid(b) || b == GLASS || b == SHOJI || b == TOURO => 1,
+        _ if !solid(b) || b == GLASS || b == SHOJI || b == TOURO || b == SHRINE => 1,
         _ => 0,
     }
 }
@@ -141,6 +143,7 @@ pub fn emit(b: u8) -> u8 {
         TORCH => 14,
         LANTERN => 13,
         TOURO | LAVA => 12,
+        SHRINE => 9,
         MAGMA => 10,
         _ if glows(b) => 10,
         _ => 0,
@@ -189,7 +192,7 @@ pub fn draw(b: u8) -> Draw {
         WATER | LAVA => Draw::Liquid,
         TALL | SUSUKI => Draw::Cross,
         _ if b >= CROP0 => Draw::Cross,
-        TORCH | LANTERN | TOURO | BED | SPRINK | SPRINK2 | 22..=24 => Draw::Model,
+        TORCH | LANTERN | TOURO | SHRINE | BED | SPRINK | SPRINK2 | 22..=24 => Draw::Model,
         _ if is_chest(b) => Draw::Model,
         _ if shape(b) != 0 => Draw::Shape,
         _ if b > LAST => Draw::None,
@@ -253,6 +256,7 @@ pub fn name(b: u8) -> &'static str {
         ICE => "冰塊",
         BAMBOO => "竹子",
         SUGI => "杉葉",
+        SHRINE => "祠",
         _ => "空氣",
     }
 }

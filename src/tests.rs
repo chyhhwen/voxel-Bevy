@@ -1975,7 +1975,7 @@ fn ecs_villagers_and_players_are_entities() {
     use crate::village::Spot;
     let mut w = bevy::ecs::world::World::new();
     let sp = |x: f32| Spot { x, y: 10.0, z: 2.0, a: 0.0 };
-    w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), arenas: Vec::new(), peace: false, born_npcs: (0..4).map(|i| sp(i as f32)).collect(), wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: vec![], ver: 0 });
+    w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), arenas: Vec::new(), peace: false, born_npcs: (0..4).map(|i| sp(i as f32)).collect(), wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: vec![], ver: 0, shrines: Vec::new(), warp: None });
     w.insert_resource(crate::people::People::default());
     let n = |w: &mut bevy::ecs::world::World| w.query::<&Person>().iter(w).count();
     w.run_system_once(|st: bevy::prelude::Res<crate::Story>, q: Folk| assert_eq!(crate::people::spots(&st, &q).len(), 4, "還沒變成實體也看得到")).unwrap();
@@ -2808,7 +2808,7 @@ fn wing_ceiling_and_glide() {
 fn no_flying_over_arenas() {
     use crate::wings::no_fly;
     let a = crate::arena::Arena { r: 0, a: [100, 40, 100] };
-    let s = crate::Story { boss_beaten: 0, built: [0; 5], dungeons: vec![], arenas: vec![a], peace: false, born_npcs: vec![], wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: vec![], ver: 0 };
+    let s = crate::Story { boss_beaten: 0, built: [0; 5], dungeons: vec![], arenas: vec![a], peace: false, born_npcs: vec![], wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: vec![], ver: 0, shrines: Vec::new(), warp: None };
     assert!(no_fly(&s, [100.5, 45.0, 100.5]));
     assert!(no_fly(&s, [100.5, 200.0, 105.0]), "多高都算");
     assert!(no_fly(&s, [111.5, 45.0, 100.5]), "圍牆外 1 格也算");
@@ -3065,4 +3065,75 @@ fn far_villages_dungeons_and_altars_build_the_same_every_time() {
     let first = |keep: f32| sites::next(&done, SEED, &plan, &[[0.0, 40.0, 0.0]], keep).map(|s| (s.x as f32).hypot(s.z as f32));
     assert!(first(0.0).unwrap() < sites::OLD_KEEP);
     assert!(first(sites::OLD_KEEP).is_none_or(|d| d >= sites::OLD_KEEP));
+}
+
+#[test]
+fn shrines_get_names_a_shared_list_and_a_place_to_stand() {
+    use crate::shrine::{self, MAX, Shrine};
+    // 放下、拆掉祠:世界記成事件,清單照著改,名字照地區自動取
+    let mut w = flat_world(1, 4);
+    assert!(w.set(3, 5, 3, SHRINE));
+    assert!(w.set(10, 5, 3, SHRINE));
+    let ev = std::mem::take(&mut w.shrine_ev);
+    assert_eq!(ev, vec![([3, 5, 3], true), ([10, 5, 3], true)]);
+    let mut list = Vec::new();
+    assert!(shrine::note(&mut list, &ev, |_, _| 1));
+    let names: Vec<&str> = list.iter().map(|s| s.n.as_str()).collect();
+    assert_eq!(names, ["森林之祠", "森林之祠 2"]);
+    // 同一格再放一次(沒變)不會多一筆;拆掉第一座,下一座補回沒用到的名字
+    w.set(10, 5, 3, SHRINE);
+    assert!(w.shrine_ev.is_empty(), "沒變的方塊不算");
+    w.set(3, 5, 3, AIR);
+    w.set(-6, 5, 2, SHRINE);
+    let ev = std::mem::take(&mut w.shrine_ev);
+    assert!(shrine::note(&mut list, &ev, |x, _| if x < 0 { 3 } else { 1 }));
+    let names: Vec<&str> = list.iter().map(|s| s.n.as_str()).collect();
+    assert_eq!(names, ["森林之祠 2", "火山之祠"]);
+    // 存成文字再讀回來一樣(名字裡有空白也行)
+    assert_eq!(shrine::from_text(&shrine::to_text(&list)), list);
+    // 滿了:新放的不進清單
+    let mut full: Vec<Shrine> = (0..MAX as i32).map(|k| Shrine { p: [k, 5, 0], n: format!("祠 {k}") }).collect();
+    assert!(!shrine::note(&mut full, &[([99, 5, 0], true)], |_, _| 0));
+    assert_eq!(full.len(), MAX);
+    assert_eq!(shrine::from_text(&(shrine::to_text(&full) + "1 2 3 多的\n")).len(), MAX, "讀檔也最多 16 座");
+    // 被打之後 5 秒內、魔力不到 10 點不能傳;受傷會把計時歸零
+    assert_eq!(shrine::why_not(2.2, 30.0, false).as_deref(), Some("剛被打,3 秒後才能傳送"));
+    assert_eq!(shrine::why_not(9.0, 9.5, false).as_deref(), Some("魔力不夠(要 10 點)"));
+    assert_eq!(shrine::why_not(9.0, 9.5, true), None);
+    assert_eq!(shrine::why_not(5.0, 10.0, false), None);
+    let mut h = Health::default();
+    assert!(h.calm >= 5.0, "剛進遊戲就能傳");
+    h.hurt(1, None, &mut Player::new([0.0; 3]), false);
+    assert_eq!(h.calm, 0.0);
+    h.tick(5.0, false);
+    assert!(h.calm >= 5.0);
+    // 傳過去站在祠的前面:腳下是石頭、身體兩格空著
+    let p = shrine::landing(&w, [10, 5, 3]);
+    assert_eq!(p, [10.5, 5.0, 4.5]);
+    // 前面擋住了換旁邊
+    w.set(10, 5, 4, STONE);
+    w.set(10, 6, 4, STONE);
+    let p = shrine::landing(&w, [10, 5, 3]);
+    assert_eq!(p, [11.5, 5.0, 3.5]);
+}
+
+#[test]
+fn shrine_block_has_a_model_texture_recipe_and_icon() {
+    use crate::{icons, items, textures};
+    assert_eq!(draw(SHRINE), Draw::Model);
+    assert!(solid(SHRINE) && emit(SHRINE) > 0);
+    assert_eq!(name(SHRINE), "祠");
+    let r = items::RECIPES.iter().find(|r| r.out.0 == SHRINE as Id).expect("祠的做法");
+    let mut ins = r.ins.clone();
+    ins.sort();
+    let mut want = vec![(WOOD as Id, 2), (STONE as Id, 4), (items::IRON_INGOT, 1)];
+    want.sort();
+    assert_eq!(ins, want);
+    // 上、側兩層是祠自己的,下面用石頭的
+    assert_eq!(textures::layer(SHRINE, 0), textures::SHRINE_L);
+    assert_eq!(textures::layer(SHRINE, 1), textures::SHRINE_L + 1);
+    assert!(textures::SHRINE_L + 1 < textures::LAYERS);
+    let tex = textures::make();
+    let icon = icons::make(&tex);
+    assert!(icon.contains_key(&(SHRINE as Id)), "祠有圖示");
 }
