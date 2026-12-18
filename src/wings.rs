@@ -39,8 +39,8 @@ pub struct Tier {
 
 pub static TIERS: [Tier; 6] = [
     Tier { n: "雛翼", speed: 5.0, up: 4.0, col: [[0.93, 0.91, 0.86], [0.76, 0.82, 0.92]], feathers: 3, len: 0.42, sell: 0 },
-    Tier { n: "凝膠之翼", speed: 6.0, up: 8.0, col: [[0.3, 0.68, 0.36], [0.66, 0.96, 0.58]], feathers: 4, len: 0.56, sell: 60 },
-    Tier { n: "樹精之翼", speed: 7.0, up: 14.0, col: [[0.38, 0.26, 0.13], [0.5, 0.78, 0.3]], feathers: 5, len: 0.7, sell: 90 },
+    Tier { n: "傘紙之翼", speed: 6.0, up: 8.0, col: [[0.3, 0.68, 0.36], [0.66, 0.96, 0.58]], feathers: 4, len: 0.56, sell: 60 },
+    Tier { n: "天狗之翼", speed: 7.0, up: 14.0, col: [[0.38, 0.26, 0.13], [0.5, 0.78, 0.3]], feathers: 5, len: 0.7, sell: 90 },
     Tier { n: "琥珀之翼", speed: 8.0, up: 22.0, col: [[0.72, 0.42, 0.1], [1.0, 0.84, 0.38]], feathers: 5, len: 0.82, sell: 120 },
     Tier { n: "熔岩之翼", speed: 10.0, up: 32.0, col: [[0.22, 0.1, 0.09], [1.0, 0.5, 0.1]], feathers: 6, len: 0.94, sell: 160 },
     Tier { n: "寒冰之翼", speed: 12.0, up: 0.0, col: [[0.5, 0.72, 0.95], [0.93, 0.98, 1.0]], feathers: 7, len: 1.08, sell: 200 },
@@ -145,7 +145,7 @@ pub fn wing_boxes(t: usize) -> Vec<[f32; 8]> {
         let y1 = top - 0.06 - i as f32 * h * 0.92;
         half.push([x0 + 0.02, y1 - h, z0 + 0.004, x0 + 0.02 + l, y1, z1 - 0.004]);
     }
-    // 樹精:兩片葉子;寒冰:骨架上三根冰晶;熔岩:兩片尖角
+    // 天狗:兩片八手葉(天狗的羽扇);寒冰:骨架上三根冰晶;熔岩:兩片尖角
     match t {
         2 => {
             half.push([x0 + k.len * 0.35, top, z0 + 0.006, x0 + k.len * 0.5, top + 0.07, z1 - 0.006]);

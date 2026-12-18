@@ -24,7 +24,7 @@ pub const BUCKET: Id = 161;
 pub const WATER_BUCKET: Id = 162;
 pub const FERT: Id = 163;
 pub const LAVA_BUCKET: Id = 164;
-/// 各區域怪物掉的素材(850 + 區域):凝膠滴、樹精之心、沙漠琥珀、熔岩核心、寒冰結晶
+/// 各區域怪物掉的素材(850 + 區域):破傘紙、天狗羽、沙漠琥珀、熔岩核心、寒冰結晶
 pub const MAT0: Id = 850;
 /// 法杖(魔法師)、技能書(四本,順序:劍士、弓手、魔法師、召喚師)、修練卷軸
 pub const STAFF: Id = 800;
@@ -41,7 +41,7 @@ pub fn bp_index(id: Id) -> Option<usize> {
     (BP0..BP0 + BP_LIST.len() as Id).contains(&id).then(|| (id - BP0) as usize)
 }
 pub const BP_LIST: [(&str, u32); 5] = [("鳥居", 250), ("枯山水庭園", 400), ("民家", 900), ("神社", 1600), ("五重塔", 4200)];
-pub const MATS: [(&str, u32); 5] = [("凝膠滴", 8), ("樹精之心", 20), ("沙漠琥珀", 20), ("熔岩核心", 30), ("寒冰結晶", 30)];
+pub const MATS: [(&str, u32); 5] = [("破傘紙", 8), ("天狗羽", 20), ("沙漠琥珀", 20), ("熔岩核心", 30), ("寒冰結晶", 30)];
 /// 兩種斜坡物品:放下去才決定是哪一塊(方向、轉角)
 pub const STEEP: Id = slope_id(0, 0, 0) as Id;
 pub const GENTLE: Id = slope_id(1, 0, 0) as Id;

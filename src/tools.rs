@@ -25,8 +25,8 @@ pub struct Tier {
 }
 pub static TIERS: [Tier; 6] = [
     Tier { n: "見習", dmg: 5.0, cd: 5.0, sell: 0, col: [168.0, 136.0, 100.0] },
-    Tier { n: "凝膠", dmg: 10.0, cd: 8.0, sell: 40, col: [110.0, 206.0, 94.0] },
-    Tier { n: "樹精", dmg: 15.0, cd: 11.0, sell: 60, col: [112.0, 150.0, 60.0] },
+    Tier { n: "傘紙", dmg: 10.0, cd: 8.0, sell: 40, col: [110.0, 206.0, 94.0] },
+    Tier { n: "天狗", dmg: 15.0, cd: 11.0, sell: 60, col: [112.0, 150.0, 60.0] },
     Tier { n: "琥珀", dmg: 20.0, cd: 14.0, sell: 80, col: [236.0, 164.0, 56.0] },
     Tier { n: "熔岩", dmg: 30.0, cd: 17.0, sell: 110, col: [255.0, 110.0, 32.0] },
     Tier { n: "寒冰", dmg: 40.0, cd: 20.0, sell: 140, col: [150.0, 214.0, 255.0] },

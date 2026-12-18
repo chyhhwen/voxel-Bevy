@@ -576,7 +576,7 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
             }
         }),
     );
-    // 各區域的素材:凝膠(有光的水滴)、樹精之心、琥珀、熔岩核心、冰晶
+    // 各區域的素材:破傘紙、天狗羽、琥珀、熔岩核心、冰晶
     for k in 0..5 {
         m.insert(items::MAT0 + k as Id, mat_icon(k));
     }
@@ -757,36 +757,75 @@ const MAT_COL: [C; 5] = [[110.0, 206.0, 94.0], [112.0, 150.0, 60.0], [236.0, 164
 fn mat_icon(k: usize) -> Icon {
     let col = MAT_COL[k];
     if k == 0 {
+        // 破傘紙:唐傘撕下來的一片,上窄下寬,下緣撕得參差;兩邊是傘骨,中間一條竹骨,還有一個破洞
+        return sprite(|s| {
+            for y in 1..15 {
+                for x in 0..16 {
+                    let (xf, yf) = (x as f32, y as f32);
+                    let w = 0.8 + (yf - 1.0) * 0.5;
+                    let dx = xf - 7.5 - (yf - 8.0) * 0.12;
+                    let torn = [14.0, 12.0, 13.0, 11.0, 14.0, 13.0, 10.0, 12.0, 14.0, 11.0, 13.0, 14.0, 12.0, 13.0, 11.0, 14.0][x];
+                    if dx.abs() > w || yf > torn {
+                        continue;
+                    }
+                    let mut c = if dx < -w * 0.35 { [234.0, 120.0, 80.0] } else if dx < w * 0.45 { [214.0, 92.0, 56.0] } else { [170.0, 64.0, 44.0] };
+                    if dx.abs() > w - 0.9 {
+                        c = [150.0, 58.0, 40.0]; // 兩邊的傘骨
+                    }
+                    if dx.abs() < 0.5 {
+                        c = [176.0, 134.0, 80.0]; // 竹骨
+                    }
+                    if (xf - 9.5).hypot(yf - 8.5) < 1.2 {
+                        continue; // 破洞
+                    }
+                    s.set(xf, yf, c);
+                }
+            }
+            s.set(6.0, 4.0, [246.0, 170.0, 130.0]);
+            s.set(5.0, 6.0, [246.0, 170.0, 130.0]);
+        });
+    }
+    if k == 1 {
+        // 天狗羽:一根黑色的長羽毛斜放,白色羽根在左下,羽片帶一點藍色的光澤,邊上有兩道缺口
         return sprite(|s| {
             for y in 0..16 {
                 for x in 0..16 {
-                    let (xf, yf) = (x as f32 + 0.5, y as f32 + 0.5);
-                    let (a, b) = ((xf - 7.5) / 6.3, (yf - 10.0) / 5.0);
-                    if a * a + b * b >= 1.0 && !((xf - 7.5).abs() < (yf - 3.6) * 0.75 && (4..8).contains(&y)) {
+                    let (a, b) = (x as f32 - 2.5, y as f32 - 13.5);
+                    let along = (a - b) * std::f32::consts::FRAC_1_SQRT_2;
+                    let perp = (a + b) * std::f32::consts::FRAC_1_SQRT_2;
+                    if !(0.0..15.0).contains(&along) {
                         continue;
                     }
-                    let bb = b.max(-0.95);
-                    let d = -0.5 * a - 0.5 * bb + 0.707 * (1.0 - a * a - bb * bb).max(0.0).sqrt();
-                    let c = if d > 0.86 {
-                        [176.0, 234.0, 160.0]
-                    } else if d > 0.5 {
-                        col
-                    } else if d > 0.08 {
-                        shade_c(col, 0.74)
+                    if along < 4.0 {
+                        if perp.abs() < 0.6 {
+                            s.set(x as f32, y as f32, [226.0, 220.0, 204.0]);
+                        }
+                        continue;
+                    }
+                    let t = (along - 4.0) / 11.0;
+                    let w = (std::f32::consts::PI * t).sin().powf(0.6) * if perp < 0.0 { 3.4 } else { 2.6 };
+                    if perp.abs() > w {
+                        continue;
+                    }
+                    if perp.abs() > w * 0.45 && [(6.5, 1.0), (10.0, -1.0)].iter().any(|&(n, side)| perp * side > 0.0 && (along - n - perp.abs() * 0.4).abs() < 0.5) {
+                        continue; // 缺口
+                    }
+                    let c = if perp.abs() < 0.5 {
+                        [196.0, 190.0, 176.0]
+                    } else if perp < 0.0 && perp > -1.8 {
+                        [84.0, 96.0, 140.0]
+                    } else if perp.abs() > w - 0.9 {
+                        [44.0, 42.0, 56.0]
                     } else {
-                        shade_c(col, 0.52)
+                        [60.0, 60.0, 78.0]
                     };
                     s.set(x as f32, y as f32, c);
                 }
             }
-            s.set(5.0, 6.0, [255.0, 255.0, 255.0]);
-            s.set(6.0, 6.0, [176.0, 234.0, 160.0]);
-            s.set(5.0, 7.0, [176.0, 234.0, 160.0]);
         });
     }
     let inside = |x: f32, y: f32| -> bool {
         match k {
-            1 => (x - 5.0).hypot(y - 6.0) < 3.3 || (x - 10.0).hypot(y - 6.0) < 3.3 || (y >= 6.0 && (x - 7.5).abs() < (14.0 - y) * 0.85),
             2 => (x - 7.5).hypot(y - 9.5) < 4.6 || ((x - 7.5).abs() < (y - 1.5) * 0.6 && y < 9.5),
             3 => (x - 7.5).hypot(y - 7.5) < 5.6,
             _ => (x - 7.5).abs() * 1.7 + (y - 7.5).abs() < 8.5,
