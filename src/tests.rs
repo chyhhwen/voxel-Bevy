@@ -61,12 +61,7 @@ fn terrain_is_deterministic_and_has_five_regions() {
             assert_ne!(a.get(x, 0, z), AIR);
         }
     }
-    // 舊世界:網頁版那 256 × 256 格裡五個地區都有
-    let old = terrain::Gen::with_layout(SEED, terrain::Layout::Wedge);
-    let counts = terrain::region_counts(&old);
-    println!("網頁版那 256 × 256 格裡,各區域格數:{counts:?}");
-    assert!(counts.iter().all(|&c| c > 1000), "五個區域都要有:{counts:?}");
-    // 新世界:出生點附近都是草原,往外一塊一塊,五種都有
+    // 出生點附近都是草原,往外一塊一塊,五種都有
     let mut near = f32::MAX;
     let mut n = [0usize; 5];
     for z in (-1200..=1200).step_by(8) {
@@ -78,7 +73,7 @@ fn terrain_is_deterministic_and_has_five_regions() {
             }
         }
     }
-    println!("新世界 2400 × 2400 格裡各區域(每 8 格一點):{n:?},離出生點最近的非草原 {near} 格");
+    println!("2400 × 2400 格裡各區域(每 8 格一點):{n:?},離出生點最近的非草原 {near} 格");
     assert!(near >= 120.0, "{near}");
     assert!(n.iter().all(|&c| c > 6000), "{n:?}");
 }
@@ -1429,22 +1424,29 @@ fn village_goes_up_around_spawn() {
     assert!(count.get(&crate::block::LACQUER).copied().unwrap_or(0) > 50);
 }
 
-#[test]
-fn dungeons_one_per_region_with_a_treasure_chest() {
-    for seed in [SEED, 20_261_216] {
-        let g = terrain::Gen::with_layout(seed, terrain::Layout::Wedge);
-        let mut w = World::default();
-        let r = crate::dungeon::HALF / crate::world::CW;
-        for cz in -r - 1..=r {
-            for cx in -r - 1..=r {
-                w.chunks.insert((cx, cz), g.generate((cx, cz)));
-            }
+/// 把 (x, z) 周圍 reach 格的區塊照種子生出來(跟 sites::make 一樣)
+fn area(g: &terrain::Gen, x: i32, z: i32, reach: i32) -> World {
+    let mut w = World::default();
+    let cw = crate::world::CW;
+    for cz in (z - reach).div_euclid(cw)..=(z + reach).div_euclid(cw) {
+        for cx in (x - reach).div_euclid(cw)..=(x + reach).div_euclid(cw) {
+            w.chunks.insert((cx, cz), g.generate((cx, cz)));
         }
-        let t0 = std::time::Instant::now();
-        let list = crate::dungeon::build(&mut w, &g, seed);
-        println!("seed {seed}: {} 座 {:?} ms", list.len(), t0.elapsed().as_millis());
-        assert!(list.len() >= 4, "{list:?}");
-        for d in &list {
+    }
+    w
+}
+
+#[test]
+fn dungeons_have_a_treasure_chest_and_get_harder_farther_out() {
+    use crate::{dungeon, sites};
+    for seed in [SEED, crate::SEED] {
+        let g = terrain::Gen::new(seed);
+        let plan = sites::arena_targets(&g);
+        let list: Vec<_> = sites::near(seed, &plan, 0.0, 0.0, 1300.0).into_iter().filter(|s| s.kind == sites::Kind::Dungeon).take(14).collect();
+        let mut made = Vec::new();
+        for s in &list {
+            let mut w = area(&g, s.x, s.z, dungeon::REACH + 3);
+            let Some(d) = dungeon::build_near(&mut w, &g, seed, s.x, s.z) else { continue };
             assert_eq!(g.region_at_world(d.t[0], d.t[2]) as usize, d.r);
             let c = w.chest_mut(d.t[0], d.t[1], d.t[2]).expect("寶箱");
             assert_eq!(c[0].id, crate::items::BOSS0 + d.r as crate::items::Id);
@@ -1452,33 +1454,29 @@ fn dungeons_one_per_region_with_a_treasure_chest() {
             // 樓梯頂和寶箱房之間是通的:頂階上方是空的
             assert_eq!(w.get(d.e[0], d.e[1], d.e[2]), crate::block::AIR);
             assert_eq!(w.get(d.t[0] + 1, d.t[1], d.t[2]), crate::block::AIR);
+            made.push((dungeon::tier(d.e[0] as f32, d.e[2] as f32), d));
         }
-        let back = crate::dungeon::from_text(&crate::dungeon::to_text(&list));
-        assert_eq!(back, list);
+        println!("seed {seed}: {} / {} 座,難度 {:?}", made.len(), list.len(), made.iter().map(|m| m.0).collect::<Vec<_>>());
+        assert!(made.len() >= 11, "{made:?}");
+        assert!(made.iter().any(|m| m.0 == 0) && made.iter().any(|m| m.0 >= 1), "近的簡單、遠的難");
+        let all: Vec<_> = made.iter().map(|m| m.1).collect();
+        assert_eq!(dungeon::from_text(&dungeon::to_text(&all)), all);
     }
 }
 
 #[test]
 fn boss_arenas_one_per_region_with_an_altar() {
-    use crate::arena;
     use crate::block::*;
-    for seed in [SEED, 20_261_216] {
-        let g = terrain::Gen::with_layout(seed, terrain::Layout::Wedge);
-        let mut w = World::default();
-        let r = crate::dungeon::HALF / crate::world::CW;
-        for cz in -r - 1..=r {
-            for cx in -r - 1..=r {
-                w.chunks.insert((cx, cz), g.generate((cx, cz)));
-            }
-        }
-        let dun = crate::dungeon::build(&mut w, &g, seed);
-        let avoid: Vec<(i32, i32)> = dun.iter().map(|d| (d.e[0], d.e[2])).collect();
-        let t0 = std::time::Instant::now();
-        let list = arena::build(&mut w, &g, seed, &avoid);
-        println!("seed {seed}: {} 座 {:?} ms {list:?}", list.len(), t0.elapsed().as_millis());
-        assert_eq!(list.len(), 5, "每個地區都要有一座:{list:?}");
-        for o in &list {
+    use crate::{arena, sites};
+    for seed in [SEED, crate::SEED] {
+        let g = terrain::Gen::new(seed);
+        let mut list = Vec::new();
+        for (r, t) in sites::arena_targets(&g).iter().enumerate() {
+            let [tx, tz] = t.expect("每種地區都要有預定的地方");
+            let mut w = area(&g, tx, tz, arena::REACH);
+            let o = arena::build_at(&mut w, &g, seed, r, tx, tz).expect("蓋得起來");
             let [x, y, z] = o.a;
+            assert_eq!(o.r, r);
             assert_eq!(g.region_at_world(x, z) as usize, o.r);
             // 祭壇:兩格朱紅柱站在台子上,台子在石台地板上
             assert_eq!(w.get(x, y, z), LACQUER);
@@ -1492,10 +1490,9 @@ fn boss_arenas_one_per_region_with_an_altar() {
                     assert_eq!(w.get(x + dx, f + k, z + dz), AIR, "{o:?} {dx},{dz} 上面 {k}");
                 }
             }
-            for (k, q) in list.iter().enumerate() {
-                assert!(std::ptr::eq(q, o) || (q.a[0] - x).pow(2) + (q.a[2] - z).pow(2) > 400, "{k} 太近");
-            }
+            list.push(o);
         }
+        println!("seed {seed}: {list:?}");
         assert_eq!(arena::from_text(&arena::to_text(&list)), list);
     }
 }
@@ -3063,11 +3060,9 @@ fn far_villages_dungeons_and_altars_build_the_same_every_time() {
             ref m => panic!("沒蓋起來:{m:?}"),
         }
     }
-    // 舊世界不會在出生點附近再多蓋地城;新世界會
+    // 以前開的世界不會在出生點附近再多挖地城;新世界會
     let done = Default::default();
     let first = |keep: f32| sites::next(&done, SEED, &plan, &[[0.0, 40.0, 0.0]], keep).map(|s| (s.x as f32).hypot(s.z as f32));
     assert!(first(0.0).unwrap() < sites::OLD_KEEP);
     assert!(first(sites::OLD_KEEP).is_none_or(|d| d >= sites::OLD_KEEP));
-    // 舊世界沒有預定的場地(已經在出生點附近)
-    assert!(sites::arena_targets(&terrain::Gen::with_layout(SEED, terrain::Layout::Wedge)).iter().all(Option::is_none));
 }

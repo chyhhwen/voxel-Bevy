@@ -278,7 +278,7 @@ pub struct Story {
     pub wipe_npcs: bool,
     /// 下次看地區、地城、成就的倒數(秒)
     pub prog_t: f32,
-    /// 新世界還沒蓋的 Boss 場地預定在哪(走近了才蓋)
+    /// 還沒蓋的 Boss 場地預定在哪(走近了才蓋)
     pub plan: [Option<[i32; 2]>; 5],
     /// 蓋好的村子(出生點的不算)
     pub villages: Vec<[i32; 3]>,
@@ -630,11 +630,14 @@ fn setup(
     let solid = materials.add(VoxelMaterial { u: VoxelUniform::default(), tex: tex.clone(), blend: false });
     let blend = materials.add(VoxelMaterial { u: VoxelUniform::default(), tex, blend: true });
     let saved = save::load_player(&dir);
-    let layout = savegame::world_layout(&dir, saved.is_none());
-    let terrain_gen0 = Arc::new(terrain::Gen::with_layout(SEED, layout));
+    let terrain_gen0 = Arc::new(terrain::Gen::new(SEED));
     let (dungeons, npcs, arenas) = make_world(&dir, &terrain_gen0, saved.is_none());
     let sites0 = sites::Sites::load(&dir);
-    let plan = sites::arena_targets(&terrain_gen0);
+    // 以前開的世界在出生點附近已經有的 Boss 場地不再另外蓋
+    let mut plan = sites::arena_targets(&terrain_gen0);
+    for a in &arenas {
+        plan[a.r] = None;
+    }
     let villages = sites0.villages.clone();
     commands.insert_resource(sites0);
     let prog = save::load_text(dir.parent().unwrap_or(&dir), "achievements.txt").map_or_else(prog::Prog::new, |t| prog::Prog::from_text(&t));

@@ -1,9 +1,8 @@
 //! Boss 的場地:每個地區一座圓形石台,正中間一座祭壇,朝村子那道門上一座鳥居。拿那一區的召喚石站在祭壇旁邊右鍵,
-//! Boss 才會出來(在石台上)。跟地城一樣每個世界蓋一次(舊世界第一次開時補上),存在 arenas.txt。
+//! Boss 才會出來(在石台上)。第一次有人走近預定的地方時才蓋(sites.rs),存在 arenas.txt。
 //! 只蓋在沒動過的地上;都是普通方塊,所以網頁版和連線的人看到的一樣。
 
 use crate::block::*;
-use crate::dungeon::HALF;
 use crate::terrain::{Gen, OFF, REGION_NAMES, WATER_LVL};
 use crate::world::{CH, World};
 
@@ -139,56 +138,7 @@ fn fit(w: &World, tg: &Gen, r: usize, cx: i32, cz: i32) -> Option<(i32, i32, Vec
     Some((lo, hi, hs))
 }
 
-/// 這個世界的 Boss 場地,每個找得到地方的地區一座。avoid:不要靠近的地方(地城入口、村民、出生點)。
-/// w 要有 −HALF..HALF 那一整塊的區塊
-pub fn build(w: &mut World, tg: &Gen, seed: u32, avoid: &[(i32, i32)]) -> Vec<Arena> {
-    let mut st = seed ^ 0x2545_f491;
-    let mut rnd = move || {
-        st ^= st << 13;
-        st ^= st >> 17;
-        st ^= st << 5;
-        (st >> 8) as f32 / (1u32 << 24) as f32
-    };
-    let mut out = Vec::new();
-    for r in 0..REGION_NAMES.len() {
-        // 最平的那塊;夠平(高低差 3 格內)就不找了
-        let mut best: Option<(i32, i32, i32, Vec<i32>)> = None;
-        for _ in 0..3000 {
-            let (cx, cz) = if r == 0 {
-                let a = rnd() * std::f32::consts::TAU;
-                let k = 38.0 + rnd() * 14.0;
-                ((a.cos() * k) as i32, (a.sin() * k) as i32)
-            } else {
-                let m = HALF - R - 6;
-                let cx = (rnd() * (2 * m) as f32) as i32 - m;
-                let cz = (rnd() * (2 * m) as f32) as i32 - m;
-                let (rr, t, _) = tg.region_info(cx + OFF, cz + OFF);
-                if rr as usize != r || t < 0.5 {
-                    continue;
-                }
-                (cx, cz)
-            };
-            if cx.abs() > HALF - R - 4 || cz.abs() > HALF - R - 4 {
-                continue;
-            }
-            if avoid.iter().any(|&(x, z)| (x - cx).pow(2) + (z - cz).pow(2) < (R + 8).pow(2)) || cx * cx + cz * cz < 28 * 28 {
-                continue;
-            }
-            let Some((lo, hi, hs)) = fit(w, tg, r, cx, cz) else { continue };
-            if best.as_ref().is_none_or(|b| hi - lo < b.2) {
-                best = Some((cx, cz, hi - lo, hs));
-            }
-            if hi - lo <= 3 {
-                break;
-            }
-        }
-        let Some((cx, cz, _, hs)) = best else { continue };
-        out.push(raise(w, r, cx, cz, hs));
-    }
-    out
-}
-
-/// 新世界:在 (x, z) 附近(40 格內)蓋地區 r 的場地,挑最平的地方。w 要有 (x, z) 周圍 REACH 格的區塊
+/// 在 (x, z) 附近(40 格內)蓋地區 r 的場地,挑最平的地方。w 要有 (x, z) 周圍 REACH 格的區塊
 pub const REACH: i32 = 64;
 pub fn build_at(w: &mut World, tg: &Gen, seed: u32, r: usize, x: i32, z: i32) -> Option<Arena> {
     let mut st = (seed ^ 0x2545_f491 ^ (r as u32).wrapping_mul(0x9e37_79b9)) | 1;
@@ -202,7 +152,7 @@ pub fn build_at(w: &mut World, tg: &Gen, seed: u32, r: usize, x: i32, z: i32) ->
     for k in 0..1500 {
         // 先試正中間
         let (cx, cz) = if k == 0 { (x, z) } else { (x + (rnd() * 80.0) as i32 - 40, z + (rnd() * 80.0) as i32 - 40) };
-        let (rr, t, _) = tg.region_info(cx + OFF, cz + OFF);
+        let (rr, t) = tg.region_info(cx + OFF, cz + OFF);
         if rr as usize != r || t < 0.5 {
             continue;
         }
@@ -307,7 +257,7 @@ pub fn locked(list: &[Arena], [x, y, z]: [i32; 3]) -> bool {
 
 /// 拿地區 r 的召喚石站在 p 時:Some(石台中心) = Boss 從這裡出來、也待在這座石台;Err:為什麼不行。
 /// 這個地區沒有場地(找不到地方蓋)就照舊:None = 在那一區哪裡都行。
-/// plan:新世界還沒蓋好的場地會在哪(走近了才蓋)
+/// plan:還沒蓋好的場地會在哪(走近了才蓋)
 pub fn summon_at(list: &[Arena], plan: &[Option<[i32; 2]>; 5], r: usize, n: &str, p: [f32; 3]) -> Result<Option<[f32; 3]>, String> {
     let Some(o) = list.iter().find(|o| o.r == r) else {
         return match plan[r] {

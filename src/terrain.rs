@@ -2,8 +2,7 @@
 //!
 //! 網頁版世界是 256×256,出生點在中間 (128, 128)。電腦版地圖沒有邊界,出生點在 (0, 0),
 //! 所以這裡的計算都先換成網頁版座標(gx = 世界 x + 128),中間 256×256 那塊的地區、山和火山跟網頁版同一個位置;
-//! 再往外,地區照方位角一直延伸下去(森林東、砂丘南、火山西、雪山北)。這是舊世界的排法(Layout::Wedge)。
-//! 新世界(Layout::Patch)的地區是一塊一塊的(每塊約 PATCH 格寬),五種輪流出現,隔壁兩塊一定不一樣;
+//! 地區是一塊一塊的(每塊約 PATCH 格寬),五種輪流出現,隔壁兩塊一定不一樣;
 //! 出生點那塊一定是草原,每塊火山中間都有一座火山口。
 //!
 //! 只看種子和座標:同一個種子永遠生出同一塊地,所以沒改過的區塊不用存檔。
@@ -12,46 +11,18 @@
 use crate::block::*;
 use crate::world::{CH, CW, Chunk, ChunkPos};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// 地區怎麼排:舊世界照方位角四個方向(一直延伸),新世界一塊一塊輪流
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Layout {
-    Wedge,
-    Patch,
-}
-impl Layout {
-    pub fn name(self) -> &'static str {
-        match self {
-            Layout::Wedge => "wedge",
-            Layout::Patch => "patch",
-        }
-    }
-    pub fn from_name(s: &str) -> Option<Layout> {
-        match s.trim() {
-            "wedge" => Some(Layout::Wedge),
-            "patch" => Some(Layout::Patch),
-            _ => None,
-        }
-    }
-}
-
-/// 新世界一塊地區大約幾格寬(中心排成格子,再各自偏一點)
+/// 一塊地區大約幾格寬(中心排成格子,再各自偏一點)
 pub const PATCH: i32 = 320;
 /// 離地區邊界幾格以上才算「在地區深處」(t = 1)
 const BLEND: f32 = 50.0;
 /// 火山口離中心多遠是火山錐
 const CONE: f32 = 46.0;
-/// 舊排法那一座火山的岩漿池記在這個鍵
-const WEDGE_LAVA: (i32, i32) = (i32::MIN, i32::MIN);
 
 pub const WATER_LVL: i32 = 21;
 /// 世界座標 + OFF = 網頁版座標
 pub const OFF: i32 = 128;
-const SPX: f32 = 128.0;
-const SPZ: f32 = 128.0;
-const VOLC: (f32, f32) = (SPX - 92.0, SPZ);
 const SY: i32 = CH;
 
 pub const REGION_NAMES: [&str; 5] = ["草原", "森林", "砂丘", "火山", "雪山"];
@@ -137,11 +108,9 @@ pub struct Gen {
     nf: Noise,
     rn: Noise,
     shift: f32,
-    /// 地區怎麼排(連線進朋友的世界時照房主的換掉,見 set_layout)
-    layout: AtomicU8,
     /// 一塊一塊的排法:五種地區對到 (i + 2j) mod 5 的順序(0 一定是草原)
     perm: [u8; 5],
-    /// 每塊火山的岩漿池(第一次用到才算;舊排法只有一座,記在 WEDGE_LAVA)
+    /// 每塊火山的岩漿池(第一次用到才算)
     lava_at: Mutex<HashMap<(i32, i32), Arc<Vec<Pool>>>>,
 }
 
@@ -149,11 +118,7 @@ pub struct Gen {
 const POND_CELL: i32 = 44;
 
 impl Gen {
-    /// 新世界的地形(地區一塊一塊)
     pub fn new(seed: u32) -> Self {
-        Self::with_layout(seed, Layout::Patch)
-    }
-    pub fn with_layout(seed: u32, layout: Layout) -> Self {
         let s = seed as i32;
         let mut perm = [0u8, 1, 2, 3, 4];
         let mut q = Seq(seed ^ 0x7e9a);
@@ -168,7 +133,6 @@ impl Gen {
             nf: Noise(s ^ 0x27d4_eb2f),
             rn: Noise(0x51ed_2701),
             shift: 0.0,
-            layout: AtomicU8::new(layout as u8),
             perm,
             lava_at: Mutex::new(HashMap::new()),
         };
@@ -184,18 +148,7 @@ impl Gen {
         g
     }
 
-    pub fn layout(&self) -> Layout {
-        if self.layout.load(Ordering::Relaxed) == Layout::Wedge as u8 { Layout::Wedge } else { Layout::Patch }
-    }
-    /// 換地區排法(客人照房主的世界);算好的岩漿池丟掉重算
-    pub fn set_layout(&self, l: Layout) {
-        if self.layout() != l {
-            self.layout.store(l as u8, Ordering::Relaxed);
-            self.lava_at.lock().unwrap().clear();
-        }
-    }
-
-    /// 第 (i, j) 塊地區(新世界):中心(世界座標)和是哪一區。出生點那塊在 (0, 0)、是草原
+    /// 第 (i, j) 塊地區:中心(世界座標)和是哪一區。出生點那塊在 (0, 0)、是草原
     pub fn patch(&self, i: i32, j: i32) -> (f32, f32, u8) {
         if i == 0 && j == 0 {
             return (0.0, 0.0, 0);
@@ -245,20 +198,10 @@ impl Gen {
             + (self.nm.fbm(x / 52.0 + 9.0, z / 52.0 + 3.0, 3) - 0.5).max(0.0) * 64.0
     }
 
-    /// 地區(0 草原、1 森林、2 砂丘、3 火山、4 雪山)、超過草原邊界多深(0–1)、方位角
-    pub fn region_info(&self, gx: i32, gz: i32) -> (u8, f32, f32) {
-        if self.layout() == Layout::Patch {
-            let (r, t, _) = self.patch_at((gx - OFF) as f32, (gz - OFF) as f32);
-            return (r, t, 0.0);
-        }
-        let (x, z) = (gx as f32, gz as f32);
-        let d = (x - SPX).abs().max((z - SPZ).abs());
-        let edge = 62.0 + (self.rn.fbm(x / 23.0, z / 23.0, 2) - 0.5) * 20.0;
-        let a = (z - SPZ).atan2(x - SPX) + (self.rn.fbm(x / 31.0 + 40.0, z / 31.0 + 40.0, 2) - 0.5) * 0.9;
-        // Math.round:一半時往正的方向
-        let q = (a / std::f32::consts::FRAC_PI_2 + 0.5).floor() as i32;
-        let r = if d < edge { 0 } else { 1 + (q % 4 + 4) % 4 } as u8;
-        (r, ((d - edge) / 14.0).clamp(0.0, 1.0), a)
+    /// 地區(0 草原、1 森林、2 砂丘、3 火山、4 雪山)、離地區邊界多深(0–1)
+    pub fn region_info(&self, gx: i32, gz: i32) -> (u8, f32) {
+        let (r, t, _) = self.patch_at((gx - OFF) as f32, (gz - OFF) as f32);
+        (r, t)
     }
     pub fn region_at_world(&self, wx: i32, wz: i32) -> u8 {
         self.region_info(wx + OFF, wz + OFF).0
@@ -267,35 +210,13 @@ impl Gen {
     /// 地面高度,照地區改形狀(網頁版 regionHeight)
     fn region_height(&self, gx: i32, gz: i32, mut h: f32) -> f32 {
         let mut w = [0f32; 4];
-        let mut volc = VOLC;
-        if self.layout() == Layout::Patch {
-            // 一塊一塊:只有這塊的地區,越靠邊越平
-            let (r, t, cell) = self.patch_at((gx - OFF) as f32, (gz - OFF) as f32);
-            if r == 0 || t <= 0.0 {
-                return h;
-            }
-            w[r as usize - 1] = t;
-            if r == 3 {
-                volc = self.crater(cell);
-            }
-        } else {
-            let (_, t, a) = self.region_info(gx, gz);
-            if t <= 0.0 {
-                return h;
-            }
-            let mut sum = 0.0;
-            for (j, wj) in w.iter_mut().enumerate() {
-                let mut e = (a - j as f32 * std::f32::consts::FRAC_PI_2).abs() % (2.0 * std::f32::consts::PI);
-                if e > std::f32::consts::PI {
-                    e = 2.0 * std::f32::consts::PI - e;
-                }
-                *wj = (0.5 + (std::f32::consts::FRAC_PI_4 - e) / 0.5).clamp(0.0, 1.0);
-                sum += *wj;
-            }
-            for wj in w.iter_mut() {
-                *wj = *wj / sum * t;
-            }
+        // 只有這塊的地區,越靠邊越平
+        let (r, t, cell) = self.patch_at((gx - OFF) as f32, (gz - OFF) as f32);
+        if r == 0 || t <= 0.0 {
+            return h;
         }
+        w[r as usize - 1] = t;
+        let volc = if r == 3 { self.crater(cell) } else { (0.0, 0.0) };
         let (x, z) = (gx as f32, gz as f32);
         let rn = &self.rn;
         if w[0] > 0.0 {
@@ -322,7 +243,7 @@ impl Gen {
         let (x, z) = (gx as f32, gz as f32);
         let mut h = self.region_height(gx, gz, self.raw(x, z) + self.shift);
         // 出生點附近保持乾燥平緩
-        let d = (x - SPX).hypot(z - SPZ) / 26.0;
+        let d = (x - OFF as f32).hypot(z - OFF as f32) / 26.0;
         if d < 1.0 {
             let w = (1.0 - d) * (1.0 - d);
             h += (h.max(WATER_LVL as f32 + 3.0) - h) * w;
@@ -350,7 +271,7 @@ impl Gen {
     }
     fn magma(&self, gx: i32, gz: i32) -> bool {
         let (x, z) = (gx as f32, gz as f32);
-        let v = if self.layout() == Layout::Patch { self.crater(self.patch_at((gx - OFF) as f32, (gz - OFF) as f32).2) } else { VOLC };
+        let v = self.crater(self.patch_at((gx - OFF) as f32, (gz - OFF) as f32).2);
         (x - v.0).hypot(z - v.1) < 6.5 || self.rn.fbm(x / 7.0 + 200.0, z / 7.0, 2) > 0.7
     }
 
@@ -391,7 +312,7 @@ impl Gen {
         Some(Pool { cells, level: l, ice, x0: cx - r - 1, x1: cx + r + 1, z0: cz - r - 1, z1: cz + r + 1 })
     }
 
-    /// 火山:火山口一個岩漿湖,山坡上幾個小池(舊世界開世界時算一次;新世界每塊火山第一次用到時算)
+    /// 火山:火山口一個岩漿湖,山坡上幾個小池(每塊火山第一次用到時算)
     fn lava_pools(&self, volc: (f32, f32), salt: u32) -> Vec<Pool> {
         let rock = |b: u8| b == BASALT || b == MAGMA;
         let mut made: Vec<Pool> = Vec::new();
@@ -433,17 +354,13 @@ impl Gen {
         made
     }
 
-    /// 新世界:這塊火山的岩漿池(算過就記著)
+    /// 這塊火山的岩漿池(算過就記著)
     fn lava_of(&self, cell: (i32, i32)) -> Arc<Vec<Pool>> {
         if let Some(v) = self.lava_at.lock().unwrap().get(&cell) {
             return v.clone();
         }
-        let v = Arc::new(if cell == WEDGE_LAVA {
-            self.lava_pools(VOLC, self.seed ^ 0x1a7a)
-        } else {
-            let salt = self.seed ^ 0x1a7a ^ (cell.0 as u32).wrapping_mul(0x9e37_79b9) ^ (cell.1 as u32).wrapping_mul(0x85eb_ca6b);
-            self.lava_pools(self.crater(cell), salt)
-        });
+        let salt = self.seed ^ 0x1a7a ^ (cell.0 as u32).wrapping_mul(0x9e37_79b9) ^ (cell.1 as u32).wrapping_mul(0x85eb_ca6b);
+        let v = Arc::new(self.lava_pools(self.crater(cell), salt));
         self.lava_at.lock().unwrap().insert(cell, v.clone());
         v
     }
@@ -451,9 +368,6 @@ impl Gen {
     /// 影響這個範圍(網頁版座標)的岩漿池
     fn lava_near(&self, gx0: i32, gz0: i32) -> Vec<Pool> {
         let hit = |p: &&Pool| p.x1 >= gx0 - 1 && p.x0 <= gx0 + CW && p.z1 >= gz0 - 1 && p.z0 <= gz0 + CW;
-        if self.layout() == Layout::Wedge {
-            return self.lava_of(WEDGE_LAVA).iter().filter(hit).cloned().collect();
-        }
         let p = PATCH as f32;
         let (x, z) = ((gx0 - OFF) as f32, (gz0 - OFF) as f32);
         let mut out = Vec::new();
@@ -664,15 +578,4 @@ impl Gen {
         }
         c
     }
-}
-
-#[cfg(test)]
-pub fn region_counts(g: &Gen) -> [usize; 5] {
-    let mut n = [0; 5];
-    for z in 0..256 {
-        for x in 0..256 {
-            n[g.region_info(x, z).0 as usize] += 1;
-        }
-    }
-    n
 }

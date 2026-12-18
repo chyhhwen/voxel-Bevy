@@ -1,8 +1,8 @@
-//! 地城:每個地區地底下一座古墳的石室,從地面挖一道樓梯下去(入口兩根大石柱)。每個世界蓋一次(舊世界第一次開時才蓋,
-//! 只挖沒動過的地:那裡有蓋過、挖過東西就換地方)。都是普通方塊:房間是暗的,所以那個地區的怪物
+//! 地城:地底下一座古墳的石室,從地面挖一道樓梯下去(入口兩根大石柱)。只挖沒動過的地:那裡有蓋過、
+//! 挖過東西就換地方。都是普通方塊:房間是暗的,所以那個地區的怪物
 //! 會像在地道裡一樣跑來;最後一間有燈,一個裝了地區寶物的箱子(只裝一次)。走進那間算數(成就)。
 //! 照網頁版 dunPlan / dunBuild / dunTick 移過來。座標是世界座標(出生點 0, 0)。
-//! 新世界的地城不在出生點附近:第一次走近時才挖(見 sites.rs),離出生點越遠房間越多、寶箱越好、裡面的怪越強。
+//! 地城散在整個世界:第一次走近時才挖(見 sites.rs),離出生點越遠房間越多、寶箱越好、裡面的怪越強。
 
 use crate::block::*;
 use crate::gear::{self, Src};
@@ -27,7 +27,7 @@ fn boulder(x: i32, y: i32, z: i32) -> bool {
 }
 /// 樓梯往下幾階到房間
 const DEEP: i32 = 14;
-/// 網頁版整個世界 256 × 256,出生點在中間;地城只蓋在這一塊(世界座標 −128..127)
+/// 以前開的世界在出生點附近蓋的地城都在這一塊裡(世界座標 −128..127)
 pub const HALF: i32 = 128;
 
 /// 沒動過的地:只有這些可以挖掉或變成牆
@@ -222,54 +222,10 @@ fn xorshift(mut st: u32) -> impl FnMut() -> f32 {
     }
 }
 
-/// 往哪邊挖:大多往 (vx, vz) 那邊
-fn pick_dir(vx: i32, vz: i32, rnd: &mut dyn FnMut() -> f32) -> usize {
-    if rnd() < 0.6 {
-        if vx.abs() > vz.abs() { if vx > 0 { 0 } else { 2 } } else if vz > 0 { 1 } else { 3 }
-    } else {
-        ((rnd() * 4.0) as usize).min(3)
-    }
-}
-
-/// 舊世界:每個找得到地方的地區一座,都在出生點附近。w 要有 −HALF..HALF 那一整塊的區塊
-pub fn build(w: &mut World, tg: &Gen, seed: u32) -> Vec<Dun> {
-    let mut rnd = xorshift(seed ^ 0x9e37_79b9);
-    let lim = (4 - HALF, 4 - HALF, HALF - 5, HALF - 5);
-    let mut out = Vec::new();
-    for r in 0..REGION_NAMES.len() {
-        let mut found = None;
-        for _ in 0..6000 {
-            let (ex, ez) = if r == 0 {
-                let a = rnd() * 6.2832;
-                let k = 30.0 + rnd() * 26.0;
-                ((a.cos() * k) as i32, (a.sin() * k) as i32)
-            } else {
-                let ex = (20.0 + rnd() * (2 * HALF - 40) as f32) as i32 - HALF;
-                let ez = (20.0 + rnd() * (2 * HALF - 40) as f32) as i32 - HALF;
-                let (rr, t, _) = tg.region_info(ex + OFF, ez + OFF);
-                if rr as usize != r || t < 0.6 {
-                    continue;
-                }
-                (ex, ez)
-            };
-            // 大多往地區外面走(草原:往裡面)
-            let s = if r == 0 { -1 } else { 1 };
-            let d = pick_dir(ex * s, ez * s, &mut rnd);
-            if let Some(p) = plan(w, tg, r, ex, ez, d, 3, lim, &mut rnd) {
-                found = Some((p, ex, ez, d));
-                break;
-            }
-        }
-        let Some((p, ex, ez, d)) = found else { continue };
-        out.push(dig(w, r, p, ex, ez, d, 0, &mut rnd));
-    }
-    out
-}
-
 /// 地城最遠挖到離 (x, z) 幾格(蓋之前要載入這麼大一塊,再多 3 格)
 pub const REACH: i32 = 100;
 
-/// 新世界:在 (x, z) 附近挖一座,哪個地區就是那一區的地城。w 要有 (x, z) 周圍 REACH + 3 格的區塊
+/// 在 (x, z) 附近挖一座,哪個地區就是那一區的地城。w 要有 (x, z) 周圍 REACH + 3 格的區塊
 pub fn build_near(w: &mut World, tg: &Gen, seed: u32, x: i32, z: i32) -> Option<Dun> {
     let mut rnd = xorshift(seed ^ 0x9e37_79b9 ^ (x as u32).wrapping_mul(0x27d4_eb2f) ^ (z as u32).wrapping_mul(0x1656_67b1));
     let tier = tier(x as f32, z as f32);
@@ -277,7 +233,7 @@ pub fn build_near(w: &mut World, tg: &Gen, seed: u32, x: i32, z: i32) -> Option<
     for _ in 0..3000 {
         let ex = x + (rnd() * 48.0) as i32 - 24;
         let ez = z + (rnd() * 48.0) as i32 - 24;
-        let (r, t, _) = tg.region_info(ex + OFF, ez + OFF);
+        let (r, t) = tg.region_info(ex + OFF, ez + OFF);
         if t < 0.6 {
             continue;
         }

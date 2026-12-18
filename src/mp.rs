@@ -19,7 +19,7 @@ use crate::world::{CH, CW, Chunk, ChunkPos, World};
 use crate::{Game, Me};
 
 /// 連線的版本:不一樣就不讓連(訊息的意思可能變了)
-pub const VER: i64 = 9;
+pub const VER: i64 = 10;
 /// 一個房間最多幾個人(連房主)
 pub const MAX: usize = 8;
 /// 一則方塊變更最多幾格(訊息要小於 64 KB)
@@ -1143,7 +1143,7 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
                 f.extend(l);
             }
             send(&net.links[k], &json!({"t": "wel", "id": id, "col": col, "name": name, "host": net.name, "pvp": net.pvp, "players": roster,
-                                        "x": wx, "y": wy, "z": wz, "gh": gh, "lay": g.terrain.0.layout().name(), "f": f}), false);
+                                        "x": wx, "y": wy, "z": wz, "gh": gh, "f": f}), false);
             net.players.push(Other::new(id, &name, col, s));
             net.links[k].ready = true;
             net.all(&json!({"t": "join", "id": id, "n": name, "c": col, "x": wx, "y": wy, "z": wz}), Some(id), false);
@@ -1663,10 +1663,6 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
             }
             net.spawn = pt(m).unwrap_or_default();
             net.code = None;
-            // 地區照房主的世界排(房主的世界可能是舊的排法)
-            if let Some(l) = m["lay"].as_str().and_then(crate::terrain::Layout::from_name) {
-                g.terrain.0.set_layout(l);
-            }
             if m["gh"].as_u64() != Some(gen_hash(&g.terrain) as u64) {
                 if let Some(h) = net.links.first() {
                     send(h, &json!({"t": "bye"}), false);

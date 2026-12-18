@@ -1,12 +1,13 @@
-//! 走到哪蓋到哪:新世界的村子、地城和 Boss 場地不擠在出生點旁邊,散在整個世界,第一次有人走近時才在背景蓋。
+//! 走到哪蓋到哪:村子、地城和 Boss 場地不擠在出生點旁邊,散在整個世界,第一次有人走近時才在背景蓋。
 //!
 //! 世界切成 CELL × CELL 的格子,每一格有兩個地方:格子中間附近一個村子(出生點那格是起始村子,開世界時就蓋好),
-//! 格子角落附近一座地城。新世界的五座 Boss 場地各在自己地區的一塊裡,離出生點 400–800 格(那格就不蓋村子或地城)。
+//! 格子角落附近一座地城。五座 Boss 場地各在自己地區的一塊裡,離出生點 400–800 格(那格就不蓋村子或地城)。
 //! 位置只看種子和格子編號,蓋的時候先把那一大片地照種子生出來(改過存檔的照存檔),在一個暫用的世界裡蓋好,
-//! 再把改到的方塊放進真的世界(沒載入的直接存檔)。蓋過的記在 sites.txt,舊存檔也一樣往外長(地區照舊)。
+//! 再把改到的方塊放進真的世界(沒載入的直接存檔)。蓋過的記在 sites.txt。
+//! 以前開的世界出生點附近原本就有的地城和場地留著:場地不再另外蓋,出生點 OLD_KEEP 格內不再多挖地城。
 
 use crate::block::*;
-use crate::terrain::{Gen, Layout, PATCH};
+use crate::terrain::{Gen, PATCH};
 use crate::world::{CH, CW, ChunkPos, World};
 use crate::{arena, build, dungeon, save};
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
@@ -65,15 +66,12 @@ fn h01(i: i32, j: i32, salt: u32, seed: u32) -> f32 {
     (h >> 8) as f32 / 16_777_216.0
 }
 
-/// 舊世界:出生點這麼近的地方不再多蓋(原本的地城在 ±128 格裡,房間會往外伸)
+/// 以前開的世界出生點附近已經有地城(±HALF 格裡,房間會往外伸):這麼近的地方不再多蓋
 pub const OLD_KEEP: f32 = 300.0;
 
-/// 新世界五座 Boss 場地預定的地方:每種地區挑一塊中心離出生點 400–800 格、最近的那塊。舊世界沒有(場地已經在出生點附近)
+/// 五座 Boss 場地預定的地方:每種地區挑一塊中心離出生點 400–800 格、最近的那塊(以前開的世界已經蓋在出生點附近的,開機時拿掉)
 pub fn arena_targets(tg: &Gen) -> [Option<[i32; 2]>; 5] {
     let mut out = [None; 5];
-    if tg.layout() != Layout::Patch {
-        return out;
-    }
     let n = 800 / PATCH + 2;
     for (lo, hi) in [(400.0, 800.0), (300.0, 1200.0)] {
         let mut best: [Option<(f32, [i32; 2])>; 5] = [None; 5];
@@ -269,7 +267,7 @@ pub fn trigger(site: &Site) -> f32 {
 }
 
 /// 下一個要蓋的:離 who 裡任何一個人夠近、還沒蓋的,最近的那個
-/// keep:離出生點這麼近的不蓋(舊世界出生點附近已經有地城了,別挖到一起)
+/// keep:離出生點這麼近的不蓋(以前開的世界出生點附近已經有地城了,別挖到一起)
 pub fn next(done: &HashSet<String>, seed: u32, targets: &[Option<[i32; 2]>; 5], who: &[[f32; 3]], keep: f32) -> Option<Site> {
     let mut best: Option<(f32, Site)> = None;
     for p in who {
@@ -313,7 +311,8 @@ pub fn tick(
     sites.wait = 0.5;
     let mut who = vec![me.body.pos];
     who.extend(net.players.iter().map(|o| o.p));
-    let keep = if terrain.0.layout() == Layout::Patch { 0.0 } else { OLD_KEEP };
+    let old = story.dungeons.iter().any(|d| d.e[0].abs() < dungeon::HALF && d.e[2].abs() < dungeon::HALF);
+    let keep = if old { OLD_KEEP } else { 0.0 };
     let Some(site) = next(&sites.done, crate::SEED, &story.plan, &who, keep) else { return };
     let tg: Arc<Gen> = terrain.0.clone();
     let dir: PathBuf = saves.dir.clone();
