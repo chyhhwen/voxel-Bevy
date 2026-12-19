@@ -2,6 +2,28 @@
 
 use crate::*;
 
+/// 左鍵、右鍵、E:面板開著(或滑鼠沒抓住、倒下、還沒載入好)時就按著的不算,要放開再按一次。
+/// 不然按「傳過去」的那一下,面板一關就變成在挖後面的方塊
+#[derive(Default)]
+pub(crate) struct Hands {
+    /// 上一格是在動手,不是在面板裡
+    on: bool,
+    /// 還沒放開的舊按鍵
+    old: [bool; 3],
+}
+impl Hands {
+    /// (按著的, 這一格才按下的),照左鍵、右鍵、E 排
+    fn read(&mut self, mouse: &ButtonInput<MouseButton>, keys: &ButtonInput<KeyCode>) -> ([bool; 3], [bool; 3]) {
+        let down = [mouse.pressed(MouseButton::Left), mouse.pressed(MouseButton::Right), keys.pressed(KeyCode::KeyE)];
+        let new = [mouse.just_pressed(MouseButton::Left), mouse.just_pressed(MouseButton::Right), keys.just_pressed(KeyCode::KeyE)];
+        for i in 0..3 {
+            self.old[i] = if self.on { self.old[i] && down[i] && !new[i] } else { down[i] };
+        }
+        self.on = true;
+        (std::array::from_fn(|i| down[i] && !self.old[i]), std::array::from_fn(|i| new[i] && !self.old[i]))
+    }
+}
+
 /// 按住左鍵(或 F)挖、右鍵(或 E)用手上的東西;看著的方塊畫外框
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn interact(
@@ -13,14 +35,18 @@ pub(crate) fn interact(
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
     me: Single<(&Me, &Transform)>,
     mut gizmos: Gizmos,
+    mut hands: Local<Hands>,
 ) {
     let (me, tf) = me.into_inner();
     let dt = time.delta_secs().min(0.1);
     g.mining.cd = (g.mining.cd - dt).max(0.0);
     if inv.open || !grabbed(&cursor) || !me.ready || g.health.dead {
         g.mining.at = None;
+        hands.on = false;
         return;
     }
+    let ([dig, _, use_held], [hit_now, use_now, e_now]) = hands.read(&mouse, &keys);
+    let once = use_now || e_now;
     let eye = tf.translation.to_array();
     let look = tf.forward().to_array();
     let held = inv.held();
@@ -58,7 +84,7 @@ pub(crate) fn interact(
     // 玩家互打開著:準心對著一起玩的人,比怪物近就打他
     let foe = crate::mp::pvp_aim(&g, p, look).filter(|f| mob_d.is_none_or(|m| f.1 < m));
     let aimed = mob_d.is_some() || foe.is_some();
-    if aimed && mouse.just_pressed(MouseButton::Left) {
+    if aimed && hit_now {
         let it = items::info(held);
         let sword = matches!(it.tool, Some((items::Tool::Sword, _)));
         let r = g.rnd();
@@ -76,21 +102,20 @@ pub(crate) fn interact(
     // ---- 挖 ----
     if aimed {
         g.mining.at = None;
-    } else if mouse.pressed(MouseButton::Left) {
+    } else if dig {
         mine(&mut g, &mut inv, me, eye, look, dt);
     } else {
         g.mining.at = None;
     }
 
     // ---- 用:箱子、水桶、放方塊 ----
-    let tap = mouse.just_pressed(MouseButton::Right) || (keys.pressed(KeyCode::KeyE) && g.mining.cd <= 0.0);
+    let tap = use_now || (use_held && g.mining.cd <= 0.0);
     if !tap {
         return;
     }
     g.mining.cd = 0.15;
     let o = physics::target(&g.world, eye, look, held == items::BUCKET);
     let b = o.as_ref().map_or(block::AIR, |o| g.world.get(o.block[0], o.block[1], o.block[2]));
-    let once = mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyE);
     // 動物:餵、馴服、摸摸(比準心的方塊近才算)
     let block_d = o.as_ref().map_or(f32::INFINITY, |o| dist3(eye, o.block));
     if let Some(i) = people::pick(&people::spots(&g.story, &g.npc_q), eye, look, block_d) {
@@ -300,7 +325,7 @@ pub(crate) fn interact(
     let it = items::info(held);
     if it.bow {
         // 弓:一次射一支,背包裡要有箭(飛的時候不用)
-        if mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyE) {
+        if once {
             if inv.creative || inv.bag.take(items::ARROW, 1) {
                 inv.dirty = true;
                 let r = g.rnd();
@@ -315,7 +340,7 @@ pub(crate) fn interact(
     }
     // 技能書、修練卷軸:右鍵讀
     if (rpg::book_skill(held).is_some() || rpg::scroll_xp(held) > 0)
-        && (mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyE))
+        && once
     {
         match g.rpg.read(held) {
             Ok(msg) => {

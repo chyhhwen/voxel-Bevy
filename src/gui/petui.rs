@@ -262,6 +262,7 @@ pub fn finish_rename(inv: &mut Inv, pets: &mut pets::Pen, window: &mut Window, k
 pub fn type_name(
     mut keys: MessageReader<KeyboardInput>,
     mut ime: MessageReader<Ime>,
+    mut buttons: ResMut<ButtonInput<KeyCode>>,
     mut inv: ResMut<Inv>,
     mut pets: crate::pets::PetsMut,
     mut window: Single<&mut Window, With<PrimaryWindow>>,
@@ -275,6 +276,8 @@ pub fn type_name(
         finish_rename(&mut inv, &mut pets.pen(), &mut window, true);
         return;
     }
+    // 打的字只給名字用:不然打 c 會切換創造模式、Esc 會連面板一起關
+    buttons.reset_all();
     let mut add = String::new();
     let mut done: Option<bool> = None;
     let mut back = 0;

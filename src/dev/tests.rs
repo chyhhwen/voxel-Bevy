@@ -3835,6 +3835,109 @@ fn title_world() -> (bevy::ecs::world::World, bevy::ecs::entity::Entity) {
     (w, win)
 }
 
+/// 在面板上按「傳過去」:那一下不會又挖掉(或打)面板後面的方塊,到了那邊還沒放開也不會;放開再按才算。E 也一樣
+#[test]
+fn ecs_panel_click_does_not_reach_the_world() {
+    use crate::jobs::Page;
+    use crate::ui::{self, Hit, Inv};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::input::mouse::AccumulatedMouseScroll;
+    use bevy::prelude::*;
+    let (mut w, win) = title_world();
+    w.init_resource::<AccumulatedMouseScroll>();
+    let mut gizmos = GizmoConfigStore::default();
+    gizmos.insert(GizmoConfig::default(), DefaultGizmoConfigGroup);
+    w.insert_resource(gizmos);
+    w.init_resource::<crate::drops::Drops>();
+    w.init_resource::<crate::Mining>();
+    w.init_resource::<crate::mobs::Mobs>();
+    w.init_resource::<crate::gear::Worn>();
+    w.init_resource::<crate::Wallet>();
+    w.init_resource::<crate::prog::Prog>();
+    w.init_resource::<crate::village::Quests>();
+    w.init_resource::<crate::Tut>();
+    w.insert_resource(crate::Saves { dir: std::env::temp_dir().join("voxel-unused"), save_now: false, import: None, import_go: false, frozen: false });
+    w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), arenas: Vec::new(), peace: false, born_npcs: Vec::new(), wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: Vec::new(), ver: 0, shrines: Vec::new(), warp: None });
+    let mut land = flat_world(1, 10);
+    let (a, b) = ([8, 12, 6], [400, 11, 400]);
+    land.set(a[0], a[1], a[2], SHRINE);
+    w.insert_resource(land);
+    w.resource_mut::<crate::mobs::Health>().calm = 999.0;
+    w.resource_mut::<crate::Story>().shrines = vec![crate::shrine::Shrine { p: a, n: "甲".into() }, crate::shrine::Shrine { p: b, n: "乙".into() }];
+    // 眼睛正對著祠
+    let mut q = w.query::<(&mut crate::Me, &mut Transform)>();
+    let (mut me, mut tf) = q.single_mut(&mut w).unwrap();
+    me.ready = true;
+    *tf = Transform::from_xyz(8.5, 12.5, 8.5);
+    w.spawn((ComputedNode { size: Vec2::new(80.0, 30.0), ..default() }, UiGlobalTransform::from_translation(Vec2::new(300.0, 100.0)), Hit::Talk(crate::talkui::TalkHit::Warp(1))));
+    w.get_mut::<Window>(win).unwrap().set_physical_cursor_position(Some(bevy::math::DVec2::new(300.0, 100.0)));
+    {
+        let mut inv = w.resource_mut::<Inv>();
+        inv.creative = true;
+        inv.cinv[0] = STONE as Id;
+        inv.sel = 0;
+        inv.open = true;
+        inv.page = Page::Shrine(a);
+    }
+    let (panel, act) = (w.register_system(ui::panel_mouse), w.register_system(crate::act::interact));
+    let frame = |w: &mut bevy::ecs::world::World| {
+        w.resource_mut::<Time>().advance_by(std::time::Duration::from_millis(100));
+        w.resource_mut::<Inv>().ccd = 0.0;
+        w.run_system(panel).unwrap();
+        w.run_system(act).unwrap();
+        w.resource_mut::<ButtonInput<MouseButton>>().clear();
+        w.resource_mut::<ButtonInput<KeyCode>>().clear();
+    };
+    let at = |w: &bevy::ecs::world::World, p: [i32; 3]| w.resource::<crate::World>().get(p[0], p[1], p[2]);
+    frame(&mut w);
+    w.resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+    frame(&mut w);
+    assert!(!w.resource::<Inv>().open && w.resource::<crate::Story>().warp.is_some(), "傳了,面板關了");
+    assert_eq!(at(&w, a), SHRINE, "按下去那一格");
+    for _ in 0..5 {
+        frame(&mut w);
+    }
+    assert_eq!(at(&w, a), SHRINE, "還沒放開");
+    w.resource_mut::<ButtonInput<MouseButton>>().release(MouseButton::Left);
+    frame(&mut w);
+    w.resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+    frame(&mut w);
+    assert_eq!(at(&w, a), AIR, "放開再按:照樣挖");
+    w.resource_mut::<ButtonInput<MouseButton>>().release(MouseButton::Left);
+
+    // E:面板開著時按住,關掉之後不會自己放方塊
+    w.resource_mut::<crate::World>().set(a[0], a[1], a[2], STONE);
+    let front = [8, 12, 7];
+    w.resource_mut::<Inv>().open = true;
+    w.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyE);
+    frame(&mut w);
+    w.resource_mut::<Inv>().open = false;
+    for _ in 0..5 {
+        frame(&mut w);
+    }
+    assert_eq!(at(&w, front), AIR, "E 還沒放開");
+    w.resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::KeyE);
+    frame(&mut w);
+    w.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyE);
+    frame(&mut w);
+    assert_eq!(at(&w, front), STONE, "放開再按:照樣放");
+
+    // 改寵物的名字:按鍵只給名字用,別的系統看不到(以前打 c 會切換創造模式)
+    w.init_resource::<Messages<bevy::input::keyboard::KeyboardInput>>();
+    w.init_resource::<Messages<Ime>>();
+    let press = |w: &mut bevy::ecs::world::World, rename| {
+        let mut inv = w.resource_mut::<Inv>();
+        (inv.open, inv.page, inv.rename) = (true, Page::Pets, rename);
+        let mut k = w.resource_mut::<ButtonInput<KeyCode>>();
+        k.reset_all();
+        k.press(KeyCode::KeyC);
+        w.run_system_once(crate::petui::type_name).unwrap();
+        w.resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::KeyC)
+    };
+    assert!(press(&mut w, None));
+    assert!(!press(&mut w, Some((1, String::new()))));
+}
+
 /// 主畫面:遊戲的介面藏起來;按 Enter 變成載入中,附近都好了才進遊戲,介面回來、滑鼠抓住
 #[test]
 fn ecs_title_waits_until_loaded() {
