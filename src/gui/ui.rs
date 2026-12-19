@@ -43,6 +43,8 @@ pub struct Inv {
     pub open: bool,
     /// 打開的箱子在哪一格
     pub chest: Option<[i32; 3]>,
+    /// 上次「全部放進箱子」是哪個箱子、背包每格原本放什麼:「全部拿出來」照這個放回去(不存檔)
+    home: Option<([i32; 3], [Slot; items::BAG])>,
     /// 說明欄在講背包第幾格
     pub info: Option<usize>,
     press: Option<Press>,
@@ -107,6 +109,7 @@ impl Inv {
             sel: sel.min(HOT - 1),
             open: false,
             chest: None,
+            home: None,
             info: None,
             press: None,
             dirty: true,
@@ -1403,9 +1406,15 @@ pub fn panel_mouse(
                     if let Some(c) = chest_at {
                         let Game { world, .. } = &mut g;
                         if let Some(ch) = world.chest_mut(c[0], c[1], c[2]) {
+                            let old = inv.home.filter(|h| h.0 == c).map(|h| h.1);
                             let short = if b == Btn::TakeAll {
-                                items::chest_take_all(&mut inv.bag, ch)
+                                let short = items::chest_take_all(&mut inv.bag, ch, old.as_ref());
+                                if !short && old.is_some() {
+                                    inv.home = None; // 都拿回來了
+                                }
+                                short
                             } else {
+                                inv.home = Some((c, items::chest_home(&inv.bag, old)));
                                 items::chest_put_all(&mut inv.bag, ch)
                             };
                             world.chest_changed(c[0], c[1], c[2]);

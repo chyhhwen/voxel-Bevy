@@ -1,4 +1,4 @@
-//! 物品:名字、挖多久、要什麼工具、挖下來給什麼、一組幾個;背包 24 格;合成表;箱子的格子怎麼搬。
+//! 物品:名字、挖多久、要什麼工具、挖下來給什麼、一組幾個;背包 30 格;合成表;箱子的格子怎麼搬。
 //! 照網頁版的 IT / TKIND / RCP / give / take / chestApply / chDrop。不依賴 Bevy,`cargo test` 測得到。
 //!
 //! 物品編號跟網頁版一樣:方塊 1–99 就是方塊編號,100–106 材料,110 起工具,160–164 水壺水桶肥料。
@@ -306,10 +306,11 @@ impl Slot {
     }
 }
 
-pub const BAG: usize = 24;
+pub const BAG: usize = 30;
 /// 第一排 6 格是快捷欄
 pub const HOT: usize = 6;
-pub const CHEST_SLOTS: usize = 24;
+/// 改這個數字時存檔(save.rs 的 VXC 版本)和連線(mp::VER)都要加一版
+pub const CHEST_SLOTS: usize = 30;
 
 /// 把 n 個 id 塞進這些格子:先疊到同樣的東西上,再放空格。回傳放不下的數量。
 pub fn fill(slots: &mut [Slot], id: Id, mut n: u16, g: u32) -> u16 {
@@ -668,8 +669,37 @@ pub fn chest_drag(bag: &mut Bag, chest: &mut [Slot], src: Area, k: usize, dst: A
     }
 }
 
-/// 全部拿出來:背包放得下多少拿多少。回傳是不是有東西拿不出來。
-pub fn chest_take_all(bag: &mut Bag, chest: &mut [Slot]) -> bool {
+/// 「全部放進箱子」之前記下每一格放了什麼。old 是同一個箱子上次記的(連按兩次不會忘記):現在背包裡沒有的東西才沿用
+pub fn chest_home(bag: &Bag, old: Option<[Slot; BAG]>) -> [Slot; BAG] {
+    let mut home = bag.s;
+    if let Some(old) = old {
+        for (h, o) in home.iter_mut().zip(old) {
+            if h.is_empty() && !bag.s.iter().any(|q| q.id == o.id && q.g == o.g) {
+                *h = o;
+            }
+        }
+    }
+    home
+}
+/// 全部拿出來:先照 home 放回原本的格子(那格被別的東西佔了就不放),剩下的背包放得下多少拿多少。回傳是不是有東西拿不出來。
+pub fn chest_take_all(bag: &mut Bag, chest: &mut [Slot], home: Option<&[Slot; BAG]>) -> bool {
+    for (s, h) in bag.s.iter_mut().zip(home.into_iter().flatten()) {
+        if h.is_empty() || (!s.is_empty() && (s.id, s.g) != (h.id, h.g)) {
+            continue;
+        }
+        for c in chest.iter_mut().filter(|c| !c.is_empty() && (c.id, c.g) == (h.id, h.g)) {
+            let have = if s.is_empty() { 0 } else { s.n };
+            let k = h.n.saturating_sub(have).min(c.n);
+            if k == 0 {
+                break;
+            }
+            *s = Slot { n: have + k, ..*h };
+            c.n -= k;
+            if c.n == 0 {
+                *c = Slot::EMPTY;
+            }
+        }
+    }
     let mut short = false;
     for k in 0..chest.len() {
         let q = chest[k];
@@ -690,10 +720,10 @@ pub fn chest_take_all(bag: &mut Bag, chest: &mut [Slot]) -> bool {
     }
     short
 }
-/// 全部放進箱子:快捷欄以外的背包格子。回傳是不是有東西放不進去。
+/// 全部放進箱子:整個背包,快捷欄也算。回傳是不是有東西放不進去。
 pub fn chest_put_all(bag: &mut Bag, chest: &mut [Slot]) -> bool {
     let mut short = false;
-    for j in HOT..BAG {
+    for j in 0..BAG {
         let q = bag.s[j];
         if q.is_empty() {
             continue;
@@ -804,7 +834,7 @@ fn how0(id: Id) -> String {
     let s = match b {
         TORCH => "右鍵放下,照亮四周",
         BED => "放下後,晚上對被褥右鍵睡到天亮",
-        _ if is_chest(b) => "右鍵放下,再對它右鍵打開:可以放 24 格東西;打破箱子時,裡面的東西會掉出來",
+        _ if is_chest(b) => "右鍵放下,再對它右鍵打開:可以放 30 格東西;打破箱子時,裡面的東西會掉出來",
         SPRINK => "放在田裡,周圍 3×3 的耕地一直保持濕潤",
         SPRINK2 => "放在田裡,周圍 5×5 的耕地一直保持濕潤",
         GLASS => "透明的方塊;玻璃屋頂下的作物不分季節",

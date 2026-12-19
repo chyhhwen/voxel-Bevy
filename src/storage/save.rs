@@ -4,7 +4,8 @@
 //! VXC3(第 2 段):VXC2 後面再接箱子:箱子數 u16,每個是格子編號 u16 + 24 格 × (物品 u16、數量 u16、屬性 u32),小端序。
 //! VXC4(第 5 段):VXC3 後面再接種田:筆數 u16,每筆是格子編號 u16 + 值 f32(作物長了多少、耕地還濕幾小時),
 //! 最後是這個區塊的田算到農場時鐘第幾小時 f64。
-//! 第 1 段存的 VXC2、第 2–4 段的 VXC3 照樣讀得進來。骨架版的 VXC1 讀不進來,所以存在另一個資料夾。
+//! VXC5:跟 VXC4 一樣,只是箱子從 24 格變 30 格。
+//! 第 1 段存的 VXC2、第 2–4 段的 VXC3、箱子 24 格的 VXC4 照樣讀得進來(多的格子是空的)。骨架版的 VXC1 讀不進來,所以存在另一個資料夾。
 
 use std::borrow::Cow;
 use std::fs;
@@ -19,9 +20,12 @@ use crate::block::is_farm_cell;
 use crate::items::{self, BAG, Bag, CHEST_SLOTS, Slot};
 use crate::world::{CHUNK_LEN, Chunk, ChunkPos};
 
-const MAGIC: &[u8; 4] = b"VXC4";
+const MAGIC: &[u8; 4] = b"VXC5";
+const MAGIC4: &[u8; 4] = b"VXC4";
 const MAGIC3: &[u8; 4] = b"VXC3";
 const MAGIC2: &[u8; 4] = b"VXC2";
+/// VXC3、VXC4 的箱子有幾格
+const OLD_CHEST: usize = 24;
 
 pub fn chunk_path(dir: &Path, cp: ChunkPos) -> PathBuf {
     dir.join(format!("c_{}_{}.bin", cp.0, cp.1))
@@ -91,6 +95,8 @@ fn slot_ok(id: u16, n: u16, g: u32) -> Slot {
 
 pub fn decode(bytes: &[u8]) -> Option<Chunk> {
     let (body, ver) = if let Some(b) = bytes.strip_prefix(MAGIC) {
+        (b, 5)
+    } else if let Some(b) = bytes.strip_prefix(MAGIC4) {
         (b, 4)
     } else if let Some(b) = bytes.strip_prefix(MAGIC3) {
         (b, 3)
@@ -111,7 +117,7 @@ pub fn decode(bytes: &[u8]) -> Option<Chunk> {
         for _ in 0..count {
             let k = u16_(&mut rest)?;
             let mut s = Box::new([Slot::EMPTY; CHEST_SLOTS]);
-            for q in s.iter_mut() {
+            for q in s.iter_mut().take(if ver >= 5 { CHEST_SLOTS } else { OLD_CHEST }) {
                 let id = u16_(&mut rest)?;
                 let n = u16_(&mut rest)?;
                 let (g, r) = rest.split_first_chunk::<4>()?;
@@ -302,7 +308,7 @@ pub fn load_player(dir: &Path) -> Option<[f32; STATE_LEN]> {
     v.try_into().ok()
 }
 
-/// 背包:一行一格「物品 數量 屬性」,24 行
+/// 背包:一行一格「物品 數量 屬性」,30 行(以前的存檔 24 行,後面的格子是空的)
 pub fn bag_text(b: &Bag) -> String {
     b.s.iter().map(|s| format!("{} {} {}\n", s.id, s.n, s.g)).collect()
 }

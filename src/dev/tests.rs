@@ -412,12 +412,12 @@ fn bag_give_take_split_drag() {
     let to = b.split(b.s.iter().position(|s| s.id == stone).unwrap(), None).unwrap();
     assert_eq!(b.count(stone), 10, "分一半不會變多變少");
     assert_eq!(b.s[to].n, 5);
-    b.drag(to, 23);
-    assert_eq!(b.s[23].n, 5);
+    b.drag(to, items::BAG - 1);
+    assert_eq!(b.s[items::BAG - 1].n, 5);
     // 塞滿:每格都放不同的東西,再給就回傳放不下的數量
     let mut f = Bag::default();
-    let ids: Vec<Id> = items::all().into_iter().filter(|&i| items::max_stack(i) > 1).take(24).collect();
-    assert_eq!(ids.len(), 24);
+    let ids: Vec<Id> = items::all().into_iter().filter(|&i| items::max_stack(i) > 1).take(items::BAG).collect();
+    assert_eq!(ids.len(), items::BAG);
     for &i in &ids {
         f.give(i, items::max_stack(i), 0);
     }
@@ -450,6 +450,52 @@ fn every_recipe_crafts_and_every_item_has_an_icon() {
 }
 
 #[test]
+fn chest_put_all_then_take_all_restores_the_bag() {
+    let (dirt, torch, sword) = (DIRT as Id, TORCH as Id, crate::gear::id(0, 0));
+    let mut bag = Bag::default();
+    bag.s[0] = Slot::new(dirt, 10);
+    bag.s[3] = Slot::new(torch, 5);
+    bag.s[5] = Slot { id: sword, n: 1, g: 7 };
+    bag.s[9] = Slot { id: sword, n: 1, g: 8 };
+    bag.s[12] = Slot::new(dirt, 20); // 同樣的東西分兩格
+    bag.s[23] = Slot::new(STONE as Id, 3);
+    let before = bag.clone();
+    let mut chest = [Slot::EMPTY; items::CHEST_SLOTS];
+    chest[0] = Slot::new(SAND as Id, 4); // 箱子裡本來就有的
+    let home = items::chest_home(&bag, None);
+    assert!(!items::chest_put_all(&mut bag, &mut chest));
+    assert!(bag.s.iter().all(|q| q.is_empty()), "快捷欄也放進去");
+    // 再按一次(背包是空的)不會忘記
+    let home = items::chest_home(&bag, Some(home));
+    assert!(!items::chest_take_all(&mut bag, &mut chest, Some(&home)));
+    assert!(chest.iter().all(|q| q.is_empty()));
+    for j in (0..items::BAG).filter(|&j| !before.s[j].is_empty()) {
+        assert_eq!(bag.s[j], before.s[j], "第 {j} 格回到原位");
+    }
+    assert_eq!(bag.count(SAND as Id), 4, "箱子原本的也拿出來");
+
+    // 原位被別的東西佔了:放別格,一個不少
+    let mut bag = before.clone();
+    let home = items::chest_home(&bag, None);
+    items::chest_put_all(&mut bag, &mut chest);
+    bag.s[3] = Slot::new(WOOD as Id, 1);
+    assert!(!items::chest_take_all(&mut bag, &mut chest, Some(&home)));
+    assert_eq!(bag.s[3], Slot::new(WOOD as Id, 1));
+    assert_eq!((bag.count(torch), bag.count(dirt)), (5, 30));
+
+    // 箱子快滿了:放不下的留在背包,拿回來還是原樣
+    let mut bag = before.clone();
+    let mut chest = [Slot::new(SAND as Id, items::max_stack(SAND as Id)); items::CHEST_SLOTS];
+    chest[0] = Slot::EMPTY;
+    let home = items::chest_home(&bag, None);
+    assert!(items::chest_put_all(&mut bag, &mut chest), "有些放不進去");
+    items::chest_take_all(&mut bag, &mut chest, Some(&home));
+    for j in (0..items::BAG).filter(|&j| !before.s[j].is_empty()) {
+        assert_eq!(bag.s[j], before.s[j], "第 {j} 格沒變");
+    }
+}
+
+#[test]
 fn chest_moves_and_saves_v3() {
     let mut w = flat_world(1, 10);
     w.set(3, 11, 3, CHEST0);
@@ -474,13 +520,13 @@ fn chest_moves_and_saves_v3() {
     let mut w2 = flat_world(1, 10);
     w2.chunks.insert((0, 0), back);
     let c = w2.chest_mut(3, 11, 3).unwrap();
-    assert!(items::chest_take_all(&mut bag, c) == false);
+    assert!(items::chest_take_all(&mut bag, c, None) == false);
     assert_eq!(bag.count(TORCH as Id), 20);
     assert!(c.iter().all(|s| s.is_empty()));
     w2.chest_changed(3, 11, 3);
     assert!(w2.chunks[&(0, 0)].chests.is_empty(), "空箱子不存");
 
-    // 「全部放進箱子」不動快捷欄(網頁版也是),背包後面的才放
+    // 「全部放進箱子」:背包後面的也放
     bag.drag(bag.s.iter().position(|q| q.id == TORCH as Id).unwrap(), 10);
     let c = w2.chest_mut(3, 11, 3).unwrap();
     assert!(!items::chest_put_all(&mut bag, c));
@@ -489,6 +535,43 @@ fn chest_moves_and_saves_v3() {
     let got = w2.take_chest(3, 11, 3).expect("有東西");
     assert_eq!(got[0], Slot::new(TORCH as Id, 20));
     assert!(w2.take_chest(3, 11, 3).is_none());
+}
+
+/// 24 格時代的存檔(VXC4 的箱子、24 行的 bag.txt):東西都在原本的格子,後面多出來的是空的
+#[test]
+fn saves_from_24_slots_still_load() {
+    let mut c = Chunk::empty();
+    c.blocks[300] = CHEST0;
+    c.blocks[301] = CHEST0;
+    let full: [Slot; items::CHEST_SLOTS] = std::array::from_fn(|i| Slot::new(TORCH as Id, i as u16 + 1));
+    c.chests.insert(300, Box::new(full));
+    c.chests.insert(301, Box::new(full));
+    let v5 = save::encode(&c);
+    assert_eq!(save::decode(&v5).expect("VXC5").chests, c.chests, "30 格存了再讀一樣");
+    // 做成 VXC4:每個箱子只留前 24 格(一格 8 bytes;最後 10 bytes 是空的田)
+    let one = 2 + items::CHEST_SLOTS * 8;
+    let at = v5.len() - 10 - 2 * one;
+    let mut v4 = v5[..at].to_vec();
+    v4[..4].copy_from_slice(b"VXC4");
+    for k in 0..2 {
+        v4.extend_from_slice(&v5[at + k * one..at + k * one + 2 + 24 * 8]);
+    }
+    v4.extend_from_slice(&v5[v5.len() - 10..]);
+    let old = save::decode(&v4).expect("VXC4 要讀得到");
+    assert_eq!(old.blocks, c.blocks);
+    assert_eq!(old.chests.len(), 2);
+    for s in old.chests.values() {
+        assert_eq!(s[..24], full[..24]);
+        assert!(s[24..].iter().all(|q| q.is_empty()));
+    }
+
+    let dir = std::env::temp_dir().join(format!("voxel-bag24-{}", std::process::id()));
+    let mut b = Bag::default();
+    b.s[..24].copy_from_slice(&full[..24]);
+    let text: String = save::bag_text(&b).lines().take(24).map(|l| format!("{l}\n")).collect();
+    save::save_text(&dir, "bag.txt", &text).unwrap();
+    assert_eq!(save::load_bag(&dir), Some(b));
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -1362,7 +1445,7 @@ mod farming {
     }
 
     #[test]
-    fn farm_values_save_in_vxc4_and_old_saves_get_defaults() {
+    fn farm_values_save_and_old_saves_get_defaults() {
         let mut w = flat_world(0, 10);
         dirt(&mut w, 3, 3);
         farm::till(&mut w, [3, 10, 3], 1);
@@ -1373,7 +1456,7 @@ mod farming {
         let c = &w.chunks[&(0, 0)];
         assert_eq!(c.farm.len(), 2);
         let bytes = save::encode(c);
-        assert_eq!(&bytes[..4], b"VXC4");
+        assert_eq!(&bytes[..4], b"VXC5");
         let back = save::decode(&bytes).unwrap();
         assert_eq!(back.farm, c.farm);
         assert_eq!(back.farm_t, 77.0);

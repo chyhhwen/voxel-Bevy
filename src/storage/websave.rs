@@ -230,7 +230,7 @@ pub fn parse(text: &str) -> Result<Import, String> {
     let hp = crate::mobs::HP_MAX;
     files.push(("player.txt", format!("{x} {y} {z} {yaw} {pitch} 0 {day} {tod} {weather} {hp}")));
 
-    // 背包 24 格
+    // 背包(網頁版 24 格,後面的是空的)
     let inv = json_of(&m, "voxelI");
     let mut bag = String::new();
     let mut n_items = 0;
