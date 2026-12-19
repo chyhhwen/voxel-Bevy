@@ -1763,6 +1763,27 @@ fn boss_only_comes_out_at_its_altar() {
     assert_eq!(crate::arena::dir8(-1.0, 0.0), "西");
 }
 
+/// 每一種物品都在創造模式的目錄裡,而且只出現一次;除了拿不到手上的方塊狀態
+#[test]
+fn creative_catalog_lists_every_item() {
+    let list: Vec<Id> = crate::creative::catalog().into_iter().flat_map(|(_, v)| v).collect();
+    let hidden = |id: Id| {
+        let Ok(b) = u8::try_from(id) else { return false };
+        if id >= 100 {
+            return false;
+        }
+        // 耕地用鋤頭、水和岩漿用銅壺、雜草自己長;上半磚、斜坡和箱子的各個方向放下去才決定
+        is_farm(b) || matches!(b, WATER | LAVA | TALL | SLAB_ROOF_T | SLAB_WOOD_T)
+            || (is_slope(b) && id != items::STEEP && id != items::GENTLE)
+            || (is_chest(b) && b != CHEST0)
+    };
+    let name = |v: Vec<Id>| v.into_iter().map(|id| format!("{id} {}", items::name(id))).collect::<Vec<_>>();
+    let missing: Vec<Id> = items::all().into_iter().filter(|id| !hidden(*id) && !list.contains(id)).collect();
+    assert!(missing.is_empty(), "目錄漏了:{:?}", name(missing));
+    let odd: Vec<Id> = list.iter().copied().filter(|&id| hidden(id) || list.iter().filter(|&&q| q == id).count() > 1).collect();
+    assert!(odd.is_empty(), "不該有或重複:{:?}", name(odd));
+}
+
 #[test]
 fn creative_catalog_has_only_real_items() {
     let mut n = 0;

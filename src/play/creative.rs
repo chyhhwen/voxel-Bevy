@@ -12,7 +12,7 @@ use crate::pets;
 use crate::ui::{Hit, Icons, Inv, UiFont, icon};
 use crate::theme;
 
-/// 目錄:分類名稱和裡面的物品
+/// 目錄:分類名稱和裡面的物品。新物品要加進來,漏了測試會說(creative_catalog_lists_every_item)
 pub fn catalog() -> Vec<(&'static str, Vec<Id>)> {
     let b = |v: &[u8]| v.iter().map(|&x| x as Id).collect::<Vec<Id>>();
     vec![
@@ -26,11 +26,14 @@ pub fn catalog() -> Vec<(&'static str, Vec<Id>)> {
         ("藍圖", (0..BP_LIST.len()).map(|k| BP0 + k as Id).collect()),
         ("裝置", b(&[SPRINK, SPRINK2, BED, CHEST0, SHRINE])),
         ("工具", vec![110, 111, 112, 113, 130, 131, 132, 140, 141, 142]),
-        ("武器", vec![120, 121, 122, 123, 100, 101]),
+        ("武器", vec![120, 121, 122, 123, 100, 101, items::STAFF]),
         ("裝備", gear::all()),
+        ("翅膀", (0..crate::wings::TIERS.len()).map(|t| crate::wings::WING0 + t as Id).collect()),
+        ("職業道具", crate::tools::all()),
+        ("技能書和卷軸", (0..4).map(|k| items::BOOK0 + k).chain([items::SCROLL, items::SCROLL2]).collect()),
         ("召喚石", (0..BOSS_N.len()).map(|k| BOSS0 + k as Id).collect()),
         ("怪物召喚符", (0..crate::mobs::NORMAL).map(|k| items::MOB0 + k as Id).collect()),
-        ("農具", vec![150, 151, 152, 153, 160, 161, 162, 163]),
+        ("農具", vec![150, 151, 152, 153, 160, 161, 162, items::LAVA_BUCKET, 163]),
         ("材料", vec![103, 104, 105, 106, 102, 850, 851, 852, 853, 854]),
         ("種子", (0..CROPS.len()).map(|c| SEED0 + c as Id).collect()),
         ("作物", (0..CROPS.len()).map(|c| CROP_ITEM0 + c as Id).collect()),
