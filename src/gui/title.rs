@@ -113,11 +113,11 @@ fn spawn(commands: &mut Commands, font: &UiFont) {
         ))
         .with_children(|p| {
             p.spawn((Text::new("VOXEL"), font.tf(112.0), TextColor(Color::WHITE), shadow));
-            // 副標題,兩邊一條金色短線
+            // 名稱的下半段,兩邊一條金色短線
             p.spawn(Node { align_items: AlignItems::Center, column_gap: px(14), margin: UiRect::bottom(px(46)), ..default() }).with_children(|r| {
                 let line = || (Node { width: px(56), height: px(2), ..default() }, BackgroundColor(theme::ACCENT));
                 r.spawn(line());
-                r.spawn((Text::new("日本風的方塊世界"), font.tf(20.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.92)), TextShadow::default()));
+                r.spawn((Text::new("櫻與妖怪"), font.tf(34.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.92)), TextShadow::default()));
                 r.spawn(line());
             });
             p.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(12), ..default() }, Buttons)).with_children(|c| {

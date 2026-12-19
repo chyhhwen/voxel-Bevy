@@ -1,4 +1,4 @@
-# VOXEL 連線守則
+# VOXEL 櫻與妖怪 連線守則
 
 (English below)
 
@@ -24,7 +24,7 @@
 
 ---
 
-# VOXEL Multiplayer Rules
+# VOXEL 櫻與妖怪 Multiplayer Rules
 
 When you play with friends, everyone in the room can see your name and what you type. Please follow these rules:
 

@@ -54,11 +54,11 @@ powershell -ExecutionPolicy Bypass -File msix\build.ps1
 
 | Product identity 頁 | AppxManifest.xml | 現在 |
 | --- | --- | --- |
-| `Package/Identity/Name` | `<Identity Name="…">` | **還沒填**(`chyhhwen.FILL-IN`) |
-| `Package/Identity/Publisher` | `<Identity Publisher="CN=…">` | 抄毛球貓的,用同一個帳號上架就不用改 |
-| `Package/Properties/PublisherDisplayName` | `<PublisherDisplayName>` | 同上 |
+| `Package/Identity/Name` | `<Identity Name="…">` | `chyhhwen.VOXEL` |
+| `Package/Identity/Publisher` | `<Identity Publisher="CN=…">` | 已填,跟毛球貓同一個帳號 |
+| `Package/Properties/PublisherDisplayName` | `<PublisherDisplayName>` | 已填(`chyhhwen`) |
 
-兩個 `DisplayName`(`<DisplayName>` 和 `uap:VisualElements` 的)要跟保留的名稱一樣,不然上傳時會被拒。現在寫的是「VOXEL」,保留到別的名字就把這兩個地方一起改。
+兩個 `DisplayName`(`<DisplayName>` 和 `uap:VisualElements` 的)要跟保留的名稱一樣,不然上傳時會被拒。現在寫的是保留好的「VOXEL 櫻與妖怪」。以後改名,其他要一起改的地方見 [`store/README.md`](store/README.md)。
 
 ### 版本號
 
@@ -78,11 +78,11 @@ powershell -ExecutionPolicy Bypass -File msix\build.ps1
    Add-AppxPackage -Register "$PWD\AppxManifest.xml"
    ```
    出現 0x80073CFF 表示開發人員模式還沒打開。
-3. 從開始功能表打開 VOXEL。它直接執行 `test` 資料夾裡的檔案,測完之前不要刪掉資料夾。重新打包前先關掉遊戲。
+3. 從開始功能表打開「VOXEL 櫻與妖怪」。它直接執行 `test` 資料夾裡的檔案,測完之前不要刪掉資料夾。重新打包前先關掉遊戲。
 
 不要直接點兩下 .msix:它沒有簽章,Windows 會說「無法驗證此應用程式套件的發行者憑證」,這是正常的。測試版也沒有簽章,開著「智慧型應用程式控制」的電腦可能會擋下來;商店版有簽章,不會。
 
-移除:「設定」→「應用程式」→「已安裝的應用程式」→ VOXEL →「解除安裝」。填好 Partner Center 的 `Name` 之後算是另一個 app,之前裝的測試版要自己移除。
+移除:「設定」→「應用程式」→「已安裝的應用程式」→「VOXEL 櫻與妖怪」→「解除安裝」。填好 Partner Center 的 `Name` 之後算是另一個 app,之前裝的測試版要自己移除。
 
 ## 存檔
 

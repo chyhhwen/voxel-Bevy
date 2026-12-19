@@ -2,13 +2,18 @@
 
 照 Partner Center 的頁面順序。要貼的文字都在灰色方塊裡,直接複製。套件怎麼產生、怎麼測試,見[上一層的 README](../README.md)。
 
-## 1. 先保留名稱
+## 1. 名稱
 
-1. 打開 <https://aka.ms/submitwindowsapp>,登入後按「New product」→「**Game**」。選了遊戲之後不能改成別的類別。
-2. 輸入 `VOXEL`,按「Check availability」。可以用就按「Reserve product name」,會保留 3 個月。
-3. 左邊「Product management」→「Product identity」,把三個值抄進 `../AppxManifest.xml`,再重新打包。
+`VOXEL 櫻與妖怪` 已經保留了(單獨的 VOXEL 有人用了)。保留 3 個月,2027 年 3 月中以前要送審,不然會被收回。
 
-名稱被用走了就換一個。要一起改的地方:`AppxManifest.xml` 的兩個 `DisplayName`,還有 `poster-1440x2160.png`、`box-2160.png` 上的字。
+Product identity 的三個值已經填進 `../AppxManifest.xml` 了(Name 是 `chyhhwen.VOXEL`)。
+
+以後要改名,這些地方要一起改:
+
+- `../AppxManifest.xml` 的兩個 `DisplayName`
+- 遊戲的標題畫面(`src/gui/title.rs`)和視窗標題(`src/main.rs`)
+- `../RULES.md` 的標題、這一頁的隱私權政策和 Notes for certification
+- `poster-1440x2160.png`、`box-2160.png` 上的字
 
 ## 2. Pricing and availability
 
@@ -35,9 +40,9 @@
 **隱私權政策**(這份只存在 Partner Center,連線、存檔或檢舉的做法改了,兩邊要一起改。最後的回報連結,repo 要是公開的別人才打得開):
 
 ```
-VOXEL 隱私權政策
+VOXEL 櫻與妖怪 隱私權政策
 
-VOXEL 不會自己把任何個人資料傳給開發者。遊戲沒有帳號、統計、廣告或自動更新功能。
+VOXEL 櫻與妖怪 不會自己把任何個人資料傳給開發者。遊戲沒有帳號、統計、廣告或自動更新功能。
 
 ・一個人玩的時候,遊戲不會連上網路。
 ・只有你開房間、產生邀請碼或貼上朋友的邀請碼時,遊戲才會連網:先向 Google 的公開 STUN 伺服器(stun.l.google.com)詢問這台電腦對外的網路位址,再跟朋友的電腦直接連線。Google 會看到你的網路位址,依照 Google 的隱私權政策處理。
@@ -51,9 +56,9 @@ VOXEL 不會自己把任何個人資料傳給開發者。遊戲沒有帳號、�
 有問題請到 https://github.com/chyhhwen/voxel-Bevy/issues 回報。
 最後更新:2026 年 12 月 19 日
 
-VOXEL Privacy Policy
+VOXEL 櫻與妖怪 Privacy Policy
 
-VOXEL does not send any personal information to the developer on its own. The game has no accounts, analytics, ads, or automatic updates of its own.
+VOXEL 櫻與妖怪 does not send any personal information to the developer on its own. The game has no accounts, analytics, ads, or automatic updates of its own.
 
 - When you play alone, the game does not use the network.
 - The game goes online only when you open a room, create an invite code, or paste a friend's invite code. It asks a public STUN server run by Google (stun.l.google.com) for this computer's public network address, then connects directly to your friend's computer. Google can see your network address and handles it under the Google Privacy Policy.
@@ -198,7 +203,7 @@ Win32 game written in Rust with the Bevy engine, packaged as MSIX, not UWP. Full
 **Notes for certification**
 
 ```
-VOXEL is a first-person voxel game. The interface is in Traditional Chinese. There is no account or sign-in. The game opens on a title screen: choose "進入遊戲" (or press Enter) to start, or "離開遊戲" to quit. If nearby terrain is still loading, a progress bar is shown and the game starts by itself when it is done. The first time, the game asks the player to pick one of four jobs.
+VOXEL 櫻與妖怪 is a first-person voxel game. The interface is in Traditional Chinese. There is no account or sign-in. The game opens on a title screen: choose "進入遊戲" (or press Enter) to start, or "離開遊戲" to quit. If nearby terrain is still loading, a progress bar is shown and the game starts by itself when it is done. The first time, the game asks the player to pick one of four jobs.
 
 Controls: the mouse is captured while playing; if it is free, click the window to capture it again. WASD to move, mouse to look, Space to jump, left-click to mine or attack, right-click or E to place, use or talk, I or Tab for the bag, Esc to release the mouse and open the menu (settings, achievements, multiplayer). "存檔並離開" in the settings page saves and quits.
 

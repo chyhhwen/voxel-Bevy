@@ -434,7 +434,7 @@ fn main() {
     App::new()
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
-                primary_window: Some(Window { title: "VOXEL".into(), ..default() }),
+                primary_window: Some(Window { title: "VOXEL 櫻與妖怪".into(), ..default() }),
                 ..default()
             }),
             MaterialPlugin::<VoxelMaterial>::default(),
