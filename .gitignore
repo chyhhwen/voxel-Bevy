@@ -1,2 +1,5 @@
 target/
 saves/
+__pycache__/
+# 預告片 381 MB,超過 GitHub 一個檔 100 MB 的上限。要重做見 trailer/README.md
+msix/store/*.mp4

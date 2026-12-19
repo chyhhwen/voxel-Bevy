@@ -88,6 +88,17 @@ powershell -ExecutionPolicy Bypass -File msix\build.ps1
 </details>
 
 <details>
+<summary><b>🎬 重做預告片</b></summary>
+
+```
+py trailer/make.py
+```
+
+商店頁的預告片、縮圖、主視覺圖都在 `msix/store/`,由 `trailer/` 裡的程式做出來:開遊戲照腳本錄影,再配樂、上字幕、編碼。要裝什麼、只改字幕或某個鏡頭怎麼做,見 [`trailer/README.md`](trailer/README.md)。
+
+</details>
+
+<details>
 <summary><b>👥 多人連線怎麼開</b></summary>
 
 1. 房主:Esc 選單 →「連線」→「開房間」。邀請碼會自動複製,傳給朋友。
@@ -203,6 +214,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 每一次改動一行,新的在上面。
 
+- 商店頁的 60 秒預告片、縮圖、主視覺圖放進 `msix/store/`,做預告片的工具放在 `trailer/`,以後改了遊戲可以重拍、重剪。影片太大,不進 git。
 - 遊戲改名為「VOXEL 櫻與妖怪」:商店裡的 VOXEL 已經有人用。標題畫面、視窗標題、套件、海報都改了,存檔的資料夾不變。
 - 準備上架 Microsoft Store:版本升到 1.0.0。連線頁多了守則和「檢舉」(複製最近的聊天、打開回報的網頁),也改掉「網頁版也能連」的錯字,其實只有電腦版能互連。商店頁的文字、海報、截圖放在 `msix/store/`。
 - 離原點一千格以外的怪物和召喚的動物不再在平地上亂跳:有沒有撞牆改成直接記牆擋掉多少,不再拿走了多遠去推算(f32 的誤差會被當成撞牆)。

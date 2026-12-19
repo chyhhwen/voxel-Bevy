@@ -14,6 +14,7 @@ Product identity 的三個值已經填進 `../AppxManifest.xml` 了(Name 是 `ch
 - 遊戲的標題畫面(`src/gui/title.rs`)和視窗標題(`src/main.rs`)
 - `../RULES.md` 的標題、這一頁的隱私權政策和 Notes for certification
 - `poster-1440x2160.png`、`box-2160.png` 上的字
+- 預告片的標題:`trailer/cut.py`,改完照 [`trailer/README.md`](../../trailer/README.md) 重做
 
 ## 2. Pricing and availability
 
@@ -170,23 +171,26 @@ Last updated: December 19, 2026
 | 2:3 Poster art | `poster-1440x2160.png` |
 | 1:1 Box art | `box-2160.png` |
 
-**Short description**
+**Trailers and additional assets**
+
+| 欄位 | 檔案 |
+| --- | --- |
+| Trailers | `trailer.mp4`(60 秒、381 MB) |
+| 預告片的縮圖 | `trailer-1920x1080.png` |
+| 預告片的標題 | `VOXEL 櫻與妖怪 預告片` |
+| 16:9 Super hero art | `hero-3840x2160.png` |
+
+Super hero art 一定要放,不然預告片不會出現在商店頁最上面。`trailer.mp4` 太大,不在 git 裡,換了電腦要照 [`trailer/README.md`](../../trailer/README.md) 重做。
+
+**Short description**(寫成完整的句子,不要列關鍵字)
 
 ```
-日本風的方塊世界:種田、養寵物、打妖怪、戴翅膀飛,能跟朋友一起連線玩。
+在櫻花盛開的日本風世界裡,蓋一個自己的家。平常照顧田地和動物,準備好了就出發挑戰各地的 Boss。可以一個人慢慢玩,也可以邀朋友一起連線。
 ```
 
-**Search terms**(最多 7 個)
+**Search terms**:全部留空。
 
-```
-方塊
-種田
-寵物
-妖怪
-和風
-冒險
-生存
-```
+2026-12-19 第一次送審,因為 10.1.4.3(Short description 不能放搜尋用的詞)被退,列出的是「方塊、種田、寵物、妖怪、和風、冒險、生存」,正好是當時準備的 7 個 Search terms。這些詞不要再填進這兩欄。
 
 其他欄位可以留空。
 
