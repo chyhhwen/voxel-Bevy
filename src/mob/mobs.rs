@@ -384,6 +384,8 @@ pub struct Mob {
     pub sf: f32,
     /// 在祭壇叫出來的 Boss:石台中心(不會走出 arena::LEASH 格)
     pub home: Option<[f32; 3]>,
+    /// 用召喚符叫出來的:也追創造模式的人,不怕太陽,白天不會自己走掉
+    pub called: bool,
     /// 回血累積的零頭(每秒回不到 1 點時先存著)
     pub rh: f32,
 }
@@ -394,7 +396,7 @@ impl Mob {
     }
     pub fn new(id: u32, k: usize, x: f32, y: f32, z: f32) -> Mob {
         let hp = KINDS[k].hp;
-        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, rh: 0.0, pw: 1.0 }
+        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, called: false, rh: 0.0, pw: 1.0 }
     }
     /// 打人一下多痛
     pub fn dmg(&self, base: i32) -> i32 {
@@ -636,12 +638,14 @@ pub struct Env<'a> {
     pub torch: &'a dyn Fn(i32, i32, i32) -> u8,
     /// 哪個區域 0–4
     pub region: &'a dyn Fn(i32, i32) -> u8,
-    /// 飛行中(創造模式做好之前先當成創造模式:不會受傷、怪物不理你)
+    /// 創造模式:不會受傷、一般怪物不理你(自己叫出來的 Boss 和怪物會追你、出招)
     pub creative: bool,
     /// 怪物不會在這裡出生(小龍身邊)
     pub no_spawn: &'a dyn Fn(f32, f32, f32) -> bool,
     /// 連線時一起玩的人(腳的位置;倒下的、創造模式的不算):怪物也會追他們、打他們
     pub others: &'a [[f32; 3]],
+    /// 連線時創造模式的客人(腳的位置):只有叫出來的 Boss 和怪物會追他們,不會受傷
+    pub watchers: &'a [[f32; 3]],
     /// 怪物幾格內會發現你(平常 16,起霧 8)
     pub sight: f32,
     /// 晚上地面上的怪物多幾倍(平常 1,下雨 1.5)
@@ -1571,6 +1575,8 @@ impl<'a> Herd<'a> {
         let w = env.world;
         let me_ok = !hp.dead && !env.creative;
         let flank = flank_slots(self.list.iter().map(|m| &**m), me_ok, me.pos, env.others, env.sight);
+        // 叫出來的(Boss、召喚符)連創造模式的人也追。創造模式的客人排在 others 後面:編號超過 others,walk.rs 找不到人就不會扣血
+        let all_others = [env.others, env.watchers].concat();
         // 閃電:3 格內、頭上沒東西擋的你和怪物都扣血
         for &s in env.strikes {
             if me_ok && struck(w, me.pos, s) {
@@ -1599,7 +1605,7 @@ impl<'a> Herd<'a> {
             m.ck = (m.ck - h).max(0.0);
             m.at = (m.at - h).max(0.0);
             m.jc = (m.jc - h).max(0.0);
-            if kd.boss.is_none() && env.dayf > 0.5 && env.sun_el > 0.15 && !shadowed(w, [m.x, m.y + 1.7, m.z], env.sun) {
+            if kd.boss.is_none() && !m.called && env.dayf > 0.5 && env.sun_el > 0.15 && !shadowed(w, [m.x, m.y + 1.7, m.z], env.sun) {
                 m.bn += h;
                 if m.bn > 1.6 {
                     m.hp -= 6;
@@ -1631,7 +1637,8 @@ impl<'a> Herd<'a> {
             knock_slow(m, h);
             let (px, pz) = (m.x, m.z);
             // 追最近的人(16 格內):你,或連線時一起玩的人(ti = Some(第幾個))
-            let (ti, tp, d) = match pick_target(m, me_ok, me.pos, env.others, env.sight) {
+            let (me_ok, others) = if kd.boss.is_some() || m.called { (!hp.dead, &all_others[..]) } else { (me_ok, env.others) };
+            let (ti, tp, d) = match pick_target(m, me_ok, me.pos, others, env.sight) {
                 Some((t, p, d)) => (Some(t), p, d),
                 None => (None, me.pos, env.sight),
             };
@@ -1779,7 +1786,7 @@ impl<'a> Herd<'a> {
                 }
                 // 石台上沒有人(都在圍牆外、或倒下了)就慢慢回血:站在牆外放箭打不死牠
                 let near = |p: &[f32; 3]| crate::arena::on_arena(c, *p);
-                if m.hp < m.mx && !(me_ok && near(&me.pos)) && !env.others.iter().any(near) {
+                if m.hp < m.mx && !(me_ok && near(&me.pos)) && !others.iter().any(near) {
                     m.rh += crate::arena::HEAL * m.mx as f32 * h;
                     let n = m.rh as i32;
                     m.rh -= n as f32;
@@ -1858,7 +1865,7 @@ impl<'a> Herd<'a> {
                     // 6 格內(上下 3 格)的人被推開、扣 1 顆心
                     let fx = kd.boss.map_or(0xffffff, |b| b.fx);
                     let near = |p: &[f32; 3]| (p[0] - mx_).hypot(p[2] - mz_) < 6.0 && (p[1] - my_).abs() < 3.0;
-                    if me_ok && near(&me.pos) {
+                    if me_ok && !env.creative && near(&me.pos) {
                         hp.hurt(2, Some((mx_, mz_)), me, env.creative);
                         let (dx, dz) = (me.pos[0] - mx_, me.pos[2] - mz_);
                         let l = dx.hypot(dz).max(1e-6);
@@ -2033,13 +2040,13 @@ impl<'a> Herd<'a> {
                 self.spawn(env, at, true);
             }
         }
-        // 白天,晚上留下來的慢慢走掉(地道裡的不會)
-        if let Some(last) = self.list.last()
+        // 白天,晚上留下來的慢慢走掉(地道裡的、叫出來的不會)
+        if let Some(n) = self.list.iter().rposition(|m| !m.called && m.kind().boss.is_none())
+            && let last = &self.list[n]
             && env.dayf > 0.6
             && !underground(w, last.x.floor() as i32, last.y.floor() as i32, last.z.floor() as i32)
             && self.rnd() < h * 0.15
         {
-            let n = self.list.len() - 1;
             self.kill(n);
         }
     }
@@ -2272,36 +2279,60 @@ impl Herd<'_> {
             return Err(why);
         }
         let k = Mobs::boss_kind(r);
-        let kd = &KINDS[k];
-        for d in [5.0f32, 4.0, 6.0, 3.0, 7.0] {
-            for o in [0.0f32, 0.6, -0.6, 1.2, -1.2, 3.14] {
-                let px = (p[0] + (a + o).sin() * d).floor() + 0.5;
-                let pz = (p[2] + (a + o).cos() * d).floor() + 0.5;
-                let y = p[1].floor() as i32;
-                let mut gy = (y + 6).min(CH - 4);
-                while gy > (y - 8).max(0) {
-                    let below = solid_at(w, px, gy as f32 - 1.0, pz);
-                    if below && w.get(px.floor() as i32, gy, pz.floor() as i32) != WATER {
-                        if body_hits(w, px, gy as f32, pz, 0.3, 1.6) {
-                            break;
-                        }
-                        while self.list.len() >= MOB_MAX {
-                            let n = self.list.iter().rposition(|m| m.kind().boss.is_none()).unwrap_or(self.list.len() - 1);
-                            self.kill(n);
-                        }
-                        self.st.seq += 1;
-                        let mut m = Mob::new(self.st.seq, k, px, gy as f32, pz);
-                        m.ck = 1.5;
-                        m.home = home;
-                        self.list.push(Held::New(m));
-                        return Ok(format!("{} 出現了!", kd.n));
+        let Some(at) = spot_near(w, p, a) else { return Err(CROWDED.into()) };
+        while self.list.len() >= MOB_MAX {
+            let n = self.list.iter().rposition(|m| m.kind().boss.is_none()).unwrap_or(self.list.len() - 1);
+            self.kill(n);
+        }
+        let i = self.add(k, at);
+        let m: &mut Mob = &mut self.list[i];
+        m.ck = 1.5;
+        m.home = home;
+        Ok(format!("{} 出現了!", KINDS[k].n))
+    }
+    /// 用召喚符在 p 前面幾格叫出第 k 種一般怪物(a:面向)。Err:為什麼不行
+    pub fn spawn_called(&mut self, w: &World, k: usize, peace: bool, p: [f32; 3], a: f32) -> Result<String, String> {
+        if k >= NORMAL {
+            return Err("叫不出這種怪物".into());
+        }
+        if peace {
+            return Err("和平模式不能叫怪物".into());
+        }
+        if self.list.len() >= MOB_MAX {
+            return Err(format!("怪物太多了(最多 {MOB_MAX} 隻),先打倒幾隻"));
+        }
+        let Some(at) = spot_near(w, p, a) else { return Err(CROWDED.into()) };
+        let i = self.add(k, at);
+        let m: &mut Mob = &mut self.list[i];
+        m.ck = 1.0;
+        m.called = true;
+        Ok(format!("{} 出現了!", KINDS[k].n))
+    }
+}
+
+const CROWDED: &str = "這裡太擠了,找個空曠一點的地方";
+
+/// p 前面幾格(a:面向)站得下一隻怪物的地上
+fn spot_near(w: &World, p: [f32; 3], a: f32) -> Option<[f32; 3]> {
+    for d in [5.0f32, 4.0, 6.0, 3.0, 7.0] {
+        for o in [0.0f32, 0.6, -0.6, 1.2, -1.2, 3.14] {
+            let px = (p[0] + (a + o).sin() * d).floor() + 0.5;
+            let pz = (p[2] + (a + o).cos() * d).floor() + 0.5;
+            let y = p[1].floor() as i32;
+            let mut gy = (y + 6).min(CH - 4);
+            while gy > (y - 8).max(0) {
+                let below = solid_at(w, px, gy as f32 - 1.0, pz);
+                if below && w.get(px.floor() as i32, gy, pz.floor() as i32) != WATER {
+                    if body_hits(w, px, gy as f32, pz, 0.3, 1.6) {
+                        break;
                     }
-                    gy -= 1;
+                    return Some([px, gy as f32, pz]);
                 }
+                gy -= 1;
             }
         }
-        Err("這裡太擠了,找個空曠一點的地方".into())
     }
+    None
 }
 
 /// 離 p 在 r 格內最近的一隻 Boss

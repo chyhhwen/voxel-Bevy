@@ -228,10 +228,6 @@ pub(crate) fn interact(
     if (items::BOSS0..items::BOSS0 + items::BOSS_N.len() as Id).contains(&held) {
         if once {
             let r = (held - items::BOSS0) as usize;
-            if inv.creative {
-                inv.show_hint("創造模式叫不出 Boss(怪物不會打創造模式的人)", 2.0);
-                return;
-            }
             let p = me.body.pos;
             if g.story.peace {
                 inv.show_hint("和平模式不能叫 Boss", 2.0);
@@ -243,7 +239,7 @@ pub(crate) fn interact(
                 inv.swing = 0.18;
                 return;
             }
-            let (p, home) = match arena::summon_at(&g.story.arenas, &g.story.plan, r, items::BOSS_N[r], p) {
+            let (p, home) = match arena::summon_for(inv.creative, &g.story.arenas, &g.story.plan, r, items::BOSS_N[r], p) {
                 Ok(Some(c)) => (c, Some(c)),
                 Ok(None) => (p, None),
                 Err(why) => {
@@ -251,10 +247,32 @@ pub(crate) fn interact(
                     return;
                 }
             };
-            let here = g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
+            // 創造模式:哪一區都叫得出來
+            let here = if inv.creative { r } else { g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize };
             let peace = g.story.peace;
             let Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut g;
             match mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_boss(world, r, here, peace, p, me.yaw + std::f32::consts::PI, home) {
+                Ok(s) => {
+                    inv.take_held();
+                    inv.toast(s);
+                    inv.swing = 0.18;
+                }
+                Err(why) => inv.show_hint(why, 2.0),
+            }
+        }
+        return;
+    }
+    // 怪物召喚符:在面前叫出一隻
+    if let Some(k) = items::mob_index(held) {
+        if once {
+            let (p, peace) = (me.body.pos, g.story.peace);
+            if g.net.guest() && !peace {
+                g.net.ask_mob(k, p, me.yaw);
+                inv.swing = 0.18;
+                return;
+            }
+            let Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut g;
+            match mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_called(world, k, peace, p, me.yaw + std::f32::consts::PI) {
                 Ok(s) => {
                     inv.take_held();
                     inv.toast(s);

@@ -1566,6 +1566,40 @@ fn summon_icon(k: usize) -> Icon {
     })
 }
 
+/// 怪物召喚符:上下紅邊的符紙,中間是那隻怪物從正面看過去(近的後畫)
+fn mob_icon(d: &crate::mobs::Kind) -> Icon {
+    let (mut x0, mut x1, mut y1) = (1e9f32, -1e9f32, 0.0f32);
+    for q in d.parts {
+        x0 = x0.min(q[0]);
+        x1 = x1.max(q[3]);
+        y1 = y1.max(q[4]);
+    }
+    let k = (10.0 / (x1 - x0)).min(11.0 / y1);
+    let mid = (x0 + x1) / 2.0;
+    let mut order: Vec<&[f32; 8]> = d.parts.iter().collect();
+    order.sort_by(|a, b| a[5].total_cmp(&b[5]));
+    sprite(|s| {
+        for y in 0..16 {
+            for x in 2..14 {
+                let red = y < 2 || y == 15;
+                s.set(x as f32, y as f32, if red { [196.0, 52.0, 44.0] } else { [244.0, 234.0, 206.0] });
+            }
+        }
+        for q in order {
+            let xa = jround(8.0 + (q[0] - mid) * k);
+            let xb = (xa + 1).max(jround(8.0 + (q[3] - mid) * k));
+            let ya = jround(14.0 - q[4] * k);
+            let yb = (ya + 1).max(jround(14.0 - q[1] * k));
+            let p = d.pal[(q[6] as usize).min(3)];
+            for y in ya..yb {
+                for x in xa..xb {
+                    s.set(x as f32, y as f32, shade_c([p[0] as f32, p[1] as f32, p[2] as f32], if y == ya { 1.12 } else { 1.0 }));
+                }
+            }
+        }
+    })
+}
+
 /// 一對翅膀:中間一小段,兩邊往上斜張開,羽毛一層一層;根部到尖端照那一級的顏色
 fn wing_icon(t: usize) -> Icon {
     let k = &crate::wings::TIERS[t];
@@ -1821,6 +1855,9 @@ fn stage7_icons(m: &mut HashMap<Id, Icon>) {
     for id in crate::tools::all() {
         let (j, t) = crate::tools::of(id).unwrap();
         m.insert(id, tool_icon(j, crate::tools::TIERS[t].col));
+    }
+    for (k, kd) in crate::mobs::KINDS[..crate::mobs::NORMAL].iter().enumerate() {
+        m.insert(items::MOB0 + k as Id, mob_icon(kd));
     }
     for k in 0..5 {
         m.insert(items::BOSS0 + k as Id, summon_icon(k));

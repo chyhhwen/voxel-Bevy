@@ -150,6 +150,7 @@ pub(crate) fn movement(
         let mut pet_out = pets::Out::default();
         // 連線時一起玩的人(房主這邊的怪物也會追他們)
         let (others, other_ids) = g.net.targets(&g.player_q);
+        let watchers = g.net.watchers(&g.player_q);
         let guest = g.net.guest();
         // 連線時一起玩的人:他們身邊也有動物,他們的寵物跟著他們
         let pet_others: Vec<(String, pets::Lead)> = if g.net.host() {
@@ -184,7 +185,7 @@ pub(crate) fn movement(
             health.hurt(fell, None, body, creative);
             health.lava(world, body, h, creative);
             let strikes = if step == 0 { &strikes[..] } else { &[] };
-            let env = mobs::Env { world, dayf, sun_el, sun, torch: &torch_at, region: &region, creative, no_spawn: &no_spawn, others: &others, sight, more, strikes };
+            let env = mobs::Env { world, dayf, sun_el, sun, torch: &torch_at, region: &region, creative, no_spawn: &no_spawn, others: &others, watchers: &watchers, sight, more, strikes };
             herd.tick(&env, body, health, h, &mut out);
             rpg.tick(h, creative, health.dead);
             let lead = pets::Lead { x: body.pos[0], y: body.pos[1], z: body.pos[2], a, fly: creative, held: inv.held(), dead: health.dead };

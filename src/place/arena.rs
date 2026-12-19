@@ -280,6 +280,12 @@ pub fn summon_at(list: &[Arena], plan: &[Option<[i32; 2]>; 5], r: usize, n: &str
     Err(format!("{n}要在{}的祭壇叫出來:往{}走約 {} 格(小地圖上的紅色記號)", REGION_NAMES[r], dir8(dx, dz), d.round() as i32))
 }
 
+/// 用召喚石:創造模式在哪裡都叫得出來(站在祭壇旁邊就照樣從石台出來),生存模式照 summon_at 的規則
+pub fn summon_for(creative: bool, list: &[Arena], plan: &[Option<[i32; 2]>; 5], r: usize, n: &str, p: [f32; 3]) -> Result<Option<[f32; 3]>, String> {
+    let at = summon_at(list, plan, r, n, p);
+    if creative { Ok(at.unwrap_or(None)) } else { at }
+}
+
 /// 村民用:這個地區的祭壇在出生點(村子中間)的哪個方向(還沒蓋的照預定的地方說)
 pub fn hint(list: &[Arena], plan: &[Option<[i32; 2]>; 5], r: usize) -> String {
     list.iter()

@@ -34,6 +34,12 @@ pub const SCROLL2: Id = 821;
 /// Boss 召喚石(860 + 區域):在那一區的祭壇旁邊右鍵叫出牠的 Boss(arena.rs)
 pub const BOSS0: Id = 860;
 pub const BOSS_N: [&str; 5] = ["大唐傘", "大天狗", "土蜘蛛", "輪入道", "雪女"];
+/// 怪物召喚符(870 + mobs::KINDS 的第幾種,只有一般怪物):右鍵叫出一隻。只在創造模式的目錄裡,做不出來也撿不到
+pub const MOB0: Id = 870;
+/// 召喚符叫的是第幾種怪物
+pub fn mob_index(id: Id) -> Option<usize> {
+    (MOB0..MOB0 + crate::mobs::NORMAL as Id).contains(&id).then(|| (id - MOB0) as usize)
+}
 /// 藍圖(700 + k):一次蓋好一棟建築;名字和市集價格
 pub const BP0: Id = 700;
 /// 藍圖是第幾種
@@ -213,6 +219,9 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     }
     for (r, n) in BOSS_N.iter().enumerate() {
         it.insert(BOSS0 + r as Id, m(&format!("{n}召喚石"), 16, 40 + 20 * r as u32));
+    }
+    for (k, kd) in crate::mobs::KINDS[..crate::mobs::NORMAL].iter().enumerate() {
+        it.insert(MOB0 + k as Id, m(&format!("{}召喚符", kd.n), 16, 0));
     }
     for (k, (n, _)) in BP_LIST.iter().enumerate() {
         it.insert(BP0 + k as Id, m(&format!("{n}藍圖"), 16, 0));
@@ -824,6 +833,9 @@ fn how0(id: Id) -> String {
     if (BOSS0..BOSS0 + BOSS_N.len() as Id).contains(&id) {
         let k = (id - BOSS0) as usize;
         return format!("帶到{}的祭壇(小地圖上的紅色菱形),站在祭壇旁邊右鍵叫出{}", crate::terrain::REGION_NAMES[k], BOSS_N[k]);
+    }
+    if let Some(k) = mob_index(id) {
+        return format!("右鍵在面前叫出一隻{}。叫出來的不怕太陽,創造模式的人也追(打不痛)", crate::mobs::KINDS[k].n);
     }
     if (MAT0..MAT0 + 5).contains(&id) {
         let k = (id - MAT0) as usize;

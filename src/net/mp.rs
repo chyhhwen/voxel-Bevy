@@ -19,7 +19,7 @@ use crate::world::{CH, CW, Chunk, ChunkPos, World};
 use crate::{Game, Me};
 
 /// 連線的版本:不一樣就不讓連(訊息的意思可能變了)
-pub const VER: i64 = 13;
+pub const VER: i64 = 14;
 /// 一個房間最多幾個人(連房主)
 pub const MAX: usize = 8;
 /// 一則方塊變更最多幾格(訊息要小於 64 KB)
@@ -648,6 +648,14 @@ impl Net {
         v.into_iter().map(|o| (o.p, o.id)).unzip()
     }
 
+    /// 創造模式的客人站在哪:只有叫出來的 Boss 和怪物會理他們,打不痛
+    pub fn watchers(&self, q: &PlayerQ) -> Vec<[f32; 3]> {
+        if !self.host() {
+            return Vec::new();
+        }
+        q.iter().map(|(_, o)| o).filter(|o| !o.dead && o.cr).map(|o| o.p).collect()
+    }
+
     /// 房主(mp::system 外面):一起玩的人被怪物打到,實體上的 ht 也設好
     pub fn hurt_other(&mut self, q: &mut PlayerQ, id: u32, d: i32, fx: f32, fz: f32, by: &str) {
         self.hurt(id, d, fx, fz, by);
@@ -710,6 +718,11 @@ impl Net {
         self.to_host(&json!({"t": "boss", "r": r, "px": r2(p[0]), "py": r2(p[1]), "pz": r2(p[2]), "pa": r2(yaw + std::f32::consts::PI), "pb": r2(pitch)}));
     }
 
+    /// 客人用怪物召喚符:請房主叫(跟 Boss 一樣,房主說好了才拿掉)
+    pub fn ask_mob(&self, k: usize, p: [f32; 3], yaw: f32) {
+        self.to_host(&json!({"t": "mob", "k": k, "px": r2(p[0]), "py": r2(p[1]), "pz": r2(p[2]), "pa": r2(yaw + std::f32::consts::PI)}));
+    }
+
     fn all(&self, m: &Value, except: Option<u32>, fast: bool) {
         let s = m.to_string();
         for l in self.links.iter().filter(|l| l.ready && Some(l.id) != except) {
@@ -742,6 +755,13 @@ fn heal_guests(net: &Net, fx: &mut crate::fx::Fx, players: &[(u32, [f32; 3], boo
             fx.puff(&crate::mobs::Puff::glyph([p[0], p[1] + 0.6, p[2]], 0x8fe0a0, 6, 0.8, 1.4));
         }
     }
+}
+
+/// 客人用召喚石、召喚符時站的地方和面向:客人說的(比較準),離我們看到的不遠才算
+fn said_at(m: &Value, q: &Other) -> ([f32; 3], f32) {
+    let said = [num(&m["px"]), num(&m["py"]), num(&m["pz"])];
+    let ok = [&m["px"], &m["py"], &m["pz"]].iter().all(|v| v.is_number()) && (0..3).map(|i| (said[i] - q.p[i]).powi(2)).sum::<f32>() < 16.0;
+    (if ok { said } else { q.p }, if m["pa"].is_number() { num(&m["pa"]) } else { q.a })
 }
 
 fn send(l: &Link, m: &Value, fast: bool) {
@@ -1532,20 +1552,15 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             let q = &net.players[qi];
             let no = if !(0..items::BOSS_N.len() as i64).contains(&r) || q.dead {
                 Some("叫不出 Boss".to_string())
-            } else if q.cr {
-                Some("創造模式叫不出 Boss".to_string())
             } else {
-                // 站的地方:客人說的(比較準),離我們看到的不遠才算
-                let said = [num(&m["px"]), num(&m["py"]), num(&m["pz"])];
-                let ok = [&m["px"], &m["py"], &m["pz"]].iter().all(|v| v.is_number()) && (0..3).map(|i| (said[i] - q.p[i]).powi(2)).sum::<f32>() < 16.0;
-                let p = if ok { said } else { q.p };
-                let a = if m["pa"].is_number() { num(&m["pa"]) } else { q.a };
+                let cr = q.cr;
+                let (p, a) = said_at(m, q);
                 // 要站在那一區的祭壇旁邊(Boss 在石台上出來)
-                match crate::arena::summon_at(&g.story.arenas, &g.story.plan, r as usize, items::BOSS_N[r as usize], p) {
+                match crate::arena::summon_for(cr, &g.story.arenas, &g.story.plan, r as usize, items::BOSS_N[r as usize], p) {
                     Err(why) => Some(why),
                     Ok(home) => {
                         let p = home.unwrap_or(p);
-                        let here = g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
+                        let here = if cr { r as usize } else { g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize };
                         let peace = g.story.peace;
                         let crate::Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut *g;
                         match crate::mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_boss(world, r as usize, here, peace, p, a, home) {
@@ -1565,6 +1580,23 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             if let Some(no) = no {
                 send(&net.links[k], &json!({"t": "boss", "no": no}), false);
             }
+        }
+        // 客人的怪物召喚符。回答跟 Boss 用同一種訊息
+        "mob" => {
+            let Some(qi) = q else { return };
+            let kind = int(&m["k"]);
+            let q = &net.players[qi];
+            if q.dead || !(0..crate::mobs::NORMAL as i64).contains(&kind) {
+                return;
+            }
+            let (p, a) = said_at(m, q);
+            let peace = g.story.peace;
+            let crate::Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut *g;
+            let re = match crate::mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_called(world, kind as usize, peace, p, a) {
+                Ok(_) => json!({"t": "boss", "ok": items::MOB0 + kind as Id}),
+                Err(no) => json!({"t": "boss", "no": no}),
+            };
+            send(&net.links[k], &re, false);
         }
         // 箱子:房主的世界裡的才算。客人改了送「從什麼變成什麼」,房主那邊還是「從」的樣子才改,不然說不行
         "chest" => {

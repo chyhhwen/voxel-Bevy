@@ -656,6 +656,7 @@ fn env<'a>(w: &'a World, day: bool, creative: bool, torch: &'a dyn Fn(i32, i32, 
         creative,
         no_spawn: &NO,
         others: &[],
+        watchers: &[],
         sight: mobs::SIGHT,
         more: 1.0,
         strikes: &[],
@@ -1749,6 +1750,11 @@ fn boss_only_comes_out_at_its_altar() {
     assert!(e.contains("往南走約 60 格"), "{e}");
     // 這一區沒有場地:照舊在原地
     assert_eq!(summon_at(&list, &[None; 5], 1, "大天狗", [1.0, 2.0, 3.0]), Ok(None));
+    // 創造模式:哪裡都行;在祭壇旁邊還是從石台出來
+    let free = |cr: bool, p| crate::arena::summon_for(cr, &list, &[None; 5], 0, "大唐傘", p);
+    assert_eq!(free(true, [0.5, 21.0, -10.5]), Ok(None));
+    assert_eq!(free(true, [42.0, 21.0, -10.5]), Ok(Some([40.5, 22.0, -9.5])));
+    assert!(free(false, [0.5, 21.0, -10.5]).is_err(), "生存模式照舊要到祭壇");
     // 祭壇挖不壞:台子、柱子、燈籠、台子底下的地板;旁邊的石台可以挖
     assert!(crate::arena::locked(&list, [40, 23, -10]) && crate::arena::locked(&list, [41, 22, -9]) && crate::arena::locked(&list, [39, 21, -11]));
     assert!(!crate::arena::locked(&list, [42, 21, -10]) && !crate::arena::locked(&list, [40, 25, -10]));
@@ -2517,6 +2523,107 @@ fn altar_boss_heals_only_when_nobody_is_on_its_arena() {
     println!("5 秒回了:在牆外 {} 點(預期約 {want})、在石台上 {}、沒有 home {}", got[0], got[1], got[2]);
     assert!((got[0] - want).abs() <= 1, "{got:?}");
     assert!(got[1] <= 0 && got[2] <= 0, "{got:?}");
+}
+
+/// 創造模式:Boss 會追、會出招,但不扣血、不推人;一般怪物還是不理你。創造模式的客人也一樣
+#[test]
+fn boss_fights_creative_players_without_hurting() {
+    let w = flat_world(2, 10);
+    // 自己是創造模式 / 客人是創造模式(自己在 40 格外,Boss 看不到)
+    for guest in [false, true] {
+        let spot = [8.5, 11.0, 8.5];
+        let watchers = if guest { vec![spot] } else { vec![] };
+        let e = Env { watchers: &watchers, ..env(&w, false, true, &dark) };
+        let mut mm = Mobs::new(4);
+        let mut m = mobs::Herd::alone(&mut mm);
+        m.add(Mobs::boss_kind(0), [18.5, 11.0, 8.5]);
+        let boss = m.list[0].id;
+        m.list[0].hp = m.list[0].mx / 2 - 1;
+        let mut me = Player::new(if guest { [8.5 + 40.0, 11.0, 8.5] } else { spot });
+        let start = me.pos;
+        let mut hp = Health::default();
+        let (mut near, mut rings) = (f32::MAX, 0);
+        for _ in 0..600 {
+            let mut o = Out::default();
+            m.tick(&e, &mut me, &mut hp, 0.02, &mut o);
+            rings += o.rings.len();
+            // 碰得到的只有排在 others 後面的編號(沒有生存模式的人可以打)
+            assert!(guest || o.hit_others.is_empty());
+            let b = m.list.iter().find(|x| x.id == boss).expect("Boss 還在");
+            near = near.min((b.x - spot[0]).hypot(b.z - spot[2]));
+        }
+        let reach = 1.5 * KINDS[Mobs::boss_kind(0)].sx; // 跟 tick 裡近戰打得到的距離一樣
+        assert!(near < reach, "客人 {guest}:追到打得到的距離({reach}),最近 {near}");
+        assert!(rings >= 2, "客人 {guest}:吼叫和砸地都有");
+        assert_eq!(hp.hp, hp.max, "不扣血");
+        assert_eq!((me.pos, me.vx, me.vz), (start, 0.0, 0.0), "不推人");
+    }
+    // 一般怪物不理創造模式的人
+    let e = env(&w, false, true, &dark);
+    let mut mm = Mobs::new(4);
+    let mut m = mobs::Herd::alone(&mut mm);
+    m.add(melee_kind(), [12.5, 11.0, 8.5]);
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let mut hp = Health::default();
+    for _ in 0..200 {
+        m.tick(&e, &mut me, &mut hp, 0.02, &mut Out::default());
+    }
+    assert!((m.list[0].x - 12.5).abs() < 0.01 && (m.list[0].z - 8.5).abs() < 0.01, "沒有追過來");
+}
+
+/// 召喚符:九種都叫得出來;大白天也不會曬死、不會自己走掉,會追創造模式的人但打不痛
+#[test]
+fn called_mobs_hunt_creative_players_and_stay_in_daylight() {
+    let w = flat_world(2, 10);
+    let e = env(&w, true, true, &dark);
+    for k in 0..mobs::NORMAL {
+        assert_eq!(items::mob_index(items::MOB0 + k as Id), Some(k));
+        let mut mm = Mobs::new(4);
+        let mut m = mobs::Herd::alone(&mut mm);
+        let mut me = Player::new([8.5, 11.0, 8.5]);
+        let start = me.pos;
+        m.spawn_called(&w, k, false, me.pos, 0.0).unwrap();
+        let mut hp = Health::default();
+        let (mut hits, mut arrows) = (0, 0);
+        for _ in 0..1500 {
+            m.tick(&e, &mut me, &mut hp, 0.02, &mut Out::default());
+            assert_eq!(m.list.len(), 1, "{} 不見了", KINDS[k].n);
+            hits += (m.list[0].at > 0.3) as u32;
+            arrows += m.arrows.len();
+        }
+        assert_eq!(m.list[0].hp, KINDS[k].hp, "{} 沒有曬傷", KINDS[k].n);
+        assert!(hits > 0, "{} 有出手", KINDS[k].n);
+        assert_eq!(arrows > 0, KINDS[k].shoot > 0);
+        assert_eq!((hp.hp, me.pos), (hp.max, start), "{}:打不痛、推不動", KINDS[k].n);
+    }
+    assert_eq!(items::mob_index(items::MOB0 + mobs::NORMAL as Id), None);
+    // 和平模式不行;滿了不行
+    let mut mm = Mobs::new(4);
+    let mut m = mobs::Herd::alone(&mut mm);
+    let p = [8.5, 11.0, 8.5];
+    assert!(m.spawn_called(&w, 0, true, p, 0.0).is_err());
+    assert!(m.spawn_called(&w, mobs::NORMAL, false, p, 0.0).is_err(), "不能用來叫 Boss");
+    for _ in 0..mobs::MOB_MAX {
+        m.spawn_called(&w, 0, false, p, 0.0).unwrap();
+    }
+    assert!(m.spawn_called(&w, 0, false, p, 0.0).is_err());
+}
+
+/// 白天:晚上留下來的怪物會走掉,Boss 不會
+#[test]
+fn daylight_clears_leftover_mobs_but_not_the_boss() {
+    let w = flat_world(2, 10);
+    let e = Env { sun_el: 0.0, ..env(&w, true, true, &dark) }; // 太陽很低:不會曬死,只看會不會走掉
+    let mut mm = Mobs::new(4);
+    let mut m = mobs::Herd::alone(&mut mm);
+    m.add(melee_kind(), [2.5, 11.0, 2.5]);
+    m.add(Mobs::boss_kind(0), [12.5, 11.0, 8.5]);
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    for _ in 0..3000 {
+        m.tick(&e, &mut me, &mut Health::default(), 0.02, &mut Out::default());
+    }
+    assert!(m.boss_now().is_some(), "Boss 還在");
+    assert!(m.list.iter().all(|x| x.k != melee_kind()), "一般怪物走掉了");
 }
 
 #[test]
