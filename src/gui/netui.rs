@@ -4,14 +4,14 @@
 
 use std::collections::HashMap;
 
-use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
-use bevy::window::{Ime, PrimaryWindow};
+use bevy::window::PrimaryWindow;
 
 use crate::mp::{MAX, Other, RULES, Role, Typing};
 use crate::people::{PLAYER, Pose, SHIRT, bake};
 use crate::ui::{Hit, Inv, UiFont};
 use crate::theme;
+use crate::typein::{TypeIn, TypeSpot, shown};
 use crate::{Game, Me};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -74,15 +74,15 @@ fn people_here(g: &Game) -> Vec<(String, usize, bool)> {
     who
 }
 
-pub fn panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
+pub fn panel(p: &mut ChildSpawnerCommands, g: &Game, pre: &str, font: &UiFont) {
     let n = &g.net;
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(12), width: px(640), ..default() }).with_children(|c| {
         // 名字
         c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
             match &n.typing {
                 Some(Typing::Name(s)) => {
-                    text(r, font, format!("你的名字:{s}▏"), 16.0, theme::GOLD);
-                    text(r, font, "Enter 存 · Esc 取消(最多 10 個字)", 13.0, theme::DIM);
+                    r.spawn((Text::new(format!("你的名字:{}", shown(s, pre))), font.tf(16.0), TextColor(theme::GOLD), TypeSpot));
+                    text(r, font, "Enter 存 · Esc 取消 · Ctrl+V 貼上(最多 10 個字)", 13.0, theme::DIM);
                 }
                 _ => {
                     text(r, font, format!("你的名字:{}", n.name), 16.0, theme::INK);
@@ -197,6 +197,7 @@ pub fn press(h: NetHit, inv: &mut Inv, g: &mut Game, window: &mut Window) {
         }
         NetHit::Name => {
             g.net.typing = Some(Typing::Name(g.net.name.clone()));
+            inv.pre.clear();
             window.ime_enabled = true;
         }
     }
@@ -205,8 +206,7 @@ pub fn press(h: NetHit, inv: &mut Inv, g: &mut Game, window: &mut Window) {
 /// 打字:聊天(Enter 開始、Enter 送出、Esc 取消)、改名字。打字時其他按鍵不算數
 #[allow(clippy::too_many_arguments)]
 pub fn typing(
-    mut keys: MessageReader<KeyboardInput>,
-    mut ime: MessageReader<Ime>,
+    mut input: TypeIn,
     mut buttons: ResMut<ButtonInput<KeyCode>>,
     mut inv: ResMut<Inv>,
     health: Res<crate::mobs::Health>, mut net: ResMut<crate::mp::Net>,
@@ -214,9 +214,9 @@ pub fn typing(
 ) {
     if net.typing.is_none() {
         let start = buttons.just_pressed(KeyCode::Enter) && !inv.open && net.on() && !health.dead && inv.rename.is_none();
-        keys.clear();
-        ime.clear();
+        input.clear();
         if start {
+            inv.pre.clear();
             net.typing = Some(Typing::Chat(String::new()));
             window.ime_enabled = true;
             buttons.reset_all();
@@ -226,50 +226,27 @@ pub fn typing(
     // 改名字時面板關了:不改
     if matches!(net.typing, Some(Typing::Name(_))) && !inv.open {
         net.typing = None;
+        inv.pre.clear();
         window.ime_enabled = false;
         return;
     }
-    let mut add = String::new();
-    let mut done: Option<bool> = None;
-    let mut back = 0;
-    for e in ime.read() {
-        if let Ime::Commit { value, .. } = e {
-            add += value;
-        }
-    }
-    for k in keys.read() {
-        if !k.state.is_pressed() {
-            continue;
-        }
-        match &k.logical_key {
-            Key::Enter => done = Some(true),
-            Key::Escape => done = Some(false),
-            Key::Backspace => back += 1,
-            Key::Character(c) if !window.ime_enabled || c.is_ascii() => add += c.as_str(),
-            Key::Space => add.push(' '),
-            _ => {}
-        }
-    }
+    let t = input.read(&mut inv.pre, || net.paste());
     buttons.reset_all();
     let cap = if matches!(net.typing, Some(Typing::Name(_))) { 10 } else { 80 };
     if let Some(Typing::Chat(s) | Typing::Name(s)) = net.typing.as_mut() {
-        for _ in 0..back {
-            s.pop();
-        }
-        for c in add.chars().filter(|c| !c.is_control()) {
-            if s.chars().count() < cap {
-                s.push(c);
-            }
-        }
+        t.apply(s, cap);
     }
-    inv.dirty |= matches!(net.typing, Some(Typing::Name(_)));
-    if let Some(keep) = done {
+    if matches!(net.typing, Some(Typing::Name(_))) && t.changed() {
+        inv.dirty = true;
+    }
+    if let Some(keep) = t.done {
         match net.typing.take() {
             Some(Typing::Chat(s)) if keep => net.say_chat(&s),
             Some(Typing::Name(s)) if keep => net.set_name(&s),
             _ => {}
         }
         window.ime_enabled = false;
+        inv.pre.clear();
         inv.dirty = true;
     }
 }
@@ -278,7 +255,7 @@ pub fn typing(
 pub struct ChatHud;
 
 /// 左下角的聊天(12 秒後淡掉;打字時全部顯示)
-pub fn chat_hud(mut commands: Commands, net: Res<crate::mp::Net>, font: Res<UiFont>, hud: Query<(&mut Text, &mut Visibility), With<ChatHud>>) {
+pub fn chat_hud(mut commands: Commands, net: Res<crate::mp::Net>, inv: Res<Inv>, font: Res<UiFont>, hud: Query<(&mut Text, &mut Visibility), With<ChatHud>>) {
     let n = &net;
     let typing = match &n.typing {
         Some(Typing::Chat(s)) => Some(s.as_str()),
@@ -297,7 +274,7 @@ pub fn chat_hud(mut commands: Commands, net: Res<crate::mp::Net>, font: Res<UiFo
         .collect();
     lines.reverse();
     if let Some(s) = typing {
-        lines.push(format!("說:{s}▏(Enter 送出 · Esc 取消)"));
+        lines.push(format!("說:{}(Enter 送出 · Esc 取消 · Ctrl+V 貼上)", shown(s, &inv.pre)));
     }
     let s = lines.join("\n");
     if hud.is_empty() {

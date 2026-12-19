@@ -9,5 +9,6 @@ pub mod petui;
 pub mod talkui;
 pub mod theme;
 pub mod title;
+pub mod typein;
 pub mod ui;
 pub mod view;

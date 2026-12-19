@@ -3938,6 +3938,91 @@ fn ecs_panel_click_does_not_reach_the_world() {
     assert!(!press(&mut w, Some((1, String::new()))));
 }
 
+/// 打字:輸入法的中文和 emoji、Ctrl+V、Backspace 刪一整個 emoji、字數上限;組到一半的注音看得到但不算打進去
+#[test]
+fn ecs_typing_takes_ime_emoji_and_paste() {
+    use crate::mp::{Net, Typing};
+    use crate::ui::Inv;
+    use bevy::input::{ButtonState, keyboard::{Key, KeyboardInput}};
+    use bevy::prelude::*;
+    let (mut w, win) = title_world();
+    w.init_resource::<Messages<KeyboardInput>>();
+    w.init_resource::<Messages<Ime>>();
+    let dir = temp_saves("typing");
+    std::fs::create_dir_all(&dir).unwrap();
+    let clip = |s: &str| std::fs::write(dir.join("in.txt"), s).unwrap();
+    w.resource_mut::<Net>().test = Some(dir.clone());
+    w.get_mut::<Window>(win).unwrap().ime_enabled = true;
+    let sys = w.register_system(crate::netui::typing);
+    let pet = w.register_system(crate::petui::type_name);
+    let key = |key_code, logical_key, text: &str, down| KeyboardInput {
+        key_code,
+        logical_key,
+        state: if down { ButtonState::Pressed } else { ButtonState::Released },
+        text: (!text.is_empty()).then(|| text.into()),
+        repeat: false,
+        window: win,
+    };
+    let ch = |c: &str| key(KeyCode::KeyA, Key::Character(c.into()), c, true);
+    let v = || key(KeyCode::KeyV, Key::Character("v".into()), "v", true);
+    let ctrl = |down| key(KeyCode::ControlLeft, Key::Control, "", down);
+    let back = || key(KeyCode::Backspace, Key::Backspace, "\u{8}", true);
+    let commit = |s: &str| Ime::Commit { window: win, value: s.into() };
+    let pre = |s: &str| Ime::Preedit { window: win, value: s.into(), cursor: None };
+    let run = |w: &mut bevy::ecs::world::World, ime: Vec<Ime>, keys: Vec<KeyboardInput>| {
+        w.resource_mut::<Messages<Ime>>().write_batch(ime);
+        w.resource_mut::<Messages<KeyboardInput>>().write_batch(keys);
+        w.run_system(sys).unwrap();
+        w.run_system(pet).unwrap();
+        let s = match &w.resource::<Net>().typing {
+            Some(Typing::Chat(s) | Typing::Name(s)) => s.clone(),
+            None => "(沒在打字)".into(),
+        };
+        (s, w.resource::<Inv>().pre.clone())
+    };
+    let is = |s: &str, p: &str| (s.to_string(), p.to_string());
+    w.resource_mut::<Net>().typing = Some(Typing::Chat(String::new()));
+    assert_eq!(run(&mut w, vec![pre("ㄋㄧ")], vec![]), is("", "ㄋㄧ"), "注音看得到,還沒打進去");
+    assert_eq!(run(&mut w, vec![pre(""), commit("你好")], vec![]), is("你好", ""));
+    assert_eq!(run(&mut w, vec![commit("😀")], vec![ch("a"), ch("é")]), is("你好😀aé", ""), "emoji 和不是英文的按鍵");
+    assert_eq!(run(&mut w, vec![], vec![back(), back(), back()]), is("你好", ""));
+    // 一家人的 emoji 是 5 個碼:刪一下整個不見
+    assert_eq!(run(&mut w, vec![commit("👨‍👩‍👧")], vec![]).0, "你好👨‍👩‍👧");
+    assert_eq!(run(&mut w, vec![], vec![back()]).0, "你好");
+    // 貼上:換行變空白;放開 Ctrl 之後 v 就是 v
+    clip("嗨🦊\r\n大家");
+    assert_eq!(run(&mut w, vec![], vec![ctrl(true), v()]).0, "你好嗨🦊 大家");
+    assert_eq!(run(&mut w, vec![], vec![ctrl(false), v()]).0, "你好嗨🦊 大家v");
+    // Ctrl 按著時的其他字母不是在打字
+    assert_eq!(run(&mut w, vec![], vec![ctrl(true), ch("c"), ctrl(false)]).0, "你好嗨🦊 大家v");
+    // 聊天最多 80 個
+    clip(&"字".repeat(200));
+    assert_eq!(run(&mut w, vec![], vec![ctrl(true), v(), ctrl(false)]).0.chars().count(), 80);
+    assert_eq!(run(&mut w, vec![], vec![key(KeyCode::Escape, Key::Escape, "\u{1b}", true)]).0, "(沒在打字)");
+    assert!(!w.get::<Window>(win).unwrap().ime_enabled);
+
+    // 名字最多 10 個:放不下的 emoji 整個不放,不會只剩半個
+    {
+        let mut inv = w.resource_mut::<Inv>();
+        inv.open = true;
+        inv.page = crate::jobs::Page::Net;
+    }
+    w.resource_mut::<Net>().typing = Some(Typing::Name("一二三四五六".into()));
+    assert_eq!(run(&mut w, vec![commit("👨‍👩‍👧七")], vec![]).0, "一二三四五六");
+    w.resource_mut::<Net>().typing = None;
+
+    // 寵物的名字也一樣
+    {
+        let mut inv = w.resource_mut::<Inv>();
+        inv.page = crate::jobs::Page::Pets;
+        inv.rename = Some((1, String::new()));
+    }
+    clip("小白🐶");
+    run(&mut w, vec![commit("阿")], vec![ctrl(true), v(), ctrl(false)]);
+    assert_eq!(w.resource::<Inv>().rename, Some((1, "阿小白🐶".into())));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// 主畫面:遊戲的介面藏起來;按 Enter 變成載入中,附近都好了才進遊戲,介面回來、滑鼠抓住
 #[test]
 fn ecs_title_waits_until_loaded() {

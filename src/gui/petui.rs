@@ -1,8 +1,7 @@
 //! 寵物頁(網頁版 drawPets):你的寵物、孵蛋中、圖鑑。還有頭上的名牌、改名字。
 
-use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
-use bevy::window::{Ime, PrimaryWindow};
+use bevy::window::PrimaryWindow;
 
 use crate::farm::season_text;
 use crate::items;
@@ -10,6 +9,7 @@ use crate::jobs::Page;
 use crate::pets::{self, PET_ICON0, PET_MAX, PETS};
 use crate::ui::{Hit, Icons, Inv, UiFont, icon};
 use crate::theme;
+use crate::typein::{TypeIn, TypeSpot, shown};
 use crate::Me;
 
 const PINK: Color = Color::srgb(1.0, 0.48, 0.58);
@@ -153,10 +153,10 @@ fn pet_row(p: &mut ChildSpawnerCommands, inv: &Inv, q: &pets::Pet, day: u32, ico
                 // 名字:點一下改名(正在改的顯示輸入中的字和游標)
                 let editing = inv.rename.as_ref().filter(|r| r.0 == q.id);
                 let (label, col) = match editing {
-                    Some((_, s)) => (format!("{s}▏"), theme::GOLD),
+                    Some((_, s)) => (shown(s, &inv.pre), theme::GOLD),
                     None => (q.name.clone(), theme::INK),
                 };
-                t.spawn((
+                let mut name = t.spawn((
                     Node {
                         padding: UiRect::axes(px(4), px(1)),
                         border_radius: BorderRadius::all(px(3)),
@@ -164,8 +164,11 @@ fn pet_row(p: &mut ChildSpawnerCommands, inv: &Inv, q: &pets::Pet, day: u32, ico
                     },
                     BackgroundColor(if editing.is_some() { theme::WELL } else { Color::NONE }),
                     Hit::Pet(PetHit::Rename(q.id)),
-                ))
-                .with_children(|n| text(n, font, label, 15.0, col));
+                ));
+                name.with_children(|n| text(n, font, label, 15.0, col));
+                if editing.is_some() {
+                    name.insert(TypeSpot);
+                }
                 let baby = if q.grown < 1.0 { format!("寶寶 {}%", (q.grown * 100.0).round()) } else { String::new() };
                 text(t, font, format!("{}{baby}", d.n), 12.0, theme::DIM);
                 text(t, font, q.hearts(), 13.0, PINK);
@@ -240,6 +243,7 @@ pub fn press(h: PetHit, inv: &mut Inv, pets: &mut pets::Pen, window: &mut Window
             finish_rename(inv, pets, window, true);
             if let Some(q) = pets.list.iter().find(|q| q.id == id) {
                 inv.rename = Some((id, q.name.clone()));
+                inv.pre.clear();
                 window.ime_enabled = true;
             }
         }
@@ -254,22 +258,22 @@ pub fn finish_rename(inv: &mut Inv, pets: &mut pets::Pen, window: &mut Window, k
             pets.ask(id, "name", &s);
         }
         window.ime_enabled = false;
+        inv.pre.clear();
         inv.dirty = true;
     }
 }
 
 /// 改名字的時候:打字(中文輸入法打完的字也收)、Backspace、Enter 存、Esc 取消
 pub fn type_name(
-    mut keys: MessageReader<KeyboardInput>,
-    mut ime: MessageReader<Ime>,
+    mut input: TypeIn,
+    mut net: ResMut<crate::mp::Net>,
     mut buttons: ResMut<ButtonInput<KeyCode>>,
     mut inv: ResMut<Inv>,
     mut pets: crate::pets::PetsMut,
     mut window: Single<&mut Window, With<PrimaryWindow>>,
 ) {
     if inv.rename.is_none() {
-        keys.clear();
-        ime.clear();
+        input.clear();
         return;
     }
     if !inv.open || inv.page != Page::Pets {
@@ -278,40 +282,14 @@ pub fn type_name(
     }
     // 打的字只給名字用:不然打 c 會切換創造模式、Esc 會連面板一起關
     buttons.reset_all();
-    let mut add = String::new();
-    let mut done: Option<bool> = None;
-    let mut back = 0;
-    for e in ime.read() {
-        if let Ime::Commit { value, .. } = e {
-            add += value;
-        }
-    }
-    for k in keys.read() {
-        if !k.state.is_pressed() {
-            continue;
-        }
-        match &k.logical_key {
-            Key::Enter => done = Some(true),
-            Key::Escape => done = Some(false),
-            Key::Backspace => back += 1,
-            Key::Character(c) if !window.ime_enabled || c.is_ascii() => add += c.as_str(),
-            Key::Space => add.push(' '),
-            _ => {}
-        }
-    }
+    let inv = &mut *inv;
+    let t = input.read(&mut inv.pre, || net.paste());
     if let Some((_, s)) = inv.rename.as_mut() {
-        for _ in 0..back {
-            s.pop();
-        }
-        for c in add.chars().filter(|c| !c.is_control()) {
-            if s.chars().count() < 8 {
-                s.push(c);
-            }
-        }
-        inv.dirty = true;
+        t.apply(s, 8);
     }
-    if let Some(keep) = done {
-        finish_rename(&mut inv, &mut pets.pen(), &mut window, keep);
+    inv.dirty |= t.changed();
+    if let Some(keep) = t.done {
+        finish_rename(inv, &mut pets.pen(), &mut window, keep);
     }
 }
 

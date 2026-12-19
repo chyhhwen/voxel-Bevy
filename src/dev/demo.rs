@@ -463,6 +463,18 @@ pub(crate) fn screenshot_and_quit(
                 set_open_demo(&mut inv, &mut cursor);
                 inv.page = jobs::Page::Net;
             }
+            // typing:正在打自己的名字(有遊戲字型沒有的字、emoji、組到一半的注音)
+            if want.split(',').any(|x| x == "typing") {
+                set_open_demo(&mut inv, &mut cursor);
+                inv.page = jobs::Page::Net;
+                g.net.typing = Some(mp::Typing::Name("欸囧鈺😀🦊".into()));
+                inv.pre = "ㄋㄧˇ".into();
+            }
+            // chat:正在聊天
+            if want.split(',').any(|x| x == "chat") {
+                g.net.typing = Some(mp::Typing::Chat("欸你好😀👍🏽👨‍👩‍👧❤️🇹🇼囧".into()));
+                inv.pre = "ㄇㄚ".into();
+            }
             if want.split(',').any(|x| x == "big") {
                 inv.notes.clear();
             }

@@ -4,13 +4,16 @@ version = "1.0.0"
 edition = "2024"
 
 [dependencies]
-bevy = "0.20.1"
+# system_font_discovery:遊戲字型裡沒有的字(少見的漢字、emoji)改用系統的字型畫
+bevy = { version = "0.20.1", features = ["system_font_discovery"] }
 # 讀網頁版匯出的存檔(第 8 段):JSON 和 base64。兩個 Bevy 本來就用到,不會多編譯
 serde_json = "1"
 base64 = "0.23"
 # 連線(第 8 段):WebRTC 資料通道(純 Rust,跟網頁版互通)、互傳碼的複製貼上
 str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
 arboard = { version = "3", default-features = false }
+# 打字時按 Backspace 刪一整個字:一個 emoji 可能由好幾個碼組成。Bevy 本來就用到
+unicode-segmentation = "1"
 
 # 開發時讓相依套件用最佳化編譯,自己的程式維持快速編譯
 [profile.dev.package."*"]

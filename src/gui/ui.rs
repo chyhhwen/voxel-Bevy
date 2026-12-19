@@ -83,6 +83,8 @@ pub struct Inv {
     pub confirm_at: f32,
     /// 寵物頁:正在改名字(哪隻、打到一半的字)
     pub rename: Option<(u32, String)>,
+    /// 輸入法組到一半的字(注音),還不算打進去(typein)
+    pub pre: String,
     /// 寵物頁:放生按了第一下(哪隻、什麼時候;3 秒內再按一次才算)
     pub free_arm: (u32, f32),
     /// 這一格發生、成就和任務要算的事(遊戲每格拿走)
@@ -135,6 +137,7 @@ impl Inv {
             page: Page::Bag,
             confirm_at: -9.0,
             rename: None,
+            pre: String::new(),
             free_arm: (0, -9.0),
             notes: Vec::new(),
             portrait: Handle::default(),
@@ -917,7 +920,7 @@ fn draw_panel(
                     Page::Shrine(at) => return crate::shrine::panel(p, at, g, font),
                     Page::Prog => return crate::talkui::prog_panel(p, inv, g, font),
                     Page::Menu => return crate::talkui::menu_panel(p, g, font),
-                    Page::Net => return crate::netui::panel(p, g, font),
+                    Page::Net => return crate::netui::panel(p, g, &inv.pre, font),
                     _ => {}
                 }
             }

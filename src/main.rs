@@ -22,7 +22,7 @@ mod voxel;
 use art::{cropart, icons, textures};
 use audio::{sfx, sound};
 use dev::demo;
-use gui::{bossbar, farmui, hud, minimap, netui, petui, talkui, theme, title, ui, view};
+use gui::{bossbar, farmui, hud, minimap, netui, petui, talkui, theme, title, typein, ui, view};
 use item::{drops, dropview, gear, items, market, tools, wings};
 use mob::{mobs, mobview, people, pets};
 use net::{mp, rtc};
@@ -452,6 +452,7 @@ fn main() {
         .init_resource::<wings::SelfLook>()
         .add_systems(Update, ui::pause.after(ui::keys))
         .add_systems(Update, theme::bright)
+        .add_systems(PostUpdate, typein::ime_spot.after(bevy::ui::UiSystems::Layout))
         .add_systems(PreUpdate, wings::cam_restore)
         .add_systems(PostUpdate, wings::cam_apply.before(bevy::transform::TransformSystems::Propagate))
         .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup, weather::setup))

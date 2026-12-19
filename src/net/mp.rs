@@ -221,10 +221,10 @@ pub struct Net {
     pub leave: Option<String>,
     clip: Mutex<Option<arboard::Clipboard>>,
     /// 測試用:VOXEL_NET_TEST=<資料夾>,碼寫到 out.txt、從 in.txt 讀對方的碼
-    test: Option<std::path::PathBuf>,
+    pub(crate) test: Option<std::path::PathBuf>,
 }
 
-/// 畫面上的字型沒有彩色符號(👋 💀……):拿掉,前後的空白也去掉
+/// 系統通知不要彩色符號(👋 💀……):拿掉,前後的空白也去掉。玩家自己打的(聊天、名字)不經過這裡
 pub fn plain(s: &str) -> String {
     s.chars()
         .filter(|&c| !matches!(c as u32, 0x1F000.. | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0xFE00..=0xFE0F | 0x200D))
@@ -456,7 +456,7 @@ impl Net {
         self.chat.push(Line { who: None, text: plain(&s.into()), age: 0.0 });
     }
     fn chat_line(&mut self, who: &str, col: usize, s: &str) {
-        self.chat.push(Line { who: Some((plain(who), col)), text: plain(s), age: 0.0 });
+        self.chat.push(Line { who: Some((who.to_string(), col)), text: s.to_string(), age: 0.0 });
         bevy::log::info!("聊天 {who}:{s}");
     }
 
