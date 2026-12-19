@@ -1816,7 +1816,8 @@ fn guest_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, 
     }
     // 自己丟出去的東西:掉在房主的世界
     let out = std::mem::take(&mut g.drops.out);
-    if !out.is_empty() {
+    // 房主一則最多收 40 個:多的分幾則送
+    for out in out.chunks(40) {
         let l: Vec<Value> = out.iter().map(|(s, p, v, pk)| json!([s.id, s.n, s.g, r2(p[0]), r2(p[1]), r2(p[2]), r2(v[0]), r2(v[1]), r2(v[2]), r2(*pk)])).collect();
         send(h, &json!({"t": "toss", "l": l}), false);
     }

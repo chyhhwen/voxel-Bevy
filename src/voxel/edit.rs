@@ -41,6 +41,19 @@ pub fn break_block(w: &mut World, [x, y, z]: [i32; 3]) -> u8 {
     b
 }
 
+/// 挖掉一格(一節竹子,或竹子底下的地面)之後,上面連著的竹子整段斷掉;回傳斷掉的格子(由下往上,不含挖的那一格)
+pub fn fell_bamboo(w: &mut World, [x, y, z]: [i32; 3]) -> Vec<[i32; 3]> {
+    let mut cut = Vec::new();
+    for yy in y + 1..CH {
+        if w.get(x, yy, z) != BAMBOO {
+            break;
+        }
+        break_block(w, [x, yy, z]);
+        cut.push([x, yy, z]);
+    }
+    cut
+}
+
 /// 手上拿著 sel,對著 o 按右鍵
 pub fn place(w: &mut World, p: &Player, o: &RayHit, sel: u8, look: [f32; 3]) -> bool {
     if sel == AIR || sel > LAST {

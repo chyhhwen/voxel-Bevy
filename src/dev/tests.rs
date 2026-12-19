@@ -304,6 +304,40 @@ fn lava_meets_water_and_sand_falls() {
 }
 
 #[test]
+fn cutting_bamboo_fells_everything_above() {
+    let mut w = flat_world(1, 5);
+    for y in 6..14 {
+        w.set(4, y, 4, BAMBOO);
+        w.set(5, y, 4, BAMBOO);
+    }
+    w.set(4, 14, 4, STONE);
+    w.set(4, 15, 4, BAMBOO);
+    assert_eq!(edit::break_block(&mut w, [4, 8, 4]), BAMBOO);
+    let cut = edit::fell_bamboo(&mut w, [4, 8, 4]);
+    assert_eq!(cut, (9..14).map(|y| [4, y, 4]).collect::<Vec<_>>(), "上面五節都斷");
+    assert!((8..14).all(|y| w.get(4, y, 4) == AIR), "沒有浮在空中的");
+    assert!((6..8).all(|y| w.get(4, y, 4) == BAMBOO), "下面的留著");
+    assert!((6..14).all(|y| w.get(5, y, 4) == BAMBOO), "旁邊那根不動");
+    assert_eq!((w.get(4, 14, 4), w.get(4, 15, 4)), (STONE, BAMBOO), "沒連著的不動");
+    // 挖掉底下的地面:整根倒
+    w.set(5, 5, 4, DIRT);
+    assert_eq!(edit::break_block(&mut w, [5, 5, 4]), DIRT);
+    assert_eq!(edit::fell_bamboo(&mut w, [5, 5, 4]).len(), 8, "整根都斷");
+    assert!((6..14).all(|y| w.get(5, y, 4) == AIR));
+    // 每一節都掉一個,落地後一個不少
+    let mut dd = Drops::default();
+    for q in cut {
+        dd.spill(q, &[Slot::new(BAMBOO as Id, 1)]);
+    }
+    let mut d = crate::drops::Pile::alone(&mut dd);
+    for _ in 0..400 {
+        d.tick(&w, 0.02, None, &mut Bag::default(), |_, _| true);
+    }
+    assert_eq!(d.list.iter().map(|d| d.s.n).sum::<u16>(), 5);
+    assert!(d.list.iter().all(|d| d.rest && d.p[1] < 9.0), "都掉下來了");
+}
+
+#[test]
 fn slopes_at_right_angles_make_a_corner() {
     let mut w = flat_world(1, 5);
     let p = Player::new([0.5, 6.0, 0.5]);
@@ -981,6 +1015,21 @@ fn fireball_explodes_on_mobs_and_breaks_blocks() {
     let stone_after = (0..CW).flat_map(|x| (0..CW).map(move |z| (x, z))).filter(|&(x, z)| w.get(x, 10, z) == STONE).count();
     assert!(stone_after < stone_before, "地面炸出洞:{stone_before} → {stone_after}");
     assert!(drops.len() <= 6);
+}
+
+#[test]
+fn blast_under_bamboo_fells_it() {
+    let mut w = flat_world(1, 10);
+    w.set(8, 10, 8, DIRT);
+    for y in 11..19 {
+        w.set(8, y, 8, BAMBOO);
+        w.set(14, y, 8, BAMBOO);
+    }
+    let drops = rpg::boom_blocks(&mut w, [8.5, 10.9, 8.5], 3.0, &mut || 0.0);
+    assert!((10..19).all(|y| w.get(8, y, 8) == AIR), "地面炸掉,整根倒");
+    assert!((11..19).all(|y| w.get(14, y, 8) == BAMBOO), "炸不到的不動");
+    assert_eq!(drops.iter().filter(|d| d.0 == BAMBOO as Id).count(), 8, "每一節都掉");
+    assert_eq!(drops.iter().filter(|d| d.0 != BAMBOO as Id).count(), 6, "其他的還是最多 6 個");
 }
 
 #[test]

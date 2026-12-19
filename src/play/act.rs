@@ -523,7 +523,9 @@ pub(crate) fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f
             if let Some(s) = block::is_chest(b).then(|| g.world.take_chest(c[0], c[1], c[2])).flatten() {
                 g.drops.spill(c, &s);
             }
-            edit::break_block(&mut g.world, c);
+            if edit::break_block(&mut g.world, c) != block::AIR {
+                edit::fell_bamboo(&mut g.world, c);
+            }
             g.sfx.at(sfx::break_snd(b), mid(c));
             inv.ccd = 0.2;
             inv.swing = 0.18;
@@ -573,6 +575,10 @@ pub(crate) fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f
         g.drops.spill(c, &s);
     }
     let id = items::drop_of(got);
+    // 砍斷一節竹子或挖掉底下的地面,上面的竹子整段跟著倒:每一節在原本的位置掉一個
+    for q in edit::fell_bamboo(&mut g.world, c) {
+        g.drops.spill(q, &[Slot::new(items::drop_of(block::BAMBOO), 1)]);
+    }
     let left = inv.give(id, 1, 0);
     if left > 0 {
         g.drops.at_feet(me.body.pos, Slot::new(id, left));

@@ -986,13 +986,15 @@ pub fn stand_y(w: &World, x: f32, y: f32, z: f32) -> f32 {
 }
 
 /// 火球爆開:會自己長的地面(土、石頭、沙、草地、樹葉、礦、雜草)炸掉,其他的(蓋的東西)不動。
-/// 範圍是爆炸的 0.6;最多掉 6 個,每個 25% 機會。回傳掉出來的東西和位置
+/// 範圍是爆炸的 0.6;最多掉 6 個,每個 25% 機會。炸掉的地面上有竹子就整根倒,每一節都掉(不算在 6 個裡)。
+/// 回傳掉出來的東西和位置
 pub fn boom_blocks(w: &mut World, p: [f32; 3], big_r: f32, rnd: &mut dyn FnMut() -> f32) -> Vec<(Id, [f32; 3])> {
     let r = big_r * 0.6;
     let (x0, x1) = ((p[0] - r).floor() as i32, (p[0] + r).floor() as i32);
     let (y0, y1) = (((p[1] - r).floor() as i32).max(1), ((p[1] + r).floor() as i32).min(CH - 1));
     let (z0, z1) = ((p[2] - r).floor() as i32, (p[2] + r).floor() as i32);
     let mut drops = Vec::new();
+    let mut bamboo = Vec::new();
     for cy in y0..=y1 {
         for cz in z0..=z1 {
             for cx in x0..=x1 {
@@ -1008,11 +1010,13 @@ pub fn boom_blocks(w: &mut World, p: [f32; 3], big_r: f32, rnd: &mut dyn FnMut()
                     continue;
                 }
                 w.set(cx, cy, cz, AIR);
+                bamboo.extend(crate::edit::fell_bamboo(w, [cx, cy, cz]));
                 if !matches!(b, LEAF | SUGI | TALL | SUSUKI) && drops.len() < 6 && rnd() < 0.25 {
                     drops.push((items::drop_of(b), [cx as f32 + 0.5, cy as f32 + 0.5, cz as f32 + 0.5]));
                 }
             }
         }
     }
+    drops.extend(bamboo.into_iter().map(|c| (items::drop_of(BAMBOO), c.map(|v| v as f32 + 0.5))));
     drops
 }
