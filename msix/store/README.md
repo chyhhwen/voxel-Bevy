@@ -50,12 +50,12 @@ VOXEL 櫻與妖怪 不會自己把任何個人資料傳給開發者。遊戲沒�
 ・邀請碼和回覆碼裡有你在遊戲裡的名字,以及這台電腦在區域網路和對外的網路位址,朋友的電腦要靠它連上你。請只傳給你信任的人。
 ・連線時,同一個房間的人會互相傳送遊戲內容(名字、角色的樣子和動作、聊天、房主的世界)。內容加密,在玩家的電腦之間直接傳送,不經過開發者的伺服器。
 ・按「檢舉」時,遊戲會把遊戲版本、你的名字、房間裡其他人的名字和最近的聊天複製到剪貼簿,再用瀏覽器打開 GitHub 上的回報網頁。遊戲不會自己送出這些內容,要不要貼上由你決定。貼在那裡的內容是公開的,依照 GitHub 的隱私權聲明處理。
-・只有你按「貼上邀請碼」或「貼上回覆碼」時,遊戲才會讀取剪貼簿。
+・只有你按「貼上邀請碼」、「貼上回覆碼」,或打字時按 Ctrl+V 貼上,遊戲才會讀取剪貼簿。
 ・世界、設定和你的名字只存在你的電腦上(Saved Games\VOXEL)。解除安裝後會留著,不要的話可以自己刪掉那個資料夾。
 ・從 Microsoft Store 下載、更新遊戲的過程,由微軟依照微軟隱私權聲明處理。
 
 有問題請到 https://github.com/chyhhwen/voxel-Bevy/issues 回報。
-最後更新:2026 年 12 月 19 日
+最後更新:2026 年 12 月 20 日
 
 VOXEL 櫻與妖怪 Privacy Policy
 
@@ -66,12 +66,12 @@ VOXEL 櫻與妖怪 does not send any personal information to the developer on it
 - Invite and reply codes contain your in-game name and this computer's local and public network addresses, which your friend's computer needs to reach you. Share them only with people you trust.
 - While connected, players in the same room exchange game data (names, character appearance and movement, chat, and the host's world). It is encrypted and sent directly between the players' computers, not through any server run by the developer.
 - When you press "檢舉" (Report), the game copies the game version, your name, the names of the other players in the room, and the recent chat to the clipboard, then opens a report page on GitHub in your web browser. The game does not send this by itself; you decide whether to paste it. Anything posted there is public and is handled under the GitHub Privacy Statement.
-- The game reads the clipboard only when you press the "貼上邀請碼" (paste invite code) or "貼上回覆碼" (paste reply code) button.
+- The game reads the clipboard only when you press the "貼上邀請碼" (paste invite code) or "貼上回覆碼" (paste reply code) button, or press Ctrl+V while typing in a text field.
 - Worlds, settings, and your in-game name are stored only on your computer (Saved Games\VOXEL). They are kept after uninstalling; you can delete that folder yourself.
 - Downloading and updating the game through the Microsoft Store is handled by Microsoft under the Microsoft Privacy Statement.
 
 Questions: https://github.com/chyhhwen/voxel-Bevy/issues
-Last updated: December 19, 2026
+Last updated: December 20, 2026
 ```
 
 ## 4. Age ratings
@@ -92,7 +92,7 @@ Last updated: December 19, 2026
 
 ## 5. Packages
 
-上傳 `target\msix\VOXEL_1.0.0.0_x64.msix`。要先填好 Product identity 的值再打包,不然會被拒。
+上傳 `target\msix\VOXEL_1.1.0.0_x64.msix`。要先填好 Product identity 的值再打包,不然會被拒。
 
 ## 6. Store listings(繁體中文)
 
@@ -134,7 +134,17 @@ Last updated: December 19, 2026
 ・沒有廣告,也沒有內購。
 ```
 
-**What's new in this version**:第一次上架留空。
+**What's new in this version**:第一次上架留空。1.0.0 已經上架的話,貼這一段:
+
+```
+・背包和箱子變成 30 格,「全部放進箱子」、「全部拿出來」會記得原本的位置。
+・設定裡可以調視野角度和音量,按住刻度條拖曳。
+・聊天和取名字可以打中文、emoji,也可以用 Ctrl+V 貼上。
+・創造模式可以召喚 Boss 和怪物,物品目錄補齊了。
+・砍竹子時,上面整段會跟著倒。
+・修正在祠傳送時可能挖掉方塊、白天的 Boss 會自己消失。
+・連線時,兩邊都要更新到這一版。
+```
 
 **Product features**(一行一項)
 
