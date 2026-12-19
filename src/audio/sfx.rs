@@ -72,15 +72,36 @@ pub struct Sfx {
     rng: u32,
     /// 每種聲音上次什麼時候播的
     last: Vec<f32>,
+    /// 音量存在哪個資料夾(沒有就不存:測試用)
+    dir: Option<std::path::PathBuf>,
 }
+
+/// 音量分幾格(0 是靜音)
+pub const VOL_MAX: i32 = 10;
 
 impl Default for Sfx {
     fn default() -> Self {
-        Sfx { q: Vec::new(), vol: 0.8, rain: false, rain_k: 0.0, rng: 0x51f1_5eed, last: vec![-9.0; Snd::ALL.len()] }
+        Sfx { q: Vec::new(), vol: 0.8, rain: false, rain_k: 0.0, rng: 0x51f1_5eed, last: vec![-9.0; Snd::ALL.len()], dir: None }
     }
 }
 
 impl Sfx {
+    /// 設定頁調過的音量(0–10 格,存在 volume.txt,換世界也不變);之後也存在這個資料夾
+    pub fn load_vol(&mut self, dir: &std::path::Path) {
+        self.dir = Some(dir.into());
+        if let Some(v) = crate::save::load_text(dir, "volume.txt").and_then(|t| t.trim().parse::<i32>().ok()) {
+            self.vol = v.clamp(0, VOL_MAX) as f32 / VOL_MAX as f32;
+        }
+    }
+    /// 音量在第幾格
+    pub fn vol_step(&self) -> i32 {
+        (self.vol * VOL_MAX as f32).round() as i32
+    }
+    pub fn save_vol(&self) {
+        if let Some(dir) = &self.dir {
+            crate::save::text_later(dir, "volume.txt", self.vol_step().to_string());
+        }
+    }
     /// 自己的聲音(不分左右)
     pub fn play(&mut self, s: Snd) {
         self.q.push((s, None));
@@ -116,11 +137,8 @@ fn setup(mut commands: Commands, mut pcm: ResMut<Assets<Pcm>>) {
     commands.insert_resource(Bank(bank));
 }
 
-/// 設定頁調過的音量(0–10 格,存在 saves/volume.txt,換世界也不變)
 fn load_vol(mut sfx: ResMut<Sfx>) {
-    if let Some(v) = crate::save::load_text(std::path::Path::new("saves"), "volume.txt").and_then(|t| t.trim().parse::<i32>().ok()) {
-        sfx.vol = v.clamp(0, 10) as f32 / 10.0;
-    }
+    sfx.load_vol(std::path::Path::new("saves"));
 }
 
 /// VOXEL_SFX_LOG:把播的每個聲音印出來(沒有喇叭的機器上檢查用)

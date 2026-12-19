@@ -1763,6 +1763,116 @@ fn boss_only_comes_out_at_its_altar() {
     assert_eq!(crate::arena::dir8(-1.0, 0.0), "西");
 }
 
+/// 視野角度:存了再讀一樣;超出範圍、壞掉的檔也不會壞;改了相機馬上跟著變
+#[test]
+fn fov_saves_and_reaches_the_camera() {
+    use crate::view::{self, FOV0, FOV_MAX, FOV_MIN, View};
+    use bevy::prelude::*;
+    let dir = std::env::temp_dir().join(format!("voxel-fov-{}", std::process::id()));
+    assert_eq!(View::load(&dir).fov, FOV0, "沒有檔就是預設");
+    let mut v = View::load(&dir);
+    for (set, want) in [(70, 70), (999, FOV_MAX), (-5, FOV_MIN), (72, 70)] {
+        v.set(set);
+        save::flush();
+        assert_eq!((v.fov, View::load(&dir).fov), (want, want));
+    }
+    save::save_text(&dir, "fov.txt", "abc").unwrap();
+    assert_eq!(View::load(&dir).fov, FOV0);
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let mut app = App::new();
+    app.add_plugins(view::plugin);
+    let me = crate::Me { body: Player::new([0.0; 3]), yaw: 0.0, pitch: 0.0, jump_cd: 0.0, ready: false, from_save: false, space_t: 0.0 };
+    let cam = app.world_mut().spawn((Projection::default(), me)).id();
+    for a in [45, 90] {
+        app.world_mut().resource_mut::<View>().fov = a;
+        app.update();
+        let Projection::Perspective(p) = app.world().get::<Projection>(cam).unwrap() else { panic!() };
+        assert!((p.fov.to_degrees() - a as f32).abs() < 1e-3, "{a}:{}", p.fov.to_degrees());
+    }
+}
+
+/// 拖刻度條:按在條上才開始,移到條外面還跟著,放開就停
+#[test]
+fn setting_bars_drag() {
+    use crate::sfx::Sfx;
+    use crate::view::{self, Bar, FOV_MAX, FOV_MIN, View, step_at};
+    use bevy::prelude::*;
+    use bevy::window::PrimaryWindow;
+    // 15 格,每格一樣寬;兩邊超出去是最邊邊
+    assert_eq!((Bar::Fov.n(), Bar::Vol.n()), (15, 11));
+    for i in 0..15 {
+        assert_eq!(step_at((i as f32 + 0.5) / 15.0, 15), i);
+    }
+    assert_eq!((step_at(-3.0, 15), step_at(1.0, 15), step_at(9.0, 15)), (0, 14, 14));
+
+    let mut app = App::new();
+    let mut inv = crate::ui::Inv::new(Bag::default(), 0);
+    inv.open = true;
+    inv.dirty = false;
+    let dir = std::env::temp_dir().join(format!("voxel-bars-{}", std::process::id()));
+    let mut sfx = Sfx::default();
+    sfx.load_vol(&dir);
+    app.insert_resource(inv).insert_resource(sfx).insert_resource(View::load(&dir)).init_resource::<ButtonInput<MouseButton>>().add_systems(Update, view::drag);
+    let win = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
+    // 條:中心 (300, 100),150 × 28 → 左邊在 225,一格 10
+    let node = ComputedNode { size: Vec2::new(150.0, 28.0), ..default() };
+    app.world_mut().spawn((node, UiGlobalTransform::from_translation(Vec2::new(300.0, 100.0)), Bar::Fov));
+    // 音量的條在上面:中心 (300, 60),110 × 28 → 左邊在 245,一格 10
+    let node = ComputedNode { size: Vec2::new(110.0, 28.0), ..default() };
+    app.world_mut().spawn((node, UiGlobalTransform::from_translation(Vec2::new(300.0, 60.0)), Bar::Vol));
+    let mut go = |x: f64, y: f64, btn: Option<bool>| {
+        app.world_mut().get_mut::<Window>(win).unwrap().set_physical_cursor_position(Some(bevy::math::DVec2::new(x, y)));
+        let mut m = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        m.clear();
+        match btn {
+            Some(true) => m.press(MouseButton::Left),
+            Some(false) => m.release(MouseButton::Left),
+            None => {}
+        }
+        app.update();
+        let w = app.world_mut();
+        let dirty = std::mem::take(&mut w.resource_mut::<crate::ui::Inv>().dirty);
+        (w.resource::<View>().fov, w.resource::<Sfx>().vol_step(), dirty)
+    };
+    // (滑鼠在哪, 這一格按下 Some(true) / 放開 Some(false), 之後幾度);音量都不動
+    let mut last = 45;
+    for (x, y, btn, want) in [
+        (355.0, 100.0, None, 45),
+        (100.0, 100.0, Some(true), 45), // 按在條外面:不算
+        (355.0, 100.0, None, 45),       // 按著滑進來也不算
+        (355.0, 100.0, Some(false), 45),
+        (355.0, 100.0, Some(true), 95), // 按在第 14 格
+        (290.0, 100.0, None, 60),       // 拖
+        (290.0, 400.0, None, 60),       // 上下跑掉還是跟著左右
+        (900.0, 400.0, None, FOV_MAX),
+        (10.0, 5.0, None, FOV_MIN),
+        (310.0, 100.0, None, 70),
+        (310.0, 100.0, Some(false), 70),
+        (230.0, 100.0, None, 70), // 放開了:不跟
+    ] {
+        assert_eq!(go(x, y, btn), (want, 8, want != last), "滑鼠在 ({x}, {y})、{btn:?}:變了才重畫");
+        last = want;
+    }
+    // 音量:(…, 之後第幾格);拖到視野角度的條上面也只動音量
+    for (x, y, btn, want) in [
+        (250.0, 60.0, Some(true), 0), // 最左邊是靜音
+        (300.0, 60.0, None, 5),
+        (900.0, 100.0, None, 10),
+        (280.0, 100.0, None, 3),
+        (280.0, 100.0, Some(false), 3),
+        (340.0, 60.0, None, 3),
+    ] {
+        let (fov, vol, _) = go(x, y, btn);
+        assert_eq!((fov, vol), (70, want), "滑鼠在 ({x}, {y})、{btn:?}");
+    }
+    save::flush();
+    let mut sfx = Sfx::default();
+    sfx.load_vol(&dir);
+    assert_eq!((View::load(&dir).fov, sfx.vol_step()), (70, 3), "放開時存檔");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// 每一種物品都在創造模式的目錄裡,而且只出現一次;除了拿不到手上的方塊狀態
 #[test]
 fn creative_catalog_lists_every_item() {
@@ -2943,6 +3053,7 @@ fn ecs_no_empty_precipitation_mesh() {
     w.insert_resource(Assets::<Mesh>::default());
     w.insert_resource(Assets::<StandardMaterial>::default());
     w.insert_resource(crate::sfx::Sfx::default());
+    w.insert_resource(crate::view::View::default());
     let me = crate::Me { body: Player::new([0.5, 11.0, 0.5]), yaw: 0.0, pitch: 0.0, jump_cd: 0.0, ready: true, from_save: false, space_t: -9.0 };
     w.spawn((me, Transform::from_xyz(0.5, 12.5, 0.5)));
     w.run_system_once(weather::setup).unwrap();
@@ -3715,6 +3826,7 @@ fn title_world() -> (bevy::ecs::world::World, bevy::ecs::entity::Entity) {
     w.insert_resource(crate::sites::Sites::default());
     w.insert_resource(crate::ui::UiFont(Handle::default()));
     w.insert_resource(crate::sfx::Sfx::default());
+    w.insert_resource(crate::view::View::default());
     w.init_resource::<Messages<AppExit>>();
     w.init_resource::<ButtonInput<MouseButton>>();
     w.init_resource::<ButtonInput<KeyCode>>();

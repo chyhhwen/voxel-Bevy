@@ -10,3 +10,4 @@ pub mod talkui;
 pub mod theme;
 pub mod title;
 pub mod ui;
+pub mod view;

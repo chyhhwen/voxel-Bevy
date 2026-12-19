@@ -22,7 +22,7 @@ mod voxel;
 use art::{cropart, icons, textures};
 use audio::{sfx, sound};
 use dev::demo;
-use gui::{bossbar, farmui, hud, minimap, netui, petui, talkui, theme, title, ui};
+use gui::{bossbar, farmui, hud, minimap, netui, petui, talkui, theme, title, ui, view};
 use item::{drops, dropview, gear, items, market, tools, wings};
 use mob::{mobs, mobview, people, pets};
 use net::{mp, rtc};
@@ -339,6 +339,7 @@ pub struct Game<'w, 's> {
     pub say: ResMut<'w, Says>,
     pub net: ResMut<'w, mp::Net>,
     pub sfx: ResMut<'w, sfx::Sfx>,
+    pub view: ResMut<'w, view::View>,
     /// 怪物和箭是實體;要一次改全部時用 herd() 借成一排
     pub mob_q: Query<'w, 's, &'static mut mobs::Mob>,
     pub arrow_q: Query<'w, 's, &'static mut mobs::Arrow>,
@@ -443,7 +444,7 @@ fn main() {
         .insert_resource(ClearColor(Color::srgb(0.55, 0.7, 0.9)))
         .insert_resource(AutoSave(Timer::from_seconds(5.0, TimerMode::Repeating)))
         .insert_resource(Stage::first())
-        .add_plugins(sfx::plugin)
+        .add_plugins((sfx::plugin, view::plugin))
         .init_resource::<people::People>()
         .init_resource::<netui::Buddies>()
         .init_resource::<bossbar::Seen>()
@@ -459,7 +460,7 @@ fn main() {
             (
                 // 主畫面和載入:進遊戲之前只有它、天空、區塊和村民在動,其他的都等進去了才跑
                 title::tick.run_if(not(playing)),
-                (netui::typing, grab_cursor, petui::type_name, ui::keys, ui::panel_mouse, look).chain().run_if(playing),
+                (netui::typing, grab_cursor, petui::type_name, ui::keys, ui::panel_mouse, view::drag, look).chain().run_if(playing),
                 (stream_chunks, clock).chain(),
                 (movement, interact, jobs::cast, combat_ui).chain().run_if(playing),
                 simulate,

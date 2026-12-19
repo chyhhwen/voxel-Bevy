@@ -9,6 +9,8 @@ use crate::jobs::Page;
 use crate::prog::{ACH, CATS, Ev};
 use crate::ui::{Hit, Inv, UiFont};
 use crate::theme;
+use crate::sfx::VOL_MAX;
+use crate::view::{Bar, FOV_STEP, FOV0};
 use crate::village::{self, NPCS, Now};
 use crate::Game;
 
@@ -20,6 +22,8 @@ pub enum TalkHit {
     Peace,
     /// 音量調小 / 調大一格
     Vol(i8),
+    /// 視野角度換成幾度
+    Fov(i32),
     Tut,
     Quit,
     /// 換成拖進來的網頁版世界 / 不換
@@ -40,6 +44,26 @@ fn btn(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, h: TalkHit, on:
         Hit::Talk(h),
     ))
     .with_children(|c| text(c, font, label, 14.0, theme::INK));
+}
+
+/// 設定頁一行的名字:一樣寬,下面的刻度條才對齊
+fn label(p: &mut ChildSpawnerCommands, font: &UiFont, s: &str) {
+    p.spawn((Text::new(s), font.tf(14.0), TextColor(theme::INK), Node { width: px(58), flex_shrink: 0.0, ..default() }));
+}
+
+/// 一條刻度:按住拖曳,或點哪一格就換到那一格(view::drag)
+fn bar(p: &mut ChildSpawnerCommands, b: Bar, g: &Game) {
+    let now = b.now(&g.sfx, &g.view);
+    p.spawn((Node { align_items: AlignItems::Center, height: px(28), ..default() }, b)).with_children(|r| {
+        for i in 0..b.n() {
+            r.spawn(Node { padding: UiRect::axes(px(1), px(0)), ..default() }).with_children(|s| {
+                s.spawn((
+                    Node { width: px(12), height: px(if i == now { 16 } else { 8 }), border_radius: BorderRadius::all(px(2)), ..default() },
+                    BackgroundColor(if i <= now { theme::ACCENT } else { theme::BTN }),
+                ));
+            });
+        }
+    });
 }
 
 /// 跟村民說話要的:對話、卡片
@@ -187,12 +211,22 @@ pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
             text(r, font, "開著時不會生怪物,也叫不出 Boss", 13.0, theme::DIM);
         });
         c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-            let v = (g.sfx.vol * 10.0).round() as i32;
-            text(r, font, "音量", 14.0, theme::INK);
+            let v = g.sfx.vol_step();
+            label(r, font, "音量");
             btn(r, font, "−", TalkHit::Vol(-1), false);
-            text(r, font, if v == 0 { "靜音".to_string() } else { format!("{}%", v * 10) }, 14.0, theme::INK);
+            bar(r, Bar::Vol, g);
             btn(r, font, "+", TalkHit::Vol(1), false);
+            text(r, font, if v == 0 { "靜音".to_string() } else { format!("{}%", v * 100 / VOL_MAX) }, 14.0, theme::INK);
             text(r, font, "全部聲音都是史坦威鋼琴", 13.0, theme::DIM);
+        });
+        c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+            let v = g.view.fov;
+            label(r, font, "視野角度");
+            btn(r, font, "−", TalkHit::Fov(v - FOV_STEP), false);
+            bar(r, Bar::Fov, g);
+            btn(r, font, "+", TalkHit::Fov(v + FOV_STEP), false);
+            text(r, font, format!("{v}°"), 14.0, theme::INK);
+            text(r, font, format!("越大看得越廣(預設 {FOV0}°)"), 13.0, theme::DIM);
         });
         c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
             btn(r, font, "重新看新手引導", TalkHit::Tut, false);
@@ -249,10 +283,10 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
             }
         }
         TalkHit::Vol(d) => {
-            let v = ((g.sfx.vol * 10.0).round() as i32 + d as i32).clamp(0, 10);
-            g.sfx.vol = v as f32 / 10.0;
-            crate::save::text_later(std::path::Path::new("saves"), "volume.txt", v.to_string());
+            g.sfx.vol = (g.sfx.vol_step() + d as i32).clamp(0, VOL_MAX) as f32 / VOL_MAX as f32;
+            g.sfx.save_vol();
         }
+        TalkHit::Fov(v) => g.view.set(v),
         TalkHit::Tut => {
             g.tut.on = Some(0);
             crate::ui::set_open(inv, cursor, false);
