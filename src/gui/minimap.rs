@@ -177,7 +177,7 @@ fn colour(world: &World, sea: usize, cols: &[[u8; 3]], x: i32, z: i32) -> [u8; 3
 }
 
 pub fn toggle(keys: Res<ButtonInput<KeyCode>>, inv: Res<Inv>, mut mini: ResMut<Mini>, mut node: Single<&mut Node, With<MiniNode>>) {
-    if keys.just_pressed(KeyCode::KeyM) && inv.rename.is_none() {
+    if crate::bind::Act::Map.hit(&keys) && inv.rename.is_none() {
         mini.big = !mini.big;
         let n = if mini.big { 128 } else { 64 };
         node.width = px(n * PX);

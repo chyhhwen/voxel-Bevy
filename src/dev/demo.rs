@@ -484,6 +484,11 @@ pub(crate) fn screenshot_and_quit(
                 set_open_demo(&mut inv, &mut cursor);
                 inv.page = jobs::Page::Menu;
             }
+            if want.split(',').any(|x| x == "keys") {
+                set_open_demo(&mut inv, &mut cursor);
+                inv.page = jobs::Page::Keys;
+                inv.key_wait = Some(bind::Act::Use);
+            }
             if want.split(',').any(|x| x == "net" || x == "room") {
                 if want.split(',').any(|x| x == "room") {
                     let mut n = std::mem::take(&mut *g.net);

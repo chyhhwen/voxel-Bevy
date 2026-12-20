@@ -1,5 +1,6 @@
 //! 玩家動手:挖、放、用手上的東西、打怪、跟村民說話、餵動物、睡覺、撿東西、種田(從 main.rs 搬出來,內容沒改)
 
+use crate::bind::Act;
 use crate::*;
 
 /// 左鍵、右鍵、E:面板開著(或滑鼠沒抓住、倒下、還沒載入好)時就按著的不算,要放開再按一次。
@@ -14,8 +15,8 @@ pub(crate) struct Hands {
 impl Hands {
     /// (按著的, 這一格才按下的),照左鍵、右鍵、E 排
     fn read(&mut self, mouse: &ButtonInput<MouseButton>, keys: &ButtonInput<KeyCode>) -> ([bool; 3], [bool; 3]) {
-        let down = [mouse.pressed(MouseButton::Left), mouse.pressed(MouseButton::Right), keys.pressed(KeyCode::KeyE)];
-        let new = [mouse.just_pressed(MouseButton::Left), mouse.just_pressed(MouseButton::Right), keys.just_pressed(KeyCode::KeyE)];
+        let down = [mouse.pressed(MouseButton::Left), mouse.pressed(MouseButton::Right), Act::Use.down(keys)];
+        let new = [mouse.just_pressed(MouseButton::Left), mouse.just_pressed(MouseButton::Right), Act::Use.hit(keys)];
         for i in 0..3 {
             self.old[i] = if self.on { self.old[i] && down[i] && !new[i] } else { down[i] };
         }

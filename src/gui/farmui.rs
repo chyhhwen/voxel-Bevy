@@ -28,11 +28,16 @@ pub const ESC_TABS: [(Page, &str); 3] = [(Page::Menu, "設定"), (Page::Prog, "�
 
 /// 這頁在 Esc 選單裡
 pub fn esc_page(p: Page) -> bool {
-    matches!(p, Page::Menu | Page::Prog | Page::Net)
+    matches!(p, Page::Menu | Page::Keys | Page::Prog | Page::Net)
 }
 /// 職業頁(還沒選職業時是選職業、選派系)
 pub fn job_page(p: Page) -> bool {
     matches!(p, Page::Job | Page::PickJob | Page::PickFac)
+}
+
+/// 設定按鍵是從設定進去的,算在「設定」那顆
+fn tab_page(p: Page) -> Page {
+    if p == Page::Keys { Page::Menu } else { p }
 }
 
 /// 面板旁邊那排圓形按鈕:背包那一組,或 Esc 選單那一組。job:選過職業了沒(沒有就點「職業」去選)
@@ -40,7 +45,7 @@ pub fn tabs(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFon
     use crate::theme::*;
     let list: &[(Page, &str)] = if esc_page(inv.page) { &ESC_TABS } else { &BAG_TABS };
     for &(page, label) in list {
-        let (page, on) = if page == Page::Job { (if job { Page::Job } else { Page::PickJob }, job_page(inv.page)) } else { (page, inv.page == page) };
+        let (page, on) = if page == Page::Job { (if job { Page::Job } else { Page::PickJob }, job_page(inv.page)) } else { (page, tab_page(inv.page) == page) };
         let g = match page {
             Page::Bag => G_BAG,
             Page::Craft => G_CRAFT,
@@ -60,7 +65,7 @@ pub fn tabs(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFon
 /// 這頁在旁邊那排的第幾顆(職業頁、選職業、選派系都算「職業」)
 pub fn tab_index(page: Page) -> Option<usize> {
     let list: &[(Page, &str)] = if esc_page(page) { &ESC_TABS } else { &BAG_TABS };
-    list.iter().position(|t| t.0 == page || (t.0 == Page::Job && job_page(page)))
+    list.iter().position(|t| t.0 == tab_page(page) || (t.0 == Page::Job && job_page(page)))
 }
 
 /// 滑鼠在那排上滾輪:往上(dir = -1)或往下(+1)換一頁,到頭就停(回傳 None)。job:選過職業了沒

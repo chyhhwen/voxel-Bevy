@@ -16,15 +16,17 @@ pub(crate) fn prog_ctx(g: &Game) -> prog::Ctx {
     }
 }
 
-/// 新手引導的六步
-pub(crate) const TUT: [&str; 6] = [
-    "用 WASD 移動",
-    "移動滑鼠看看四周",
-    "對準一個方塊,按住左鍵把它挖掉",
-    "按 1 拿泥土,對著地面按右鍵放下",
-    "按 I 打開背包看看",
-    "拿鋤頭對草地按右鍵翻土,再拿種子對耕地按右鍵種下",
-];
+/// 新手引導的第 k 步(共六步)
+fn tut_text(k: usize) -> String {
+    match k {
+        0 => format!("用 {} 移動", bind::walk_names()),
+        1 => "移動滑鼠看看四周".into(),
+        2 => "對準一個方塊,按住左鍵把它挖掉".into(),
+        3 => "按 1 拿泥土,對著地面按右鍵放下".into(),
+        4 => format!("按 {} 打開背包看看", bind::Act::Bag.name()),
+        _ => "拿鋤頭對草地按右鍵翻土,再拿種子對耕地按右鍵種下".into(),
+    }
+}
 
 /// 新手引導:第 k 步做到了
 pub(crate) fn tut_mark(g: &mut Game, inv: &mut Inv, k: usize) {
@@ -74,7 +76,7 @@ pub(crate) fn tut_line(t: &Tut) -> Option<(String, String)> {
         return Some((format!("主線任務 ({n}/6)"), "✓ 做得好!".to_string()));
     }
     let k = (0..6).find(|k| v >> k & 1 == 0)?;
-    Some((format!("主線任務 ({}/6)", n + 1), TUT[k].to_string()))
+    Some((format!("主線任務 ({}/6)", n + 1), tut_text(k)))
 }
 
 /// 成就和任務:把這一格發生的事算進去;每 2 秒看地區、地城寶箱房、穿的裝備,看有沒有新成就

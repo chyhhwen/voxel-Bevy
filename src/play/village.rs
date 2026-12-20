@@ -392,7 +392,7 @@ pub fn talk(q: &Quests, i: usize, w: &Now, creative: bool, job: bool, count: &dy
             act: 'o',
             title: "村長的見面禮".into(),
             steps: vec![
-                format!("{}:戴在飾品格,按 F 起飛,空白鍵往上、Shift 往下", w.n),
+                format!("{}:戴在飾品格,{}", w.n, crate::wings::keys_text()),
                 format!("速度 {},最高離地 {} 格。打倒 Boss 後用牠的素材鍛造更好的翅膀", w.speed, w.up),
             ],
             reward: format!("{} ×1", w.n),

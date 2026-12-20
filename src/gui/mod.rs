@@ -1,5 +1,6 @@
 //! 介面:主畫面、背包面板、面板的顏色、畫面上的字和條、Boss 血條、小地圖,和各個分頁。
 
+pub mod bind;
 pub mod bossbar;
 pub mod farmui;
 pub mod hud;

@@ -4,6 +4,7 @@
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
 
+use crate::bind::Act;
 use crate::fx::{FxLook, FxPart};
 use crate::icons::ROD_ICON;
 use crate::items::{self, Id, Slot};
@@ -28,7 +29,7 @@ pub fn glyph(k: usize) -> String {
     SKILLS[k].n.chars().next().unwrap_or('?').to_string()
 }
 
-const KEYS: [&str; 2] = ["Z", "V"];
+const KEYS: [Act; 2] = [Act::Skill1, Act::Skill2];
 const DIM: Color = Color::srgba(1.0, 1.0, 1.0, 0.6);
 const GOLD: Color = Color::srgb(0.95, 0.78, 0.3);
 
@@ -55,6 +56,8 @@ pub enum Page {
     Shrine([i32; 3]),
     Prog,
     Menu,
+    /// 設定按鍵(bind.rs),從設定頁進去
+    Keys,
     /// 連線(netui.rs)
     Net,
 }
@@ -200,7 +203,7 @@ pub fn spawn_skills(row: &mut ChildSpawnerCommands, font: &UiFont) {
                 t.spawn((Text::new(""), font.tf(16.0), TextShadow::default(), HudText::Sec(i)));
             });
             b.spawn((Node { position_type: PositionType::Absolute, left: px(3), top: px(0), ..default() },)).with_children(|t| {
-                t.spawn((Text::new(KEYS[i]), font.tf(11.0), TextShadow::default(), TextColor(DIM), HudText::Key(i)));
+                t.spawn((Text::new(KEYS[i].name()), font.tf(11.0), TextShadow::default(), TextColor(DIM), HudText::Key(i)));
             });
         });
     }
@@ -250,7 +253,7 @@ pub fn hud(health: Res<crate::mobs::Health>, rpg: Res<crate::rpg::Rpg>, inv: Res
                 set(&mut t, glyph(k));
                 c.0 = if r.learn.contains(&k) { Color::WHITE } else { Color::srgba(1.0, 1.0, 1.0, 0.35) };
             }
-            HudText::Key(_) => {}
+            HudText::Key(i) => set(&mut t, KEYS[i].name().into()),
             HudText::Sec(i) => {
                 let cd = r.cd[bar[i]];
                 set(&mut t, if cd > 0.0 { format!("{}", cd.ceil() as i32) } else { String::new() });
@@ -304,11 +307,11 @@ pub fn cast(
         open_page(&mut inv, &mut cursor, Page::PickJob);
     }
     for i in 0..2 {
-        if !keys.just_pressed([KeyCode::KeyZ, KeyCode::KeyV][i]) || inv.open || !me.ready || g.health.dead {
+        if !KEYS[i].hit(&keys) || inv.open || !me.ready || g.health.dead {
             continue;
         }
         if g.rpg.job.is_none() {
-            inv.show_hint("還沒選職業:按 J 選一個", 1.6);
+            inv.show_hint(format!("還沒選職業:按 {} 選一個", Act::Job.name()), 1.6);
             continue;
         }
         cast_now(&mut g, &mut inv, &mut me, tf.forward().to_array(), i);
@@ -336,7 +339,7 @@ pub fn cast(
             News::Rank(k, rank) => inv.toast(format!("「{}」熟練度升到 {rank}!更強,冷卻也更短", SKILLS[k].n)),
             News::Learned(k) => {
                 let on = r.skill_bar().contains(&k);
-                let tail = if on { String::new() } else { ":按 J 打開職業頁,可以換到 Z / V".into() };
+                let tail = if on { String::new() } else { format!(":按 {} 打開職業頁,可以換到 {} / {}", Act::Job.name(), KEYS[0].name(), KEYS[1].name()) };
                 inv.toast(format!("學會了「{}」{tail}", SKILLS[k].n));
             }
             News::FacReady => {
@@ -552,7 +555,7 @@ fn job_page(p: &mut ChildSpawnerCommands, inv: &Inv, r: &Rpg, font: &UiFont) {
             text(p, font, format!("{xp} · 生命上限 {} · 魔力上限 {}", r.max_hp(), r.max_mp()), 13.0, theme::DIM);
             text(p, font, jb.d, 13.0, theme::INK);
             let bar = r.skill_bar();
-            text(p, font, format!("技能按鈕:Z「{}」 V「{}」", SKILLS[bar[0]].n, SKILLS[bar[1]].n), 13.0, theme::GOLD);
+            text(p, font, format!("技能按鈕:{}「{}」 {}「{}」", KEYS[0].name(), SKILLS[bar[0]].n, KEYS[1].name(), SKILLS[bar[1]].n), 13.0, theme::GOLD);
             let mut list = jb.sk.to_vec();
             if let Some(f) = r.faction() {
                 list.push(f.sk);
@@ -563,14 +566,14 @@ fn job_page(p: &mut ChildSpawnerCommands, inv: &Inv, r: &Rpg, font: &UiFont) {
                     let lit = r.learn.contains(&k);
                     skill_box(row, font, k, 36.0, lit);
                     row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(2), flex_grow: 1.0, ..default() }).with_children(|c| {
-                        let on = bar.iter().position(|&x| x == k).map_or(String::new(), |i| format!("  [{}]", KEYS[i]));
+                        let on = bar.iter().position(|&x| x == k).map_or(String::new(), |i| format!("  [{}]", KEYS[i].name()));
                         text(c, font, format!("{}{on}:{}", SKILLS[k].n, SKILLS[k].d), 14.0, theme::INK);
                         text(c, font, skill_line(r, k), 12.0, theme::DIM);
                     });
                     if lit && all.contains(&k) {
                         for i in 0..2 {
                             if bar[i] != k {
-                                btn(row, font, &format!("放到 {}", KEYS[i]), JobHit::Bar(k, i), false);
+                                btn(row, font, &format!("放到 {}", KEYS[i].name()), JobHit::Bar(k, i), false);
                             }
                         }
                     }
@@ -654,7 +657,7 @@ pub fn press(h: JobHit, inv: &mut Inv, g: &mut Game, me: &Me, cursor: &mut Curso
             g.health.set_max(g.rpg.max_hp());
             if first {
                 g.health.hp = g.health.max;
-                inv.toast(format!("你是{}了!按 Z 放「{}」,按 J 看職業頁", JOBS[j].n, SKILLS[JOBS[j].sk[0]].n));
+                inv.toast(format!("你是{}了!按 {} 放「{}」,按 {} 看職業頁", JOBS[j].n, KEYS[0].name(), SKILLS[JOBS[j].sk[0]].n, Act::Job.name()));
                 ui::set_open(inv, cursor, false);
             } else {
                 inv.toast(format!("換成{}了", JOBS[j].n));

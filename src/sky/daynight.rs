@@ -75,7 +75,7 @@ pub(crate) fn clock(
     let guest = net.guest();
     // 還在主畫面:雲和水照樣動,時間不走
     let play = *stage == Stage::Play;
-    let d_tod = if !play { 0.0 } else { dt / 1440.0 * if keys.pressed(KeyCode::KeyT) && !guest { 100.0 } else { 1.0 } };
+    let d_tod = if !play { 0.0 } else { dt / 1440.0 * if crate::bind::Act::Time.down(&keys) && !guest { 100.0 } else { 1.0 } };
     if clock.tod + d_tod >= 1.0 && !guest {
         new_day(&mut clock, &mut say);
     }

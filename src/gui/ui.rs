@@ -12,6 +12,7 @@ use bevy::text::FontSize;
 use bevy::ui::{CalculatedClip, ComputedNode, UiGlobalTransform};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
+use crate::bind::Act;
 use crate::items::{self, Area, Bag, CHEST_SLOTS, HOT, Id, RECIPES, Slot};
 use crate::jobs::{self, JobHit, Page};
 use crate::{Game, Me, gear, theme};
@@ -87,6 +88,9 @@ pub struct Inv {
     pub rename: Option<(u32, String)>,
     /// 輸入法組到一半的字(注音),還不算打進去(typein)
     pub pre: String,
+    /// 設定按鍵頁:正在等哪個動作的新按鍵、上面那行字(空的就寫說明)
+    pub key_wait: Option<Act>,
+    pub key_msg: String,
     /// 寵物頁:放生按了第一下(哪隻、什麼時候;3 秒內再按一次才算)
     pub free_arm: (u32, f32),
     /// 這一格發生、成就和任務要算的事(遊戲每格拿走)
@@ -141,6 +145,8 @@ impl Inv {
             confirm_at: -9.0,
             rename: None,
             pre: String::new(),
+            key_wait: None,
+            key_msg: String::new(),
             free_arm: (0, -9.0),
             notes: Vec::new(),
             portrait: Handle::default(),
@@ -693,7 +699,7 @@ fn body_pane(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, icons: &Icons, f
     if let Some(t) = crate::wings::worn_tier(worn) {
         let w = &crate::wings::TIERS[t];
         let up = if w.up > 0.0 { format!("最高離地 {} 格", w.up) } else { "能飛到最高處".into() };
-        p.spawn((Text::new(format!("{}:按 F 起飛 · 速度 {} · {up}", w.n, w.speed)), font.tf(12.0), TextColor(theme::BLUE), Node { max_width: px(FIG_W), ..default() }));
+        p.spawn((Text::new(format!("{}:按 {} 起飛 · 速度 {} · {up}", w.n, Act::Fly.name(), w.speed)), font.tf(12.0), TextColor(theme::BLUE), Node { max_width: px(FIG_W), ..default() }));
     }
     if let Some((j, t)) = worn.tool() {
         let k = &crate::tools::TIERS[t];
@@ -923,20 +929,21 @@ fn draw_panel(
             Hit::Panel,
         ))
         .with_children(|p| {
+            let (job_title, pets_title) = (format!("職業({})", Act::Job.name()), format!("寵物({})· 點名字可以改名", Act::Pets.name()));
             let title = match (inv.chest.is_some(), inv.page) {
                 (true, _) => "箱子",
                 (false, Page::Bag) if inv.creative => "創造模式 · 全部物品",
                 (false, Page::Bag) => "背包",
                 (false, Page::Craft) => "合成 · 材料夠的排在前面",
-                (false, Page::Job | Page::PickJob | Page::PickFac) => "職業(J)",
+                (false, Page::Job | Page::PickJob | Page::PickFac) => &job_title,
                 (false, Page::Cook) => "料理",
                 (false, Page::Tree) => "品種圖",
-                (false, Page::Pets) => "寵物(P)· 點名字可以改名",
+                (false, Page::Pets) => &pets_title,
                 (false, Page::Shop) => "市集",
                 (false, Page::Talk(_)) => "村民",
                 (false, Page::Shrine(_)) => "祠 · 傳送",
-                (false, Page::Prog | Page::Menu | Page::Net) if inv.paused => "選單 · 遊戲暫停中",
-                (false, Page::Prog | Page::Menu | Page::Net) => "選單 · 連線中不會暫停",
+                (false, Page::Prog | Page::Menu | Page::Keys | Page::Net) if inv.paused => "選單 · 遊戲暫停中",
+                (false, Page::Prog | Page::Menu | Page::Keys | Page::Net) => "選單 · 連線中不會暫停",
             };
             theme::title(p, font, title);
             if inv.chest.is_none() && inv.page == Page::Pets {
@@ -949,6 +956,7 @@ fn draw_panel(
                     Page::Shrine(at) => return crate::shrine::panel(p, at, g, font),
                     Page::Prog => return crate::talkui::prog_panel(p, inv, g, font),
                     Page::Menu => return crate::talkui::menu_panel(p, g, font),
+                    Page::Keys => return crate::bind::panel(p, inv, font),
                     Page::Net => return crate::netui::panel(p, g, &inv.pre, font),
                     _ => {}
                 }
@@ -1028,7 +1036,7 @@ fn draw_panel(
                             });
                             c.spawn((Text::new(format!("金幣 {}", g.wallet.coins)), font.tf(13.0), TextColor(theme::GOLD)));
                             c.spawn((
-                                Text::new("金框那排是快捷欄(1~6)\n點物品:旁邊出現選單\n按住拖曳:搬到別格 · 右鍵拖曳:搬一半\n拖到面板外面:丟出去\n燈籠:拖到「左手」那格,或按 X"),
+                                Text::new(format!("金框那排是快捷欄(1~6)\n點物品:旁邊出現選單\n按住拖曳:搬到別格 · 右鍵拖曳:搬一半\n拖到面板外面:丟出去\n燈籠:拖到「左手」那格,或按 {}", Act::Lamp.name())),
                                 font.tf(12.0),
                                 TextColor(theme::DIM),
                             ));
@@ -1163,7 +1171,7 @@ pub fn keys(
         return; // 正在改寵物的名字:鍵盤給名字用
     }
     // P:寵物頁
-    if keys.just_pressed(KeyCode::KeyP) && !g.health.dead {
+    if Act::Pets.hit(&keys) && !g.health.dead {
         if inv.open && inv.chest.is_none() && inv.page == Page::Pets {
             set_open(&mut inv, &mut cursor, false);
         } else {
@@ -1172,7 +1180,7 @@ pub fn keys(
         }
     }
     // X:燈籠拿到左手 / 收起來
-    if keys.just_pressed(KeyCode::KeyX) && !g.health.dead {
+    if Act::Lamp.hit(&keys) && !g.health.dead {
         swap_left(&mut inv, &mut g.worn);
     }
     let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
@@ -1185,7 +1193,7 @@ pub fn keys(
         let s = (inv.sel as i32 - scroll.delta.y.signum() as i32).rem_euclid(HOT as i32) as usize;
         inv.select(s);
     }
-    let toggle = keys.just_pressed(KeyCode::KeyI) || keys.just_pressed(KeyCode::Tab);
+    let toggle = Act::Bag.hit(&keys) || keys.just_pressed(KeyCode::Tab);
     if toggle && inv.open && inv.chest.is_none() && matches!(inv.page, Page::Job | Page::PickJob | Page::PickFac) {
         // 職業頁開著,按 I:換成背包
         inv.page = Page::Bag;
@@ -1198,7 +1206,7 @@ pub fn keys(
         jobs::open_page(&mut inv, &mut cursor, Page::Menu);
     }
     // J:職業頁(還沒選職業就是選職業)
-    if keys.just_pressed(KeyCode::KeyJ) && !g.health.dead {
+    if Act::Job.hit(&keys) && !g.health.dead {
         let want = if g.rpg.job.is_none() { Page::PickJob } else { Page::Job };
         if inv.open && inv.chest.is_none() && matches!(inv.page, Page::Job | Page::PickJob | Page::PickFac) {
             set_open(&mut inv, &mut cursor, false);
@@ -1207,7 +1215,7 @@ pub fn keys(
             inv.chest = None;
         }
     }
-    if keys.just_pressed(KeyCode::KeyQ) {
+    if Act::Drop.hit(&keys) {
         let all = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
         if !inv.open {
             if inv.held() == 0 {
@@ -1522,7 +1530,7 @@ pub fn panel_mouse(
         Some(Hit::Net(h)) => crate::netui::press(h, &mut inv, &mut g, &mut window),
         Some(Hit::Eq(k)) => {
             if k == gear::LEFT && g.worn.s[k].id == 0 {
-                inv.show_hint("把背包裡的燈籠拖到這裡,或按 X", 2.0);
+                inv.show_hint(format!("把背包裡的燈籠拖到這裡,或按 {}", Act::Lamp.name()), 2.0);
             }
             inv.eq_sel = (g.worn.s[k].id != 0 && inv.eq_sel != Some(k)).then_some(k);
             inv.dirty = true;

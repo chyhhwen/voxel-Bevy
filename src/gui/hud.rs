@@ -19,11 +19,16 @@ pub(crate) fn hud(
     let region = terrain::REGION_NAMES[terrain.0.region_at_world(wx, wz) as usize];
     let mins = (clock.tod * 24.0 * 60.0) as u32;
     let help = if inv.open {
-        ""
+        String::new()
     } else if grabbed(&cursor) {
-        "WASD 走  Shift 跑  空白鍵 跳  左鍵 按住挖  右鍵/E 放、用  1–6 換  I 背包  Q 丟  X 左手提燈  T 快轉  F 起飛/降落  C 創造模式  Esc 放開滑鼠"
+        use bind::Act::*;
+        let [run, jump, use_, bag, toss, lamp, time, fly, cre] = [Run, Jump, Use, Bag, Drop, Lamp, Time, Fly, Creative].map(bind::Act::name);
+        format!(
+            "{} 走  {run} 跑  {jump} 跳  左鍵 按住挖  右鍵/{use_} 放、用  1–6 換  {bag} 背包  {toss} 丟  {lamp} 左手提燈  {time} 快轉  {fly} 起飛/降落  {cre} 創造模式  Esc 放開滑鼠",
+            bind::walk_names()
+        )
     } else {
-        "點一下畫面開始玩"
+        "點一下畫面開始玩".to_string()
     };
     let info = format!(
         "第 {} 天  {}  {:02}:{:02}  {}  金幣 {}\n{}",
@@ -50,7 +55,7 @@ pub(crate) fn hud(
     let tq = tut_line(&tut);
     let qline = quests.hud(&|id| inv.bag.count(id));
     let vq = (!qline.is_empty() && !inv.creative).then(|| ("任務".to_string(), qline.trim_start_matches("任務:").to_string()));
-    let mut extra = help.to_string();
+    let mut extra = help;
     let buffs = farm::buff_text(&farm);
     if !buffs.is_empty() {
         extra = if extra.is_empty() { format!("料理效果:{buffs}") } else { format!("料理效果:{buffs}\n{extra}") };

@@ -1725,7 +1725,7 @@ impl Pen<'_> {
                 }
                 u.tame = true;
                 u.puffs.push(Puff::glyph([p.x, p.y + p.h() + 0.1, p.z], 0xff5d86, 10, 0.8, 1.6));
-                u.toast = Some(format!("{}願意跟著你了!取名叫「{}」(按 P 看寵物)", d.n, p.name));
+                u.toast = Some(format!("{}願意跟著你了!取名叫「{}」(按 {} 看寵物)", d.n, p.name, crate::bind::Act::Pets.name()));
             } else {
                 let p = &mut self.list[i];
                 p.tries += 1;

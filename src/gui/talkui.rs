@@ -4,6 +4,7 @@ use bevy::app::AppExit;
 use bevy::prelude::*;
 use bevy::window::CursorOptions;
 
+use crate::bind::{self, Act};
 use crate::items::{Id, Slot};
 use crate::jobs::Page;
 use crate::prog::{ACH, CATS, Ev};
@@ -24,6 +25,12 @@ pub enum TalkHit {
     Vol(i8),
     /// 視野角度換成幾度
     Fov(i32),
+    /// 打開設定按鍵頁 / 回到設定
+    Keys,
+    Menu,
+    /// 設定按鍵頁:換這個動作的鍵、全部換回預設
+    Key(Act),
+    KeysReset,
     Tut,
     Quit,
     /// 換成拖進來的網頁版世界 / 不換
@@ -33,11 +40,11 @@ pub enum TalkHit {
     Warp(usize),
 }
 
-fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size: f32, c: Color) {
+pub fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size: f32, c: Color) {
     p.spawn((Text::new(s), font.tf(size), TextColor(c)));
 }
 
-fn btn(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, h: TalkHit, on: bool) {
+pub fn btn(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, h: TalkHit, on: bool) {
     p.spawn((
         Node { padding: UiRect::axes(px(12), px(5)), border_radius: BorderRadius::all(px(5)), flex_shrink: 0.0, ..default() },
         BackgroundColor(if on { theme::ACCENT } else { theme::BTN }),
@@ -119,7 +126,7 @@ fn act(g: &mut Game, inv: &mut Inv, i: usize, k: usize, feet: [f32; 3]) {
             if left > 0 {
                 g.drops.at_feet(feet, Slot::new(crate::wings::WING0, left));
             }
-            inv.toast(format!("拿到了 {}!打開背包,戴在飾品格,按 F 起飛", crate::wings::TIERS[0].n));
+            inv.toast(format!("拿到了 {}!打開背包,戴在飾品格,按 {} 起飛", crate::wings::TIERS[0].n, Act::Fly.name()));
         }
         'o' => {
             if let Some(t) = g.quests.accept(&cd.id) {
@@ -196,10 +203,19 @@ pub fn prog_panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, font: &UiFo
     });
 }
 
-pub const HELP: &str = "移動 W A S D · 跳 空白鍵 · 跑 Shift · 看 滑鼠\n\
-挖 左鍵(或 F)· 放、用、說話 右鍵(或 E)· 選格子 1–6 或滾輪 · 丟 Q\n\
-背包 I 或 Tab · 職業頁 J · 寵物 P · 技能 Z V · 創造模式 C · 飛行 F(要戴翅膀)\n\
-小地圖放大 M · 選單(設定、成就、連線)或關閉面板 Esc";
+/// 操作說明,照現在的按鍵設定寫
+fn help() -> String {
+    use Act::*;
+    let [jump, run, use_, toss, bag, job, pets, s1, s2] = [Jump, Run, Use, Drop, Bag, Job, Pets, Skill1, Skill2].map(Act::name);
+    let [cre, fly, map, lamp, time] = [Creative, Fly, Map, Lamp, Time].map(Act::name);
+    format!(
+        "移動 {} · 跳 {jump} · 跑 {run} · 看 滑鼠\n\
+挖 左鍵 · 放、用、說話 右鍵(或 {use_})· 選格子 1–6 或滾輪 · 丟 {toss} · 左手提燈 {lamp}\n\
+背包 {bag} 或 Tab · 職業頁 {job} · 寵物 {pets} · 技能 {s1} {s2} · 創造模式 {cre} · 飛行 {fly}(要戴翅膀)\n\
+小地圖放大 {map} · 時間快轉 {time} · 選單(設定、成就、連線)或關閉面板 Esc",
+        bind::walk_names()
+    )
+}
 
 pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(12), width: px(640), ..default() }).with_children(|c| {
@@ -233,8 +249,11 @@ pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
             text(r, font, if g.tut.on.is_some() { "引導正在進行(畫面上方)" } else { "" }, 13.0, theme::DIM);
         });
         text(c, font, "網頁版的舊存檔:在網頁版匯出 voxel-save.json,拖進這個視窗就能換過來。做法寫在 README", 13.0, theme::DIM);
-        text(c, font, "操作", 15.0, theme::INK);
-        text(c, font, HELP, 13.0, theme::INK);
+        c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+            text(r, font, "操作", 15.0, theme::INK);
+            btn(r, font, "設定按鍵", TalkHit::Keys, false);
+        });
+        text(c, font, help(), 13.0, theme::INK);
         c.spawn(Node { margin: UiRect::top(px(8)), ..default() }).with_children(|r| btn(r, font, "存檔並離開", TalkHit::Quit, false));
     });
 }
@@ -287,6 +306,13 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
             g.sfx.save_vol();
         }
         TalkHit::Fov(v) => g.view.set(v),
+        TalkHit::Keys => inv.page = Page::Keys,
+        TalkHit::Menu => inv.page = Page::Menu,
+        TalkHit::Key(a) => {
+            inv.key_wait = (inv.key_wait != Some(a)).then_some(a);
+            inv.key_msg.clear();
+        }
+        TalkHit::KeysReset => bind::reset(inv),
         TalkHit::Tut => {
             g.tut.on = Some(0);
             crate::ui::set_open(inv, cursor, false);

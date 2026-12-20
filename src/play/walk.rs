@@ -1,5 +1,6 @@
 //! 玩家移動:走、跳、飛、創造模式切換,和同一個小步裡的戰鬥(摔傷、岩漿、怪物、箭)(從 main.rs 搬出來,內容沒改)
 
+use crate::bind::Act;
 use crate::*;
 
 /// 下雪、在屋外、走在地上(不是飛):走慢一點
@@ -23,16 +24,16 @@ pub(crate) fn movement(
         let mut mu = 0.0;
         let mut mv = 0.0;
         if !dead && inv.rename.is_none() {
-            if keys.pressed(KeyCode::KeyW) {
+            if Act::Fwd.down(&keys) {
                 mv += 1.0;
             }
-            if keys.pressed(KeyCode::KeyS) {
+            if Act::Back.down(&keys) {
                 mv -= 1.0;
             }
-            if keys.pressed(KeyCode::KeyD) {
+            if Act::Right.down(&keys) {
                 mu += 1.0;
             }
-            if keys.pressed(KeyCode::KeyA) {
+            if Act::Left.down(&keys) {
                 mu -= 1.0;
             }
         }
@@ -42,7 +43,7 @@ pub(crate) fn movement(
             mv /= l.sqrt();
         }
         // C:創造模式 ↔ 生存;創造模式連按兩下空白鍵:飛 / 落下
-        if keys.just_pressed(KeyCode::KeyC) && !dead {
+        if Act::Creative.hit(&keys) && !dead {
             inv.creative = !inv.creative;
             inv.dirty = true;
             if !inv.creative {
@@ -52,14 +53,14 @@ pub(crate) fn movement(
                 me.body.flying = false;
                 inv.show_hint("生存模式", 1.2);
             } else {
-                inv.toast("創造模式:背包裡有全部物品(無限),按 F 飛行");
+                inv.toast(format!("創造模式:背包裡有全部物品(無限),按 {} 飛行", Act::Fly.name()));
             }
         }
         // 翅膀(生存模式):戴著就能飛,跟創造模式一樣連按兩下空白鍵
         let wing = if inv.creative { None } else { wings::worn_tier(&g.worn) };
         // F:起飛 / 降落(連按兩下空白鍵也行)
-        let mut fly_key = keys.just_pressed(KeyCode::KeyF);
-        if keys.just_pressed(KeyCode::Space) {
+        let mut fly_key = Act::Fly.hit(&keys);
+        if Act::Jump.hit(&keys) {
             let now = inv.clock_now();
             if now - me.space_t < 0.3 {
                 fly_key = true;
@@ -68,7 +69,7 @@ pub(crate) fn movement(
                 me.space_t = now;
             }
         }
-        if keys.just_pressed(KeyCode::KeyF) && !(inv.creative || wing.is_some()) && !dead {
+        if Act::Fly.hit(&keys) && !(inv.creative || wing.is_some()) && !dead {
             inv.show_hint("要戴翅膀才能飛", 1.5);
         } else if fly_key && (inv.creative || wing.is_some()) && !dead {
             {
@@ -78,7 +79,12 @@ pub(crate) fn movement(
                     me.body.flying = !me.body.flying;
                     me.body.g = if me.body.flying { 3.0 } else { 0.0 };
                     me.body.glide = !me.body.flying && !inv.creative;
-                    inv.show_hint(if me.body.flying { "飛行中 · 空白鍵上升 · Shift 下降 · F 降落" } else { "降落" }, 2.0);
+                    let s = if me.body.flying {
+                        format!("飛行中 · {} 上升 · {} 下降 · {} 降落", Act::Jump.name(), Act::Run.name(), Act::Fly.name())
+                    } else {
+                        "降落".into()
+                    };
+                    inv.show_hint(s, 2.0);
                 }
             }
         }
@@ -101,8 +107,8 @@ pub(crate) fn movement(
             Some(t) if me.body.flying => wings::ceil(&g.world, me.body.pos, t),
             _ => f32::MAX,
         };
-        let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-        let run = (shift && !me.body.flying) || keys.pressed(KeyCode::ControlLeft);
+        let shift = Act::Run.down(&keys);
+        let run = (shift && !me.body.flying) || Act::Dash.down(&keys);
         let speed = match (me.body.flying, run) {
             // 翅膀:那一級的速度,按 Ctrl 快 1.4 倍
             (true, r) if wing.is_some() => wings::TIERS[wing.unwrap_or(0)].speed * if r { 1.4 } else { 1.0 },
@@ -119,7 +125,7 @@ pub(crate) fn movement(
         }
         let lift = if !me.body.flying || dead {
             0.0
-        } else if keys.pressed(KeyCode::Space) {
+        } else if Act::Jump.down(&keys) {
             1.0
         } else if shift {
             -1.0
@@ -127,7 +133,7 @@ pub(crate) fn movement(
             0.0
         };
         me.jump_cd -= dt;
-        if keys.pressed(KeyCode::Space) && !me.body.flying && !dead {
+        if Act::Jump.down(&keys) && !me.body.flying && !dead {
             let wet = physics::in_water(&g.world, &me.body);
             if wet || me.jump_cd <= 0.0 {
                 let Me { body, .. } = &mut *me;

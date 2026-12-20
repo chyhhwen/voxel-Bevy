@@ -22,7 +22,7 @@ mod voxel;
 use art::{cropart, icons, textures};
 use audio::{sfx, sound};
 use dev::demo;
-use gui::{bossbar, farmui, hud, minimap, netui, petui, talkui, theme, title, typein, ui, view};
+use gui::{bind, bossbar, farmui, hud, minimap, netui, petui, talkui, theme, title, typein, ui, view};
 use item::{drops, dropview, gear, items, market, tools, wings};
 use mob::{mobs, mobview, people, pets};
 use net::{mp, rtc};
@@ -454,7 +454,7 @@ fn main() {
         .insert_resource(ClearColor(Color::srgb(0.55, 0.7, 0.9)))
         .insert_resource(AutoSave(Timer::from_seconds(5.0, TimerMode::Repeating)))
         .insert_resource(Stage::first())
-        .add_plugins((sfx::plugin, view::plugin))
+        .add_plugins((sfx::plugin, view::plugin, bind::plugin))
         .init_resource::<people::People>()
         .init_resource::<netui::Buddies>()
         .init_resource::<bossbar::Seen>()
@@ -472,7 +472,7 @@ fn main() {
             (
                 // 主畫面和載入:進遊戲之前只有它、天空、區塊和村民在動,其他的都等進去了才跑
                 title::tick.run_if(not(playing)),
-                (netui::typing, grab_cursor, petui::type_name, ui::keys, ui::panel_mouse, view::drag, look).chain().run_if(playing),
+                (netui::typing, grab_cursor, petui::type_name, bind::capture, ui::keys, ui::panel_mouse, view::drag, look).chain().run_if(playing),
                 (stream_chunks, daynight::hand_lamps, clock).chain(),
                 (movement, interact, jobs::cast, combat_ui).chain().run_if(playing),
                 simulate,

@@ -1792,6 +1792,63 @@ fn fov_saves_and_reaches_the_camera() {
     }
 }
 
+/// 按鍵設定:換鍵、撞到就對調、不能用的不收;存成文字讀回來一樣,壞掉的行不管
+#[test]
+fn key_binds_swap_and_round_trip() {
+    use crate::bind::{ACTS, Act, Binds};
+    use bevy::prelude::KeyCode;
+    for (i, x) in ACTS.iter().enumerate() {
+        assert_eq!(x.0 as usize, i, "ACTS 的順序跟 Act 一樣");
+        assert!(crate::bind::key_name(x.3).is_some());
+    }
+    let mut b = Binds::DEFAULT;
+    assert_eq!(b.set(Act::Jump, KeyCode::KeyG), Ok(None));
+    assert_eq!(b.set(Act::Use, KeyCode::KeyF), Ok(Some(Act::Fly)), "F 本來是飛行");
+    assert_eq!((b.key(Act::Use), b.key(Act::Fly)), (KeyCode::KeyF, KeyCode::KeyE));
+    assert_eq!(b.set(Act::Use, KeyCode::KeyF), Ok(None), "換成自己原本的鍵");
+    assert_eq!(b.set(Act::Bag, KeyCode::ShiftRight), Ok(Some(Act::Run)), "左右 Shift 算同一顆");
+    let same = b;
+    for k in [KeyCode::Escape, KeyCode::Enter, KeyCode::Tab, KeyCode::Digit1, KeyCode::SuperLeft] {
+        assert_eq!(b.set(Act::Jump, k), Err(()));
+    }
+    assert_eq!(b, same);
+    assert_eq!(Binds::from_text(&b.to_text()), b);
+    assert_eq!(Binds::from_text("亂寫\njump\njump Escape\nnope KeyG\n"), Binds::DEFAULT);
+    // 兩個動作寫同一個鍵:讀進來還是一個動作一個鍵
+    let d = Binds::from_text("jump KeyG\nuse KeyG\n");
+    let mut ks: Vec<String> = ACTS.iter().map(|x| format!("{:?}", d.key(x.0))).collect();
+    ks.sort();
+    ks.dedup();
+    assert_eq!(ks.len(), ACTS.len());
+}
+
+/// 設定按鍵頁:等新按鍵時按 Esc 是取消,別的系統看不到這一下,按住重送也不會又算一次;離開那一頁就不等了
+#[test]
+fn ecs_key_capture_swallows_the_press() {
+    use crate::bind::{Act, Binds, now};
+    use crate::jobs::Page;
+    use crate::ui::Inv;
+    use bevy::prelude::*;
+    let (mut w, _) = title_world();
+    let sys = w.register_system(crate::bind::capture);
+    let mut go = |open: bool, page: Page, k: KeyCode| {
+        let mut inv = w.resource_mut::<Inv>();
+        (inv.open, inv.page, inv.key_wait) = (open, page, Some(Act::Jump));
+        let mut b = w.resource_mut::<ButtonInput<KeyCode>>();
+        b.reset_all();
+        b.press(k);
+        w.run_system(sys).unwrap();
+        w.resource_mut::<ButtonInput<KeyCode>>().press(k);
+        (w.resource::<Inv>().key_wait, w.resource::<ButtonInput<KeyCode>>().just_pressed(k))
+    };
+    assert_eq!(go(true, Page::Keys, KeyCode::Escape), (None, false));
+    assert_eq!(go(true, Page::Keys, KeyCode::Enter), (Some(Act::Jump), false), "不能用的鍵:繼續等");
+    assert_eq!(go(true, Page::Keys, KeyCode::Space), (None, false));
+    assert_eq!(go(true, Page::Menu, KeyCode::KeyG), (None, true), "換頁就不等了");
+    assert_eq!(go(false, Page::Keys, KeyCode::KeyG), (None, true));
+    assert_eq!(now(), Binds::DEFAULT);
+}
+
 /// 拖刻度條:按在條上才開始,移到條外面還跟著,放開就停
 #[test]
 fn setting_bars_drag() {
@@ -3424,6 +3481,7 @@ fn wheel_steps_through_tabs_and_stops_at_ends() {
     assert_eq!(tab_step(Page::Shop, false, 1), Some(Page::PickJob), "還沒選職業就去選職業");
     assert_eq!(tab_step(Page::PickFac, true, -1), Some(Page::Shop), "選派系也算職業那顆");
     assert_eq!(tab_step(Page::Menu, true, 1), Some(Page::Prog));
+    assert_eq!(tab_step(Page::Keys, true, 1), Some(Page::Prog), "設定按鍵算設定那顆");
     assert_eq!(tab_step(Page::Net, true, 1), None);
     assert_eq!(tab_step(Page::Menu, true, -1), None);
     assert_eq!(tab_step(Page::Talk(0), true, 1), None, "村民對話沒有分頁");

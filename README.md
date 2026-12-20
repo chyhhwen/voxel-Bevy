@@ -65,6 +65,8 @@
 | F 或連按兩下空白鍵 | 起飛 / 降落(要戴翅膀,創造模式不用);飛的時候空白鍵往上、Shift 往下 |
 | Enter | 主畫面進入遊戲 · 連線時聊天 |
 
+上面是預設的按鍵。Esc → 設定 → 「設定按鍵」可以換成別的(Esc、Enter、Tab、1–6 和滑鼠不能換);音量也在設定裡調。
+
 <details>
 <summary><b>▶️ 執行</b></summary>
 
@@ -210,6 +212,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **客人的任務存在房主世界的 `guest_quests.txt`**:「@名字」一行,接著那人的 `Quests::to_text`。客人的任務一改就送 `qs` 給房主;進來時房主在 `wel` 帶上那人的任務(沒來過是 null)。客人自己世界的 `quests.txt` 在 `wel` 前存好,客人不存任務,離開重開時讀回來。
 - **連線測試**:兩個電腦版各在自己的資料夾跑,設 `VOXEL_NET_TEST=資料夾`:碼寫到裡面的 `out.txt`、從 `in.txt` 讀對方的碼,放一個空檔 `open` 就開房間。
 - **查卡頓**:`VOXEL_FPS=1 cargo run`,主控台每秒印一行幀數、平均、最慢一幀、超過 33 ms 的幀數。啟動時 `AdapterInfo` 那行是用哪張顯示卡、哪種繪圖介面。
+- **按鍵在 `gui/bind.rs`**:遊戲裡問按了沒用 `Act::Jump.down(&keys)`、`.hit(&keys)`,提示裡的鍵名用 `.name()`,不要直接寫 `KeyCode`。新動作加在 `Act` 和 `ACTS`。
 - **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`title` 主畫面、`loading` 載入中、`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`、`wall`、`flank`、`roar`、`boss`、`petplay`、`shots`、`fly`、`wings`、`blocks`、`shrine`、`shrines`、`nails`…),`VOXEL_WX=0..5` 指定天氣,`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。拍怪物用 `VOXEL_TOD=0.268`,太陽太高會把怪物曬死。
 
 </details>
@@ -218,6 +221,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 每一次改動一行,新的在上面。
 
+- 可以自己設定按鍵:Esc → 設定 → 「設定按鍵」,點一個動作再按新的鍵,跟別的動作撞到就對調,也能全部換回預設。畫面上的提示跟著換。存在 `saves/keys.txt`,換世界也不變。
 - 左手:身上多一格放竹燈籠或紙燈籠,右手拿武器工具也照得亮。按 X 拿起 / 收起,自己和一起玩的人都看得到提著的燈籠。
 - 竹燈籠、紙燈籠拿在手上會照亮附近,一起玩的人拿著也看得到。
 - 新方塊「結界釘」:兩根連成一條線,三根以上圍成一圈小結界,怪物和動物進不來也出不去,Boss 不受影響。連線版本升到 15,兩邊都要更新。
