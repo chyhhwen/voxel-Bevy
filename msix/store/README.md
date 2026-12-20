@@ -92,7 +92,7 @@ Last updated: December 20, 2026
 
 ## 5. Packages
 
-上傳 `target\msix\VOXEL_1.1.0.0_x64.msix`。要先填好 Product identity 的值再打包,不然會被拒。
+上傳 `target\msix\VOXEL_1.2.0.0_x64.msix`。要先填好 Product identity 的值再打包,不然會被拒。
 
 ## 6. Store listings(繁體中文)
 
@@ -138,7 +138,10 @@ Last updated: December 20, 2026
 
 ```
 ・背包和箱子變成 30 格,「全部放進箱子」、「全部拿出來」會記得原本的位置。
+・可以自己設定按鍵:Esc → 設定 → 設定按鍵。
 ・設定裡可以調視野角度和音量,按住刻度條拖曳。
+・燈籠拿在手上會照亮附近,也可以提在左手,右手照樣拿武器和工具。
+・新方塊「結界釘」:圍成一圈小結界,怪物和動物進不來。
 ・聊天和取名字可以打中文、emoji,也可以用 Ctrl+V 貼上。
 ・創造模式可以召喚 Boss 和怪物,物品目錄補齊了。
 ・砍竹子時,上面整段會跟著倒。
@@ -219,7 +222,7 @@ Win32 game written in Rust with the Bevy engine, packaged as MSIX, not UWP. Full
 ```
 VOXEL 櫻與妖怪 is a first-person voxel game. The interface is in Traditional Chinese. There is no account or sign-in. The game opens on a title screen: choose "進入遊戲" (or press Enter) to start, or "離開遊戲" to quit. If nearby terrain is still loading, a progress bar is shown and the game starts by itself when it is done. The first time, the game asks the player to pick one of four jobs.
 
-Controls: the mouse is captured while playing; if it is free, click the window to capture it again. WASD to move, mouse to look, Space to jump, left-click to mine or attack, right-click or E to place, use or talk, I or Tab for the bag, Esc to release the mouse and open the menu (settings, achievements, multiplayer). "存檔並離開" in the settings page saves and quits.
+Controls: the mouse is captured while playing; if it is free, click the window to capture it again. WASD to move, mouse to look, Space to jump, left-click to mine or attack, right-click or E to place, use or talk, I or Tab for the bag, Esc to release the mouse and open the menu (settings, achievements, multiplayer). These are the default keys; they can be changed in the settings page under "設定按鍵". "存檔並離開" in the settings page saves and quits.
 
 Multiplayer is optional and needs two computers. In the Esc menu open "連線" and choose "開房間"; the game copies an invite code to the clipboard, which the player sends to a friend outside the game. The friend chooses "貼上邀請碼" and sends back the reply code. There are no public rooms and no matchmaking. The game uses the network only for this: it asks a public STUN server (stun.l.google.com) for this computer's public address, then connects directly to the friend's computer.
 
