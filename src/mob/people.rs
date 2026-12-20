@@ -128,7 +128,10 @@ const STRAW: [f32; 3] = [0.88, 0.74, 0.4];
 
 /// 一格的顏色。c 是方塊的顏色欄,part 是身體哪一塊,p 這格的中間,n 朝哪邊,a、b 方塊的兩個角
 fn paint(c: usize, look: u8, shirt: usize, part: usize, p: Vec3, n: Vec3, a: Vec3, b: Vec3) -> [f32; 3] {
-    // 翅膀(20 + 級數)、盔甲(10 + 套裝)
+    // 左手的燈籠(30 起)、翅膀(20 + 級數)、盔甲(10 + 套裝)
+    if c >= 30 {
+        return crate::wings::lamp_paint(c - 30, p, n, a, b);
+    }
     if c >= 20 {
         return crate::wings::wing_paint(c - 20, p, n, a, b);
     }

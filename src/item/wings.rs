@@ -195,14 +195,42 @@ pub fn armor_boxes(a: [Option<usize>; 3]) -> Vec<[f32; 8]> {
     out
 }
 
-/// 一起玩的人(和自己)整個身體的方塊:身體、眼睛、盔甲、翅膀
-pub fn player_boxes(v: u16) -> Vec<[f32; 8]> {
+/// 左手提的燈籠(顏色欄 30 竹燈籠、31 紙燈籠):跟著左手(第 4 組)動
+pub fn lamp_boxes(left: Id) -> Vec<[f32; 8]> {
+    if crate::items::hand_light(left) <= 0.0 {
+        return Vec::new();
+    }
+    let c = if left == crate::block::LANTERN as Id { 31.0 } else { 30.0 };
+    vec![
+        // 提把、上蓋、燈身、下蓋
+        [0.34, 0.68, 0.06, 0.37, 0.78, 0.15, c, 4.0],
+        [0.28, 0.65, 0.03, 0.43, 0.68, 0.18, c, 4.0],
+        [0.26, 0.43, 0.01, 0.45, 0.65, 0.2, c, 4.0],
+        [0.28, 0.4, 0.03, 0.43, 0.43, 0.18, c, 4.0],
+    ]
+}
+
+/// 燈籠的顏色:中間是亮的紙、一圈圈竹圈,蓋子和提把是深色木頭
+pub fn lamp_paint(k: usize, p: Vec3, n: Vec3, a: Vec3, b: Vec3) -> [f32; 3] {
+    if b.y - a.y < 0.15 || n.y.abs() > 0.5 {
+        return if k == 0 { [0.42, 0.3, 0.17] } else { [0.2, 0.15, 0.13] };
+    }
+    let f = (p.y - a.y) / (b.y - a.y);
+    if (f * 4.0).fract() < 0.2 {
+        return if k == 0 { [0.66, 0.5, 0.24] } else { [0.8, 0.4, 0.22] };
+    }
+    if k == 0 { [1.0, 0.84, 0.46] } else { [1.0, 0.72, 0.44] }
+}
+
+/// 一起玩的人(和自己)整個身體的方塊:身體、眼睛、盔甲、翅膀、左手的燈籠
+pub fn player_boxes(v: u16, left: Id) -> Vec<[f32; 8]> {
     let mut all: Vec<[f32; 8]> = people::BODY.to_vec();
     all.extend_from_slice(&people::EYES);
     all.extend(armor_boxes(look_armor(v)));
     if let Some(t) = look_wing(v) {
         all.extend(wing_boxes(t));
     }
+    all.extend(lamp_boxes(left));
     all
 }
 
@@ -303,7 +331,7 @@ pub struct MeLimb(u8);
 #[derive(Resource, Default)]
 pub struct SelfLook {
     /// 現在做好的身體是哪個樣子(None:還沒做)
-    baked: Option<(u16, usize)>,
+    baked: Option<(u16, usize, Id)>,
     mat: Option<Handle<crate::mobview::CharMaterial>>,
     pose: Pose,
     t: f32,
@@ -317,22 +345,24 @@ pub fn self_body(
     chunks: Res<crate::Chunks>,
     cam: Res<Cam3>,
     worn: Res<Worn>,
+    inv: Res<crate::ui::Inv>,
     net: Res<crate::mp::Net>,
     mut st: ResMut<SelfLook>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<crate::mobview::CharMaterial>>,
     me: Single<&Me>,
-    mut body: Query<(Entity, &mut Transform, &mut Visibility), (With<MeBody>, Without<Me>, Without<MeLimb>, Without<crate::ui::Hand>)>,
+    mut body: Query<(Entity, &mut Transform, &mut Visibility), (With<MeBody>, Without<Me>, Without<MeLimb>, Without<crate::ui::Hand>, Without<crate::ui::LeftHand>)>,
     mut limbs: Query<(&MeLimb, &mut Transform), (Without<MeBody>, Without<Me>)>,
-    mut hand: Query<&mut Visibility, (With<crate::ui::Hand>, Without<MeBody>)>,
+    mut hand: Query<&mut Visibility, (Or<(With<crate::ui::Hand>, With<crate::ui::LeftHand>)>, Without<MeBody>)>,
 ) {
-    // 第三人稱:右下角手上的東西不畫(看得到自己了)
+    // 第三人稱:畫面下面兩手的東西不畫(看得到自己了)
     if cam.k > 0.3 {
         for mut v in &mut hand {
             *v = Visibility::Hidden;
         }
     }
     let v = look(&worn);
+    let left = inv.left(&worn);
     let col = net.col;
     let root = match body.iter().next() {
         Some((e, ..)) => e,
@@ -341,9 +371,9 @@ pub fn self_body(
             commands.spawn((Transform::default(), Visibility::Hidden, MeBody)).id()
         }
     };
-    if st.baked != Some((v, col)) {
+    if st.baked != Some((v, col, left)) {
         let mat = st.mat.get_or_insert_with(|| mats.add(crate::mobview::CharMaterial::new(false))).clone();
-        let all = player_boxes(v);
+        let all = player_boxes(v, left);
         commands.entity(root).despawn_children();
         commands.entity(root).with_children(|c| {
             for g in 0..8u8 {
@@ -352,7 +382,7 @@ pub fn self_body(
                 }
             }
         });
-        st.baked = Some((v, col));
+        st.baked = Some((v, col, left));
     }
     let dt = time.delta_secs().min(0.1);
     st.t = (st.t + dt) % 3600.0;
@@ -398,13 +428,13 @@ pub fn flapping(t: f32, tier: usize) -> [f32; 2] {
 }
 
 /// 背包左邊的角色圖:樣子或衣服顏色變了就重畫
-pub fn portrait(worn: Res<Worn>, net: Res<crate::mp::Net>, mut inv: ResMut<crate::ui::Inv>, mut images: ResMut<Assets<Image>>, mut last: Local<Option<(u16, usize)>>) {
-    let key = (look(&worn), net.col);
+pub fn portrait(worn: Res<Worn>, net: Res<crate::mp::Net>, mut inv: ResMut<crate::ui::Inv>, mut images: ResMut<Assets<Image>>, mut last: Local<Option<(u16, usize, Id)>>) {
+    let key = (look(&worn), net.col, inv.left(&worn));
     if *last == Some(key) && images.contains(&inv.portrait) {
         return;
     }
     *last = Some(key);
-    let img = people::portrait(&player_boxes(key.0), key.1);
+    let img = people::portrait(&player_boxes(key.0, key.2), key.1);
     inv.portrait = images.add(img);
     inv.dirty = true;
 }

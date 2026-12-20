@@ -478,7 +478,7 @@ fn main() {
                 simulate,
                 (farming, tick_drops, mp::system, mobview::sync, dropview::sync).chain().run_if(playing),
                 (people::sync, start_meshing, finish_meshing).chain(),
-                (ui::draw, hud, bossbar::update, dropview::place, mobview::place, mobview::dying).chain().run_if(playing),
+                (ui::draw, ui::left_hand, hud, bossbar::update, dropview::place, mobview::place, mobview::dying).chain().run_if(playing),
                 mobview::sun_light,
                 petui::name_tags.run_if(playing),
                 people::draw,
@@ -686,7 +686,7 @@ fn setup(
     let rpg = save::load_rpg(&dir).map(|t| rpg::Rpg::from_text(&t)).unwrap_or_default();
     let farm = save::load_farm(&dir).map(|t| farm::Farm::from_text(&t)).unwrap_or_default();
     let mut pets = save::load_pets(&dir).map_or_else(|| pets::Pets::new(SEED ^ 0x9e75), |t| pets::Pets::from_text(&t, SEED ^ 0x9e75));
-    let (cre_on, cinv) = save::load_text(&dir, "creative.txt").map_or((false, creative::CINV0), |t| creative::from_text(&t));
+    let (cre_on, cinv, cleft) = save::load_text(&dir, "creative.txt").map_or((false, creative::CINV0, 0), |t| creative::from_text(&t));
     let worn = save::load_text(&dir, "eq.txt").map(|t| gear::Worn::from_text(&t)).unwrap_or_default();
     let mut rpg = rpg;
     worn.apply(&mut rpg);
@@ -753,6 +753,7 @@ fn setup(
     let mut inv0 = Inv::new(bag, slot);
     inv0.creative = cre_on;
     inv0.cinv = cinv;
+    inv0.cleft = cleft;
     if let Some(m) = START_MSG.get() {
         inv0.show_hint(m.clone(), 12.0);
     }

@@ -1906,9 +1906,10 @@ fn creative_catalog_has_only_real_items() {
         }
     }
     println!("創造模式目錄 {n} 樣");
-    let t = crate::creative::to_text(true, &[1, 2, 3, 4, 5, 9999]);
+    let t = crate::creative::to_text(true, &[1, 2, 3, 4, 5, 9999], LANTERN as Id);
     // 不存在的編號:整排回到預設
-    assert_eq!(crate::creative::from_text(&t), (true, crate::creative::CINV0));
+    assert_eq!(crate::creative::from_text(&t), (true, crate::creative::CINV0, LANTERN as Id));
+    assert_eq!(crate::creative::from_text("1\n1 2 3 4 5 6\n").2, 0, "舊存檔沒有第三行");
 }
 
 #[test]
@@ -3837,6 +3838,54 @@ fn held_lanterns_light_up_the_nearest_ones_first() {
     for s in [include_str!("../../assets/shaders/voxel.wesl"), include_str!("../../assets/shaders/char.wesl")] {
         assert!(s.contains(&n));
     }
+}
+
+/// 左手:只收燈籠、一次一個,換下來的疊回背包;存檔讀得回來;右手拿別的也會亮
+#[test]
+fn the_left_hand_holds_one_lantern() {
+    use crate::gear::{LEFT, Worn, part_of};
+    use crate::ui::{Inv, swap_left};
+    let (torch, lantern) = (TORCH as Id, LANTERN as Id);
+    assert_eq!(part_of(torch), None, "右鍵還是放下,不是穿上");
+    let mut inv = Inv::new(Bag::default(), 0);
+    let mut w = Worn::default();
+    inv.creative = false;
+    swap_left(&mut inv, &mut w);
+    assert_eq!(w.s[LEFT].id, 0, "背包裡沒有燈籠");
+    inv.bag.s[0] = Slot::new(DIRT as Id, 5);
+    inv.bag.s[1] = Slot::new(torch, 3);
+    inv.bag.s[2] = Slot::new(lantern, 1);
+    assert!(w.hold_left(&mut inv.bag, 0).is_none(), "泥土不行");
+    inv.sel = 0;
+    swap_left(&mut inv, &mut w);
+    assert_eq!((w.s[LEFT], inv.bag.s[1].n), (Slot::new(torch, 1), 2));
+    assert_eq!(w.sum, [0; 7], "沒有屬性");
+    assert_eq!(crate::daynight::lit_hand(inv.held(), inv.left(&w)), torch);
+    assert_eq!(Worn::from_text(&w.to_text()).s, w.s);
+    let old: String = w.to_text().lines().take(8).map(|l| format!("{l}\n")).collect();
+    assert_eq!(Worn::from_text(&old).s[LEFT].id, 0, "舊存檔 8 行");
+    assert_eq!(Worn::from_text(&format!("{}{} 0\n", "0 0\n".repeat(8), DIRT)).s[LEFT].id, 0);
+    // 換成紙燈籠:竹燈籠疊回去,總數不變
+    w.hold_left(&mut inv.bag, 2).unwrap();
+    assert_eq!((w.s[LEFT].id, inv.bag.count(torch), inv.bag.count(lantern)), (lantern, 3, 0));
+    // 背包滿了:收不起來也換不掉,什麼都沒少
+    for s in inv.bag.s.iter_mut() {
+        *s = Slot::new(DIRT as Id, 64);
+    }
+    inv.bag.s[3] = Slot::new(torch, 2);
+    let full = inv.bag.clone();
+    assert!(w.hold_left(&mut inv.bag, 3).is_none());
+    swap_left(&mut inv, &mut w);
+    assert_eq!((w.s[LEFT].id, &inv.bag), (lantern, &full));
+    // 創造模式:憑空拿,生存的兩邊都不動
+    inv.creative = true;
+    swap_left(&mut inv, &mut w);
+    assert_eq!((inv.left(&w), w.s[LEFT].id, &inv.bag), (torch, lantern, &full));
+    swap_left(&mut inv, &mut w);
+    assert_eq!(inv.left(&w), 0);
+    // 看得到:燈籠掛在左手那組
+    assert!(crate::wings::lamp_boxes(torch).iter().all(|b| b[7] == 4.0));
+    assert!(crate::wings::lamp_boxes(0).is_empty());
 }
 
 // ---- 背景存檔、載入、主畫面 ----

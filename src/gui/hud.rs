@@ -21,7 +21,7 @@ pub(crate) fn hud(
     let help = if inv.open {
         ""
     } else if grabbed(&cursor) {
-        "WASD 走  Shift 跑  空白鍵 跳  左鍵 按住挖  右鍵/E 放、用  1–6 換  I 背包  Q 丟  T 快轉  F 起飛/降落  C 創造模式  Esc 放開滑鼠"
+        "WASD 走  Shift 跑  空白鍵 跳  左鍵 按住挖  右鍵/E 放、用  1–6 換  I 背包  Q 丟  X 左手提燈  T 快轉  F 起飛/降落  C 創造模式  Esc 放開滑鼠"
     } else {
         "點一下畫面開始玩"
     };

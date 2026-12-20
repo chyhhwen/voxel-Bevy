@@ -47,10 +47,15 @@ pub(crate) fn lamps_of(me: [f32; 3], held: impl IntoIterator<Item = ([f32; 3], I
     std::array::from_fn(|i| v.get(i).copied().unwrap_or(Vec4::ZERO))
 }
 
-/// 你和一起玩的人手上的燈
-pub(crate) fn hand_lamps(stage: Res<Stage>, me: Single<&Me>, inv: Res<Inv>, health: Res<mobs::Health>, others: Query<&mp::Other>, mut out: ResMut<HandLamps>) {
-    let mine = (*stage == Stage::Play && !health.dead).then(|| (me.body.pos, inv.held()));
-    out.0 = lamps_of(me.body.pos, mine.into_iter().chain(others.iter().filter(|o| !o.dead).map(|o| (o.p, o.held))));
+/// 兩隻手裡會亮的那個(一個人只算一盞)
+pub(crate) fn lit_hand(right: Id, left: Id) -> Id {
+    if items::hand_light(right) > 0.0 { right } else { left }
+}
+
+/// 你和一起玩的人手上的燈(右手或左手)
+pub(crate) fn hand_lamps(stage: Res<Stage>, me: Single<&Me>, inv: Res<Inv>, worn: Res<crate::gear::Worn>, health: Res<mobs::Health>, others: Query<&mp::Other>, mut out: ResMut<HandLamps>) {
+    let mine = (*stage == Stage::Play && !health.dead).then(|| (me.body.pos, lit_hand(inv.held(), inv.left(&worn))));
+    out.0 = lamps_of(me.body.pos, mine.into_iter().chain(others.iter().filter(|o| !o.dead).map(|o| (o.p, lit_hand(o.held, o.left)))));
 }
 
 /// 一天 24 分鐘(按住 T 快 100 倍)。算天空顏色、太陽方向、霧,傳給著色器

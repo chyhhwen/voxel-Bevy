@@ -1,4 +1,4 @@
-//! 裝備(第 7 段):頭 · 身體 · 腳 · 武器 · 飾品 ×2 · 背(翅膀)· 職業道具。
+//! 裝備(第 7 段):頭 · 身體 · 腳 · 武器 · 飾品 ×2 · 背(翅膀)· 職業道具 · 左手(燈籠)。
 //! 一件裝備是普通的物品(一組 1 個,可以放背包、箱子、地上),格子的 g 記著稀有度 × 2^24 + 自己的亂數種子,
 //! 屬性每次從編號和 g 算出來。g = 0(創造模式拿的):普通,只有主屬性。照網頁版的 GSETS、GPART、gearStats。
 
@@ -198,11 +198,16 @@ pub const BACK: usize = 6;
 pub const TOOL_PART: usize = 6;
 /// 職業道具那一格是身上的第幾格
 pub const TOOL: usize = 7;
+/// 左手只拿燈籠。燈籠平常是右鍵放下的方塊,所以 part_of 不算它,要用 hold_left 拿
+pub const LEFT_PART: usize = 7;
+/// 左手那一格是身上的第幾格
+pub const LEFT: usize = 8;
 /// 部位的名字(格子空的時候寫的)
 pub fn part_name(p: usize) -> &'static str {
     match p {
         BACK_PART => "背",
         TOOL_PART => "職業",
+        LEFT_PART => "左手",
         _ => PARTS[p].s,
     }
 }
@@ -217,13 +222,13 @@ pub fn part_of(id: Id) -> Option<usize> {
     of(id).map(|(_, p)| p)
 }
 
-/// 穿在身上的 8 格:頭、身體、腳、武器、飾品、飾品、背、職業道具
-pub const EQ_PART: [usize; 8] = [0, 1, 2, 3, 4, 4, BACK_PART, TOOL_PART];
+/// 身上的 9 格:頭、身體、腳、武器、飾品、飾品、背、職業道具、左手
+pub const EQ_PART: [usize; 9] = [0, 1, 2, 3, 4, 4, BACK_PART, TOOL_PART, LEFT_PART];
 
 #[derive(Default, Clone)]
 #[derive(bevy::prelude::Resource)]
 pub struct Worn {
-    pub s: [crate::items::Slot; 8],
+    pub s: [crate::items::Slot; EQ_PART.len()],
     /// 全部加起來
     pub sum: [i32; 7],
 }
@@ -293,13 +298,38 @@ impl Worn {
         self.changed();
         Some(k)
     }
-    /// 脫下來放進背包第一個空格;背包滿了就 None
+    /// 背包第 i 格的燈籠拿一個到左手(原本拿著的收回背包)。不是燈籠、或原本的沒地方收:None,什麼都不動
+    pub fn hold_left(&mut self, bag: &mut crate::items::Bag, i: usize) -> Option<()> {
+        let id = bag.s[i].id;
+        if crate::items::hand_light(id) <= 0.0 {
+            return None;
+        }
+        let old = self.s[LEFT];
+        let mut b = bag.clone();
+        b.take_from(i, 1);
+        if old.id != 0 && b.give(old.id, 1, 0) > 0 {
+            return None;
+        }
+        *bag = b;
+        self.s[LEFT] = crate::items::Slot::new(id, 1);
+        Some(())
+    }
+    /// 脫下來放進背包第一個空格(左手的燈籠先疊回一樣的);背包滿了就 None
     pub fn unequip(&mut self, bag: &mut crate::items::Bag, k: usize) -> Option<usize> {
         if self.s[k].id == 0 {
             return None;
         }
-        let j = bag.s.iter().position(|s| s.id == 0)?;
-        bag.s[j] = self.s[k];
+        let q = self.s[k];
+        let j = if k == LEFT {
+            if bag.give(q.id, 1, 0) > 0 {
+                return None;
+            }
+            bag.s.iter().position(|s| s.id == q.id)?
+        } else {
+            let j = bag.s.iter().position(|s| s.id == 0)?;
+            bag.s[j] = q;
+            j
+        };
         self.s[k] = crate::items::Slot::EMPTY;
         self.changed();
         Some(j)
@@ -314,7 +344,7 @@ impl Worn {
             let (Some(&id), g) = (v.first(), v.get(1).copied().unwrap_or(0)) else { continue };
             let id = id as Id;
             let q = crate::items::Slot { id, n: 1, g: clean(id, g) };
-            if part_of(id) == Some(EQ_PART[k]) {
+            if part_of(id) == Some(EQ_PART[k]) || (k == LEFT && crate::items::hand_light(id) > 0.0) {
                 w.s[k] = q;
             } else if k < BACK && part_of(id) == Some(BACK_PART) && w.s[BACK].id == 0 {
                 // 舊存檔(6 格)把翅膀戴在飾品格:搬到背

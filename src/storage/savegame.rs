@@ -162,7 +162,7 @@ pub(crate) fn save_pockets(g: &Game, inv: &Inv) {
     }
     save::text_later(dir, "eq.txt", g.worn.to_text());
     save::text_later(dir, "coins.txt", g.wallet.coins.to_string());
-    save::text_later(dir, "creative.txt", creative::to_text(inv.creative, &inv.cinv));
+    save::text_later(dir, "creative.txt", creative::to_text(inv.creative, &inv.cinv, inv.cleft));
     save::text_later(dir, "bag.txt", save::bag_text(&inv.bag));
     save::text_later(dir.parent().unwrap_or(dir), "achievements.txt", g.prog.to_text());
 }

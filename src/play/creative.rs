@@ -49,11 +49,11 @@ pub fn catalog() -> Vec<(&'static str, Vec<Id>)> {
 /// 創造模式的快捷欄一開始放的東西
 pub const CINV0: [Id; 6] = [GRASS as Id, DIRT as Id, SAND as Id, WOOD as Id, PLANK as Id, LEAF as Id];
 
-/// creative.txt:第一行 1/0(開著沒),第二行快捷欄 6 個編號
-pub fn to_text(on: bool, cinv: &[Id; 6]) -> String {
-    format!("{}\n{}\n", on as u8, cinv.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(" "))
+/// creative.txt:第一行 1/0(開著沒),第二行快捷欄 6 個編號,第三行左手的燈籠(舊存檔沒有)
+pub fn to_text(on: bool, cinv: &[Id; 6], left: Id) -> String {
+    format!("{}\n{}\n{left}\n", on as u8, cinv.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(" "))
 }
-pub fn from_text(t: &str) -> (bool, [Id; 6]) {
+pub fn from_text(t: &str) -> (bool, [Id; 6], Id) {
     let mut l = t.lines();
     let on = l.next().is_some_and(|s| s.trim() == "1");
     let v: Vec<Id> = l.next().unwrap_or("").split_whitespace().filter_map(|s| s.parse().ok()).collect();
@@ -61,7 +61,8 @@ pub fn from_text(t: &str) -> (bool, [Id; 6]) {
     if v.len() == 6 && v.iter().all(|&id| id == 0 || items::exists(id)) {
         c.copy_from_slice(&v);
     }
-    (on, c)
+    let left = l.next().and_then(|s| s.trim().parse().ok()).filter(|&id| items::hand_light(id) > 0.0).unwrap_or(0);
+    (on, c, left)
 }
 
 /// 背包頁(創造模式):上面是創造快捷欄,下面是全部物品

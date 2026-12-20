@@ -346,6 +346,17 @@ pub(crate) fn screenshot_and_quit(
                 inv.bag.s[0] = Slot::new(block::TORCH as Id, 8);
                 inv.sel = 0;
             }
+            // left:右手拿刀、左手提竹燈籠;leftbag:再打開背包
+            if want.split(',').any(|x| x == "left" || x == "leftbag") {
+                g.worn.s[gear::LEFT] = Slot::new(block::TORCH as Id, 1);
+                inv.bag.s[0] = Slot::new(gear::id(1, 3), 1);
+                inv.bag.s[1] = Slot::new(block::LANTERN as Id, 5);
+                inv.sel = 0;
+                if want.split(',').any(|x| x == "leftbag") {
+                    set_open_demo(&mut inv, &mut cursor);
+                    inv.menu = Some(1);
+                }
+            }
             // nails:面前圍一圈結界(五根),右邊兩根連成線
             if want.split(',').any(|x| x == "nails") {
                 let p = me.body.pos;

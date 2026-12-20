@@ -73,6 +73,8 @@ pub struct Inv {
     /// 點了背包第幾格:旁邊彈出小選單(穿上、拿在手上、丟出…)
     pub menu: Option<usize>,
     pub cinv: [Id; 6],
+    /// 創造模式左手的燈籠(生存的在 gear::Worn,不動它)
+    pub cleft: Id,
     pub info_id: Id,
     pub ccd: f32,
     /// 品種圖上點選的作物
@@ -131,6 +133,7 @@ impl Inv {
             menu: None,
             creative: false,
             cinv: crate::creative::CINV0,
+            cleft: 0,
             info_id: 0,
             ccd: 0.0,
             tree_sel: None,
@@ -148,6 +151,10 @@ impl Inv {
     }
     pub fn held(&self) -> Id {
         if self.creative { self.cinv[self.sel] } else { self.bag.s[self.sel].id }
+    }
+    /// 左手的燈籠(沒有 0)
+    pub fn left(&self, worn: &gear::Worn) -> Id {
+        if self.creative { self.cleft } else { worn.s[gear::LEFT].id }
     }
     /// 手上的格子(創造模式:無限的一組)
     pub fn held_slot(&self) -> Slot {
@@ -250,6 +257,8 @@ pub enum Btn {
     Close,
     Equip,
     Unequip,
+    /// 燈籠拿到左手
+    Left,
 }
 
 #[derive(Component)]
@@ -278,6 +287,8 @@ pub struct ToastText;
 pub struct ToastRow;
 #[derive(Component)]
 pub struct Hand;
+#[derive(Component)]
+pub struct LeftHand;
 /// 面板旁邊那排圓形按鈕(滑鼠在上面滾輪換頁)
 #[derive(Component)]
 pub struct TabCol;
@@ -386,6 +397,14 @@ pub fn spawn(commands: &mut Commands, font: &UiFont) {
         Visibility::Hidden,
         Hand,
     ));
+    // 左下角:左手提的燈籠(比右手小一點,不蓋到聊天)
+    commands.spawn((
+        ImageNode::default(),
+        Node { position_type: PositionType::Absolute, left: px(40), bottom: px(-24), width: px(120), height: px(120), ..default() },
+        UiTransform::IDENTITY,
+        Visibility::Hidden,
+        LeftHand,
+    ));
     // 面板(打開時才顯示,內容由 draw_panel 重畫)
     commands.spawn((
         Node {
@@ -483,16 +502,17 @@ fn grid(p: &mut ChildSpawnerCommands, f: impl FnOnce(&mut ChildSpawnerCommands))
     .with_children(f);
 }
 
-/// 人物框裡 8 格的位置(左上角)和細線連到身上哪裡:頭、身體、職業道具(另一隻手)、腳在左邊,背(翅膀)、武器、兩個戒指在右邊
-const EQ_AT: [(f32, f32, f32, f32); 8] = [
+/// 人物框裡 9 格的位置(左上角)和細線連到身上哪裡:頭、身體、職業道具、腳在左邊,背(翅膀)、武器、兩個戒指、左手的燈籠在右邊
+const EQ_AT: [(f32, f32, f32, f32); 9] = [
     (0.0, 10.0, 160.0, 84.0),
     (0.0, 72.0, 158.0, 132.0),
     (0.0, 196.0, 163.0, 220.0),
-    (314.0, 72.0, 212.0, 160.0),
-    (314.0, 134.0, 214.0, 170.0),
-    (314.0, 196.0, 216.0, 178.0),
-    (314.0, 10.0, 215.0, 108.0),
+    (314.0, 50.0, 212.0, 146.0),
+    (314.0, 100.0, 214.0, 156.0),
+    (314.0, 150.0, 216.0, 166.0),
+    (314.0, 0.0, 215.0, 108.0),
     (0.0, 134.0, 148.0, 162.0),
+    (314.0, 200.0, 218.0, 192.0),
 ];
 const FIG_W: f32 = 360.0;
 const FIG_H: f32 = 250.0;
@@ -536,6 +556,11 @@ fn eq_slot(p: &mut ChildSpawnerCommands, inv: &Inv, worn: &gear::Worn, icons: &I
             c.spawn((Text::new(gear::part_name(gear::EQ_PART[k])), font.tf(12.0), TextColor(theme::FAINT)));
         }
     });
+}
+
+/// 身上第 k 格的東西現在在哪
+fn on_text(k: usize) -> &'static str {
+    if k == gear::LEFT { "拿在左手" } else { "穿在身上" }
 }
 
 /// 彈出來的小選單(一排按鈕),放在 position: relative 的框裡。left / right 擇一
@@ -582,7 +607,7 @@ fn pop_row(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, b: Option<B
     });
 }
 
-/// 背包左邊:名字、職業,自己的樣子(正面,跟著穿的盔甲和翅膀變)和 8 格裝備、細線連到身上,下面是 7 項屬性和套裝效果
+/// 背包左邊:名字、職業,自己的樣子(正面,跟著穿的盔甲和翅膀變)和 9 格裝備、細線連到身上,下面是 7 項屬性和套裝效果
 fn body_pane(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, icons: &Icons, font: &UiFont) {
     let worn = &*g.worn;
     let rpg = &*g.rpg;
@@ -595,7 +620,7 @@ fn body_pane(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, icons: &Icons, f
         });
         h.spawn((Text::new(format!("生命 {} 顆心 · 魔力 {}", rpg.max_hp(), rpg.max_mp())), font.tf(12.0), TextColor(theme::DIM)));
     });
-    // 人物框:淡淡的圓台、腳下的影子、自己,兩邊 8 格和連到身上的細線
+    // 人物框:淡淡的圓台、腳下的影子、自己,兩邊 9 格和連到身上的細線
     p.spawn((
         Node { width: px(FIG_W), height: px(FIG_H), flex_shrink: 0.0, ..default() },
         BackgroundColor(Color::NONE),
@@ -635,8 +660,8 @@ fn body_pane(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, icons: &Icons, f
             let (x, y, _, _) = EQ_AT[k];
             let (l, r) = if x < 100.0 { (Some(52.0), None) } else { (None, Some(FIG_W - x + 6.0)) };
             pop(f, l, r, y, |m| {
-                pop_row(m, font, "穿在身上", None, false);
-                pop_row(m, font, "脫下", Some(Btn::Unequip), true);
+                pop_row(m, font, on_text(k), None, false);
+                pop_row(m, font, if k == gear::LEFT { "收起來" } else { "脫下" }, Some(Btn::Unequip), true);
             });
         }
     });
@@ -745,8 +770,8 @@ fn info_pane(p: &mut ChildSpawnerCommands, inv: &Inv, worn: &gear::Worn, season:
     .with_children(|bx| {
         bx.spawn((Text::new("說明"), font.tf(11.0), TextColor(theme::DIM)));
         let (s, on_body) = match inv.eq_sel {
-            Some(k) if worn.s[k].id != 0 => (worn.s[k], true),
-            _ => (inv.menu.or(inv.info).map(|i| inv.bag.s[i]).unwrap_or_default(), false),
+            Some(k) if worn.s[k].id != 0 => (worn.s[k], Some(k)),
+            _ => (inv.menu.or(inv.info).map(|i| inv.bag.s[i]).unwrap_or_default(), None),
         };
         if s.is_empty() {
             bx.spawn((Text::new("滑鼠指著物品看它的用途,點一下會在旁邊出現選單"), font.tf(13.0), TextColor(theme::DIM)));
@@ -758,8 +783,8 @@ fn info_pane(p: &mut ChildSpawnerCommands, inv: &Inv, worn: &gear::Worn, season:
                 let nm = if s.n > 1 { format!("{} ×{}", items::name(s.id), s.n) } else { items::name(s.id).to_string() };
                 c.spawn((Text::new(nm), font.tf(15.0), TextColor(theme::INK)));
                 gear_lines(c, font, s.id, s.g);
-                if on_body {
-                    c.spawn((Text::new("穿在身上"), font.tf(12.0), TextColor(theme::DIM)));
+                if let Some(k) = on_body {
+                    c.spawn((Text::new(on_text(k)), font.tf(12.0), TextColor(theme::DIM)));
                     return;
                 }
                 // 職業道具的效果上面寫過了,這裡只寫怎麼拿到
@@ -788,10 +813,14 @@ fn bag_menu(p: &mut ChildSpawnerCommands, inv: &Inv, font: &UiFont, i: usize) {
         if gear::part_of(s.id).is_some() {
             pop_row(m, font, "穿上", Some(Btn::Equip), true);
         }
+        let lamp = items::hand_light(s.id) > 0.0;
+        if lamp {
+            pop_row(m, font, "拿在左手", Some(Btn::Left), true);
+        }
         if i == inv.sel {
             pop_row(m, font, "正拿在手上", None, false);
         } else {
-            pop_row(m, font, "拿在手上", Some(Btn::Hold), gear::part_of(s.id).is_none());
+            pop_row(m, font, "拿在手上", Some(Btn::Hold), gear::part_of(s.id).is_none() && !lamp);
         }
         pop_row(m, font, "丟出 1 個", Some(Btn::Toss1), false);
         if s.n > 1 {
@@ -999,7 +1028,7 @@ fn draw_panel(
                             });
                             c.spawn((Text::new(format!("金幣 {}", g.wallet.coins)), font.tf(13.0), TextColor(theme::GOLD)));
                             c.spawn((
-                                Text::new("金框那排是快捷欄(1~6)\n點物品:旁邊出現選單\n按住拖曳:搬到別格 · 右鍵拖曳:搬一半\n拖到面板外面:丟出去"),
+                                Text::new("金框那排是快捷欄(1~6)\n點物品:旁邊出現選單\n按住拖曳:搬到別格 · 右鍵拖曳:搬一半\n拖到面板外面:丟出去\n燈籠:拖到「左手」那格,或按 X"),
                                 font.tf(12.0),
                                 TextColor(theme::DIM),
                             ));
@@ -1079,6 +1108,47 @@ fn throw_slot(inv: &mut Inv, g: &mut Game, me: &Me, i: usize, all: bool) {
     inv.dirty = true;
 }
 
+/// X 鍵:左手有燈籠就收起來,沒有就拿一個(手上正拿著的先,再找背包)。創造模式憑空拿,不動生存的
+pub(crate) fn swap_left(inv: &mut Inv, worn: &mut gear::Worn) {
+    let lamp = |id: Id| items::hand_light(id) > 0.0;
+    let old = inv.left(worn);
+    let held = inv.held();
+    inv.dirty = true;
+    if inv.creative {
+        inv.cleft = match (old, held) {
+            (0, h) if lamp(h) => h,
+            (0, _) => crate::block::TORCH as Id,
+            _ => 0,
+        };
+    } else if old != 0 {
+        if worn.unequip(&mut inv.bag, gear::LEFT).is_none() {
+            inv.show_hint("背包滿了,收不起來", 1.5);
+            return;
+        }
+        inv.eq_sel = None;
+    } else {
+        let Some(i) = (if lamp(held) { Some(inv.sel) } else { inv.bag.s.iter().position(|s| lamp(s.id)) }) else {
+            inv.show_hint("背包裡沒有燈籠可以拿在左手", 1.5);
+            return;
+        };
+        worn.hold_left(&mut inv.bag, i);
+    }
+    let now = inv.left(worn);
+    inv.toast(if now != 0 { format!("左手提著 {}", items::name(now)) } else { format!("收起了 {}", items::name(old)) });
+}
+
+/// 把背包第 i 格的燈籠拿到左手(選單、拖曳)
+fn bag_to_left(inv: &mut Inv, worn: &mut gear::Worn, i: usize) {
+    let id = inv.bag.s[i].id;
+    if items::hand_light(id) <= 0.0 {
+        inv.show_hint("左手只能拿燈籠", 1.5);
+    } else if worn.hold_left(&mut inv.bag, i).is_some() {
+        inv.toast(format!("左手提著 {}", items::name(id)));
+    } else {
+        inv.show_hint("背包滿了,原本的燈籠收不起來", 1.5);
+    }
+}
+
 /// I / Tab 開關背包、Esc 先關面板、1–6 和滾輪選格子、Q 丟東西
 #[allow(clippy::too_many_arguments)]
 pub fn keys(
@@ -1100,6 +1170,10 @@ pub fn keys(
             jobs::open_page(&mut inv, &mut cursor, Page::Pets);
             inv.chest = None;
         }
+    }
+    // X:燈籠拿到左手 / 收起來
+    if keys.just_pressed(KeyCode::KeyX) && !g.health.dead {
+        swap_left(&mut inv, &mut g.worn);
     }
     let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
     for (i, k) in digits.iter().enumerate() {
@@ -1303,6 +1377,8 @@ pub fn panel_mouse(
                         inv.bag.drag(i, j);
                         inv.info = Some(j);
                     }
+                } else if let Some(Hit::Eq(gear::LEFT)) = hit {
+                    bag_to_left(&mut inv, &mut g.worn, i);
                 } else if !on_panel && !pr.half {
                     throw_slot(&mut inv, &mut g, &me, i, true);
                 }
@@ -1364,6 +1440,11 @@ pub fn panel_mouse(
                         }
                     }
                 }
+                Btn::Left => {
+                    if let Some(i) = inv.info {
+                        bag_to_left(&mut inv, &mut g.worn, i);
+                    }
+                }
                 Btn::Unequip => {
                     if let Some(k) = inv.eq_sel {
                         let Game { worn, rpg, .. } = &mut g;
@@ -1373,7 +1454,7 @@ pub fn panel_mouse(
                                 worn.apply(rpg);
                                 inv.eq_sel = None;
                                 inv.info = Some(j);
-                                inv.toast(format!("脫下了 {}", gear::slot_name(q.id, q.g)));
+                                inv.toast(format!("{} {}", if k == gear::LEFT { "收起了" } else { "脫下了" }, gear::slot_name(q.id, q.g)));
                             }
                             None => inv.show_hint("背包滿了,脫不下來", 1.5),
                         }
@@ -1440,6 +1521,9 @@ pub fn panel_mouse(
         Some(Hit::Talk(h)) => crate::talkui::press(h, &mut inv, &mut g, me.body.pos, &mut cursor, &mut exit),
         Some(Hit::Net(h)) => crate::netui::press(h, &mut inv, &mut g, &mut window),
         Some(Hit::Eq(k)) => {
+            if k == gear::LEFT && g.worn.s[k].id == 0 {
+                inv.show_hint("把背包裡的燈籠拖到這裡,或按 X", 2.0);
+            }
             inv.eq_sel = (g.worn.s[k].id != 0 && inv.eq_sel != Some(k)).then_some(k);
             inv.dirty = true;
         }
@@ -1621,6 +1705,35 @@ pub fn draw(
         htf.translation = Val2::px(-20.0 * k, 30.0 * k);
         **hvis = Visibility::Visible;
     }
+}
+
+/// 左下角:左手提的燈籠,走路時輕輕晃
+pub fn left_hand(
+    inv: Res<Inv>,
+    worn: Res<gear::Worn>,
+    icons: Res<Icons>,
+    time: Res<Time>,
+    me: Single<&Me>,
+    mut hand: Single<(&mut ImageNode, &mut UiTransform, &mut Visibility), With<LeftHand>>,
+    mut step: Local<f32>,
+    mut shown: Local<Id>,
+) {
+    let (im, tf, vis) = &mut *hand;
+    let id = inv.left(&worn);
+    if id == 0 || inv.open {
+        **vis = Visibility::Hidden;
+        return;
+    }
+    if *shown != id {
+        *shown = id;
+        **im = icon(&icons, id);
+    }
+    let speed = me.body.vx.hypot(me.body.vz).min(8.0);
+    *step = (*step + time.delta_secs() * (1.2 + speed)) % std::f32::consts::TAU;
+    let k = 0.2 + speed / 8.0;
+    tf.rotation = Rot2::degrees(step.sin() * 5.0 * k);
+    tf.translation = Val2::px(0.0, step.cos() * 4.0 * k);
+    **vis = Visibility::Visible;
 }
 
 /// Esc 選單開著、一個人玩:遊戲暫停(時間、怪物、天氣都停);連線時不停

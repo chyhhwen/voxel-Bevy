@@ -83,6 +83,8 @@ pub struct Other {
     pub fly: bool,
     pub dead: bool,
     pub held: Id,
+    /// 左手的燈籠(沒有 0)
+    pub left: Id,
     pub ht: f32,
     pub cr: bool,
     pub j: i32,
@@ -100,7 +102,7 @@ impl Other {
     }
 
     pub(crate) fn new(id: u32, name: &str, col: usize, p: [f32; 3]) -> Other {
-        Other { id, name: name.into(), col, p, a: 0.0, b: 0.0, to: p, ta: 0.0, tb: 0.0, amp: 0.0, t: 0.0, fly: false, dead: false, held: 0, ht: 0.0, cr: false, j: -1, lv: 0, lk: 0 }
+        Other { id, name: name.into(), col, p, a: 0.0, b: 0.0, to: p, ta: 0.0, tb: 0.0, amp: 0.0, t: 0.0, fly: false, dead: false, held: 0, left: 0, ht: 0.0, cr: false, j: -1, lv: 0, lk: 0 }
     }
 }
 
@@ -939,7 +941,7 @@ pub fn run(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, wip
 fn me_row(g: &Game, inv: &Inv, me: &Me) -> Value {
     let p = me.body.pos;
     json!([1, r2(p[0]), r2(p[1]), r2(p[2]), r2(me.yaw + std::f32::consts::PI), r2(me.pitch), me.body.flying as u8, g.health.dead as u8,
-           inv.held(), (g.health.hurt_t > 0.0) as u8, inv.creative as u8, g.rpg.job.map_or(-1, |j| j as i64), g.rpg.lv, crate::wings::look(&g.worn)])
+           inv.held(), (g.health.hurt_t > 0.0) as u8, inv.creative as u8, g.rpg.job.map_or(-1, |j| j as i64), g.rpg.lv, crate::wings::look(&g.worn), inv.left(&g.worn)])
 }
 
 /// 跟上次傳出去的比:每塊改了的格子([x, y, z, 方塊, …]),順便更新影子
@@ -1352,7 +1354,7 @@ fn entities(net: &Net, g: &Game, l: &Link, at: [f32; 3], me_row: &Value) -> Valu
         }).collect();
     let mut pl = vec![me_row.clone()];
     for q in net.players.iter().filter(|q| q.id != l.id) {
-        pl.push(json!([q.id, r2(q.p[0]), r2(q.p[1]), r2(q.p[2]), r2(q.a), r2(q.b), q.fly as u8, q.dead as u8, q.held, (q.ht > 0.0) as u8, q.cr as u8, q.j, q.lv, q.lk]));
+        pl.push(json!([q.id, r2(q.p[0]), r2(q.p[1]), r2(q.p[2]), r2(q.a), r2(q.b), q.fly as u8, q.dead as u8, q.held, (q.ht > 0.0) as u8, q.cr as u8, q.j, q.lv, q.lk, q.left]));
     }
     json!({"t": "ent", "m": m, "p": p, "ar": ar, "pl": pl, "dr": dr, "al": al})
 }
@@ -1449,6 +1451,7 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             q.j = int(&m["j"]) as i32;
             q.lv = int(&m["l"]) as i32;
             q.lk = int(&m["lk"]).clamp(0, u16::MAX as i64) as u16;
+            q.left = int(&m["lh"]).clamp(0, u16::MAX as i64) as Id;
             if int(&m["hu"]) != 0 {
                 q.ht = 0.25;
             }
@@ -1834,7 +1837,7 @@ fn guest_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, 
         let p = me.body.pos;
         send(h, &json!({"t": "me", "x": r2(p[0]), "y": r2(p[1]), "z": r2(p[2]), "a": r2(me.yaw + std::f32::consts::PI), "b": r2(me.pitch),
                         "f": me.body.flying as u8, "d": g.health.dead as u8, "h": inv.held(), "cr": inv.creative as u8, "hu": (g.health.hurt_t > 0.0) as u8,
-                        "j": g.rpg.job.map_or(-1, |j| j as i64), "l": g.rpg.lv, "lk": crate::wings::look(&g.worn)}), true);
+                        "j": g.rpg.job.map_or(-1, |j| j as i64), "l": g.rpg.lv, "lk": crate::wings::look(&g.worn), "lh": inv.left(&g.worn)}), true);
     }
     // 自己打到的怪物(房主算血)
     for (id, d) in std::mem::take(&mut g.mobs.hits) {
@@ -2461,6 +2464,7 @@ fn ent(net: &mut Net, g: &mut Game, m: &Value) {
         q.j = int(&r[11]) as i32;
         q.lv = int(&r[12]) as i32;
         q.lk = r.get(13).map_or(0, |v| int(v).clamp(0, u16::MAX as i64) as u16);
+        q.left = r.get(14).map_or(0, |v| int(v).clamp(0, u16::MAX as i64) as Id);
     }
 }
 

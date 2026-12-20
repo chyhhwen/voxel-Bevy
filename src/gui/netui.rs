@@ -310,7 +310,7 @@ pub struct Buddies {
     /// 每個人現在的擺法,和慢慢變的「拿著東西」「在飛」(0..1)
     poses: HashMap<u32, (Pose, f32, f32)>,
     /// 每個人的身體是照哪個樣子(翅膀、盔甲)做的;樣子變了就重做
-    baked: HashMap<u32, u16>,
+    baked: HashMap<u32, (u16, crate::items::Id)>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -354,11 +354,11 @@ pub fn draw_players(
     }
     // 身體:第一次、或翅膀和盔甲換了,重做
     for (e, q, ..) in &bodies {
-        if b.baked.get(&q.id) == Some(&q.lk) {
+        if b.baked.get(&q.id) == Some(&(q.lk, q.left)) {
             continue;
         }
         let mat = b.mats.entry(q.id).or_insert_with(|| mats.add(crate::mobview::CharMaterial::new(false))).clone();
-        let all = crate::wings::player_boxes(q.lk);
+        let all = crate::wings::player_boxes(q.lk, q.left);
         commands.entity(e).despawn_children();
         commands.entity(e).with_children(|c| {
             for k in 0..8u8 {
@@ -367,7 +367,7 @@ pub fn draw_players(
                 }
             }
         });
-        b.baked.insert(q.id, q.lk);
+        b.baked.insert(q.id, (q.lk, q.left));
     }
     let (camera, ctf) = cam.into_inner();
     let eye = ctf.translation();
