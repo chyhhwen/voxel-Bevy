@@ -42,7 +42,7 @@ impl CharUniform {
     }
 }
 
-/// 所有角色共用的天光和太陽:`sun_light` 每幀寫([太陽, (天光, 0, 0, 0)])
+/// 所有角色共用的天光和太陽:`sun_light` 每幀寫([太陽, (天光, 0, 0, 0), 手上的燈…])
 pub const CHAR_SKY: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("6f1c2a54-93d8-4b7e-a0e1-5c2f8d47b913");
 
 /// 這格的火把讓角色亮多少(跟方塊一樣算)
@@ -106,6 +106,7 @@ fn sun_vec(clock: &crate::Clock) -> Vec4 {
 /// 也寫角色共用的天光和太陽(`CHAR_SKY`)
 pub fn sun_light(
     clock: Res<crate::Clock>,
+    lamps: Res<crate::HandLamps>,
     sun: Single<(&mut Transform, &mut DirectionalLight), With<SunLight>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
@@ -114,6 +115,7 @@ pub fn sun_light(
     if let Some(mut b) = buffers.get_mut(&CHAR_SKY) {
         b.clear();
         b.extend_from_slice(&[s, Vec4::new(crate::daynight::sky_light(&clock), 0.0, 0.0, 0.0)]);
+        b.extend_from_slice(&lamps.0);
     }
     let on = s.w > 0.02;
     if dl.shadow_maps_enabled != on {
@@ -1059,7 +1061,7 @@ pub fn setup(
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
     // 固定 id 的資產,插入不會失敗
-    let _ = buffers.insert(CHAR_SKY.id(), ShaderBuffer::new(vec![Vec4::ZERO; 2], RenderAssetUsages::default()));
+    let _ = buffers.insert(CHAR_SKY.id(), ShaderBuffer::new(vec![Vec4::ZERO; 2 + crate::LAMPS], RenderAssetUsages::default()));
     let mut look = MobLook::default();
     for (i, kd) in KINDS.iter().chain(ALLY_KINDS.iter()).chain(crate::pets::LOOKS.iter()).enumerate() {
         let groups = bake(kd, i >= KINDS.len()).into_iter().map(|(f, ms)| (f, ms.map(|m| m.map(|m| meshes.add(m))))).collect();

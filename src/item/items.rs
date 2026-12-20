@@ -252,6 +252,10 @@ pub fn in_hand(id: Id) -> bool {
     let i = info(id);
     i.tool.is_some() || i.bow || i.dmg > 0 || matches!(id, CAN | BUCKET | WATER_BUCKET | LAVA_BUCKET) || crate::tools::of(id).is_some()
 }
+/// 拿在手上照亮幾格(0 = 不會亮)。只是看得清楚,不會擋怪物出生,也不會幫作物照光:那要放在地上
+pub fn hand_light(id: Id) -> f32 {
+    if id == TORCH as Id || id == LANTERN as Id { 10.0 } else { 0.0 }
+}
 /// 拿在手上右鍵會放成方塊的(耕地、水、雜草不行)
 pub fn placeable(id: Id) -> bool {
     id > 0 && id < 100 && !(FARM as Id..=FARM_FW as Id).contains(&id) && id != WATER as Id && id != TALL as Id
@@ -846,7 +850,7 @@ fn how0(id: Id) -> String {
     }
     let b = id as u8;
     let s = match b {
-        TORCH => "右鍵放下,照亮四周",
+        TORCH => "拿在手上照亮附近;右鍵放下,照亮四周",
         BED => "放下後,晚上對被褥右鍵睡到天亮",
         _ if is_chest(b) => "右鍵放下,再對它右鍵打開:可以放 30 格東西;打破箱子時,裡面的東西會掉出來",
         SPRINK => "放在田裡,周圍 3×3 的耕地一直保持濕潤",
@@ -857,7 +861,8 @@ fn how0(id: Id) -> String {
         _ if id == GENTLE => "日式屋頂常見的緩坡(兩格升一格),上下兩段自動接好;對著斜面右鍵往上接,轉角自動接好",
         SLAB_ROOF | SLAB_WOOD => "半格高:點方塊頂面放下半格,點側面上半部放上半格;兩片疊起來變成一整塊",
         SHOJI => "半透明的紙門窗,光透得過:晚上屋裡點燈,從外面看得到",
-        LANTERN | TOURO => "右鍵放下,會發光",
+        LANTERN => "拿在手上照亮附近;右鍵放下,會發光",
+        TOURO => "右鍵放下,會發光",
         SHRINE => "放在地上。對祠右鍵,挑另一座祠傳送過去,每次 10 點魔力;大家共用同一份清單,最多 16 座",
         NAIL => "釘在地上,8 格內的會自動相連:兩根連成一條線,三根以上圍成一圈小結界。怪物和動物進不來也出不去,人可以走;擋不住 Boss 和箭",
         ROOF => "方塊:蓋在屋脊上;也能做成屋瓦斜坡和半磚",

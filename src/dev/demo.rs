@@ -341,6 +341,11 @@ pub(crate) fn screenshot_and_quit(
                 set_open_demo(&mut inv, &mut cursor);
                 inv.page = jobs::Page::Talk(0);
             }
+            // lamp:手上拿著竹燈籠
+            if want.split(',').any(|x| x == "lamp") {
+                inv.bag.s[0] = Slot::new(block::TORCH as Id, 8);
+                inv.sel = 0;
+            }
             // nails:面前圍一圈結界(五根),右邊兩根連成線
             if want.split(',').any(|x| x == "nails") {
                 let p = me.body.pos;

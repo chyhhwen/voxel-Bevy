@@ -10,9 +10,12 @@ struct Char {
 };
 
 // 所有角色共用,每幀寫:太陽、天光
+const LAMPS: u32 = 8u; // main.rs 的 LAMPS
+
 struct Sky {
     sun: vec4<f32>,  // xyz 往太陽的方向,w 太陽的強度(白天 × 晴天)
     sky: vec4<f32>,  // x 天光
+    lamps: array<vec4<f32>, LAMPS>, // 手上的燈:xyz 位置,w 照多遠(0 = 沒有)
 };
 
 @group(3) @binding(0) var<uniform> u: Char;
@@ -46,7 +49,16 @@ fn fragment(in: In) -> @location(0) vec4<f32> {
         diff = diff * sun_shadow(in.world_position, n, in.frag.xy);
     }
     // 背光的一面暗一點、照到的一面亮一點(在網頁的色彩空間算,再轉回線性)
-    let br = min(s.sky.x + u.tint.w, 1.0);
+    // 手上的燈:跟腳下那格的火把比,用亮的那個
+    var lamp = 0.0;
+    for (var i = 0u; i < LAMPS; i = i + 1u) {
+        let l = s.lamps[i];
+        if (l.w <= 0.0) {
+            break;
+        }
+        lamp = max(lamp, 0.9 * clamp(1.0 - distance(l.xyz, in.world_position.xyz) / l.w, 0.0, 1.0));
+    }
+    let br = min(s.sky.x + max(u.tint.w, lamp * lamp * 0.9), 1.0);
     let k = u.tint.rgb * br * (0.72 + 0.5 * diff);
     let c = pow(clamp(in.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2)) * k;
     return vec4<f32>(pow(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2)), in.color.a);

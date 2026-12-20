@@ -35,6 +35,24 @@ pub(crate) fn season_look(c: &Clock) -> ([f32; 3], [f32; 3], [f32; 3], f32, f32)
     (mix3(TG[prev], TG[s]), mix3(TL[prev], TL[s]), mix3(TL2[prev], TL2[s]), TM[prev] + (TM[s] - TM[prev]) * k, snow)
 }
 
+/// 拿著燈的人(腳的位置、手上的東西)排成著色器要的樣子:最近的 LAMPS 盞,光在手的高度
+pub(crate) fn lamps_of(me: [f32; 3], held: impl IntoIterator<Item = ([f32; 3], Id)>) -> [Vec4; LAMPS] {
+    let mut v: Vec<Vec4> = held
+        .into_iter()
+        .map(|(p, id)| Vec4::new(p[0], p[1] + 1.2, p[2], items::hand_light(id)))
+        .filter(|l| l.w > 0.0)
+        .collect();
+    let me = Vec3::from_array(me);
+    v.sort_by(|a, b| a.truncate().distance_squared(me).total_cmp(&b.truncate().distance_squared(me)));
+    std::array::from_fn(|i| v.get(i).copied().unwrap_or(Vec4::ZERO))
+}
+
+/// 你和一起玩的人手上的燈
+pub(crate) fn hand_lamps(stage: Res<Stage>, me: Single<&Me>, inv: Res<Inv>, health: Res<mobs::Health>, others: Query<&mp::Other>, mut out: ResMut<HandLamps>) {
+    let mine = (*stage == Stage::Play && !health.dead).then(|| (me.body.pos, inv.held()));
+    out.0 = lamps_of(me.body.pos, mine.into_iter().chain(others.iter().filter(|o| !o.dead).map(|o| (o.p, o.held))));
+}
+
 /// 一天 24 分鐘(按住 T 快 100 倍)。算天空顏色、太陽方向、霧,傳給著色器
 pub(crate) fn clock(
     time: Res<Time>,
@@ -44,7 +62,7 @@ pub(crate) fn clock(
     me: Single<(&Me, &Transform)>,
     mut sky: Single<&mut Transform, (With<SkyBox>, Without<Me>)>,
     mut clear: ResMut<ClearColor>,
-    (terrain, precip, stage): (Res<Terrain>, Res<weather::Precip>, Res<Stage>),
+    (terrain, precip, stage, lamps): (Res<Terrain>, Res<weather::Precip>, Res<Stage>, Res<HandLamps>),
 ) {
     let (me, cam) = me.into_inner();
     let dt = time.delta_secs().min(0.1);
@@ -144,6 +162,7 @@ pub(crate) fn clock(
         cloud: Vec4::new(clock.cloud_t, cover, cbr, clock.tod),
         wx: Vec4::new(ov, look.dark, 0.0, 0.0),
         mine: Vec4::ZERO,
+        lamps: lamps.0,
     };
     // 只寫共用的 buffer,不碰材質(改材質會讓所有區塊網格每幀重新準備)
     params.u = VoxelUniform { mine: params.u.mine, ..u };

@@ -3821,6 +3821,24 @@ fn nail_block_has_a_recipe_icon_and_name() {
     assert!(icons::make(&textures::make()).contains_key(&(NAIL as Id)));
 }
 
+#[test]
+fn held_lanterns_light_up_the_nearest_ones_first() {
+    use crate::daynight::lamps_of;
+    let me = [2.0, 11.0, 0.0];
+    let l = lamps_of(me, [(me, TORCH as Id), ([5.0, 11.0, 0.0], DIRT as Id), ([3.0, 11.0, 0.0], LANTERN as Id)]);
+    assert!(l[0].w > 0.0 && l[0].x == 2.0 && l[0].y > 11.0, "自己的在手的高度");
+    assert!(l[1].w > 0.0 && l[1].x == 3.0);
+    assert_eq!(l[2].w, 0.0, "拿泥土不會亮");
+    // 比格數多:只留最近的
+    let many = lamps_of(me, (0..20).rev().map(|i| ([2.0 + i as f32, 11.0, 0.0], TORCH as Id)));
+    assert!(many.iter().enumerate().all(|(i, l)| l.x == 2.0 + i as f32));
+    // 著色器的陣列大小要一樣
+    let n = format!("const LAMPS: u32 = {}u;", crate::LAMPS);
+    for s in [include_str!("../../assets/shaders/voxel.wesl"), include_str!("../../assets/shaders/char.wesl")] {
+        assert!(s.contains(&n));
+    }
+}
+
 // ---- 背景存檔、載入、主畫面 ----
 
 fn temp_saves(name: &str) -> std::path::PathBuf {

@@ -18,6 +18,8 @@ fn sun_shadow(wp: vec4<f32>, n: vec3<f32>, frag: vec2<f32>) -> f32 {
     return shadows::fetch_directional_shadow(0u, wp, n, view_z, frag);
 }
 
+const LAMPS: u32 = 8u; // main.rs 的 LAMPS
+
 struct Voxel {
     sun: vec4<f32>,   // xyz 往太陽的單位向量,w 太陽高度 -1..1
     zen: vec4<f32>,   // 天頂顏色,w 環境光(light)
@@ -30,6 +32,7 @@ struct Voxel {
     cloud: vec4<f32>, // 雲被風吹走幾格、雲量 0..1、雲的亮度、一天的時間 0..1
     wx: vec4<f32>,    // 天氣:x 陰天的程度 0..1
     mine: vec4<f32>,  // 正在挖的格子 xyz,w 裂痕那一層(沒在挖是 -1)
+    lamps: array<vec4<f32>, LAMPS>, // 手上的燈:xyz 位置,w 照多遠(0 = 沒有)
 };
 
 @group(3) @binding(0) var<storage, read> u: Voxel;
@@ -55,6 +58,22 @@ const F_PLANT: u32 = 64u;
 const F_WATER: u32 = 128u;
 const F_SKY: u32 = 256u;
 const F_GLASS: u32 = 512u;
+
+/// 手上的燈照到這裡多亮(0..1,跟放在地上的火把同一種單位)。背對燈的面不亮,光才不會穿到牆的另一邊
+fn lamp_light(wp: vec3<f32>, n: vec3<f32>, plant: bool) -> f32 {
+    var best = 0.0;
+    for (var i = 0u; i < LAMPS; i = i + 1u) {
+        let l = u.lamps[i];
+        if (l.w <= 0.0) {
+            break; // 有燈的排在前面
+        }
+        let v = l.xyz - wp;
+        let d = length(v);
+        let face = select(smoothstep(-0.02, 0.12, dot(n, v) / max(d, 1e-3)), 1.0, plant);
+        best = max(best, 0.9 * clamp(1.0 - d / l.w, 0.0, 1.0) * face);
+    }
+    return best;
+}
 
 fn horizon(rd: vec3<f32>) -> vec3<f32> {
     return mix(u.hor.rgb, u.zen.rgb, clamp(rd.y * 1.6 + 0.25, 0.0, 1.0));
@@ -251,7 +270,7 @@ fn fragment(in: In) -> @location(0) vec4<f32> {
     }
 
     // ---- 打光:天空 + 太陽(天光擋住的地方沒有太陽)+ 火把 ----
-    let torch = in.color.x;
+    let torch = max(in.color.x, lamp_light(wp, n, plant));
     let skyv = clamp(in.color.y, 0.0, 1.0);
     let ao = in.color.z;
     let an = abs(n);

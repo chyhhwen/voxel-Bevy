@@ -77,6 +77,12 @@ use farm::{DAYS_PER_SEASON, SEASONS};
 /// 雲層的高度(著色器 voxel.wesl 的 CLOUD_Y 要一樣)
 pub const CLOUD_Y: f32 = 104.0;
 
+/// 同時最多幾盞手上的燈(一個房間最多 8 人;兩個著色器的 LAMPS 要一樣)
+pub const LAMPS: usize = mp::MAX;
+/// 大家手上拿著的燈,每幀由 `daynight::hand_lamps` 算,方塊和角色的著色器共用
+#[derive(Resource, Default)]
+pub struct HandLamps(pub [Vec4; LAMPS]);
+
 // ---- 方塊的材質:自己寫的著色器 ----
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -94,12 +100,16 @@ pub struct VoxelUniform {
     wx: Vec4,
     /// 正在挖的那格(xyz),w 裂痕的層(沒在挖是 -1)
     mine: Vec4,
+    /// 手上的燈(`daynight::hand_lamps`):xyz 位置,w 照多遠(0 = 沒有)
+    lamps: [Vec4; LAMPS],
 }
 
 impl VoxelUniform {
-    /// 照欄位順序排成 11 個 vec4(著色器的 Voxel 也是這個順序)
-    fn words(&self) -> [Vec4; 11] {
-        [self.sun, self.zen, self.hor, self.fog, self.grass, self.leaf, self.leaf2, self.eye, self.cloud, self.wx, self.mine]
+    /// 照欄位順序排成一排 vec4(著色器的 Voxel 也是這個順序)
+    fn words(&self) -> Vec<Vec4> {
+        let mut v = vec![self.sun, self.zen, self.hor, self.fog, self.grass, self.leaf, self.leaf2, self.eye, self.cloud, self.wx, self.mine];
+        v.extend(self.lamps);
+        v
     }
 }
 
@@ -453,6 +463,7 @@ fn main() {
         .add_systems(Update, ui::pause.after(ui::keys))
         .add_systems(Update, theme::bright)
         .add_systems(PostUpdate, typein::ime_spot.after(bevy::ui::UiSystems::Layout))
+        .init_resource::<HandLamps>()
         .add_systems(PreUpdate, wings::cam_restore)
         .add_systems(PostUpdate, wings::cam_apply.before(bevy::transform::TransformSystems::Propagate))
         .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup, weather::setup))
@@ -462,7 +473,7 @@ fn main() {
                 // 主畫面和載入:進遊戲之前只有它、天空、區塊和村民在動,其他的都等進去了才跑
                 title::tick.run_if(not(playing)),
                 (netui::typing, grab_cursor, petui::type_name, ui::keys, ui::panel_mouse, view::drag, look).chain().run_if(playing),
-                (stream_chunks, clock).chain(),
+                (stream_chunks, daynight::hand_lamps, clock).chain(),
                 (movement, interact, jobs::cast, combat_ui).chain().run_if(playing),
                 simulate,
                 (farming, tick_drops, mp::system, mobview::sync, dropview::sync).chain().run_if(playing),
