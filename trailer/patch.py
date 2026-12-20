@@ -25,8 +25,9 @@ EDITS = [
      '            }),\n            MaterialPlugin::<VoxelMaterial>::default(),',
      '            }) },\n            MaterialPlugin::<VoxelMaterial>::default(),'),
     ('src/main.rs',
-     '.insert_resource(Stage::first())\n        .add_plugins(sfx::plugin)\n',
-     '.insert_resource(if trailer::on() { Stage::Play } else { Stage::first() })\n'),
+     '.insert_resource(Stage::first())\n        .add_plugins((sfx::plugin, view::plugin, bind::plugin))\n',
+     '.insert_resource(if trailer::on() { Stage::Play } else { Stage::first() })\n'
+     '        .add_plugins((view::plugin, bind::plugin))\n'),
     ('src/main.rs',
      '.is_some()))\n        .run();',
      '.is_some()));\n    if trailer::on() {\n        trailer::plugin(&mut app);\n    } else {\n'

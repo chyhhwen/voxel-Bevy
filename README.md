@@ -34,6 +34,7 @@
 | 🎋 **日本風** | 草原春天開櫻花,森林是高高的杉木夾著一片片竹林,砂丘長芒草。工具照竹、石、銅、翠玉升級,水桶是銅壺,照明是竹燈籠和紙燈籠。方塊和圖示可以自己畫(見下面「開發」)。 |
 | 🌋 **生存** | 晚上和地道裡會生怪,竹燈籠旁邊不會;竹燈籠、紙燈籠拿在手上或左手也會照亮身邊 10 格(只是看得清楚,擋生怪要放在地上);摔 5 格以上扣血;水和岩漿會流。設定裡可以開「和平模式」。 |
 | 🎹 **聲音** | 全部是史坦威鋼琴彈的:挖方塊、走路、打怪、寵物叫,每種有自己的音型;聽得出遠近和左右,下雨有雨聲。設定裡調音量。 |
+| ⚙️ **設定** | 音量、視野角度、按鍵都可以自己調,換世界也不變。 |
 | 👥 **連線** | 最多 8 人,不需要伺服器,互傳連線碼就連上。一起玩的世界跟一個人玩一樣大。 |
 
 <table>
@@ -62,6 +63,7 @@
 | J · P · M | 職業 · 寵物 · 放大小地圖 |
 | Q(Shift+Q 一整組) · T(按住) · C | 丟東西 · 時間快轉 · 創造模式 |
 | X | 燈籠拿到左手 / 收起來(也可以在背包裡拖到「左手」那格) |
+| Ctrl | 跑;飛的時候加速 |
 | F 或連按兩下空白鍵 | 起飛 / 降落(要戴翅膀,創造模式不用);飛的時候空白鍵往上、Shift 往下 |
 | Enter | 主畫面進入遊戲 · 連線時聊天 |
 
@@ -74,7 +76,7 @@
 cargo run
 ```
 
-- 用 Rust 1.100.1 和 Bevy 0.20.1 編譯、測試過。第一次編譯要等一陣子。
+- 用 Rust 1.99.1 和 Bevy 0.20.1 編譯、測試過。第一次編譯要等一陣子。
 - 開起來是主畫面,附近的世界同時在背景載入。按「進入遊戲」開始玩;還沒載入完會先看到進度,好了自己進去。
 - Linux 另外要裝 `libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev`,執行時要 `libxkbcommon-x11-0`。
 
@@ -120,9 +122,9 @@ py trailer/make.py
 <details>
 <summary><b>💾 存檔存在哪裡、怎麼讀網頁版的舊存檔</b></summary>
 
-每 5 秒和關視窗時自動存在 `saves/main/`:改過的區塊一個一個 `c_x_z.bin`,其他是文字檔(`player.txt`、`bag.txt`、`farm.txt`、`pets.txt`、`quests.txt`…)。成就、新手引導和音量存在上一層 `saves/`,所以開新世界也留著。
+每 5 秒和關視窗時自動存在 `saves/main/`:改過的區塊一個一個 `c_x_z.bin`,其他是文字檔(`player.txt`、`bag.txt`、`farm.txt`、`pets.txt`、`quests.txt`…)。成就、新手引導、你的名字、音量、視野角度和按鍵設定存在上一層 `saves/`,所以開新世界也留著。
 
-`saves/` 在執行遊戲的資料夾裡。裝起來的版本(MSIX)在 `C:\Users\你\Saved Games\VOXEL`,解除安裝也會留著。
+`saves/` 在執行遊戲的資料夾裡。裝起來的版本(MSIX)在 `C:\Users\你\Saved Games\VOXEL\saves`,解除安裝也會留著。
 
 讀網頁版的舊存檔:
 
@@ -164,7 +166,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 <details>
 <summary><b>🛠️ 開發:改之前要知道的</b></summary>
 
-- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 76 個檔、39,785 行,`cargo test` 135 個測試(其中 4 個是匯出、量速度用的,要加 `--ignored` 才跑)。
+- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 77 個檔、40,258 行,`cargo test` 137 個測試(其中 4 個是匯出、量速度用的,要加 `--ignored` 才跑)。
 - **`src/` 一個資料夾一類**(下面的表)。程式裡還是寫短名字(`crate::mobs`),由 `main.rs` 轉出。加新檔要改兩個地方:那個資料夾的 `mod.rs` 加 `pub mod`,`main.rs` 的 `use` 加名字。
 
 | 資料夾 | 放什麼 |
@@ -175,7 +177,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 | `mob/` | 怪物和 Boss、寵物和野生動物、村民,和牠們畫在畫面上的樣子 |
 | `item/` | 物品和合成、裝備、職業道具、翅膀、地上的東西、市集 |
 | `play/` | 移動、動手、職業和技能、技能特效、種田、村民任務、成就、新手引導、創造模式 |
-| `gui/` | 主畫面和載入、背包面板和各個分頁、畫面上的字和條、Boss 血條、小地圖 |
+| `gui/` | 主畫面和載入、背包面板和各個分頁、按鍵設定、畫面上的字和條、Boss 血條、小地圖 |
 | `art/` | 方塊材質、物品圖示、作物的圖 |
 | `audio/` | 聲音的譜和播放 |
 | `net/` | 連線的規則和傳輸層(連線頁在 `gui/netui.rs`) |
@@ -213,7 +215,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **連線測試**:兩個電腦版各在自己的資料夾跑,設 `VOXEL_NET_TEST=資料夾`:碼寫到裡面的 `out.txt`、從 `in.txt` 讀對方的碼,放一個空檔 `open` 就開房間。
 - **查卡頓**:`VOXEL_FPS=1 cargo run`,主控台每秒印一行幀數、平均、最慢一幀、超過 33 ms 的幀數。啟動時 `AdapterInfo` 那行是用哪張顯示卡、哪種繪圖介面。
 - **按鍵在 `gui/bind.rs`**:遊戲裡問按了沒用 `Act::Jump.down(&keys)`、`.hit(&keys)`,提示裡的鍵名用 `.name()`,不要直接寫 `KeyCode`。新動作加在 `Act` 和 `ACTS`。
-- **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`title` 主畫面、`loading` 載入中、`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`、`wall`、`flank`、`roar`、`boss`、`petplay`、`shots`、`fly`、`wings`、`blocks`、`shrine`、`shrines`、`nails`…),`VOXEL_WX=0..5` 指定天氣,`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。拍怪物用 `VOXEL_TOD=0.268`,太陽太高會把怪物曬死。
+- **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`title` 主畫面、`loading` 載入中、`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`、`wall`、`flank`、`roar`、`boss`、`petplay`、`shots`、`fly`、`wings`、`blocks`、`shrine`、`shrines`、`nails`、`menu`、`keys`…),`VOXEL_WX=0..5` 指定天氣,`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。拍怪物用 `VOXEL_TOD=0.268`,太陽太高會把怪物曬死。
 
 </details>
 

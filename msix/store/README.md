@@ -92,7 +92,7 @@ Last updated: December 20, 2026
 
 ## 5. Packages
 
-上傳 `target\msix\VOXEL_1.2.0.0_x64.msix`。要先填好 Product identity 的值再打包,不然會被拒。
+上傳 `target\msix\VOXEL_1.2.0.0_x64.msix`。Product identity 的值已經填好了。每次重新送審,版本號都要比上一次高。
 
 ## 6. Store listings(繁體中文)
 
@@ -175,7 +175,7 @@ Last updated: December 20, 2026
 | `05-monsters.png` | 砂婆、天狗、唐傘小僧、石燈籠守衛、幽靈 |
 | `06-pets.png` | 餵牠愛吃的東西,就有機會變成你的寵物 |
 | `07-volcano.png` | 飛到遠方的火山 |
-| `08-bag.png` | 穿上的盔甲和翅膀,會出現在角色身上 |
+| `08-bag.png` | 穿上的盔甲、翅膀和左手的燈籠,會出現在角色身上 |
 
 **Store logos**
 
