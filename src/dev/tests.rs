@@ -2539,10 +2539,10 @@ fn wall_world() -> World {
 fn path_goes_around_a_wall() {
     use crate::path;
     let w = wall_world();
-    let p = path::find(&w, [16, 11, 8], [8, 11, 8]).expect("站得住");
+    let p = path::find(&w, [16, 11, 8], [8, 11, 8], None).expect("站得住");
     assert_eq!(*p.last().unwrap(), [8, 11, 8], "走得到");
     assert!(p.iter().any(|c| c[2] >= 15), "從牆的另一頭繞過去:{p:?}");
-    assert!(!path::direct(&w, [16, 11, 8], [8.5, 11.0, 8.5]), "直直走不過去");
+    assert!(!path::direct(&w, [16, 11, 8], [8.5, 11.0, 8.5], None), "直直走不過去");
     // 牆另一邊的怪物真的繞過來打到你
     let e = env(&w, false, false, &dark);
     let mut mm = Mobs::new(5);
@@ -2560,7 +2560,7 @@ fn path_goes_around_a_wall() {
     for y in 11..=14 {
         w2.set(8, y, 8, STONE);
     }
-    let p2 = path::find(&w2, [16, 11, 8], [8, 15, 8]).unwrap();
+    let p2 = path::find(&w2, [16, 11, 8], [8, 15, 8], None).unwrap();
     let end = *p2.last().unwrap();
     assert!((end[0] - 8).abs() <= 1 && (end[2] - 8).abs() <= 1, "柱子旁邊:{end:?}");
 }
@@ -2817,7 +2817,7 @@ fn path_speed() {
     let mut n = 0;
     for i in 0..200 {
         let a = [1 + (i % 2) * 37, 11, 2 + i % 30];
-        if let Some(p) = path::find(&w, a, [38 - (i % 2) * 37, 11, 30 - i % 25]) {
+        if let Some(p) = path::find(&w, a, [38 - (i % 2) * 37, 11, 30 - i % 25], None) {
             n += p.len();
         }
     }
@@ -3679,6 +3679,146 @@ fn shrine_block_has_a_model_texture_recipe_and_icon() {
     let tex = textures::make();
     let icon = icons::make(&tex);
     assert!(icon.contains_key(&(SHRINE as Id)), "祠有圖示");
+}
+
+// ---- 結界釘 ----
+
+/// 平地(腳在 11)釘幾根釘子
+fn nail_world(nails: &[(i32, i32)]) -> World {
+    let mut w = flat_world(2, 10);
+    for &(x, z) in nails {
+        assert!(w.set(x, 11, z, NAIL));
+    }
+    w
+}
+
+const RING: [(i32, i32); 4] = [(5, 5), (11, 5), (11, 11), (5, 11)];
+
+#[test]
+fn nails_link_into_lines_and_rings() {
+    use crate::ward::LINK;
+    let mut w = nail_world(&[(0, 0)]);
+    assert!(w.wards.lines.is_empty(), "一根不會連");
+    w.set(LINK + 1, 11, 0, NAIL);
+    assert!(w.wards.lines.is_empty(), "太遠不會連");
+    w.set(4, 11, 0, NAIL);
+    assert_eq!(w.wards.lines.len(), 2, "排成一直線:只有線");
+    assert!(!w.wards.sets[0].ring);
+    w.set(4, 11, 5, NAIL);
+    assert!(w.wards.sets[0].ring && w.wards.lines.len() == 4, "四根圍成一圈");
+    assert!(w.wards.inside([4.5, 2.5], 11.0) && !w.wards.inside([4.5, -2.5], 11.0));
+    // 拆掉就斷了
+    w.set(4, 11, 0, AIR);
+    w.set(4, 11, 5, AIR);
+    assert!(w.wards.lines.is_empty());
+    // 存檔讀回來的區塊:重新找出釘子;只卸下不會忘記
+    let w = nail_world(&RING);
+    let mut back = flat_world(2, 10);
+    back.chunks.insert((0, 0), w.chunks[&(0, 0)].clone());
+    back.find_nails((0, 0));
+    assert_eq!(back.wards.lines.len(), 4);
+    back.forget_chunk((0, 0));
+    assert_eq!(back.wards.lines.len(), 4);
+    // 正中央、圈外、角落
+    assert!(back.wards.inside([8.5, 8.5], 11.0) && !back.wards.inside([13.0, 8.5], 11.0));
+    assert!(!back.wards.inside([8.5, 8.5], 30.0), "高空不算");
+}
+
+#[test]
+fn ring_keeps_mobs_out_and_in_but_not_bosses() {
+    let w = nail_world(&RING);
+    // 不讓別的怪物自己生出來:弓手的箭射得進結界
+    let none = |_: f32, _: f32, _: f32| true;
+    let e = Env { no_spawn: &none, ..env(&w, false, false, &dark) };
+    let in_ring = |x: f32, z: f32| w.wards.inside([x, z], 11.0);
+    // 八個方向來的怪物都進不來,你站在中間不會被打到
+    let mut mm = Mobs::new(3);
+    let mut m = mobs::Herd::alone(&mut mm);
+    let k = melee_kind();
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::FRAC_PI_4 + 0.2;
+        m.add(k, [8.5 + a.cos() * 9.0, 11.0, 8.5 + a.sin() * 9.0]);
+    }
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let mut hp = Health::default();
+    run(&mut m, &e, &mut me, &mut hp, 15.0);
+    assert!(m.list.len() >= 8);
+    assert!(m.list.iter().all(|b| !in_ring(b.x, b.z)), "都在圈外");
+    assert_eq!(hp.hp, mobs::HP_MAX);
+    // 站在線旁邊也打不到,打飛也飛不過來
+    me.pos = [10.3, 11.0, 8.5];
+    for i in 0..m.list.len() {
+        m.hurt(i, 0, 30.0, 8.5, &mut Out::default());
+    }
+    run(&mut m, &e, &mut me, &mut hp, 6.0);
+    assert!(m.list.iter().all(|b| !in_ring(b.x, b.z)));
+    assert_eq!(hp.hp, mobs::HP_MAX);
+    // 關在裡面的出不來
+    let mut mm = Mobs::new(4);
+    let mut m = mobs::Herd::alone(&mut mm);
+    let id = m.add(k, [8.5, 11.0, 8.5]);
+    let id = m.list[id].id;
+    let mut me = Player::new([16.5, 11.0, 8.5]);
+    run(&mut m, &e, &mut me, &mut hp, 8.0);
+    let b = m.list.iter().find(|b| b.id == id).unwrap();
+    assert!(in_ring(b.x, b.z) && b.x > 9.5, "追到線前面停住:{} {}", b.x, b.z);
+    // Boss 直接走進來
+    let mut mm = Mobs::new(5);
+    let mut m = mobs::Herd::alone(&mut mm);
+    m.add(Mobs::boss_kind(0), [18.5, 11.0, 8.5]);
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let mut hp = Health::default();
+    run(&mut m, &e, &mut me, &mut hp, 12.0);
+    assert!(hp.hp < mobs::HP_MAX, "Boss 打得到你");
+}
+
+#[test]
+fn mobs_walk_around_a_single_line() {
+    // 兩根只是一條線:怪物從旁邊繞過來;斜的線也一樣
+    for nails in [[(12, 5), (12, 12)], [(10, 5), (14, 11)]] {
+        let w = nail_world(&nails);
+        let e = env(&w, false, false, &dark);
+        let mut mm = Mobs::new(6);
+        let mut m = mobs::Herd::alone(&mut mm);
+        m.add(melee_kind(), [16.5, 11.0, 8.5]);
+        let mut me = Player::new([8.5, 11.0, 8.5]);
+        let mut hp = Health::default();
+        let (mut t, mut out) = (0.0, Out::default());
+        while t < 14.0 {
+            let p = [m.list[0].x, m.list[0].z];
+            m.tick(&e, &mut me, &mut hp, 0.02, &mut out);
+            assert!(!w.wards.between(p, [m.list[0].x, m.list[0].z], 11.0), "穿過線了");
+            t += 0.02;
+        }
+        assert!(hp.hp < mobs::HP_MAX, "繞過來打到你:{} {}", m.list[0].x, m.list[0].z);
+    }
+}
+
+#[test]
+fn animals_stay_in_the_ring_even_flyers() {
+    use crate::pets::{Lead, PETS, Pen, Pets, Sky};
+    let mut w = nail_world(&RING);
+    let day = Sky { dayf: 1.0, sun_el: 1.0, season: 0 };
+    for s in 0..PETS.len() {
+        let mut st = Pets::new(7 + s as u32);
+        let mut pen = Pen::alone(&mut st);
+        let i = pen.add(s, [8.5, 11.0 + PETS[s].fly, 8.5], true);
+        let id = pen.list[i].id;
+        // 拿著牠最愛吃的站在圈外引牠
+        let l = Lead { x: 13.5, y: 11.0, z: 8.5, a: 0.0, fly: false, held: PETS[s].food, dead: false };
+        pet_run(&mut pen, &mut w, &l, &day, 12.0);
+        let p = pen.list.iter().find(|p| p.id == id).expect("還在");
+        assert!(w.wards.inside([p.x, p.z], 11.0), "{} 跑出去了:{} {} {}", PETS[s].n, p.x, p.y, p.z);
+    }
+}
+
+#[test]
+fn nail_block_has_a_recipe_icon_and_name() {
+    use crate::{icons, items, textures};
+    assert!(!solid(NAIL) && draw(NAIL) == Draw::Model && items::placeable(NAIL as Id));
+    assert_eq!((name(NAIL), items::name(NAIL as Id)), ("結界釘", "結界釘"));
+    assert!(items::RECIPES.iter().any(|r| r.out == (NAIL as Id, 4)));
+    assert!(icons::make(&textures::make()).contains_key(&(NAIL as Id)));
 }
 
 // ---- 背景存檔、載入、主畫面 ----

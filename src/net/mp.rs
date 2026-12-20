@@ -19,7 +19,7 @@ use crate::world::{CH, CW, Chunk, ChunkPos, World};
 use crate::{Game, Me};
 
 /// 連線的版本:不一樣就不讓連(訊息的意思可能變了)
-pub const VER: i64 = 14;
+pub const VER: i64 = 15;
 /// 一個房間最多幾個人(連房主)
 pub const MAX: usize = 8;
 /// 一則方塊變更最多幾格(訊息要小於 64 KB)
@@ -2492,6 +2492,7 @@ fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, f: &Value, wi
         g.world.forget_chunk(cp);
     }
     g.world.chunks.clear();
+    g.world.clear_nails();
     g.world.remesh.clear();
     g.chunks.torch.clear();
     g.chunks.loads.clear();

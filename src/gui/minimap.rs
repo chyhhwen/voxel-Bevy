@@ -128,7 +128,7 @@ pub fn setup(commands: &mut Commands, images: &mut Assets<Image>, pix: &[u8]) {
 
 /// 一格最上面的方塊(玻璃看穿過去)
 fn column_top(at: impl Fn(i32) -> u8) -> (i32, u8) {
-    (0..CH).rev().map(|y| (y, at(y))).find(|&(_, b)| !matches!(b, AIR | TORCH | GLASS)).unwrap_or((0, AIR))
+    (0..CH).rev().map(|y| (y, at(y))).find(|&(_, b)| !matches!(b, AIR | TORCH | NAIL | GLASS)).unwrap_or((0, AIR))
 }
 
 /// 地圖上一格的顏色。整直排都在同一個區塊,所以區塊只查一次:往下每看一格都問世界「這是哪個區塊」的話,

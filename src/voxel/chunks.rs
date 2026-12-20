@@ -48,6 +48,7 @@ fn read_chunk(dir: &std::path::Path, tg: &terrain::Gen, cp: ChunkPos) -> world::
 /// 讀好的區塊放進世界,叫它和旁邊的重畫
 fn add_chunk(world: &mut World, ch: &mut Chunks, cp: ChunkPos, chunk: world::Chunk) {
     world.chunks.insert(cp, chunk);
+    world.find_nails(cp);
     world.wake_chunk(cp);
     mark_around(world, ch, cp);
 }
@@ -67,6 +68,7 @@ pub(crate) fn put_chunk(world: &mut World, ch: &mut Chunks, cp: ChunkPos, chunk:
         world.forget_chunk(cp);
     }
     world.chunks.insert(cp, chunk);
+    world.find_nails(cp);
     mark_around(world, ch, cp);
 }
 

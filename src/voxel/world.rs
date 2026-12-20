@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::block::*;
 use crate::items::{CHEST_SLOTS, Slot};
+use crate::ward::Wards;
 
 pub const CW: i32 = 16; // 區塊寬(x、z)
 pub const CH: i32 = 64; // 世界高(y),跟網頁版一樣
@@ -79,6 +80,10 @@ pub struct World {
     rng: u32,
     /// 放下(true)或拿掉(false)的祠:shrine::tick 拿去改清單
     pub shrine_ev: Vec<([i32; 3], bool)>,
+    /// 每個區塊裡的結界釘。區塊卸下後還記著(圈有一半在遠處時才不會斷掉),載回來時重新找
+    nails: HashMap<ChunkPos, Vec<[i32; 3]>>,
+    /// 結界釘連成的線和圈
+    pub wards: Wards,
 }
 
 const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -132,6 +137,14 @@ impl World {
         let old = c.blocks[i];
         if old != id && (old == SHRINE || id == SHRINE) {
             self.shrine_ev.push(([x, y, z], id == SHRINE));
+        }
+        if old != id && (old == NAIL || id == NAIL) {
+            let l = self.nails.entry(cp).or_default();
+            l.retain(|c| *c != [x, y, z]);
+            if id == NAIL {
+                l.push([x, y, z]);
+            }
+            self.link_nails();
         }
         let Some(c) = self.chunks.get_mut(&cp) else { return false };
         c.blocks[i] = id;
@@ -278,6 +291,29 @@ impl World {
         }
         self.poke_one((x, y - 1, z));
         self.poke_one((x, y + 1, z));
+    }
+    fn link_nails(&mut self) {
+        self.wards = Wards::link(self.nails.values().flatten().copied());
+    }
+    /// 剛放進世界的區塊:找出裡面的結界釘
+    pub fn find_nails(&mut self, cp: ChunkPos) {
+        let Some(c) = self.chunks.get(&cp) else { return };
+        let at = |i: usize| {
+            let i = i as i32;
+            [cp.0 * CW + i % CW, i / (CW * CW), cp.1 * CW + (i / CW) % CW]
+        };
+        let l: Vec<[i32; 3]> = c.blocks.iter().enumerate().filter(|&(_, &b)| b == NAIL).map(|(i, _)| at(i)).collect();
+        let old = self.nails.remove(&cp).unwrap_or_default();
+        if l.is_empty() && old.is_empty() {
+            return;
+        }
+        self.nails.insert(cp, l);
+        self.link_nails();
+    }
+    /// 換世界:釘子全部忘掉
+    pub fn clear_nails(&mut self) {
+        self.nails.clear();
+        self.wards = Wards::default();
     }
     /// 剛載入的區塊:流動中的液體要重新檢查源頭還在不在
     pub fn wake_chunk(&mut self, cp: ChunkPos) {

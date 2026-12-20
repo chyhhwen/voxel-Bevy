@@ -441,6 +441,25 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
     ] {
         m.insert(item, shape_icon(tex, id));
     }
+    // 結界釘:釘頭、朱紅繩、往下變尖
+    m.insert(
+        NAIL as Id,
+        sprite(|s| {
+            for x in 5..11 {
+                s.set(x as f32, 2.0, [176.0, 180.0, 190.0]);
+                s.set(x as f32, 3.0, [128.0, 132.0, 142.0]);
+            }
+            for y in 4..14 {
+                s.set(7.0, y as f32, [150.0, 154.0, 164.0]);
+                s.set(8.0, y as f32, [98.0, 102.0, 112.0]);
+            }
+            s.set(7.0, 14.0, [120.0, 124.0, 134.0]);
+            for x in 6..10 {
+                s.set(x as f32, 6.0, [214.0, 62.0, 42.0]);
+                s.set(x as f32, 7.0, [172.0, 44.0, 32.0]);
+            }
+        }),
+    );
     // 竹燈籠:竹竿、和紙燈箱、竹皮小屋頂
     m.insert(
         TORCH as Id,

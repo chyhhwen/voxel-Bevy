@@ -48,6 +48,14 @@ pub fn cell_of(w: &World, p: [f32; 3]) -> Option<[i32; 3]> {
     (0..4).map(|k| y - k).find(|&yy| stand(w, x, yy, z)).map(|yy| [x, yy, z])
 }
 
+/// 從 a 走到 b 會不會被結界擋住。at:怪物真正的位置,起點 a 那格用它算(格子中心可能在線的另一邊);
+/// None = 不管結界(Boss)
+fn warded(w: &World, at: Option<[f32; 2]>, start: [i32; 3], a: [i32; 3], b: [i32; 3]) -> bool {
+    let Some(at) = at else { return false };
+    let mid = |c: [i32; 3]| [c[0] as f32 + 0.5, c[2] as f32 + 0.5];
+    w.wards.blocks(if a == start { at } else { mid(a) }, mid(b), b[1] as f32)
+}
+
 fn key(c: [i32; 3]) -> i64 {
     ((c[0] as i64 & 0xfffff) << 40) | ((c[1] as i64 & 0xfffff) << 20) | (c[2] as i64 & 0xfffff)
 }
@@ -57,8 +65,8 @@ fn h(a: [i32; 3], b: [i32; 3]) -> f32 {
     dx.max(dz) + 0.414 * dx.min(dz)
 }
 
-/// 從 a 走到 b 的路(不含 a;最後一格是 b,走不到就是離 b 最近的那格)。None:a 站不住
-pub fn find(w: &World, a: [i32; 3], b: [i32; 3]) -> Option<Vec<[i32; 3]>> {
+/// 從 a 走到 b 的路(不含 a;最後一格是 b,走不到就是離 b 最近的那格)。None:a 站不住。at 見 `warded`
+pub fn find(w: &World, a: [i32; 3], b: [i32; 3], at: Option<[f32; 2]>) -> Option<Vec<[i32; 3]>> {
     if !stand(w, a[0], a[1], a[2]) {
         return None;
     }
@@ -99,6 +107,9 @@ pub fn find(w: &World, a: [i32; 3], b: [i32; 3]) -> Option<Vec<[i32; 3]>> {
                 }
             };
             let nc = [nx, ny, nz];
+            if warded(w, at, a, c, nc) {
+                continue;
+            }
             let mut cost = if dx != 0 && dz != 0 { 1.414 } else { 1.0 };
             if ny > c[1] {
                 cost += 1.0;
@@ -120,11 +131,11 @@ pub fn find(w: &World, a: [i32; 3], b: [i32; 3]) -> Option<Vec<[i32; 3]>> {
         c = seen[&key(c)].1;
     }
     out.reverse();
-    Some(simplify(w, a, out))
+    Some(simplify(w, a, out, at))
 }
 
 /// 拿掉同一方向、同一層的中間格(怪物直直走過去),只留轉彎和上下的地方
-fn simplify(w: &World, a: [i32; 3], p: Vec<[i32; 3]>) -> Vec<[i32; 3]> {
+fn simplify(w: &World, a: [i32; 3], p: Vec<[i32; 3]>, at: Option<[f32; 2]>) -> Vec<[i32; 3]> {
     let mut out: Vec<[i32; 3]> = vec![];
     let mut from = a;
     for (i, &c) in p.iter().enumerate() {
@@ -135,7 +146,7 @@ fn simplify(w: &World, a: [i32; 3], p: Vec<[i32; 3]>) -> Vec<[i32; 3]> {
         }
         let nx = p[i + 1];
         // 下一格能從 from 直直走到(同一層、中間每格都站得住)就跳過 c
-        if !straight(w, from, nx) {
+        if !straight(w, from, nx) || warded(w, at, a, from, nx) {
             out.push(c);
             from = c;
         }
@@ -165,8 +176,11 @@ pub fn straight(w: &World, a: [i32; 3], b: [i32; 3]) -> bool {
     true
 }
 
-/// 直直走得過去嗎(每一步最多爬 1 格、掉 3 格,不碰岩漿):可以就不用找路
-pub fn direct(w: &World, a: [i32; 3], b: [f32; 3]) -> bool {
+/// 直直走得過去嗎(每一步最多爬 1 格、掉 3 格,不碰岩漿、不跨過結界):可以就不用找路
+pub fn direct(w: &World, a: [i32; 3], b: [f32; 3], at: Option<[f32; 2]>) -> bool {
+    if at.is_some_and(|at| w.wards.blocks(at, [b[0], b[2]], a[1] as f32)) {
+        return false;
+    }
     let (ax, az) = (a[0] as f32 + 0.5, a[2] as f32 + 0.5);
     let len = (b[0] - ax).hypot(b[2] - az);
     let n = (len * 2.0).ceil() as i32;

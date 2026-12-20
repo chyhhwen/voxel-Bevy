@@ -915,14 +915,23 @@ fn time_ok(t: Time, sky: &Sky) -> bool {
 fn pet_hits(w: &World, p: &Pet) -> bool {
     body_hits(w, p.x, p.y, p.z, p.r(), p.h())
 }
-fn pet_move(w: &World, p: &mut Pet, dx: f32, dy: f32, dz: f32) {
+/// 回傳有沒有被結界的線擋住
+fn pet_move(w: &World, p: &mut Pet, dx: f32, dy: f32, dz: f32) -> bool {
     let (r, ht) = (p.r(), p.h());
+    let (x0, z0) = (p.x, p.z);
+    let mut held = false;
     p.x += dx;
-    if body_hits(w, p.x, p.y, p.z, r, ht) {
+    if w.wards.blocks([x0, z0], [p.x, z0], p.y) {
+        p.x = x0;
+        held = true;
+    } else if body_hits(w, p.x, p.y, p.z, r, ht) {
         p.x -= dx;
     }
     p.z += dz;
-    if body_hits(w, p.x, p.y, p.z, r, ht) {
+    if w.wards.blocks([p.x, z0], [p.x, p.z], p.y) {
+        p.z = z0;
+        held = true;
+    } else if body_hits(w, p.x, p.y, p.z, r, ht) {
         p.z -= dz;
     }
     p.y += dy;
@@ -942,6 +951,7 @@ fn pet_move(w: &World, p: &mut Pet, dx: f32, dy: f32, dz: f32) {
     } else {
         p.gr = false;
     }
+    held
 }
 /// 會飛的底下第一個實心(或水)的面
 fn ground_below(w: &World, p: &Pet) -> f32 {
@@ -1081,9 +1091,12 @@ fn step(w: &World, p: &mut Pet, h: f32, gx: f32, gz: f32, speed: f32, look: Opti
     }
     let (ox, oz) = (p.x, p.z);
     let vy = p.vy;
-    pet_move(w, p, vx * h, vy * h, vz * h);
+    let held = pet_move(w, p, vx * h, vy * h, vz * h);
+    if held {
+        p.goal = None; // 走到結界邊:換個地方走
+    }
     let moved = (p.x - ox).hypot(p.z - oz);
-    if go && moved < speed * k * h * 0.5 {
+    if go && !held && moved < speed * k * h * 0.5 {
         // 有東西擋著:跳上去或繞過去(會飛的往上)
         if d.fly > 0.0 {
             p.lift = (p.lift + 5.0 * h).min(7.0);
@@ -1150,6 +1163,9 @@ impl Pen<'_> {
                 continue;
             }
             let (y, hab) = habitat_at(w, x, z);
+            if w.wards.inside([x as f32 + 0.5, z as f32 + 0.5], y as f32 + 1.0) {
+                continue; // 結界裡面不會冒出來
+            }
             if hab == 0 || y >= CH - 4 || solid(w.get(x, y + 1, z)) || solid(w.get(x, y + 2, z)) {
                 continue;
             }

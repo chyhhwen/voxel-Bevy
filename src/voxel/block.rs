@@ -57,8 +57,10 @@ pub const BAMBOO: u8 = 86;
 pub const SUGI: u8 = 87;
 /// 祠:石頭底座上的朱紅小屋頂,對它右鍵傳送到另一座祠(shrine.rs)
 pub const SHRINE: u8 = 88;
+/// 結界釘:釘在地上,8 格內的連成線、圍成圈,擋住怪物和動物(ward.rs)
+pub const NAIL: u8 = 89;
 /// 最後一個方塊編號(之後到作物之前的編號都當空氣)
-pub const LAST: u8 = SHRINE;
+pub const LAST: u8 = NAIL;
 /// 作物格:128 + 作物*4 + 階段(第 5 段才會用到)
 pub const CROP0: u8 = 128;
 
@@ -109,12 +111,12 @@ pub fn is_liquid(b: u8) -> bool {
     b == WATER || b == LAVA
 }
 
-/// 擋住身體的方塊(網頁版的 SOLID)。作物、火把、水、雜草、芒草、床、蛋、燈籠、灑水器、岩漿不擋。
+/// 擋住身體的方塊(網頁版的 SOLID)。作物、火把、結界釘、水、雜草、芒草、床、蛋、燈籠、灑水器、岩漿不擋。
 pub fn solid(b: u8) -> bool {
     if b == AIR || b >= CROP0 {
         return false;
     }
-    !matches!(b, TORCH | WATER | TALL | SUSUKI | SPRINK | SPRINK2 | BED | 22..=24 | LANTERN | LAVA)
+    !matches!(b, TORCH | WATER | TALL | SUSUKI | SPRINK | SPRINK2 | BED | 22..=24 | LANTERN | LAVA | NAIL)
 }
 
 /// 方塊只佔一部分:1 斜坡、2 下半磚、3 上半磚、0 整格(或沒有)
@@ -192,7 +194,7 @@ pub fn draw(b: u8) -> Draw {
         WATER | LAVA => Draw::Liquid,
         TALL | SUSUKI => Draw::Cross,
         _ if b >= CROP0 => Draw::Cross,
-        TORCH | LANTERN | TOURO | SHRINE | BED | SPRINK | SPRINK2 | 22..=24 => Draw::Model,
+        TORCH | NAIL | LANTERN | TOURO | SHRINE | BED | SPRINK | SPRINK2 | 22..=24 => Draw::Model,
         _ if is_chest(b) => Draw::Model,
         _ if shape(b) != 0 => Draw::Shape,
         _ if b > LAST => Draw::None,
@@ -257,6 +259,7 @@ pub fn name(b: u8) -> &'static str {
         BAMBOO => "竹子",
         SUGI => "杉葉",
         SHRINE => "祠",
+        NAIL => "結界釘",
         _ => "空氣",
     }
 }

@@ -341,6 +341,21 @@ pub(crate) fn screenshot_and_quit(
                 set_open_demo(&mut inv, &mut cursor);
                 inv.page = jobs::Page::Talk(0);
             }
+            // nails:面前圍一圈結界(五根),右邊兩根連成線
+            if want.split(',').any(|x| x == "nails") {
+                let p = me.body.pos;
+                let l = look[0].hypot(look[2]).max(1e-6);
+                let (fx, fz) = (look[0] / l, look[2] / l);
+                let ring = (0..5).map(|i| (i as f32 / 5.0 * std::f32::consts::TAU).sin_cos()).map(|(s, c)| (9.0 + c * 3.5, s * 3.5));
+                for (f, r) in ring.chain([(4.0, 13.0), (9.0, 13.0)]) {
+                    let (x, z) = ((p[0] + fx * f - fz * r).floor() as i32, (p[2] + fz * f + fx * r).floor() as i32);
+                    let mut y = world::CH - 2;
+                    while y > 0 && !block::solid(g.world.get(x, y, z)) {
+                        y -= 1;
+                    }
+                    g.world.set(x, y + 1, z, block::NAIL);
+                }
+            }
             // shrine:面前和左右遠一點各擺一座祠;shrines:再打開面前那座的清單
             if want.split(',').any(|x| x == "shrine" || x == "shrines") {
                 let p = me.body.pos;

@@ -847,18 +847,27 @@ pub fn body_hits(w: &World, x: f32, y: f32, z: f32, r: f32, ht: f32) -> bool {
 }
 
 /// 一軸一軸走,撞牆就停(也停住被打飛);往下撞到就站上去。回傳橫的被牆擋掉多少
-/// (不能拿走了多遠去推算:離原點一千格以外 f32 的誤差就會被當成撞牆,在平地上亂跳)
+/// (不能拿走了多遠去推算:離原點一千格以外 f32 的誤差就會被當成撞牆,在平地上亂跳)。
+/// 結界的線也過不去(Boss 除外),但不算撞牆:不會一直對著線跳
 fn body_move(w: &World, m: &mut Mob, dx: f32, dy: f32, dz: f32) -> f32 {
     let (r, ht) = (0.3, 1.6);
     let mut lost = 0.0;
+    let warded = m.kind().boss.is_none() && !w.wards.lines.is_empty();
+    let (x0, z0) = (m.x, m.z);
     m.x += dx;
-    if body_hits(w, m.x, m.y, m.z, r, ht) {
+    if warded && w.wards.blocks([x0, z0], [m.x, z0], m.y) {
+        m.x = x0;
+        m.kx = 0.0;
+    } else if body_hits(w, m.x, m.y, m.z, r, ht) {
         m.x -= dx;
         m.kx = 0.0;
         lost += dx.abs();
     }
     m.z += dz;
-    if body_hits(w, m.x, m.y, m.z, r, ht) {
+    if warded && w.wards.blocks([m.x, z0], [m.x, m.z], m.y) {
+        m.z = z0;
+        m.kz = 0.0;
+    } else if body_hits(w, m.x, m.y, m.z, r, ht) {
         m.z -= dz;
         m.kz = 0.0;
         lost += dz.abs();
@@ -1248,7 +1257,8 @@ impl<'a> Herd<'a> {
             if y < 0 || (env.torch)(x, y, z) > 6 || is_liquid(w.get(x, y, z)) || shape(w.get(x, y - 1, z)) != 0 {
                 continue;
             }
-            if (env.no_spawn)(x as f32 + 0.5, y as f32, z as f32 + 0.5) {
+            // 結界裡面不會生怪物
+            if (env.no_spawn)(x as f32 + 0.5, y as f32, z as f32 + 0.5) || w.wards.inside([x as f32 + 0.5, z as f32 + 0.5], y as f32) {
                 continue;
             }
             let reg = (env.region)(x, z) as i8;
@@ -1653,6 +1663,9 @@ impl<'a> Herd<'a> {
                 let angry = if m.rg { 1.3 } else { 1.0 };
                 let eye = [m.x, m.y + 1.5, m.z];
                 let aim = [tp[0], tp[1] + 1.2, tp[2]];
+                // 中間隔著結界的線:近戰打不到,要繞過去(Boss 不管)
+                let sealed = kd.boss.is_none() && w.wards.between([m.x, m.z], [tp[0], tp[2]], m.y);
+                let at = kd.boss.is_none().then_some([m.x, m.z]);
                 let los = kd.shoot > 0 && !line_blocked(w, eye, aim);
                 // 要走去哪、多快(負的 = 往後退)、要不要橫著走
                 let mut goal = tp;
@@ -1672,7 +1685,7 @@ impl<'a> Herd<'a> {
                         side = m.sf.signum();
                         kd.sp * 0.6
                     }
-                } else if d > 1.4 * kd.sx {
+                } else if d > 1.4 * kd.sx || sealed {
                     kd.sp
                 } else {
                     0.0
@@ -1689,19 +1702,19 @@ impl<'a> Herd<'a> {
                 }
                 // 找路:直直走不過去(牆、坑、岩漿)就繞;很近了就直接撲過去
                 m.pt -= h;
-                if sp <= 0.0 || side != 0.0 || d < 2.2 {
+                if sp <= 0.0 || side != 0.0 || (d < 2.2 && !sealed) {
                     m.wp.clear();
                 } else if m.pt <= 0.0 && m.gr && finds < 3 {
                     m.pt = 0.5 + r0 * 0.3;
                     m.wp.clear();
                     if let Some(c) = path::cell_of(w, [m.x, m.y, m.z])
-                        && !path::direct(w, c, goal)
+                        && !path::direct(w, c, goal, at)
                     {
                         finds += 1;
                         let gc = path::cell_of(w, goal)
                             .or_else(|| path::cell_of(w, tp))
                             .unwrap_or([tp[0].floor() as i32, tp[1].floor() as i32, tp[2].floor() as i32]);
-                        if let Some(p) = path::find(w, c, gc) {
+                        if let Some(p) = path::find(w, c, gc, at) {
                             m.wp = p.iter().map(|q| [q[0] as f32 + 0.5, q[1] as f32, q[2] as f32 + 0.5]).collect();
                         }
                     }
@@ -1761,7 +1774,7 @@ impl<'a> Herd<'a> {
                         m.at = 0.35;
                         shot = Some((eye, aim, m.dmg(kd.shoot)));
                     }
-                } else if d < 1.5 * kd.sx && dy.abs() < 2.0 && m.ck == 0.0 && m.rr <= 0.0 {
+                } else if d < 1.5 * kd.sx && !sealed && dy.abs() < 2.0 && m.ck == 0.0 && m.rr <= 0.0 {
                     m.ck = 1.0;
                     m.at = 0.35;
                     match ti {
@@ -1829,7 +1842,7 @@ impl<'a> Herd<'a> {
                         }
                         let a = self.rnd() * std::f32::consts::TAU;
                         let (x, y, z) = (mx_ + a.cos() * 2.2, my_ + 0.2, mz_ + a.sin() * 2.2);
-                        if !body_hits(w, x, y, z, 0.3, 1.6) {
+                        if !body_hits(w, x, y, z, 0.3, 1.6) && !w.wards.between([mx_, mz_], [x, z], my_) {
                             self.add(k, [x, y, z]);
                             out.puffs.push(Puff::new([x, y + 1.0, z], b.fx, 8, 0.8, 1.8));
                             n += 1;

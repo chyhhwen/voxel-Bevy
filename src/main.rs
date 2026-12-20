@@ -30,7 +30,7 @@ use place::{arena, build, dungeon, shrine, sites};
 use play::{act, creative, farm, fx, jobs, prog, rpg, tutorial, village, walk};
 use sky::{daynight, weather};
 use storage::{save, savegame, websave};
-use voxel::{block, chunks, edit, light, mesh, path, physics, terrain, world};
+use voxel::{block, chunks, edit, light, mesh, path, physics, terrain, ward, world};
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -477,6 +477,7 @@ fn main() {
                     minimap::toggle,
                     minimap::draw,
                     jobs::draw_fx,
+                    fx::draw_wards,
                     jobs::hud,
                     weather::update,
                     autosave,

@@ -419,7 +419,22 @@ pub(crate) fn interact(
         inv.show_hint(format!("祠最多 {} 座,先拆掉一座再放", shrine::MAX), 2.0);
         return;
     }
+    let nail = held == block::NAIL as Id;
+    if nail && !block::solid(g.world.get(o.prev[0], o.prev[1] - 1, o.prev[2])) {
+        inv.show_hint("結界釘要釘在地上", 1.5);
+        return;
+    }
     if items::placeable(held) && edit::place(&mut g.world, &me.body, &o, held as u8, look) {
+        if nail {
+            inv.show_hint(
+                match g.world.wards.set_of(o.prev) {
+                    Some(s) if s.ring => "結界圍好了:怪物和動物進不來也出不去(擋不住 Boss)".to_string(),
+                    Some(s) if s.nails.len() > 1 => "連成一條線了".to_string(),
+                    _ => format!("{} 格內再釘一根,就會連成線", ward::LINK),
+                },
+                2.0,
+            );
+        }
         g.sfx.at(sound::Snd::Place, mid(o.prev));
         inv.take_held();
         inv.swing = 0.18;

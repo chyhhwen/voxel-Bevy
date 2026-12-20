@@ -116,6 +116,21 @@ impl Fx {
     }
 }
 
+/// 結界釘之間的線:一條亮的,上面兩條淡的,慢慢一明一暗。太遠的不畫
+pub fn draw_wards(world: Res<crate::World>, time: Res<Time>, me: Single<&crate::Me>, mut gizmos: Gizmos) {
+    let eye = Vec3::from_array(me.body.pos);
+    let pulse = 0.8 + 0.2 * (time.elapsed_secs() * 2.2).sin();
+    for l in &world.wards.lines {
+        let (a, b) = (Vec3::from_array(l.a), Vec3::from_array(l.b));
+        if a.distance(eye).min(b.distance(eye)) > 64.0 {
+            continue;
+        }
+        for (y, c, k) in [(0.5, 0xff5a3c, 1.0), (0.54, 0xffd766, 0.9), (1.0, 0xffd766, 0.45), (1.5, 0xffd766, 0.2)] {
+            gizmos.line(a + Vec3::Y * y, b + Vec3::Y * y, rgb(c).with_alpha(k * pulse));
+        }
+    }
+}
+
 #[derive(Component)]
 pub struct FxPart;
 

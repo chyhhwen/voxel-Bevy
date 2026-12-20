@@ -150,6 +150,7 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     put(LANTERN, b("紙燈籠", 0.3, None, 0, 0, 8));
     put(TOURO, b("石燈籠", 1.5, Some(Pick), 1, 0, 20));
     put(SHRINE, b("祠", 1.5, Some(Pick), 1, 0, 40));
+    put(NAIL, b("結界釘", 0.2, None, 0, 0, 4));
     put(SLAB_ROOF, b("屋瓦半磚", 0.7, Some(Pick), 0, 0, 1));
     put(SLAB_WOOD, b("木板半磚", 0.6, Some(Axe), 0, 0, 1));
     put(SLAB_ROOF_T, b("屋瓦半磚", 0.7, Some(Pick), 0, SLAB_ROOF as Id, 1));
@@ -523,6 +524,7 @@ pub static RECIPES: LazyLock<Vec<Recipe>> = LazyLock::new(|| {
         r(&[(shoji, 1), (torch, 1)], (LANTERN as Id, 1)),
         r(&[(stone, 4), (torch, 1)], (TOURO as Id, 1)),
         r(&[(stone, 4), (wood, 2), (IRON_INGOT, 1)], (SHRINE as Id, 1)),
+        r(&[(IRON_INGOT, 1), (DARK_CORE, 1)], (NAIL as Id, 4)),
         // 職業(第 4 段)
         r(&[(STICK, 2), (COAL_ITEM, 1)], (STAFF, 1)),
         r(&[(IRON_INGOT, 3), (plank, 4)], (BOOK0, 1)),
@@ -857,6 +859,7 @@ fn how0(id: Id) -> String {
         SHOJI => "半透明的紙門窗,光透得過:晚上屋裡點燈,從外面看得到",
         LANTERN | TOURO => "右鍵放下,會發光",
         SHRINE => "放在地上。對祠右鍵,挑另一座祠傳送過去,每次 10 點魔力;大家共用同一份清單,最多 16 座",
+        NAIL => "釘在地上,8 格內的會自動相連:兩根連成一條線,三根以上圍成一圈小結界。怪物和動物進不來也出不去,人可以走;擋不住 Boss 和箭",
         ROOF => "方塊:蓋在屋脊上;也能做成屋瓦斜坡和半磚",
         _ if placeable(id) => "方塊:右鍵放下",
         _ => "",
