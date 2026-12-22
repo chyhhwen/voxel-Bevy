@@ -30,7 +30,7 @@ pub const LAVA_BUCKET: Id = 164;
 pub const ROD: Id = 165;
 /// 魚餌(fish.rs 的 BAITS):170 蚯蚓、171 螢光餌
 pub const BAIT0: Id = 170;
-/// 各區域怪物掉的素材(850 + 區域):破傘紙、天狗羽、砂丘琥珀、熔岩核心、寒冰結晶
+/// 各區域怪物掉的素材(850 + 區域):破傘紙、天狗羽、砂丘琥珀、熔岩核心、寒冰結晶;855 是地底妖怪掉的冥骨
 pub const MAT0: Id = 850;
 /// 錫杖(陰陽師)、技能書(四本,順序:武士、弓手、陰陽師、式神使)、修練卷軸
 pub const STAFF: Id = 800;
@@ -40,11 +40,16 @@ pub const SCROLL2: Id = 821;
 /// Boss 召喚石(860 + 區域):在那一區的祭壇旁邊右鍵叫出牠的 Boss(arena.rs)
 pub const BOSS0: Id = 860;
 pub const BOSS_N: [&str; 5] = ["大唐傘", "大天狗", "土蜘蛛", "輪入道", "雪女"];
-/// 怪物召喚符(870 + mobs::KINDS 的第幾種,只有一般怪物):右鍵叫出一隻。只在創造模式的目錄裡,做不出來也撿不到
+/// 怪物召喚符(只有一般怪物):右鍵叫出一隻。只在創造模式的目錄裡,做不出來也撿不到。
+/// 地面上的九種是 870–878;880 起是翅膀,所以後來加的(mobs::KINDS 14 起)從 886 接著排
 pub const MOB0: Id = 870;
+/// 叫第 k 種怪物的召喚符
+pub fn mob_charm(k: usize) -> Id {
+    if k < 9 { MOB0 + k as Id } else { 886 + (k - 14) as Id }
+}
 /// 召喚符叫的是第幾種怪物
 pub fn mob_index(id: Id) -> Option<usize> {
-    (MOB0..MOB0 + crate::mobs::NORMAL as Id).contains(&id).then(|| (id - MOB0) as usize)
+    crate::mobs::normals().find(|&k| mob_charm(k) == id)
 }
 /// 藍圖(700 + k):一次蓋好一棟建築;名字和市集價格
 pub const BP0: Id = 700;
@@ -53,7 +58,7 @@ pub fn bp_index(id: Id) -> Option<usize> {
     (BP0..BP0 + BP_LIST.len() as Id).contains(&id).then(|| (id - BP0) as usize)
 }
 pub const BP_LIST: [(&str, u32); 5] = [("鳥居", 250), ("枯山水庭園", 400), ("民家", 900), ("神社", 1600), ("五重塔", 4200)];
-pub const MATS: [(&str, u32); 5] = [("破傘紙", 8), ("天狗羽", 20), ("砂丘琥珀", 20), ("熔岩核心", 30), ("寒冰結晶", 30)];
+pub const MATS: [(&str, u32); 6] = [("破傘紙", 8), ("天狗羽", 20), ("砂丘琥珀", 20), ("熔岩核心", 30), ("寒冰結晶", 30), ("冥骨", 35)];
 /// 兩種斜坡物品:放下去才決定是哪一塊(方向、轉角)
 pub const STEEP: Id = slope_id(0, 0, 0) as Id;
 pub const GENTLE: Id = slope_id(1, 0, 0) as Id;
@@ -238,8 +243,8 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     for (r, n) in BOSS_N.iter().enumerate() {
         it.insert(BOSS0 + r as Id, m(&format!("{n}召喚石"), 16, 40 + 20 * r as u32));
     }
-    for (k, kd) in crate::mobs::KINDS[..crate::mobs::NORMAL].iter().enumerate() {
-        it.insert(MOB0 + k as Id, m(&format!("{}召喚符", kd.n), 16, 0));
+    for k in crate::mobs::normals() {
+        it.insert(mob_charm(k), m(&format!("{}召喚符", crate::mobs::KINDS[k].n), 16, 0));
     }
     for (k, (n, _)) in BP_LIST.iter().enumerate() {
         it.insert(BP0 + k as Id, m(&format!("{n}藍圖"), 16, 0));
@@ -870,6 +875,9 @@ fn how0(id: Id) -> String {
     }
     if let Some(k) = mob_index(id) {
         return format!("右鍵在面前叫出一隻{}。叫出來的不怕太陽,創造模式的人也追(打不痛)", crate::mobs::KINDS[k].n);
+    }
+    if id == MAT0 + 5 {
+        return "地底 0 以下的骨武者、鬼火、黃泉醜女掉的素材,可以賣錢".into();
     }
     if (MAT0..MAT0 + 5).contains(&id) {
         let k = (id - MAT0) as usize;

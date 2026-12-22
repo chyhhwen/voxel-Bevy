@@ -1223,6 +1223,129 @@ fn mobs_spawn_only_in_the_dark_at_night() {
     assert!(m.list.is_empty());
 }
 
+/// 地底專屬的妖怪:只在 0 以下生、地區的怪物不下來;黃泉醜女更深才有;−32 以下更硬。編號接在 Boss 後面,舊存檔的數字不動
+#[test]
+fn deep_yokai_live_only_below_zero() {
+    use mobs::YOMI;
+    assert!((0..9).all(|k| KINDS[k].boss.is_none() && KINDS[k].reg != YOMI) && (9..14).all(|k| KINDS[k].boss.is_some() && KINDS[k].reg == k as i8 - 9));
+    assert_eq!(rpg::KILL_XP.len(), KINDS.len());
+    let hag = KINDS.iter().position(|k| k.n == "黃泉醜女").unwrap();
+    // 三層一樣大的空洞:0 以上、−12、−40
+    let mut w = flat_world(3, 30);
+    for f in [16, -12, -40] {
+        for x in -30..=30 {
+            for z in -30..=30 {
+                for y in f..f + 4 {
+                    w.set(x, y, z, AIR);
+                }
+                w.set(x, f - 1, z, STONE);
+            }
+        }
+    }
+    let e = env(&w, true, false, &dark);
+    let mut seen = [[0u32; 17]; 3];
+    for (i, f) in [16, -12, -40].into_iter().enumerate() {
+        for s in 0..60 {
+            let mut mm = Mobs::new(s * 77 + 5);
+            let mut m = mobs::Herd::alone(&mut mm);
+            for _ in 0..40 {
+                m.spawn(&e, [8.5, f as f32, 8.5], true);
+            }
+            for q in &m.list {
+                assert_eq!(q.y, f as f32);
+                seen[i][q.k] += 1;
+                assert_eq!(q.mx, if i == 2 { (KINDS[q.k].hp as f32 * 1.5).round() as i32 } else { KINDS[q.k].hp });
+            }
+        }
+    }
+    println!("生出來的(0 以上、−12、−40):{seen:?}");
+    let of = |i: usize, reg: i8| (0..17).filter(|&k| KINDS[k].reg == reg).map(|k| seen[i][k]).sum::<u32>();
+    assert!(of(0, YOMI) == 0 && of(0, 0) > 0, "0 以上照舊");
+    for i in [1, 2] {
+        assert!(of(i, 0) == 0 && of(i, -1) > 0 && of(i, YOMI) > of(i, -1), "地底的妖怪比較多");
+    }
+    assert!(seen[1][hag] == 0 && seen[2][hag] > 0);
+}
+
+/// 真的地形裡,站在洞穴裡一分鐘(24 次)生得出幾隻
+#[test]
+fn caves_do_fill_with_yokai() {
+    let g = terrain::Gen::new(crate::SEED);
+    let w = area(&g, -70, -100, 72);
+    let e = env(&w, true, false, &dark);
+    let floor = |x: i32, y: i32, z: i32| solid(w.get(x, y - 1, z)) && (0..3).all(|k| w.get(x, y + k, z) == AIR);
+    for (lo, hi) in [(-22, -2), (-56, -34)] {
+        let (mut n, mut got, mut rare) = (0u32, vec![0u32; KINDS.len()], 0);
+        for q in 0..40_000 {
+            let (x, z) = (-110 + (q * 37) % 80, -140 + (q / 80 * 53) % 80);
+            let y = lo + (q * 7 + q / 80) % (hi - lo);
+            if n == 60 || !floor(x, y, z) {
+                continue;
+            }
+            n += 1;
+            let mut mm = Mobs::new(q as u32 + 1);
+            let mut m = mobs::Herd::alone(&mut mm);
+            for _ in 0..24 {
+                m.spawn(&e, [x as f32 + 0.5, y as f32, z as f32 + 0.5], true);
+            }
+            m.list.iter().for_each(|b| got[b.k] += 1);
+            rare += (m.list.len() < 3) as i32;
+        }
+        let sum: u32 = got.iter().sum();
+        println!("y {lo}..{hi}:{n} 個地方,一分鐘平均生 {:.1} 隻({rare} 個地方不到 3 隻);骨武者 {}、鬼火 {}、黃泉醜女 {}", sum as f32 / n as f32, got[14], got[15], got[16]);
+        assert!(n > 20 && sum > n * 3 && got[14] > 0 && got[15] > 0);
+    }
+}
+
+/// 三種各自的特別:箭射骨武者只有一半、鬼火吐直直飛的藍火、黃泉醜女抓住人會慢一下
+#[test]
+fn deep_yokai_tricks() {
+    let of = |n: &str| KINDS.iter().position(|k| k.n == n).unwrap();
+    let (bone, fire, hag) = (of("骨武者"), of("鬼火"), of("黃泉醜女"));
+    let w = flat_world(2, 10);
+    let e = env(&w, false, false, &dark);
+    let hit = |k: usize| {
+        let mut mm = Mobs::new(3);
+        let mut m = mobs::Herd::alone(&mut mm);
+        m.add(k, [8.5, 11.0, 13.5]);
+        let (mut me, mut hp) = (Player::new([8.5, 11.0, 8.5]), Health::default());
+        m.shoot(me.pos, [0.0, 0.0, 1.0], 9);
+        while !m.arrows.is_empty() {
+            m.tick(&e, &mut me, &mut hp, 0.02, &mut Out::default());
+            m.arrows.retain(|a| !a.mob);
+        }
+        KINDS[k].hp - m.list[0].hp
+    };
+    assert_eq!((hit(bone), hit(hag)), (5, 9));
+    // 鬼火:火球是藍的、不往下掉,打中扣血
+    let mut mm = Mobs::new(3);
+    let mut m = mobs::Herd::alone(&mut mm);
+    m.add(fire, [8.5, 11.0, 15.5]);
+    let (mut me, mut hp) = (Player::new([8.5, 11.0, 8.5]), Health::default());
+    let mut blue = 0;
+    for _ in 0..200 {
+        m.tick(&e, &mut me, &mut hp, 0.02, &mut Out::default());
+        for a in &m.arrows {
+            assert!(a.k == 5 && a.mob && (a.vx.hypot(a.vy).hypot(a.vz) - 8.0).abs() < 0.01, "{} {} {} {}", a.k, a.vx, a.vy, a.vz);
+            blue += 1;
+        }
+    }
+    assert!(blue > 20 && hp.hp < hp.max, "藍火 {blue}、血 {}", hp.hp);
+    // 黃泉醜女:打到你的時候抓住你;創造模式抓不住
+    for creative in [false, true] {
+        let e = env(&w, false, creative, &dark);
+        let mut mm = Mobs::new(3);
+        let mut m = mobs::Herd::alone(&mut mm);
+        let i = m.add(hag, [8.5, 11.0, 9.6]);
+        m.list[i].called = true;
+        let (mut me, mut hp) = (Player::new([8.5, 11.0, 8.5]), Health::default());
+        for _ in 0..10 {
+            m.tick(&e, &mut me, &mut hp, 0.02, &mut Out::default());
+        }
+        assert_eq!(hp.web > 0.0, !creative);
+    }
+}
+
 // ---- 第 4 階段:職業技能 ----
 
 use crate::rpg::{self, FAC_LV, JOBS, LV_MAX, News, Rpg, SKILLS};
@@ -2845,7 +2968,7 @@ fn export_art() {
                 }
             }
             let name = if g == "寵物" { crate::pets::PETS[i].n } else { kd.n };
-            let g = if g == "怪物" && i >= 9 { "Boss" } else { g };
+            let g = if g == "怪物" && kd.boss.is_some() { "Boss" } else { g };
             std::fs::write(dir.join("models").join(format!("{n}.bin")), out).unwrap();
             writeln!(list, "{n}\t{g}\t{name}").unwrap();
             n += 1;
@@ -3063,13 +3186,13 @@ fn boss_fights_creative_players_without_hurting() {
     assert!((m.list[0].x - 12.5).abs() < 0.01 && (m.list[0].z - 8.5).abs() < 0.01, "沒有追過來");
 }
 
-/// 召喚符:九種都叫得出來;大白天也不會曬死、不會自己走掉,會追創造模式的人但打不痛
+/// 召喚符:每種一般怪物都叫得出來;大白天也不會曬死、不會自己走掉,會追創造模式的人但打不痛
 #[test]
 fn called_mobs_hunt_creative_players_and_stay_in_daylight() {
     let w = flat_world(2, 10);
     let e = env(&w, true, true, &dark);
-    for k in 0..mobs::NORMAL {
-        assert_eq!(items::mob_index(items::MOB0 + k as Id), Some(k));
+    for k in mobs::normals() {
+        assert_eq!(items::mob_index(items::mob_charm(k)), Some(k));
         let mut mm = Mobs::new(4);
         let mut m = mobs::Herd::alone(&mut mm);
         let mut me = Player::new([8.5, 11.0, 8.5]);
@@ -3088,13 +3211,14 @@ fn called_mobs_hunt_creative_players_and_stay_in_daylight() {
         assert_eq!(arrows > 0, KINDS[k].shoot > 0);
         assert_eq!((hp.hp, me.pos), (hp.max, start), "{}:打不痛、推不動", KINDS[k].n);
     }
-    assert_eq!(items::mob_index(items::MOB0 + mobs::NORMAL as Id), None);
+    assert_eq!(items::mob_index(items::MOB0 + 9), None);
+    assert_eq!(items::mob_index(crate::wings::WING0), None);
     // 和平模式不行;滿了不行
     let mut mm = Mobs::new(4);
     let mut m = mobs::Herd::alone(&mut mm);
     let p = [8.5, 11.0, 8.5];
     assert!(m.spawn_called(&w, 0, true, p, 0.0).is_err());
-    assert!(m.spawn_called(&w, mobs::NORMAL, false, p, 0.0).is_err(), "不能用來叫 Boss");
+    assert!(m.spawn_called(&w, 9, false, p, 0.0).is_err(), "不能用來叫 Boss");
     for _ in 0..mobs::MOB_MAX {
         m.spawn_called(&w, 0, false, p, 0.0).unwrap();
     }

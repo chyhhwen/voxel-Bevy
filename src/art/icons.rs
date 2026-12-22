@@ -629,8 +629,8 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
             }
         }),
     );
-    // 各區域的素材:破傘紙、天狗羽、琥珀、熔岩核心、冰晶
-    for k in 0..5 {
+    // 各區域的素材:破傘紙、天狗羽、琥珀、熔岩核心、冰晶;地底的冥骨
+    for k in 0..6 {
         m.insert(items::MAT0 + k as Id, mat_icon(k));
     }
     const TIER_C: [C; 6] = [[0.0; 3], [168.0, 128.0, 76.0], [140.0, 140.0, 140.0], [226.0, 226.0, 226.0], [96.0, 196.0, 138.0], [232.0, 84.0, 58.0]];
@@ -848,6 +848,28 @@ const MAT_COL: [C; 5] = [[212.0, 72.0, 66.0], [88.0, 104.0, 190.0], [236.0, 164.
 
 /// 網頁版 matIcon
 fn mat_icon(k: usize) -> Icon {
+    if k == 5 {
+        // 冥骨:一根斜放的骨頭,兩頭各兩個圓,裂縫裡透出藍光
+        return sprite(|s| {
+            for y in 0..16 {
+                for x in 0..16 {
+                    let (xf, yf) = (x as f32, y as f32);
+                    let (a, b) = (xf - 7.5, yf - 7.5);
+                    let along = (a - b) * std::f32::consts::FRAC_1_SQRT_2;
+                    let perp = (a + b) * std::f32::consts::FRAC_1_SQRT_2;
+                    let knob = [(-6.2f32, -1.7f32), (-6.2, 1.7), (6.2, -1.7), (6.2, 1.7)].iter().any(|&(p, q)| (along - p).hypot(perp - q) < 2.2);
+                    if !knob && (along.abs() > 6.5 || perp.abs() > 1.5) {
+                        continue;
+                    }
+                    let mut c = shade_c([222.0, 214.0, 190.0], 1.06 - 0.09 * perp);
+                    if (perp - (along * 1.7).sin() * 0.8).abs() < 0.5 && along.abs() < 3.6 {
+                        c = [96.0, 206.0, 255.0];
+                    }
+                    s.set(xf, yf, c);
+                }
+            }
+        });
+    }
     let col = MAT_COL[k];
     if k == 0 {
         // 破傘紙:唐傘撕下來的一片,上窄下寬,下緣撕得參差;兩邊是傘骨,中間一條竹骨,還有一個破洞
@@ -2032,8 +2054,8 @@ fn stage7_icons(m: &mut HashMap<Id, Icon>) {
         let (j, t) = crate::tools::of(id).unwrap();
         m.insert(id, tool_icon(j, crate::tools::TIERS[t].col));
     }
-    for (k, kd) in crate::mobs::KINDS[..crate::mobs::NORMAL].iter().enumerate() {
-        m.insert(items::MOB0 + k as Id, mob_icon(kd));
+    for k in crate::mobs::normals() {
+        m.insert(items::mob_charm(k), mob_icon(&crate::mobs::KINDS[k]));
     }
     for k in 0..5 {
         m.insert(items::BOSS0 + k as Id, summon_icon(k));

@@ -712,7 +712,7 @@ pub(crate) fn bake(kd: &Kind, pet: bool) -> Vec<(Joint, [Option<Mesh>; 6])> {
     // 沒用 32 自己排好左右腳的(兩隻腳的怪物):左右腳反著擺,手臂跟同一邊的腳反著擺
     let auto = !kd.parts.iter().any(|p| (p[7] as u8) & 32 != 0);
     let top = kd.h();
-    let res = if matches!(kd.pat, 25..=40) { 64.0 } else if matches!(kd.pat, 8..=24) { 48.0 } else { 32.0 };
+    let res = if matches!(kd.pat, 25..=40) { 64.0 } else if matches!(kd.pat, 8..=24 | 41..) { 48.0 } else { 32.0 };
     let pal = |slot: usize| -> ([f32; 3], bool) {
         let c = kd.pal[slot];
         ([c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0], c[3] == 1)
@@ -1032,6 +1032,8 @@ pub struct MobLook {
     silk_mat: Handle<StandardMaterial>,
     wheel_mesh: Handle<Mesh>,
     wheel_mat: Handle<StandardMaterial>,
+    /// 鬼火吐的藍火
+    blue_mat: Handle<StandardMaterial>,
 }
 
 /// 火輪:外圈橘紅、裡圈黃的兩個八角方環。顏色畫在頂點上,朝前後的面亮、朝外和朝裡的面暗(不受光也看得出一面一面)
@@ -1075,6 +1077,7 @@ pub fn setup(
     look.arrow_mat = mats.add(StandardMaterial { base_color: Color::srgb_u8(0xd9, 0xd2, 0xc0), unlit: true, ..default() });
     look.fire_mesh = meshes.add(Cuboid::new(0.32, 0.32, 0.32));
     look.fire_mat = mats.add(StandardMaterial { base_color: Color::srgb(1.0, 0.62, 0.2), unlit: true, ..default() });
+    look.blue_mat = mats.add(StandardMaterial { base_color: Color::srgb(0.36, 0.76, 1.0), unlit: true, ..default() });
     look.silk_mesh = meshes.add(Cuboid::new(0.26, 0.26, 0.26));
     look.silk_mat = mats.add(StandardMaterial { base_color: Color::srgb_u8(0xf4, 0xf2, 0xea), unlit: true, ..default() });
     // 八角形的方環(跟方塊世界搭)
@@ -1296,6 +1299,7 @@ pub fn sync(
             0 => (&ml.arrow_mesh, &ml.arrow_mat),
             3 => (&ml.silk_mesh, &ml.silk_mat),
             4 => (&ml.wheel_mesh, &ml.wheel_mat),
+            5 => (&ml.fire_mesh, &ml.blue_mat),
             _ => (&ml.fire_mesh, &ml.fire_mat),
         };
         commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), Transform::from_xyz(a.x, a.y, a.z), Visibility::Hidden, ArrowView, a));
@@ -1387,7 +1391,7 @@ pub fn place(
             *t0 = Transform { translation: pos, rotation: rot, scale: Vec3::ONE };
             *vis = Visibility::Visible;
         } else if a.k > 0 {
-            // 火球、流星、蛛絲球:發光的方塊(會轉)
+            // 火球、流星、蛛絲球、藍火:發光的方塊(會轉)
             let sc = if a.k == 2 { 2.2 } else { 1.0 };
             *t0 = Transform { translation: pos, rotation: Quat::from_euler(EulerRot::XYZ, t * 7.0, t * 5.0, 0.0), scale: Vec3::splat(sc) };
             *vis = Visibility::Visible;

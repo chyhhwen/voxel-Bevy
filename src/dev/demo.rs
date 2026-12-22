@@ -692,7 +692,7 @@ pub(crate) fn screenshot_and_quit(
             let p = me.body.pos;
             let Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut g;
             let mut herd = mobs::herd(mobs, mob_q, arrow_q, ally_q);
-            while herd.list.len() < mobs::NORMAL {
+            while herd.list.len() < 9 {
                 let k = herd.list.len();
                 herd.add(k, p);
             }
@@ -755,8 +755,9 @@ pub(crate) fn screenshot_and_quit(
                 let a = base + (j as f32 - (n as f32 - 1.0) / 2.0) * 1.6 * sxm.max(1.0) * 1.2 / d;
                 let (x, z) = (p[0] + a.sin() * d, p[2] + a.cos() * d);
                 let (cx, cz) = (x.floor() as i32, z.floor() as i32);
-                let mut y = world::CH - 1;
-                while y > 0 && !block::solid(world.get(cx, y, cz)) {
+                // 在地底就從頭上幾格開始找地板
+                let mut y = if p[1] < 0.0 { p[1] as i32 + 2 } else { world::CH - 1 };
+                while y > world::Y0 && !block::solid(world.get(cx, y, cz)) {
                     y -= 1;
                 }
                 (m.x, m.y, m.z, m.vy, m.bn, m.kx, m.kz) = (x, y as f32 + 1.0, z, 0.0, 0.0, 0.0, 0.0);

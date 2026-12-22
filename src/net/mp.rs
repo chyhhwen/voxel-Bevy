@@ -19,7 +19,7 @@ use crate::world::{CH, CW, Chunk, ChunkPos, World, Y0};
 use crate::{Game, Me};
 
 /// 連線的版本:不一樣就不讓連(訊息的意思可能變了)
-pub const VER: i64 = 19;
+pub const VER: i64 = 20;
 /// 一個房間最多幾個人(連房主)
 pub const MAX: usize = 8;
 /// 一則方塊變更最多幾格(訊息要小於 64 KB)
@@ -1589,14 +1589,14 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             let Some(qi) = q else { return };
             let kind = int(&m["k"]);
             let q = &net.players[qi];
-            if q.dead || !(0..crate::mobs::NORMAL as i64).contains(&kind) {
+            if q.dead || !(0..crate::mobs::KINDS.len() as i64).contains(&kind) {
                 return;
             }
             let (p, a) = said_at(m, q);
             let peace = g.story.peace;
             let crate::Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut *g;
             let re = match crate::mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_called(world, kind as usize, peace, p, a) {
-                Ok(_) => json!({"t": "boss", "ok": items::MOB0 + kind as Id}),
+                Ok(_) => json!({"t": "boss", "ok": items::mob_charm(kind as usize)}),
                 Err(no) => json!({"t": "boss", "no": no}),
             };
             send(&net.links[k], &re, false);
@@ -2367,7 +2367,7 @@ fn ent(net: &mut Net, g: &mut Game, m: &Value) {
             }
             None => {
                 let mut a = crate::mobs::Arrow::new(p, v, 4.0, 0);
-                a.k = int(&r[7]).clamp(0, 4) as u8;
+                a.k = int(&r[7]).clamp(0, 5) as u8;
                 a.ghost = Some(hid);
                 herd.arrows.push(Held::New(a));
             }
