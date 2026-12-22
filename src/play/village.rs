@@ -1,5 +1,5 @@
 //! 村民和任務(跟著世界存,像職業一樣)。出生點附近站著五個村民,每個世界放一次(舊存檔第一次開時放;以前只有四個的,補上漁夫)。
-//! 村長照順序派你去打五個地區的 Boss(一次一章);另外四個人每天各有一件小事;漁夫還會幫你把釣竿一級一級升上去(f0–f2),也賣魚餌。任務靠 prog::Ev 往前走,
+//! 村長照順序派你去打五個地區的 Boss(一次一章),打完再派你去黃泉;另外四個人每天各有一件小事;漁夫還會幫你把釣竿一級一級升上去(f0–f2),也賣魚餌。任務靠 prog::Ev 往前走,
 //! 所以任務算的跟成就算的一樣。任務記成 (id, 第幾步, 數到多少),文字從 def(id) 來。
 //! 照網頁版 NPCS / questDef / dailyId / npcOffer / questNote / npcAct 移過來。
 
@@ -8,8 +8,9 @@ use crate::farm::{CROP_ITEM0, CROPS};
 use crate::fish;
 use crate::items::{self, BOSS0, BOSS_N, Id, SCROLL, SCROLL2};
 use crate::mobs::KINDS;
-use crate::prog::{Ev, REG_MOBS};
-use crate::terrain::{REGION_NAMES, WATER_LVL};
+use crate::arena::place as region;
+use crate::prog::{Ev, REG_MOBS, YOMI_MOB};
+use crate::terrain::WATER_LVL;
 use crate::world::{CH, World};
 
 pub struct Npc {
@@ -39,18 +40,25 @@ const ROD_TXT: [&str; 3] = [
     "地底下有湖,裡面的魚從沒見過太陽。去那裡釣幾條,再帶緋緋色金來,我做一支最好的給你。",
 ];
 
-const MAIN_TXT: [&str; 5] = [
+/// 主線有幾章:五個地區,最後是黃泉
+pub const MAIN: usize = 6;
+const MAIN_TXT: [&str; MAIN] = [
     "最近草原的唐傘小僧多到跳進菜園了,帶頭的是大唐傘。",
     "森林裡的天狗開始搶旅人的東西,聽說是大天狗回到山上了。",
     "商隊說砂丘的砂婆晚上一直灑砂,是土蜘蛛在底下召集手下。",
     "火山這陣子一直冒煙,火車到處跑,輪入道在山上滾來滾去。",
     "最後是雪山:雪女把山路都凍住了。打倒她,五個地區就都平靜了。",
+    "五個地區是平靜了,可是夜裡地底下傳來骨頭磨動的聲音。古書說,暗核就是從死者的國度黃泉冒出來的,最底下睡著餓者髑髏。",
 ];
 /// 主線每章:要打幾隻、金幣、經驗、給的卷軸
-const MAIN_N: [u32; 5] = [5, 6, 6, 8, 8];
-const MAIN_C: [u32; 5] = [150, 250, 400, 550, 700];
-const MAIN_X: [u32; 5] = [80, 150, 250, 350, 450];
-const MAIN_IT: [(Id, u16); 5] = [(SCROLL, 1), (SCROLL, 2), (SCROLL2, 1), (SCROLL2, 1), (SCROLL2, 2)];
+const MAIN_N: [u32; MAIN] = [5, 6, 6, 8, 8, 8];
+const MAIN_C: [u32; MAIN] = [150, 250, 400, 550, 700, 1000];
+const MAIN_X: [u32; MAIN] = [80, 150, 250, 350, 450, 600];
+const MAIN_IT: [(Id, u16); MAIN] = [(SCROLL, 1), (SCROLL, 2), (SCROLL2, 1), (SCROLL2, 1), (SCROLL2, 2), (SCROLL2, 3)];
+/// 第 r 章先要打倒的怪物:那一區的,黃泉是骨武者
+fn main_mob(r: usize) -> usize {
+    REG_MOBS.get(r).copied().unwrap_or(YOMI_MOB)
+}
 
 /// 一個任務步驟要的事
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,10 +89,10 @@ pub struct Def {
     pub r: (u32, u32, Id, u16),
 }
 
-/// 任務的內容;id 不對回 None。m0–m4 村長的五章 · f0–f2 漁夫升級釣竿 · d<村民>_<事>_<什麼>_<幾個> 一天的小事
+/// 任務的內容;id 不對回 None。m0–m5 村長的六章 · f0–f2 漁夫升級釣竿 · d<村民>_<事>_<什麼>_<幾個> 一天的小事
 pub fn def(id: &str) -> Option<Def> {
-    if let Some(r) = id.strip_prefix('m').and_then(|s| s.parse::<usize>().ok()).filter(|&r| r < 5 && id.len() == 2) {
-        let k = REG_MOBS[r];
+    if let Some(r) = id.strip_prefix('m').and_then(|s| s.parse::<usize>().ok()).filter(|&r| r < MAIN && id.len() == 2) {
+        let k = main_mob(r);
         return Some(Def {
             npc: 0,
             t: BOSS_N[r].to_string(),
@@ -233,7 +241,7 @@ impl Quests {
     /// 村民 i 現在有什麼任務給你(空字串:沒有)
     pub fn offer(&self, i: usize, w: &Now) -> String {
         if i == 0 {
-            return if self.ch < 5 && !self.list.iter().any(|q| q.id.starts_with('m')) { format!("m{}", self.ch) } else { String::new() };
+            return if self.ch < MAIN as u32 && !self.list.iter().any(|q| q.id.starts_with('m')) { format!("m{}", self.ch) } else { String::new() };
         }
         // 漁夫:先把釣竿升完(一次一級),接了那件還是可以做今天的小事
         if i == FISHER && self.rod < ROD_UP.len() && !self.list.iter().any(|q| q.id.starts_with('f')) {
@@ -321,7 +329,7 @@ impl Quests {
         } else if d.npc > 0 {
             self.day[d.npc] = Some(day);
         } else {
-            self.ch = self.ch.max(id[1..].parse::<u32>().unwrap_or(0) + 1).min(5);
+            self.ch = self.ch.max(id[1..].parse::<u32>().unwrap_or(0) + 1).min(MAIN as u32);
         }
         Some((give, d))
     }
@@ -379,7 +387,7 @@ impl Quests {
         if l.next() != Some("quest1") {
             return out;
         }
-        out.ch = l.next().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0).min(5);
+        out.ch = l.next().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0).min(MAIN as u32);
         if let Some(days) = l.next() {
             for (k, d) in days.split_whitespace().take(NPCS.len() - 1).enumerate() {
                 out.day[k + 1] = d.parse().ok();
@@ -481,9 +489,9 @@ pub fn talk(q: &Quests, i: usize, w: &Now, creative: bool, job: bool, count: &dy
             say = if i > 0 {
                 "慢慢來,不急。".into()
             } else {
-                let mut s = format!("「{}」還在{}作亂,拜託你了。", BOSS_N[r], REGION_NAMES[r]);
+                let mut s = format!("「{}」還在{}作亂,拜託你了。", BOSS_N[r], region(r));
                 if o.step > 0 {
-                    s += &format!("召喚石:{},帶到{}的祭壇右鍵叫出來。{}", stone_recipe(r), REGION_NAMES[r], dun_hint(r));
+                    s += &format!("召喚石:{},帶到{}的祭壇右鍵叫出來。{}", stone_recipe(r), region(r), dun_hint(r));
                 }
                 s
             };
@@ -504,8 +512,8 @@ pub fn talk(q: &Quests, i: usize, w: &Now, creative: bool, job: bool, count: &dy
                 format!(
                     "{}打倒{}收集素材,做成召喚石,在{}的祭壇把牠叫出來。召喚石:{}。{}{}",
                     MAIN_TXT[r],
-                    KINDS[REG_MOBS[r]].n,
-                    REGION_NAMES[r],
+                    KINDS[main_mob(r)].n,
+                    region(r),
                     stone_recipe(r),
                     dun_hint(r),
                     if w.peace { "(現在是和平模式,沒有怪物:在設定關掉才打得到)" } else { "" }
@@ -517,8 +525,8 @@ pub fn talk(q: &Quests, i: usize, w: &Now, creative: bool, job: bool, count: &dy
     }
     if creative {
         say = "創造模式不能接任務,切回生存模式再來吧。".into();
-    } else if i == 0 && q.ch >= 5 && mine.is_empty() {
-        say = "五個地區都平靜了,你是村子的英雄!".into();
+    } else if i == 0 && q.ch >= MAIN as u32 && mine.is_empty() {
+        say = "五個地區和黃泉都平靜了,你是村子的英雄!".into();
     } else if i > 0 && mine.is_empty() && off.is_empty() {
         say = if q.day[i] == Some(w.day) { "今天辛苦了,明天再來找我吧。".into() } else { "和平模式沒有怪物,今天沒有委託。".into() };
     }

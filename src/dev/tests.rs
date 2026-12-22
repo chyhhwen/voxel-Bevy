@@ -2628,6 +2628,31 @@ fn village_quests_main_story_and_daily_jobs() {
     assert!(Quests::from_text(&(t + "dx_bad 0 0\nm9 0 0\n")).list.len() == q.list.len());
 }
 
+/// 村長第六章:五章做完的舊存檔接得到,打骨武者、打倒餓者髑髏就完成,之後沒有第七章
+#[test]
+fn chief_sends_you_to_yomi_after_five_regions() {
+    use crate::prog::Ev;
+    use crate::village::{self, Now, Quests};
+    let w = Now { day: 4, found: &[], peace: false, reg: 31, tamed_kinds: 0 };
+    let none = |_| 0u32;
+    let hint = |r: usize| format!("<{r}>");
+    let mut q = Quests::from_text("quest1\n5\n- - - -\ngift\n");
+    assert_eq!((q.offer(0, &w).as_str(), q.mark(0, &w, &none)), ("m5", '!'));
+    let (say, cards) = village::talk(&q, 0, &w, false, true, &none, &hint);
+    println!("{say}\n{:?} {}", cards[0].steps, cards[0].reward);
+    assert!(say.contains("骨武者") && say.contains("冥骨×8") && say.contains("<5>") && cards[0].act == 'o');
+    q.accept("m5").unwrap();
+    q.note(Ev::Kill(16), 9);
+    assert_eq!(q.list[0].step, 0, "別種妖怪不算");
+    q.note(Ev::Kill(14), 8);
+    assert!(village::talk(&q, 0, &w, false, true, &none, &hint).0.contains("帶到黃泉的祭壇"));
+    q.note(Ev::Boss(5), 1);
+    let (_, d) = q.hand_in("m5", 4, &none).unwrap();
+    assert_eq!((d.r.0, q.ch, q.offer(0, &w).as_str()), (1000, 6, ""));
+    assert!(village::talk(&q, 0, &w, false, true, &none, &hint).0.contains("英雄"));
+    assert_eq!(Quests::from_text(&q.to_text()), q);
+}
+
 #[test]
 fn achievements_count_and_save() {
     use crate::prog::{ACH, Ctx, Ev, Prog};

@@ -78,7 +78,14 @@ fn talk_of(g: &Game, inv: &Inv, i: usize) -> (String, Vec<village::Card>) {
     let (found, tk) = crate::people::now(&g.farm, &g.pets);
     let w = Now { day: g.clock.day, found: &found, peace: g.story.peace, reg: g.prog.reg, tamed_kinds: tk };
     let count = |id: Id| inv.bag.count(id);
-    let hint = |r: usize| format!("{}{}", crate::arena::hint(&g.story.arenas, &g.story.plan, r), crate::dungeon::hint(r));
+    let hint = |r: usize| match g.terrain.0.yomi().filter(|_| r == crate::arena::YOMI) {
+        // 黃泉:說的是地面上那座鳥居在哪
+        Some(q) => {
+            let [x, z] = q.door();
+            format!("入口是一座朱紅的鳥居,在出生點往{}約 {:.0} 格(X {x}、Z {z}),沿著坡道走到最底下就是祭壇。帶夠竹燈籠和吃的。", crate::arena::dir8(x as f32, z as f32), (x as f32).hypot(z as f32))
+        }
+        None => format!("{}{}", crate::arena::hint(&g.story.arenas, &g.story.plan, r), crate::dungeon::hint(r)),
+    };
     let (mut say, cards) = village::talk(&g.quests, i, &w, inv.creative, g.rpg.job.is_some(), &count, &hint);
     if i == village::FISHER
         && let Some(s) = crate::people::spots(&g.story, &g.npc_q).get(i)

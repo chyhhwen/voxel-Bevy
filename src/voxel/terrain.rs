@@ -164,6 +164,14 @@ const HOLE_P: f32 = 0.06;
 /// 冰湖的格子大小(網頁版 256×256 的雪山約有 6 個冰湖,大約每 1,900 欄一個)
 const POND_CELL: i32 = 44;
 
+impl Yomi {
+    /// 入口鳥居的位置(世界座標 x, z)
+    pub fn door(&self) -> [i32; 2] {
+        let [a, b] = self.gate.0;
+        [self.cp.0 * CW + (a.0 + b.0) / 2, self.cp.1 * CW + (a.1 + b.1) / 2]
+    }
+}
+
 impl Gen {
     pub fn new(seed: u32) -> Self {
         let s = seed as i32;

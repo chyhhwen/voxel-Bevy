@@ -30,6 +30,8 @@ pub enum Ev {
 
 /// 五個地區自己的怪(種類編號,照地區排)
 pub const REG_MOBS: [usize; 5] = [4, 5, 6, 7, 8];
+/// 黃泉那章要打的:骨武者(0 以下到處都有)
+pub const YOMI_MOB: usize = 14;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 #[derive(bevy::prelude::Resource)]
@@ -93,7 +95,7 @@ pub const ACH: [Ach; 31] = [
     ach!("reg5", "五區走透透", "五個地區都去過", |p, _| bits(p.reg), |_| 5, 0),
     ach!("dun1", "地城探險", "走到一座地城最深處的寶箱房", |p, _| bits(p.dun), |_| 1, 0),
     ach!("dun5", "地城制霸", "五個地區的地城都走到底", |p, _| bits(p.dun), |_| 5, 0),
-    ach!("hero", "村子的英雄", "完成村長的五章主線", |_, c| c.quest_ch, |_| 5, 0),
+    ach!("hero", "村子的英雄", "完成村長主線的前五章", |_, c| c.quest_ch, |_| 5, 0),
     ach!("k1", "第一戰", "打倒一隻怪物", |p, _| p.kill, |_| 1, 1),
     ach!("k100", "怪物獵人", "打倒 100 隻怪物", |p, _| p.kill, |_| 100, 1),
     ach!("k500", "怪物剋星", "打倒 500 隻怪物", |p, _| p.kill, |_| 500, 1),
