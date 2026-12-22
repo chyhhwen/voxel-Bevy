@@ -251,6 +251,37 @@ fn underground_lakes_hold_water_and_open_into_caves() {
     assert!(open == all.len().min(8));
 }
 
+/// 魚圖鑑:釣到哪種記哪種;存得回來;以前的存檔從空的開始、成就還在;兩份存檔合起來取多的
+#[test]
+fn fish_dex_counts_and_saves() {
+    use crate::fish::{FISH, deep, when};
+    use crate::prog::{ACH, Ev, Prog};
+    let mut p = Prog::new();
+    for (k, n) in [(0, 3), (8, 1), (12, 2)] {
+        for _ in 0..n {
+            p.note(Ev::Fish(k));
+        }
+    }
+    p.note(Ev::Fish(99)); // 沒有這種魚:不算,也不會壞
+    p.got[0] = 4;
+    assert_eq!((p.fish[0], p.fish[8], p.fish[12], p.fish.iter().sum::<u32>()), (3, 1, 2, 6));
+    let t = p.to_text();
+    let back = Prog::from_text(&t);
+    assert_eq!((back.fish, &back.got), (p.fish, &p.got));
+    assert!(ACH.iter().all(|a| a.id != "fish"), "跟圖鑑那行同名會讀錯");
+    let old: String = t.lines().filter(|l| !l.starts_with("fish ")).map(|l| format!("{l}\n")).collect();
+    let o = Prog::from_text(&old);
+    assert_eq!((o.fish, o.got[0]), ([0; FISH.len()], 4), "以前的存檔");
+    assert_eq!(Prog::from_text("prog1\n\n\n\nfish 7 x -3\n").fish[..3], [7, 0, 0], "壞掉的字跳過、負的當 0");
+    let mut b = Prog::new();
+    b.fish[0] = 1;
+    b.fish[5] = 9;
+    let m = crate::websave::merge(&p, &b);
+    assert_eq!((m.fish[0], m.fish[5], m.fish[12]), (3, 9, 2));
+    assert_eq!((0..FISH.len()).filter(|k| deep(*k)).collect::<Vec<_>>(), [9, 10, 11, 12]);
+    assert!((0..FISH.len()).all(|k| !when(k).is_empty() && crate::fish::how(k).starts_with(&when(k))));
+}
+
 /// 漁夫:釣魚加交材料一級一級升釣竿、每天的小事、賣魚餌;升過幾級存得住
 #[test]
 fn fisher_upgrades_rods_and_sells_bait() {
@@ -267,10 +298,10 @@ fn fisher_upgrades_rods_and_sells_bait() {
         let d = def(&id).unwrap();
         assert_eq!((d.npc, d.r.2, d.r.3), (FISHER, items::ROD + 1 + t as Id, 1));
         // 第三級只算地底湖釣到的
-        q.note(Ev::Fish(false), 1);
+        q.note(Ev::Fish(0), 1);
         assert_eq!(q.list[0].n, (t < 2) as u32);
         for _ in 0..12 {
-            q.note(Ev::Fish(true), 1);
+            q.note(Ev::Fish(9), 1);
         }
         assert_eq!(q.list[0].step, 1);
         let crate::village::Need::Give(mat) = d.st[1].need else { panic!() };
@@ -3591,6 +3622,31 @@ fn every_sound_renders() {
     println!("{n} 個聲音,做鋼琴加排譜共 {:.0} 毫秒", t0.elapsed().as_secs_f32() * 1000.0);
 }
 
+/// 黃泉低鳴:重複播接得起來、沒有忽大忽小;離大廳越近越大,地面上和遠的地方沒有
+#[test]
+fn yomi_hum_loops_smoothly_and_fades_with_distance() {
+    use crate::sound::{self, Piano, SR, Snd};
+    let a = Piano::best().sound(Snd::Hum, 0);
+    assert_eq!(a.len(), (sound::looping(Snd::Hum) * SR) as usize);
+    let step = a.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+    let seam = (a[0] - a[a.len() - 1]).abs();
+    assert!(seam <= step, "接縫跳了 {seam},裡面最多 {step}");
+    let rms: Vec<f32> = a.chunks_exact((SR * 0.5) as usize).map(|c| (c.iter().map(|x| x * x).sum::<f32>() / c.len() as f32).sqrt()).collect();
+    let (lo, hi) = rms.iter().fold((9.0f32, 0.0f32), |(l, h), x| (l.min(*x), h.max(*x)));
+    println!("低鳴每半秒的音量 {lo:.3}–{hi:.3},接縫 {seam:.4}(裡面最多 {step:.4})");
+    assert!(hi < lo * 3.0);
+    let g = crate::terrain::Gen::new(crate::SEED);
+    let y = g.yomi().unwrap();
+    let hum = |dx: f32, py: f32| crate::sfx::hum_at([y.hall[0] as f32 + dx, py, y.hall[1] as f32], y.hall);
+    assert_eq!((hum(0.0, -59.0), hum(0.0, 20.0), hum(90.0, -59.0)), (1.0, 0.0, 0.0));
+    assert!(hum(30.0, -59.0) > hum(60.0, -59.0) && hum(60.0, -59.0) > 0.0);
+    // 沿著坡道往下走,走到一半左右開始聽得到
+    let path: Vec<[f32; 3]> = y.path.iter().map(|c| [(y.cp.0 * 16) as f32 + c.0 as f32, c.1 as f32, (y.cp.1 * 16) as f32 + c.2 as f32]).collect();
+    let top = path.iter().filter(|p| crate::sfx::hum_at(**p, y.hall) > 0.0).map(|p| p[1]).fold(f32::MIN, f32::max);
+    println!("坡道上從 y = {top} 開始聽得到");
+    assert!(top < 0.0);
+}
+
 /// 匯出試聽:VOXEL_SFX_OUT=資料夾 cargo test -- --ignored sound_dump
 #[test]
 #[ignore]
@@ -4046,7 +4102,7 @@ fn chief_gives_the_gift_once() {
 fn tabs_split_into_bag_and_esc_menu() {
     use crate::farmui::{BAG_TABS, ESC_TABS, esc_page, job_page};
     use crate::jobs::Page;
-    assert_eq!(BAG_TABS.map(|t| t.1), ["背包", "合成", "料理", "品種圖", "寵物", "市集", "職業"]);
+    assert_eq!(BAG_TABS.map(|t| t.1), ["背包", "合成", "料理", "品種圖", "魚圖鑑", "寵物", "市集", "職業"]);
     assert_eq!(ESC_TABS.map(|t| t.1), ["設定", "成就", "連線"]);
     assert!(BAG_TABS.iter().all(|t| !esc_page(t.0)));
     assert!(ESC_TABS.iter().all(|t| esc_page(t.0)));
@@ -4069,7 +4125,7 @@ fn theme_grays_in_bright_places_and_glyphs_are_drawn() {
     };
     let (a, b) = (lum(panel(0.0)), lum(panel(1.0)));
     assert!(b < a && a - b < 0.6, "亮的地方灰一點點:{a} → {b}");
-    assert_eq!(GLYPH_COUNT, 11);
+    assert_eq!(GLYPH_COUNT, 12);
     for k in 0..GLYPH_COUNT {
         let ic = glyph(k);
         assert_eq!((ic.size, ic.rgba.len()), (16, 16 * 16 * 4));
@@ -4089,7 +4145,7 @@ fn wheel_steps_through_tabs_and_stops_at_ends() {
         p = n;
         seen.push(p);
     }
-    assert_eq!(seen, [Page::Bag, Page::Craft, Page::Cook, Page::Tree, Page::Pets, Page::Shop, Page::Job]);
+    assert_eq!(seen, [Page::Bag, Page::Craft, Page::Cook, Page::Tree, Page::Fish, Page::Pets, Page::Shop, Page::Job]);
     assert_eq!(tab_step(Page::Bag, true, -1), None, "最上面再往上不動");
     assert_eq!(tab_step(Page::Shop, false, 1), Some(Page::PickJob), "還沒選職業就去選職業");
     assert_eq!(tab_step(Page::PickFac, true, -1), Some(Page::Shop), "選派系也算職業那顆");

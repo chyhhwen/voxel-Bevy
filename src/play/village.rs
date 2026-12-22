@@ -281,7 +281,7 @@ impl Quests {
                 (Need::Kill(Some(k)), Ev::Kill(j)) => k == j,
                 (Need::Boss(r), Ev::Boss(j)) => r == j,
                 (Need::Harv, Ev::Harv) | (Need::Cook, Ev::Cook) | (Need::Feed, Ev::Feed) | (Need::Tame, Ev::Tame) => true,
-                (Need::Fish(deep), Ev::Fish(d)) => d || !deep,
+                (Need::Fish(deep), Ev::Fish(k)) => crate::fish::deep(k) || !deep,
                 _ => false,
             };
             if !hit {

@@ -63,9 +63,14 @@ pub fn fish_of(id: Id) -> Option<usize> {
     (FISH0..FISH0 + FISH.len() as Id).contains(&id).then(|| (id - FISH0) as usize)
 }
 
-/// 物品說明:什麼時候釣得到
-pub fn how(k: usize) -> String {
-    let when = match FISH[k].when {
+/// 只有地底湖才有的魚
+pub fn deep(k: usize) -> bool {
+    FISH[k].when == When::Deep
+}
+
+/// 什麼時候釣得到(物品說明、魚圖鑑)
+pub fn when(k: usize) -> String {
+    match FISH[k].when {
         When::Deep if FISH[k].w < 5.0 => "很少見,只有地底湖釣得到".to_string(),
         When::Deep => "只有地底湖釣得到".to_string(),
         When::Any if FISH[k].w < 5.0 => "很少見的魚,什麼時候都有機會".to_string(),
@@ -74,9 +79,13 @@ pub fn how(k: usize) -> String {
         When::Cold => "冬天釣得到;雪山一年四季都有,先把冰挖開".to_string(),
         When::Rain => "下雨的時候釣得到".to_string(),
         When::Night => "晚上釣得到".to_string(),
-    };
+    }
+}
+
+/// 物品說明:什麼時候釣得到、能做什麼
+pub fn how(k: usize) -> String {
     let cook = crate::farm::DISHES.iter().any(|d| d.i.iter().any(|q| q.0 == (FISH0 as usize + k)));
-    format!("{when} · {}", if cook { "可以煮成料理,也可以賣錢" } else { "可以賣錢" })
+    format!("{} · {}", when(k), if cook { "可以煮成料理,也可以賣錢" } else { "可以賣錢" })
 }
 
 /// 浮標那裡現在的樣子
@@ -335,7 +344,7 @@ pub fn tick(
             inv.toast(format!("釣到了{}!", FISH[k].n));
             // 創造模式:生存背包不動
             if !inv.creative {
-                inv.notes.push(crate::prog::Ev::Fish(deep));
+                inv.notes.push(crate::prog::Ev::Fish(k));
                 let left = inv.give(FISH0 + k as Id, 1, 0);
                 if left > 0 {
                     drops.at_feet(me.body.pos, Slot::new(FISH0 + k as Id, left));

@@ -63,22 +63,30 @@ snds! {
     Squeak = "小動物", 0.25;
     Dragon = "小龍", 0.45;
     Bite = "魚上鉤", 0.4;
+    Drip = "地底滴水", 0.3;
+    Hum = "黃泉低鳴", 0.3;
 }
 
 /// 一種聲音做幾個版本(常聽到的多做幾個,才不會每次都一樣)
 pub fn variants(s: Snd) -> u32 {
     use Snd::*;
     match s {
-        StepSoft | StepHard | Talk => 5,
+        StepSoft | StepHard | Talk | Drip => 5,
         BreakStone | BreakWood | BreakSoft | Place | MobHurt | Hurt | Swing | ArrowHit | Eat => 3,
         _ => 1,
     }
 }
 
-/// 下雨是一直重複播的
-pub fn looping(s: Snd) -> bool {
-    s == Snd::Rain
+/// 一直重複播的:一輪幾秒(0 = 只播一次)
+pub fn looping(s: Snd) -> f32 {
+    match s {
+        Snd::Rain => 4.0,
+        Snd::Hum => HUM,
+        _ => 0.0,
+    }
 }
+/// 黃泉低鳴一輪幾秒
+const HUM: f32 = 9.0;
 
 /// 彈一個音:t 秒時彈 MIDI 音高 m(60 = 中央 C),力道 v(0..1),按住 hold 秒後放開
 #[derive(Clone, Copy, Debug)]
@@ -220,6 +228,14 @@ pub fn score(s: Snd, v: u32) -> Vec<Hit> {
         Dragon => vec![h(0.0, C2, 0.6, 0.3), h(0.08, C2 + 7, 0.55, 0.3), h(0.16, C3 + 2, 0.55, 0.3), h(0.3, C3 + 1, 0.6, 0.4), h(0.3, C3 + 7, 0.5, 0.4)],
         // 魚上鉤:往下扯兩下
         Bite => vec![h(0.0, C6 + 2, 0.5, 0.05), h(0.05, C5 + 9, 0.45, 0.08), h(0.2, C6 + 2, 0.5, 0.05), h(0.25, C5 + 9, 0.45, 0.15)],
+        // 地底滴水:高音一滴,後面兩下越來越輕的回音
+        Drip => {
+            let up = 12 * (r.f() < 0.4) as i32;
+            let m = p(r, C6 + up);
+            vec![h(0.0, m, 0.4, 0.06), h(0.02, m + 12, 0.18, 0.05), h(0.26, m, 0.2, 0.05), h(0.52, m, 0.12, 0.05)]
+        }
+        // 黃泉低鳴:最低音區的五度夾一個小二度,每個音慢慢浮上來、互相疊著(render 的 swell)
+        Hum => (0..18).map(|i| h(i as f32 * HUM / 18.0, [C2, C1 + 7, C2 + 7, C2 + 1, C1, C2 + 7][i % 6], [0.5, 0.5, 0.35, 0.3, 0.6, 0.35][i % 6], 2.2)).collect(),
     }
 }
 
@@ -273,8 +289,8 @@ impl Piano {
         self.notes.iter().min_by_key(|n| (n.m - m).abs()).unwrap()
     }
 
-    /// 照譜排出來(單聲道),最大聲調到 g
-    pub fn render(&self, hits: &[Hit], g: f32, tail: f32) -> Vec<f32> {
+    /// 照譜排出來(單聲道),最大聲調到 g。swell:每個音花幾秒浮上來(0 = 照錄音,聽得到敲下去那一下)
+    pub fn render(&self, hits: &[Hit], g: f32, tail: f32, swell: f32) -> Vec<f32> {
         let end = hits.iter().map(|x| x.t + x.hold + tail).fold(0.0, f32::max);
         let mut out = vec![0.0f32; (end * SR) as usize + 1];
         for x in hits {
@@ -298,22 +314,33 @@ impl Piano {
                 lp += k * (y - lp);
                 // 放開:制音器在 tail 秒內把聲音壓掉
                 let damp = if i < hold { 1.0 } else { 1.0 - (i - hold) as f32 / rel as f32 };
-                out[o + i] += lp * amp * damp * damp;
+                let up = if swell > 0.0 { (i as f32 / (swell * SR)).min(1.0) } else { 1.0 };
+                out[o + i] += lp * amp * damp * damp * up;
             }
         }
-        let peak = out.iter().fold(0.0f32, |m, x| m.max(x.abs())).max(1e-6);
-        out.iter_mut().for_each(|x| *x *= g / peak);
+        level(&mut out, g);
         out
     }
 
     /// 一種聲音的第 v 個版本
     pub fn sound(&self, s: Snd, v: u32) -> Vec<f32> {
-        let tail = if looping(s) { 0.3 } else { 0.12 };
-        let mut out = self.render(&score(s, v), s.gain(), tail);
-        if looping(s) {
+        if s == Snd::Hum {
+            // 超過一輪的尾巴疊回開頭:接起來沒有接縫,也不會有一段變小聲
+            let mut out = self.render(&score(s, v), 1.0, 0.7, 1.2);
+            let n = (looping(s) * SR) as usize;
+            for i in n..out.len() {
+                out[i - n] += out[i];
+            }
+            out.truncate(n);
+            level(&mut out, s.gain());
+            return out;
+        }
+        let long = looping(s);
+        let tail = if long > 0.0 { 0.3 } else { 0.12 };
+        let mut out = self.render(&score(s, v), s.gain(), tail, 0.0);
+        if long > 0.0 {
             // 頭尾交叉淡入淡出,重複播接起來聽不出接縫
-            let len = 4.0 * SR;
-            let n = len as usize;
+            let n = (long * SR) as usize;
             out.resize(out.len().max(n + 8820), 0.0);
             for i in 0..8820 {
                 let w = i as f32 / 8820.0;
@@ -323,6 +350,12 @@ impl Piano {
         }
         out
     }
+}
+
+/// 最大聲調到 g
+fn level(out: &mut [f32], g: f32) {
+    let peak = out.iter().fold(0.0f32, |m, x| m.max(x.abs())).max(1e-6);
+    out.iter_mut().for_each(|x| *x *= g / peak);
 }
 
 /// 寫成 16 位元單聲道 wav(試聽用)

@@ -46,6 +46,8 @@ pub enum Page {
     /// 料理頁、品種圖(farmui.rs)
     Cook,
     Tree,
+    /// 魚圖鑑(farmui.rs)
+    Fish,
     /// 寵物頁(petui.rs)
     Pets,
     /// 市集(market.rs)

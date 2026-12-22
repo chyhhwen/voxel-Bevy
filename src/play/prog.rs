@@ -2,6 +2,7 @@
 //! 有算數的事發生就記一筆(創造模式不算);每 2 秒也看一下世界和職業已經顯示的(發現的作物、圖鑑、
 //! 等級、派系、穿過最好的裝備)。照網頁版 note / progCheck / ACH 移過來。
 
+use crate::fish::FISH;
 use crate::mobs::KINDS;
 
 /// 算數的事
@@ -25,7 +26,7 @@ pub enum Ev {
     /// 走進地區地城的寶箱房
     Dun(usize),
     /// 釣到一條魚(在不在地底湖)
-    Fish(bool),
+    Fish(usize),
 }
 
 /// 五個地區自己的怪(種類編號,照地區排)
@@ -51,6 +52,8 @@ pub struct Prog {
     pub gr: i32,
     /// 拿到的成就:第幾天拿到的(0 還沒)
     pub got: Vec<u32>,
+    /// 魚圖鑑:每種魚釣過幾條
+    pub fish: [u32; FISH.len()],
 }
 
 /// 2 秒看一次的:世界、職業、寵物現在的樣子
@@ -146,6 +149,7 @@ impl Prog {
             Ev::Tame => self.tame += 1,
             Ev::Build => self.build += 1,
             Ev::Qd => self.qd += 1,
+            Ev::Fish(k) if k < FISH.len() => self.fish[k] += 1,
             Ev::Dun(r) if r < 8 => self.dun |= 1 << r,
             _ => {}
         }
@@ -180,6 +184,7 @@ impl Prog {
         );
         s += &format!("{}\n", self.boss.map(|b| b.to_string()).join(" "));
         s += &format!("{}\n", self.kk.iter().map(|b| b.to_string()).collect::<Vec<_>>().join(" "));
+        s += &format!("fish {}\n", self.fish.map(|b| b.to_string()).join(" "));
         for (k, a) in ACH.iter().enumerate() {
             if self.got[k] > 0 {
                 s += &format!("{} {}\n", a.id, self.got[k]);
@@ -209,6 +214,13 @@ impl Prog {
             p.kk[k] = b.max(0) as u32;
         }
         for line in l {
+            // 以前的存檔沒有這行:圖鑑從空的開始
+            if let Some(n) = line.strip_prefix("fish ") {
+                for (k, b) in nums(Some(n)).into_iter().take(FISH.len()).enumerate() {
+                    p.fish[k] = b.clamp(0, u32::MAX as i64) as u32;
+                }
+                continue;
+            }
             let mut w = line.split_whitespace();
             if let (Some(id), Some(d)) = (w.next(), w.next().and_then(|d| d.parse::<u32>().ok()))
                 && let Some(k) = ACH.iter().position(|a| a.id == id)

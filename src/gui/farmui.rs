@@ -1,8 +1,9 @@
-//! 背包旁邊的兩頁:料理(網頁版 drawCook)和品種圖(drawTree / drawTreeInfo)。
+//! 背包旁邊的三頁:料理(網頁版 drawCook)、品種圖(drawTree / drawTreeInfo)和魚圖鑑。
 
 use bevy::prelude::*;
 
 use crate::farm::{self, CROP_ITEM0, CROPS, DISH0, DISHES, Farm, SEASONS};
+use crate::fish::{FISH, FISH0};
 use crate::items::{self, Bag};
 use crate::jobs::Page;
 use crate::ui::{CraftScroll, Hit, Icons, Inv, UiFont, icon};
@@ -22,7 +23,7 @@ fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size:
 }
 
 /// 背包(I / Tab)的分頁:跟道具和你養的東西有關的
-pub const BAG_TABS: [(Page, &str); 7] = [(Page::Bag, "背包"), (Page::Craft, "合成"), (Page::Cook, "料理"), (Page::Tree, "品種圖"), (Page::Pets, "寵物"), (Page::Shop, "市集"), (Page::Job, "職業")];
+pub const BAG_TABS: [(Page, &str); 8] = [(Page::Bag, "背包"), (Page::Craft, "合成"), (Page::Cook, "料理"), (Page::Tree, "品種圖"), (Page::Fish, "魚圖鑑"), (Page::Pets, "寵物"), (Page::Shop, "市集"), (Page::Job, "職業")];
 /// Esc 選單的分頁
 pub const ESC_TABS: [(Page, &str); 3] = [(Page::Menu, "設定"), (Page::Prog, "成就"), (Page::Net, "連線")];
 
@@ -51,6 +52,7 @@ pub fn tabs(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFon
             Page::Craft => G_CRAFT,
             Page::Cook => G_COOK,
             Page::Tree => G_TREE,
+            Page::Fish => G_FISH,
             Page::Pets => G_PETS,
             Page::Shop => G_SHOP,
             Page::Menu => G_MENU,
@@ -76,9 +78,10 @@ pub fn tab_step(page: Page, job: bool, dir: i32) -> Option<Page> {
     Some(if p == Page::Job && !job { Page::PickJob } else { p })
 }
 
-pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, icons: &Icons, font: &UiFont) {
+pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, fish: &[u32], icons: &Icons, font: &UiFont) {
     match inv.page {
         Page::Cook => cook_page(p, inv, f, icons, font),
+        Page::Fish => fish_page(p, inv, fish, icons, font),
         _ => tree_page(p, inv, f, icons, font),
     }
 }
@@ -145,6 +148,57 @@ fn cook_page(p: &mut ChildSpawnerCommands, inv: &Inv, f: &Farm, icons: &Icons, f
                 .with_children(|b| {
                     text(b, font, "煮", 14.0, if ok { theme::ON_ACCENT } else { theme::FAINT });
                 });
+            });
+        }
+    });
+}
+
+/// 魚圖鑑:釣過的看得到名字、賣價、釣過幾條;還沒釣過的只有黑影和什麼時候釣得到
+fn fish_page(p: &mut ChildSpawnerCommands, inv: &Inv, got: &[u32], icons: &Icons, font: &UiFont) {
+    let n = got.iter().filter(|n| **n > 0).count();
+    let all: u32 = got.iter().sum();
+    text(p, font, format!("釣過 {n} / {} 種 · 一共 {all} 條 · 開新世界也留著(創造模式不算)", FISH.len()), 13.0, theme::DIM);
+    p.spawn((
+        Node {
+            display: Display::Grid,
+            grid_template_columns: RepeatedGridTrack::flex(2, 1.0),
+            column_gap: px(8),
+            row_gap: px(6),
+            width: px(760),
+            max_height: px(470),
+            overflow: Overflow::scroll_y(),
+            ..default()
+        },
+        ScrollPosition(Vec2::new(0.0, inv.craft_scroll)),
+        Hit::CraftList,
+        CraftScroll,
+    ))
+    .with_children(|l| {
+        for (k, (f, &n)) in FISH.iter().zip(got).enumerate() {
+            l.spawn((
+                Node {
+                    column_gap: px(10),
+                    padding: UiRect::axes(px(8), px(6)),
+                    border_radius: BorderRadius::all(px(6)),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(if n > 0 { theme::BTN } else { theme::BTN_OFF }),
+            ))
+            .with_children(|c| {
+                let mut im = icon(icons, FISH0 + k as items::Id);
+                if n == 0 {
+                    im.color = Color::srgba(0.0, 0.0, 0.0, 0.45);
+                }
+                c.spawn((im, Node { width: px(40), height: px(40), flex_shrink: 0.0, ..default() }));
+                c.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, row_gap: px(2), ..default() }).with_children(|x| {
+                    let name = if n > 0 { format!("{} · 賣 {} 金幣", f.n, f.p) } else { "還沒釣過".into() };
+                    text(x, font, name, 14.0, if n > 0 { theme::INK } else { theme::DIM });
+                    text(x, font, crate::fish::when(k), 11.0, theme::DIM);
+                });
+                if n > 0 {
+                    text(c, font, format!("{n} 條"), 13.0, theme::GOLD);
+                }
             });
         }
     });

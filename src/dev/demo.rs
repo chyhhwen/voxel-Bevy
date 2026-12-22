@@ -581,12 +581,16 @@ pub(crate) fn screenshot_and_quit(
                 g.farm.discovered |= (1 << 8) | (1 << 9) | (1 << 12) | (1 << 16) | (1 << 21);
                 inv.tree_sel = Some(9);
             }
+            if want.split(',').any(|x| x == "fishdex") {
+                g.prog.fish = [12, 5, 0, 3, 0, 1, 0, 2, 1, 4, 0, 1, 0];
+            }
             for (w, page) in [
                 ("job", jobs::Page::Job),
                 ("fac", jobs::Page::PickFac),
                 ("pickjob", jobs::Page::PickJob),
                 ("cook", jobs::Page::Cook),
                 ("tree", jobs::Page::Tree),
+                ("fishdex", jobs::Page::Fish),
                 ("petpage", jobs::Page::Pets),
             ] {
                 if want.split(',').any(|x| x == w) {

@@ -938,6 +938,7 @@ fn draw_panel(
                 (false, Page::Job | Page::PickJob | Page::PickFac) => &job_title,
                 (false, Page::Cook) => "料理",
                 (false, Page::Tree) => "品種圖",
+                (false, Page::Fish) => "魚圖鑑",
                 (false, Page::Pets) => &pets_title,
                 (false, Page::Shop) => "市集",
                 (false, Page::Talk(_)) => "村民",
@@ -965,8 +966,8 @@ fn draw_panel(
                 crate::market::panel(p, inv, &g.farm, g.wallet.coins, g.season(), icons, font);
                 return;
             }
-            if inv.chest.is_none() && matches!(inv.page, Page::Cook | Page::Tree) {
-                crate::farmui::panel(p, inv, &g.farm, icons, font);
+            if inv.chest.is_none() && matches!(inv.page, Page::Cook | Page::Tree | Page::Fish) {
+                crate::farmui::panel(p, inv, &g.farm, &g.prog.fish, icons, font);
                 return;
             }
             if inv.chest.is_none() && inv.page == Page::Craft {

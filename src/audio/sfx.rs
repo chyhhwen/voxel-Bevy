@@ -69,6 +69,8 @@ pub struct Sfx {
     pub rain: bool,
     /// 雨聲多大(0..1):在屋簷下、洞裡變小,雷雨大一點
     pub rain_k: f32,
+    /// 黃泉低鳴多大(0..1):離大廳越近越大
+    pub hum: f32,
     rng: u32,
     /// 每種聲音上次什麼時候播的
     last: Vec<f32>,
@@ -81,7 +83,7 @@ pub const VOL_MAX: i32 = 10;
 
 impl Default for Sfx {
     fn default() -> Self {
-        Sfx { q: Vec::new(), vol: 0.8, rain: false, rain_k: 0.0, rng: 0x51f1_5eed, last: vec![-9.0; Snd::ALL.len()], dir: None }
+        Sfx { q: Vec::new(), vol: 0.8, rain: false, rain_k: 0.0, hum: 0.0, rng: 0x51f1_5eed, last: vec![-9.0; Snd::ALL.len()], dir: None }
     }
 }
 
@@ -120,8 +122,9 @@ impl Sfx {
 
 #[derive(Component)]
 struct Playing;
+/// 一直重複播的那幾種(下雨、黃泉低鳴)
 #[derive(Component)]
-struct RainLoop;
+struct Looping(Snd);
 
 pub fn plugin(app: &mut App) {
     app.add_audio_source::<Pcm>().init_resource::<Sfx>().add_systems(Startup, (setup, load_vol)).add_systems(PostUpdate, watch).add_systems(Last, play);
@@ -164,8 +167,7 @@ fn play(
     bank: Option<Res<Bank>>,
     ear: Query<&GlobalTransform, With<SpatialListener>>,
     playing: Query<(), With<Playing>>,
-    mut rain: Query<&mut AudioSink, With<RainLoop>>,
-    rain_e: Query<Entity, With<RainLoop>>,
+    mut loops: Query<(Entity, &Looping, Option<&mut AudioSink>)>,
 ) {
     let Some(bank) = bank else { return };
     let now = time.elapsed_secs();
@@ -201,19 +203,26 @@ fn play(
         commands.spawn((AudioPlayer::<Pcm>(h), settings, Transform::from_translation(p.unwrap_or_default()), Playing));
         n += 1;
     }
-    // 下雨:一直播,停了就拿掉;音量跟著設定
-    let on = sfx.rain && sfx.vol > 0.0;
-    match (on, rain_e.iter().next()) {
-        (true, None) => {
-            let h = bank.0[Snd::Rain as usize][0].clone();
-            let settings = PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::Linear(sfx.vol * sfx.rain_k), ..default() };
-            commands.spawn((AudioPlayer::<Pcm>(h), settings, RainLoop));
-        }
-        (false, Some(e)) => commands.entity(e).despawn(),
-        _ => {
-            for mut s in &mut rain {
-                s.set_volume(Volume::Linear(sfx.vol * sfx.rain_k));
+    // 下雨、黃泉低鳴:一直播,停了就拿掉;音量跟著設定
+    for (s, k) in [(Snd::Rain, if sfx.rain { sfx.rain_k } else { 0.0 }), (Snd::Hum, sfx.hum)] {
+        let vol = Volume::Linear(sfx.vol * k);
+        let on = k > 0.0 && sfx.vol > 0.0;
+        match (on, loops.iter_mut().find(|l| l.1.0 == s)) {
+            (true, None) => {
+                if log_on() {
+                    info!("聲音 {} 開始", s.name());
+                }
+                let h = bank.0[s as usize][0].clone();
+                commands.spawn((AudioPlayer::<Pcm>(h), PlaybackSettings { mode: PlaybackMode::Loop, volume: vol, ..default() }, Looping(s)));
             }
+            (false, Some((e, ..))) => {
+                if log_on() {
+                    info!("聲音 {} 停", s.name());
+                }
+                commands.entity(e).despawn();
+            }
+            (true, Some((_, _, Some(mut sink)))) => sink.set_volume(vol),
+            _ => {}
         }
     }
 }
@@ -244,6 +253,15 @@ pub fn break_snd(b: u8) -> Snd {
     }
 }
 
+/// 黃泉低鳴多大:0 以下離大廳 75 格開始聽得到,走到 20 格內最大聲
+pub fn hum_at(p: [f32; 3], hall: [i32; 2]) -> f32 {
+    if p[1] >= 0.0 {
+        return 0.0;
+    }
+    let at = Vec3::new(hall[0] as f32, crate::world::Y0 as f32 + 5.0, hall[1] as f32);
+    ((75.0 - at.distance(Vec3::from_array(p))) / 55.0).clamp(0.0, 1.0)
+}
+
 /// 上一幀看到的樣子(跟這一幀比,有變就發聲)
 #[derive(Default)]
 pub struct Seen {
@@ -260,6 +278,8 @@ pub struct Seen {
     g: f32,
     wet: bool,
     walk: f32,
+    /// 幾秒後滴一滴水(只有 0 以下)
+    drip: f32,
     mobs: std::collections::HashMap<u32, (f32, f32, f32)>,
     arrows: std::collections::HashMap<u32, [f32; 3]>,
     /// 動物:野不野、哪天餵過、哪天摸過、幾秒後叫一聲
@@ -273,13 +293,14 @@ pub fn watch(
     time: Res<Time>,
     mut sfx: ResMut<Sfx>,
     mut seen: Local<Seen>,
-    (health, wallet, rpg, quests, inv, world, mouse): (
+    (health, wallet, rpg, quests, inv, world, terrain, mouse): (
         Res<crate::mobs::Health>,
         Res<crate::Wallet>,
         Res<crate::rpg::Rpg>,
         Res<crate::village::Quests>,
         Res<crate::Inv>,
         Res<crate::World>,
+        Res<crate::Terrain>,
         Res<ButtonInput<MouseButton>>,
     ),
     me: Single<&crate::Me>,
@@ -333,6 +354,20 @@ pub fn watch(
     }
     if quest > s.quest {
         sfx.play(Snd::Chime);
+    }
+    // ---- 地底:滴水、黃泉低鳴 ----
+    let hum = if b.pos[1] < 0.0 { terrain.0.yomi().map_or(0.0, |y| hum_at(b.pos, y.hall)) } else { 0.0 };
+    // 慢慢變大變小(傳送、重生時也不會突然斷掉)
+    let step = (hum - sfx.hum).clamp(-dt * 0.5, dt * 0.5);
+    sfx.hum += step;
+    if b.pos[1] < 0.0 {
+        s.drip -= dt;
+        if s.drip <= 0.0 {
+            let (a, r) = (sfx.f() * std::f32::consts::TAU, 4.0 + sfx.f() * 8.0);
+            let up = sfx.f() * 4.0;
+            sfx.at(Snd::Drip, [b.pos[0] + a.cos() * r, b.pos[1] + up, b.pos[2] + a.sin() * r]);
+            s.drip = 2.0 + sfx.f() * 7.0;
+        }
     }
     // ---- 介面 ----
     if talk && !s.talk {

@@ -476,6 +476,9 @@ pub fn merge(a: &crate::prog::Prog, b: &crate::prog::Prog) -> crate::prog::Prog 
     for k in 0..5 {
         p.boss[k] = a.boss[k].max(b.boss[k]);
     }
+    for k in 0..p.fish.len() {
+        p.fish[k] = a.fish[k].max(b.fish[k]);
+    }
     for (k, n) in b.kk.iter().enumerate() {
         if let Some(c) = p.kk.get_mut(k) {
             *c = (*c).max(*n);
