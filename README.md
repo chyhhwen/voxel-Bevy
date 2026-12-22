@@ -168,7 +168,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 <details>
 <summary><b>🛠️ 開發:改之前要知道的</b></summary>
 
-- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 78 個檔、41,534 行,`cargo test` 144 個測試(其中 4 個是匯出、量速度用的,要加 `--ignored` 才跑)。
+- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 78 個檔、41,535 行,`cargo test` 144 個測試(其中 4 個是匯出、量速度用的,要加 `--ignored` 才跑)。
 - **`src/` 一個資料夾一類**(下面的表)。程式裡還是寫短名字(`crate::mobs`),由 `main.rs` 轉出。加新檔要改兩個地方:那個資料夾的 `mod.rs` 加 `pub mod`,`main.rs` 的 `use` 加名字。
 
 | 資料夾 | 放什麼 |

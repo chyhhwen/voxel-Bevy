@@ -173,6 +173,7 @@ fn hihi_ore_is_deep_and_makes_the_best_tools() {
     }
     println!("100 個區塊:緋緋色金礦 {n} 個,露在洞穴牆上的 {seen} 個;翠玉礦 {jade} 個(0 以上 {old_jade} 個)");
     assert!((600..1800).contains(&n) && seen > 10);
+    assert!((1.7..2.3).contains(&(jade as f32 / old_jade as f32)), "加深後翠玉礦大約是以前的兩倍,太多的話龍蛋會變得很常見");
     assert!(items::tier_hint(HIHI, 112).is_some() && items::tier_hint(HIHI, 113).is_none());
     assert_eq!(items::drop_of(HIHI), items::HIHI_ITEM);
     // 每樣東西的說明都寫得出來(工具的等級是查表的)
