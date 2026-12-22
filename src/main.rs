@@ -182,7 +182,7 @@ pub struct Chunks {
 impl Chunks {
     /// 火把光 0–14(區塊還沒畫好就當 0)
     pub fn torch_at(&self, x: i32, y: i32, z: i32) -> u8 {
-        if !(0..world::CH).contains(&y) {
+        if !(world::Y0..world::CH).contains(&y) {
             return 0;
         }
         let (cp, lx, lz) = world::split(x, z);

@@ -8,7 +8,7 @@
 use crate::block::*;
 use crate::items::{Bag, Id};
 use crate::pets;
-use crate::world::{CH, World};
+use crate::world::{CH, World, Y0};
 
 pub const SEED0: Id = 200;
 pub const CROP_ITEM0: Id = 300;
@@ -562,7 +562,7 @@ pub fn till(w: &mut World, [x0, y0, z0]: [i32; 3], tier: u8) -> Vec<[i32; 3]> {
     for dz in -r..=r {
         for dx in -r..=r {
             let (x, z) = (x0 + dx, z0 + dz);
-            if !w.loaded(x, z) || !(0..CH - 1).contains(&y) {
+            if !w.loaded(x, z) || !(Y0..CH - 1).contains(&y) {
                 continue;
             }
             let b = w.get(x, y, z);

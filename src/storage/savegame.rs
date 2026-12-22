@@ -77,7 +77,7 @@ pub(crate) fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) 
     let r = build::VILLAGE_R / CW + 1;
     for cz in -r - 1..=r {
         for cx in -r - 1..=r {
-            let c = save::load_chunk(dir, (cx, cz)).unwrap_or_else(|| tg.generate((cx, cz)));
+            let c = save::load(dir, tg, (cx, cz));
             w.chunks.insert((cx, cz), c);
         }
     }

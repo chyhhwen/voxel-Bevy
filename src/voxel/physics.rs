@@ -3,7 +3,7 @@
 //! 都是純函式,不依賴 Bevy。
 
 use crate::block::*;
-use crate::world::World;
+use crate::world::{World, Y0};
 
 pub const EYE: f32 = 1.5; // 眼睛高度
 pub const PW: f32 = 0.3; // 半個身體寬
@@ -366,7 +366,7 @@ pub fn target(w: &World, o: [f32; 3], d: [f32; 3], want_liquid: bool) -> Option<
     }
     let (mut a, mut t, mut n) = (g, 0f32, [0f32; 3]);
     for _ in 0..REACH {
-        let b = if (0..crate::world::CH).contains(&g[1]) { w.get(g[0], g[1], g[2]) } else { AIR };
+        let b = if (Y0..crate::world::CH).contains(&g[1]) { w.get(g[0], g[1], g[2]) } else { AIR };
         if b != AIR && (!is_liquid(b) || want_liquid) {
             let hit = if shape(b) != 0 {
                 shape_ray(b, g, o, d, t, tm[0].min(tm[1]).min(tm[2]), n)

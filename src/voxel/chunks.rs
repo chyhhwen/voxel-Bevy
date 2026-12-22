@@ -42,7 +42,7 @@ fn whole(world: &World, cp: ChunkPos) -> bool {
 
 /// 從存檔讀一個區塊,沒有就生成
 fn read_chunk(dir: &std::path::Path, tg: &terrain::Gen, cp: ChunkPos) -> world::Chunk {
-    save::load_chunk(dir, cp).unwrap_or_else(|| tg.generate(cp))
+    save::load(dir, tg, cp)
 }
 
 /// 讀好的區塊放進世界,叫它和旁邊的重畫

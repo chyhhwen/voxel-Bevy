@@ -9,7 +9,7 @@
 //! 網頁版用 Math.random 放的東西(礦、樹、芒草、池子)這裡改用座標雜湊,結果固定但跟網頁版不會一模一樣。
 
 use crate::block::*;
-use crate::world::{CH, CW, Chunk, ChunkPos};
+use crate::world::{CH, CW, Chunk, ChunkPos, Y0};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -275,10 +275,11 @@ impl Gen {
         (x - v.0).hypot(z - v.1) < 6.5 || self.rn.fbm(x / 7.0 + 200.0, z / 7.0, 2) > 0.7
     }
 
-    /// 礦石:鑽石只在很深的地方,鐵大多在深處,煤到處都有
+    /// 礦石:鑽石只在很深的地方,鐵大多在深處,煤到處都有。0 以下鑽石從 0.2% 往下慢慢多到 1%
     fn ore(&self, gx: i32, y: i32, gz: i32) -> u8 {
         let r = rand(gx, y, gz, 1, self.seed);
-        if r < if y < 5 { 0.014 } else { 0.0 } {
+        let deep = 0.002 + 0.008 * y as f32 / Y0 as f32;
+        if r < if y < 0 { deep } else if y < 5 { 0.014 } else { 0.0 } {
             DIAMOND
         } else if r < if y < 12 { 0.05 } else { 0.012 } {
             IRON
@@ -395,9 +396,23 @@ impl Gen {
         self.pool(x, z, r, 4, 4, &snow, true).or_else(|| self.pool(x, z, 1, 4, 4, &snow, true))
     }
 
+    /// 0 以下的地底:只看種子,跟 0 以上有什麼無關,所以加深以前的存檔也接得上
+    pub fn deepen(&self, cp: ChunkPos, c: &mut Chunk) {
+        let (gx0, gz0) = (cp.0 * CW + OFF, cp.1 * CW + OFF);
+        for y in Y0..0 {
+            for lz in 0..CW {
+                for lx in 0..CW {
+                    c.set(lx, y, lz, self.ore(gx0 + lx, y, gz0 + lz));
+                }
+            }
+        }
+        c.shallow = false;
+    }
+
     /// 生成一個區塊
     pub fn generate(&self, cp: ChunkPos) -> Chunk {
         let mut c = Chunk::empty();
+        self.deepen(cp, &mut c);
         let gx0 = cp.0 * CW + OFF;
         let gz0 = cp.1 * CW + OFF;
         let inside = |gx: i32, gz: i32| (gx0..gx0 + CW).contains(&gx) && (gz0..gz0 + CW).contains(&gz);

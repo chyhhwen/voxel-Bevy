@@ -5,9 +5,9 @@
 //! 不透明和挖洞的(樹葉)放一個網格,半透明的(水、玻璃、紙拉門)放另一個。
 
 use crate::block::*;
-use crate::light::Pad;
+use crate::light::{PX, Pad, pidx};
 use crate::textures::{TALL_L, layer};
-use crate::world::{CH, CW};
+use crate::world::{CH, CW, Chunk, Y0};
 
 // 旗標(color.w × 255)
 pub const F_GRASS: u32 = 1;
@@ -222,10 +222,20 @@ fn model_boxes(b: u8) -> Vec<[u8; 6]> {
 
 pub fn build(p: &Pad) -> MeshData {
     let mut cx = Ctx { p, out: MeshData::default() };
-    for y in 0..CH {
+    // 六面都被整格擋住的(地底下幾乎都是)先跳過,不用一面一面看
+    let full: [bool; 256] = std::array::from_fn(|b| opaque_cube(b as u8));
+    let (row, layer) = (PX as usize, (PX * PX) as usize);
+    for y in Y0..CH {
         for z in 0..CW {
             for x in 0..CW {
-                let b = p.get(x, y, z);
+                let i = pidx(x, y, z);
+                let b = p.b[i];
+                if full[b as usize] && y > Y0 && y < CH - 1 {
+                    let n = [i - 1, i + 1, i - row, i + row, i - layer, i + layer];
+                    if n.iter().all(|&i| full[p.b[i] as usize]) {
+                        continue;
+                    }
+                }
                 match draw(b) {
                     Draw::None => {}
                     Draw::Cube | Draw::Holey | Draw::Glass => cube(&mut cx, b, x, y, z),
@@ -239,11 +249,10 @@ pub fn build(p: &Pad) -> MeshData {
     }
     let mut out = cx.out;
     out.torch = vec![0; crate::world::CHUNK_LEN];
-    for y in 0..CH {
+    for y in Y0..CH {
         for z in 0..CW {
-            for x in 0..CW {
-                out.torch[crate::world::Chunk::idx(x, y, z)] = p.torch_at(x, y, z) as u8;
-            }
+            let (to, from) = (Chunk::idx(0, y, z), pidx(0, y, z));
+            out.torch[to..to + CW as usize].copy_from_slice(&p.torch[from..from + CW as usize]);
         }
     }
     out

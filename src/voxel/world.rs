@@ -1,4 +1,4 @@
-//! 方塊世界:切成 16 × 64 × 16 的區塊,走到哪載到哪,所以地圖沒有邊界。
+//! 方塊世界:切成 16 × 128 × 16 的區塊(地面以上到 y = 63,地底到 y = −64),走到哪載到哪,所以地圖沒有邊界。
 //! 液體流動、沙子掉落、草地蔓延也在這裡(照網頁版 liqStep / fallStep / tickGrass)。
 //! 這個檔案不依賴 Bevy,邏輯都能用 `cargo test` 測。
 
@@ -9,8 +9,11 @@ use crate::items::{CHEST_SLOTS, Slot};
 use crate::ward::Wards;
 
 pub const CW: i32 = 16; // 區塊寬(x、z)
-pub const CH: i32 = 64; // 世界高(y),跟網頁版一樣
-pub const CHUNK_LEN: usize = (CW * CH * CW) as usize;
+pub const CH: i32 = 64; // 世界頂(最高那格是 CH − 1),跟網頁版一樣
+/// 世界底:最低那格,挖不掉。0 以上跟網頁版一樣,0 以下是後來加深的地底
+pub const Y0: i32 = -64;
+/// 一個區塊幾格
+pub const CHUNK_LEN: usize = (CW * (CH - Y0) * CW) as usize;
 
 pub type ChunkPos = (i32, i32);
 pub type Cell = (i32, i32, i32);
@@ -29,6 +32,10 @@ pub struct Chunk {
     pub farm: HashMap<u16, f32>,
     /// 這個區塊的田上次算到農場時鐘的第幾小時(區塊沒載入時田不會動,載回來一次補上)
     pub farm_t: f64,
+    /// 0 以下改過。沒改過的話存檔、連線都只帶 0 以上,檔案才不會變大;讀的那邊照種子補
+    pub deep: bool,
+    /// 剛讀進來、0 以下還是空的:`Gen::deepen` 補上才能用
+    pub shallow: bool,
 }
 
 impl Chunk {
@@ -40,11 +47,19 @@ impl Chunk {
             chests: HashMap::new(),
             farm: HashMap::new(),
             farm_t: -1.0,
+            deep: false,
+            shallow: false,
         }
     }
     #[inline]
     pub fn idx(x: i32, y: i32, z: i32) -> usize {
-        (y * CW * CW + z * CW + x) as usize
+        ((y - Y0) * CW * CW + z * CW + x) as usize
+    }
+    /// `idx` 反過來:格子編號 → 區塊內的 (x, y, z)
+    #[inline]
+    pub fn cell(i: usize) -> Cell {
+        let i = i as i32;
+        (i % CW, i / (CW * CW) + Y0, (i / CW) % CW)
     }
     #[inline]
     pub fn get(&self, x: i32, y: i32, z: i32) -> u8 {
@@ -96,7 +111,7 @@ fn falls(b: u8) -> bool {
 
 impl World {
     pub fn get(&self, x: i32, y: i32, z: i32) -> u8 {
-        if y < 0 {
+        if y < Y0 {
             return OUTSIDE;
         }
         if y >= CH {
@@ -112,7 +127,7 @@ impl World {
         self.chunks.contains_key(&split(x, z).0)
     }
     pub fn flow(&self, (x, y, z): Cell) -> u8 {
-        if !(0..CH).contains(&y) {
+        if !(Y0..CH).contains(&y) {
             return 0;
         }
         let (cp, lx, lz) = split(x, z);
@@ -123,12 +138,13 @@ impl World {
         if let Some(c) = self.chunks.get_mut(&cp) {
             c.flow[Chunk::idx(lx, y, lz)] = f;
             c.dirty = true;
+            c.deep |= y < 0;
         }
     }
 
     /// 改一格,記下要重畫的區塊。改到光(透光、發光)時,15 格內的光都可能變,所以重畫周圍九個區塊
     pub fn set(&mut self, x: i32, y: i32, z: i32, id: u8) -> bool {
-        if !(0..CH).contains(&y) {
+        if !(Y0..CH).contains(&y) {
             return false;
         }
         let (cp, lx, lz) = split(x, z);
@@ -150,6 +166,7 @@ impl World {
         c.blocks[i] = id;
         c.flow[i] = 0;
         c.dirty = true;
+        c.deep |= y < 0;
         match (is_farm_cell(old), is_farm_cell(id)) {
             (false, true) => {
                 c.farm.insert(i as u16, 0.0);
@@ -175,14 +192,14 @@ impl World {
 
     /// 耕地、作物格的數字(見 `Chunk::farm`),沒有就是 0
     pub fn farm_v(&self, x: i32, y: i32, z: i32) -> f32 {
-        if !(0..CH).contains(&y) {
+        if !(Y0..CH).contains(&y) {
             return 0.0;
         }
         let (cp, lx, lz) = split(x, z);
         self.chunks.get(&cp).and_then(|c| c.farm.get(&(Chunk::idx(lx, y, lz) as u16)).copied()).unwrap_or(0.0)
     }
     pub fn set_farm_v(&mut self, x: i32, y: i32, z: i32, v: f32) {
-        if !(0..CH).contains(&y) {
+        if !(Y0..CH).contains(&y) {
             return;
         }
         let (cp, lx, lz) = split(x, z);
@@ -208,8 +225,8 @@ impl World {
             }
             c.farm_t = now;
             for &k in c.farm.keys() {
-                let k = k as i32;
-                out.push(((cp.0 * CW + k % CW, k / (CW * CW), cp.1 * CW + (k / CW) % CW), dh));
+                let (x, y, z) = Chunk::cell(k as usize);
+                out.push(((cp.0 * CW + x, y, cp.1 * CW + z), dh));
             }
         }
         out.sort_unstable_by_key(|&(p, _)| p);
@@ -223,8 +240,8 @@ impl World {
             for (&k, &v) in c.farm.iter() {
                 let b = c.blocks[k as usize];
                 if (22..=24).contains(&b) {
-                    let k = k as i32;
-                    out.push(((cp.0 * CW + k % CW, k / (CW * CW), cp.1 * CW + (k / CW) % CW), b, v));
+                    let (x, y, z) = Chunk::cell(k as usize);
+                    out.push(((cp.0 * CW + x, y, cp.1 * CW + z), b, v));
                 }
             }
         }
@@ -234,7 +251,7 @@ impl World {
 
     /// 這格的箱子(沒放過東西就給一個空的)。不是箱子回傳 None。改了要記得 `chest_changed`。
     pub fn chest_mut(&mut self, x: i32, y: i32, z: i32) -> Option<&mut [Slot; CHEST_SLOTS]> {
-        if !(0..CH).contains(&y) || !is_chest(self.get(x, y, z)) {
+        if !(Y0..CH).contains(&y) || !is_chest(self.get(x, y, z)) {
             return None;
         }
         let (cp, lx, lz) = split(x, z);
@@ -255,7 +272,7 @@ impl World {
     }
     /// 拿走這格箱子裡的東西(箱子被打破時)
     pub fn take_chest(&mut self, x: i32, y: i32, z: i32) -> Option<[Slot; CHEST_SLOTS]> {
-        if !(0..CH).contains(&y) {
+        if !(Y0..CH).contains(&y) {
             return None;
         }
         let (cp, lx, lz) = split(x, z);
@@ -267,7 +284,7 @@ impl World {
 
     // ---- 液體和掉落的方塊 ----
     fn poke_one(&mut self, p: Cell) {
-        if !(0..CH).contains(&p.1) {
+        if !(Y0..CH).contains(&p.1) {
             return;
         }
         match self.get(p.0, p.1, p.2) {
@@ -299,8 +316,8 @@ impl World {
     pub fn find_nails(&mut self, cp: ChunkPos) {
         let Some(c) = self.chunks.get(&cp) else { return };
         let at = |i: usize| {
-            let i = i as i32;
-            [cp.0 * CW + i % CW, i / (CW * CW), cp.1 * CW + (i / CW) % CW]
+            let (x, y, z) = Chunk::cell(i);
+            [cp.0 * CW + x, y, cp.1 * CW + z]
         };
         let l: Vec<[i32; 3]> = c.blocks.iter().enumerate().filter(|&(_, &b)| b == NAIL).map(|(i, _)| at(i)).collect();
         let old = self.nails.remove(&cp).unwrap_or_default();
@@ -325,8 +342,8 @@ impl World {
         let mut cells = Vec::new();
         for (i, &f) in c.flow.iter().enumerate() {
             if f > 0 && is_liquid(c.blocks[i]) {
-                let i = i as i32;
-                cells.push((cp.0 * CW + i % CW, i / (CW * CW), cp.1 * CW + (i / CW) % CW));
+                let (x, y, z) = Chunk::cell(i);
+                cells.push((cp.0 * CW + x, y, cp.1 * CW + z));
             }
         }
         for p in cells {
@@ -349,7 +366,7 @@ impl World {
         if self.level(p, id) == 0 {
             return true;
         }
-        let dn = if p.1 > 0 { self.get(p.0, p.1 - 1, p.2) } else { STONE };
+        let dn = if p.1 > Y0 { self.get(p.0, p.1 - 1, p.2) } else { STONE };
         !open(dn) && dn != id
     }
     fn liq_set(&mut self, p: Cell, id: u8, f: u8) {
@@ -361,7 +378,7 @@ impl World {
         let reach = if id == WATER { 4 } else { 2 };
         let (x, y, z) = p;
         let up = if y < CH - 1 { self.get(x, y + 1, z) } else { AIR };
-        let dn = if y > 0 { self.get(x, y - 1, z) } else { STONE };
+        let dn = if y > Y0 { self.get(x, y - 1, z) } else { STONE };
         if id == LAVA {
             // 岩漿碰到水變火山岩
             let wet = up == WATER || dn == WATER || SIDES.iter().any(|&(dx, dz)| self.get(x + dx, y, z + dz) == WATER);
@@ -392,11 +409,11 @@ impl World {
                 self.poke(p);
             }
         }
-        if y > 0 && open(dn) {
+        if y > Y0 && open(dn) {
             self.liq_set((x, y - 1, z), id, 1); // 先往下
             return;
         }
-        if y > 0 && dn == id {
+        if y > Y0 && dn == id {
             return; // 往下流進自己:不往旁邊擴散
         }
         let lv = if up == id { 0 } else { f };
@@ -420,7 +437,7 @@ impl World {
     /// 沙子和白碎石往下掉一格(可以掉過雜草、水、岩漿)
     fn fall_step(&mut self, (x, y, z): Cell) {
         let b = self.get(x, y, z);
-        if !falls(b) || y == 0 {
+        if !falls(b) || y == Y0 {
             return;
         }
         let dn = self.get(x, y - 1, z);
@@ -492,12 +509,14 @@ impl World {
             return;
         }
         let keys: Vec<ChunkPos> = self.chunks.keys().copied().collect();
-        // 網頁版:每 32³ 格每秒查 240 次
-        let total = (dt * 240.0 * (keys.len() * CHUNK_LEN) as f32 / 32768.0).round() as usize;
+        // 網頁版:每 32³ 格每秒查 240 次。只查 0 以上:地底照不到太陽,不長草
+        let cells = (CW * CH * CW) as usize;
+        let total = (dt * 240.0 * (keys.len() * cells) as f32 / 32768.0).round() as usize;
         for _ in 0..total {
             let cp = keys[(self.rnd() * keys.len() as f32) as usize % keys.len()];
-            let i = (self.rnd() * CHUNK_LEN as f32) as usize % CHUNK_LEN;
-            let (x, y, z) = (cp.0 * CW + i as i32 % CW, i as i32 / (CW * CW), cp.1 * CW + (i as i32 / CW) % CW);
+            let i = (self.rnd() * cells as f32) as usize % cells;
+            let (x, y, z) = Chunk::cell(Chunk::idx(0, 0, 0) + i);
+            let (x, z) = (cp.0 * CW + x, cp.1 * CW + z);
             let b = self.get(x, y, z);
             if b == TALL {
                 if self.rnd() < if winter { 0.12 } else { 0.01 } {

@@ -167,7 +167,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 <details>
 <summary><b>🛠️ 開發:改之前要知道的</b></summary>
 
-- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 78 個檔、40,954 行,`cargo test` 141 個測試(其中 4 個是匯出、量速度用的,要加 `--ignored` 才跑)。
+- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 78 個檔、41,093 行,`cargo test` 142 個測試(其中 4 個是匯出、量速度用的,要加 `--ignored` 才跑)。
 - **`src/` 一個資料夾一類**(下面的表)。程式裡還是寫短名字(`crate::mobs`),由 `main.rs` 轉出。加新檔要改兩個地方:那個資料夾的 `mod.rs` 加 `pub mod`,`main.rs` 的 `use` 加名字。
 
 | 資料夾 | 放什麼 |
@@ -203,6 +203,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **鋼琴錄音在 `assets/piano/`**:22 個中等力道的音(C1–C8 每隔大三度一個),檔名是 MIDI 音高,剪成 3 秒,編進執行檔。中間的音從最近的錄音升降調。錄音來自愛荷華大學的 [Musical Instrument Samples](https://theremin.music.uiowa.edu/MISpiano.html)(Steinway Model B),[網站寫明](https://theremin.music.uiowa.edu/MIS.html)可以用在任何專案,沒有限制。
 - **一起玩的人在 `mp::system` 外面要看 `Game.player_q`**。`Net.players` 只在 `mp::system` 裡面有東西:開頭從實體抄進來,最後寫回去。
 - **規則檔不碰畫面**(`voxel/world.rs`、`mob/mobs.rs`、`play/farm.rs`、`mob/pets.rs`、`play/rpg.rs` 這些),`cargo test` 不用開視窗;系統可以用 `run_system_once` 測(`dev/tests.rs` 最後的 `ecs_` 測試)。
+- **世界從 y = −64(`world::Y0`)到 63**:掃整欄用 `Y0..CH`,算格子編號用 `Chunk::idx` / `cell`,不要自己乘。0 以下只看種子(`Gen::deepen`),沒改過就只存 0 以上(VXC5),改過才整塊存(VXC6);讀區塊用 `save::load`,它會把 0 以下補滿。
 - **方塊和物品編號跟網頁版一樣,只能往後加**:存檔和讀網頁版存檔都靠它。竹子(86)、杉葉(87)之後是電腦版自己的編號。
 - **自己畫的圖在 `assets/art/`**:`blocks.bin` 每塊 1 byte 方塊編號 + 上、側、下三面(16×16 RGBA 橫排成 48×16),`icons.bin` 每個 1 byte 編號 + 64×64 RGBA,編進執行檔、蓋掉程式畫的。要拿現在的樣子來畫:`VOXEL_ART_DIR=資料夾 cargo test export_art -- --ignored`。
 - **竹子不是整格方塊**:`voxel/mesh.rs` 的 `bamboo()` 畫成八角柱,側面取貼圖中間 4 欄,上下的圓縮到竿頂;碰撞還是整格。
@@ -212,12 +213,12 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **釣魚在 `play/fish.rs`**:只動自己的背包、不改世界,所以連線不用另外傳(別人看不到你的浮標)。`FISH` 的順序就是物品編號(520 起),只能往後加;`farm::DISHES` 的魚料理也用這個編號。
 - **祠的清單在 `place/shrine.rs`**:`World::set` 放下或拿掉祠會記一筆,`shrine::tick` 拿去改清單、存成 `shrines.txt`;客人不改,用房主送來的。傳過去時先把人移到那裡,等區塊載入了才找站的地方(`shrine::land`)。
 - **結界釘在 `voxel/ward.rs`**:`World` 記得每個區塊的釘子,一有變就重新連線(`World::wards`),只看位置、不看放的順序,所以存檔和連線不用另外傳。同一組的釘子繞著中心排一圈;兩個圈離不到 8 格會併成一個。怪物移動(`body_move`)、動物移動(`pet_move`)、找路都會問它。
-- **連線版本 `mp::VER = 16`**:訊息的意思改了、多了新物品就加一(舊版不認得的物品會直接丟掉),兩邊不一樣不讓連。地形也要一樣(房主送「照種子自己生」的區塊),不一樣也不讓連。
+- **連線版本 `mp::VER = 17`**:訊息的意思改了、多了新物品就加一(舊版不認得的物品會直接丟掉),兩邊不一樣不讓連。地形也要一樣(房主送「照種子自己生」的區塊),不一樣也不讓連。
 - **客人的任務存在房主世界的 `guest_quests.txt`**:「@名字」一行,接著那人的 `Quests::to_text`。客人的任務一改就送 `qs` 給房主;進來時房主在 `wel` 帶上那人的任務(沒來過是 null)。客人自己世界的 `quests.txt` 在 `wel` 前存好,客人不存任務,離開重開時讀回來。
 - **連線測試**:兩個電腦版各在自己的資料夾跑,設 `VOXEL_NET_TEST=資料夾`:碼寫到裡面的 `out.txt`、從 `in.txt` 讀對方的碼,放一個空檔 `open` 就開房間。
 - **查卡頓**:`VOXEL_FPS=1 cargo run`,主控台每秒印一行幀數、平均、最慢一幀、超過 33 ms 的幀數。啟動時 `AdapterInfo` 那行是用哪張顯示卡、哪種繪圖介面。
 - **按鍵在 `gui/bind.rs`**:遊戲裡問按了沒用 `Act::Jump.down(&keys)`、`.hit(&keys)`,提示裡的鍵名用 `.name()`,不要直接寫 `KeyCode`。新動作加在 `Act` 和 `ACTS`。
-- **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`title` 主畫面、`loading` 載入中、`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`、`wall`、`flank`、`roar`、`boss`、`petplay`、`shots`、`fly`、`wings`、`blocks`、`shrine`、`shrines`、`nails`、`fish`、`fishbite`、`menu`、`keys`…),`VOXEL_WX=0..5` 指定天氣,`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。拍怪物用 `VOXEL_TOD=0.268`,太陽太高會把怪物曬死。
+- **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`title` 主畫面、`loading` 載入中、`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`、`wall`、`flank`、`roar`、`boss`、`petplay`、`shots`、`fly`、`wings`、`blocks`、`shrine`、`shrines`、`nails`、`fish`、`fishbite`、`deep`、`menu`、`keys`…),`VOXEL_WX=0..5` 指定天氣,`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。拍怪物用 `VOXEL_TOD=0.268`,太陽太高會把怪物曬死。
 
 </details>
 
@@ -225,6 +226,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 每一次改動一行,新的在上面。
 
+- 世界往下加深 64 格(最底 y = −64),越深翠玉礦越多。舊世界也能接著往下挖,地面以上的東西都沒動;新版挖過 0 以下的世界,舊版不能再開。連線的兩邊都要更新。
 - 可以釣魚:拿釣竿對著水右鍵拋竿,浮標往下沉時再按一次收竿。9 種魚看季節、晚上、下雨、雪山出現,新增 4 道魚料理。連線版本升到 16,兩邊都要更新。
 - 版本升到 1.2.0,重新打包商店版。
 - 可以自己設定按鍵:Esc → 設定 → 「設定按鍵」,點一個動作再按新的鍵,跟別的動作撞到就對調,也能全部換回預設。畫面上的提示跟著換。存在 `saves/keys.txt`,換世界也不變。

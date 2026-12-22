@@ -8,7 +8,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 use crate::block::{GLASS, is_liquid, leafy, solid};
-use crate::world::{CH, World};
+use crate::world::{CH, World, Y0};
 
 pub const CLEAR: u8 = 0;
 pub const RAIN: u8 = 1;
@@ -201,12 +201,12 @@ fn stops(b: u8) -> bool {
 
 /// 頭上 y 以上這一欄是空的(雨落得到)
 pub fn open_above(w: &World, x: i32, y: i32, z: i32) -> bool {
-    (y.max(0)..CH).all(|yy| !stops(w.get(x, yy, z)))
+    (y.max(Y0)..CH).all(|yy| !stops(w.get(x, yy, z)))
 }
 
 /// 這一欄最上面擋雨的方塊上面那格(閃電打的地方)
 fn ground(w: &World, x: i32, z: i32) -> i32 {
-    (0..CH).rev().find(|&y| stops(w.get(x, y, z))).map_or(0, |y| y + 1)
+    (Y0..CH).rev().find(|&y| stops(w.get(x, y, z))).map_or(Y0, |y| y + 1)
 }
 
 /// 畫雨、雪、火山灰、閃電的那個實體(沒東西在落就藏起來)

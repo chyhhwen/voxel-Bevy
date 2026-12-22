@@ -578,7 +578,7 @@ pub(crate) fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f
     };
     let c = hit.block;
     let b = g.world.get(c[0], c[1], c[2]);
-    if b == block::AIR || c[1] < 1 {
+    if b == block::AIR || c[1] <= world::Y0 {
         g.mining.at = None;
         return;
     }

@@ -83,7 +83,7 @@ pub fn ceil(w: &World, pos: [f32; 3], t: usize) -> f32 {
     }
     let (x, z) = (pos[0].floor() as i32, pos[2].floor() as i32);
     let mut y = (pos[1].floor() as i32).min(crate::world::CH as i32 - 1);
-    while y > 0 && w.get(x, y, z) == crate::block::AIR {
+    while y > crate::world::Y0 && w.get(x, y, z) == crate::block::AIR {
         y -= 1;
     }
     (y + 1) as f32 + up

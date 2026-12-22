@@ -8,7 +8,7 @@ use crate::gear;
 use crate::items::{self, Id};
 use crate::mobs::{self, Health, Out, Puff};
 use crate::physics::{self, Player};
-use crate::world::{CH, World};
+use crate::world::{CH, World, Y0};
 
 pub const LV_MAX: i32 = 30;
 pub const XP_CAST: i32 = 2;
@@ -943,7 +943,7 @@ fn solid_at(w: &World, x: f32, y: f32, z: f32) -> bool {
     solid(w.get(x.floor() as i32, y.floor() as i32, z.floor() as i32))
 }
 fn outside(w: &World, x: f32, y: f32, _z: f32) -> bool {
-    y < 0.0 || y >= CH as f32 || !w.loaded(x.floor() as i32, _z.floor() as i32)
+    y < Y0 as f32 || y >= CH as f32 || !w.loaded(x.floor() as i32, _z.floor() as i32)
 }
 
 /// 準心碰到方塊的地方(或 far 格外),再往下掉到地上
@@ -960,7 +960,7 @@ pub fn aim_point(w: &World, me: &Player, look: [f32; 3], far: f32) -> [f32; 3] {
         t += 0.5;
     }
     let mut n = 0;
-    while n < 40 && y > 0.5 && !solid_at(w, x, y - 0.5, z) {
+    while n < 40 && y > Y0 as f32 + 0.5 && !solid_at(w, x, y - 0.5, z) {
         y -= 0.5;
         n += 1;
     }
@@ -991,7 +991,7 @@ pub fn stand_y(w: &World, x: f32, y: f32, z: f32) -> f32 {
 pub fn boom_blocks(w: &mut World, p: [f32; 3], big_r: f32, rnd: &mut dyn FnMut() -> f32) -> Vec<(Id, [f32; 3])> {
     let r = big_r * 0.6;
     let (x0, x1) = ((p[0] - r).floor() as i32, (p[0] + r).floor() as i32);
-    let (y0, y1) = (((p[1] - r).floor() as i32).max(1), ((p[1] + r).floor() as i32).min(CH - 1));
+    let (y0, y1) = (((p[1] - r).floor() as i32).max(Y0 + 1), ((p[1] + r).floor() as i32).min(CH - 1));
     let (z0, z1) = ((p[2] - r).floor() as i32, (p[2] + r).floor() as i32);
     let mut drops = Vec::new();
     let mut bamboo = Vec::new();

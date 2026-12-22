@@ -171,7 +171,7 @@ impl Line {
                         self.p[i] += self.v[i] * h;
                     }
                     let [x, y, z] = at(self.p);
-                    if y < 0 || !w.loaded(x, z) {
+                    if y < crate::world::Y0 || !w.loaded(x, z) {
                         return Some(News::Fail("沒拋到水裡"));
                     }
                     match w.get(x, y, z) {

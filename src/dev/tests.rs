@@ -4,7 +4,7 @@
 use crate::block::*;
 use crate::light::Pad;
 use crate::physics::{self, Player};
-use crate::world::{CH, CHUNK_LEN, CW, Chunk, World};
+use crate::world::{CH, CHUNK_LEN, CW, Chunk, World, Y0};
 use crate::{edit, mesh, save, terrain};
 
 const SEED: u32 = 42;
@@ -14,7 +14,7 @@ fn flat_world(radius: i32, ground: i32) -> World {
     for cz in -radius..=radius {
         for cx in -radius..=radius {
             let mut c = Chunk::empty();
-            for y in 0..=ground {
+            for y in Y0..=ground {
                 for z in 0..CW {
                     for x in 0..CW {
                         c.set(x, y, z, STONE);
@@ -88,11 +88,14 @@ fn terrain_is_deterministic_and_has_five_regions() {
 
 #[test]
 fn save_roundtrip_and_rejects_bad_files() {
-    let mut c = terrain::Gen::new(SEED).generate((0, 0));
+    let g = terrain::Gen::new(SEED);
+    let mut c = g.generate((-2, 9));
     c.set(5, 40, 5, PLANK);
     c.flow[Chunk::idx(5, 41, 5)] = 3;
     let bytes = save::encode(&c);
-    let back = save::decode(&bytes).expect("decode");
+    let mut back = save::decode(&bytes).expect("decode");
+    assert!(bytes.starts_with(b"VXC5") && back.shallow, "0 以下沒改過:只存 0 以上");
+    g.deepen((-2, 9), &mut back);
     assert_eq!(back.blocks, c.blocks);
     assert_eq!(back.flow, c.flow);
     assert!(save::decode(&bytes[..bytes.len() - 2]).is_none(), "少一組要拒絕");
@@ -100,7 +103,7 @@ fn save_roundtrip_and_rejects_bad_files() {
 
     let dir = std::env::temp_dir().join(format!("voxel-test-{}", std::process::id()));
     save::save_chunk(&dir, (-2, 9), &c).unwrap();
-    assert_eq!(save::load_chunk(&dir, (-2, 9)).unwrap().blocks, c.blocks);
+    assert_eq!(save::load(&dir, &g, (-2, 9)).blocks, c.blocks);
     assert!(save::load_chunk(&dir, (0, 0)).is_none());
     let st = [1.5, 30.0, -2.25, 0.5, -0.1, 3.0, 7.0, 0.5, 1.0, 13.0];
     save::save_text(&dir, "player.txt", &save::player_text(st)).unwrap();
@@ -111,15 +114,53 @@ fn save_roundtrip_and_rejects_bad_files() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 世界往下加深到 −64:挖得到、最底層挖不掉;0 以下改過才存 0 以下,箱子和田也在;加深以前的存檔 0 以上原封不動
+#[test]
+fn deep_world_digs_saves_and_upgrades_old_chunks() {
+    let g = terrain::Gen::new(SEED);
+    let cp = (3, -4);
+    let mut w = World::default();
+    w.chunks.insert(cp, g.generate(cp));
+    let (x, z) = (3 * CW + 2, -4 * CW + 7);
+    assert_eq!((w.get(x, Y0 - 1, z), w.get(x, CH, z)), (crate::world::OUTSIDE, AIR));
+    // 0 以上改了:還是只存 0 以上
+    w.set(x, 50, z, PLANK);
+    let old = save::encode(&w.chunks[&cp]);
+    assert!(old.starts_with(b"VXC5"));
+    let dir = temp_saves("deep");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(save::chunk_path(&dir, cp), &old).unwrap();
+    let up = save::load(&dir, &g, cp);
+    assert_eq!(up.blocks, w.chunks[&cp].blocks, "舊存檔:0 以上照舊,0 以下照種子補");
+    // 往下挖:0 和 −63 挖得掉,−64 挖不掉
+    assert_ne!(edit::break_block(&mut w, [x, 0, z]), AIR);
+    assert_ne!(edit::break_block(&mut w, [x, Y0 + 1, z]), AIR);
+    assert_eq!(edit::break_block(&mut w, [x, Y0, z]), AIR);
+    w.set(x, -40, z, CHEST0);
+    w.chest_mut(x, -40, z).unwrap()[3] = Slot::new(TORCH as Id, 5);
+    w.set(x, -50, z, FARM);
+    w.set_farm_v(x, -50, z, 7.0);
+    let bytes = save::encode(&w.chunks[&cp]);
+    assert!(bytes.starts_with(b"VXC6"));
+    let back = save::decode(&bytes).unwrap();
+    let c = &w.chunks[&cp];
+    assert!(!back.shallow && back.blocks == c.blocks && back.chests == c.chests && back.farm == c.farm);
+    println!("只存 0 以上 {} 位元組,0 以下也改過 {} 位元組", old.len(), bytes.len());
+    // 上面三格是石頭才算地底下;那裡站得住、水流得下去
+    assert!(crate::mobs::underground(&w, x, -30, z));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn mesh_only_draws_exposed_faces() {
     let mut w = flat_world(1, -1);
+    assert_eq!(quads(&w, (0, 0)), (256, 0), "平地只有上面,世界最底下那面不畫");
     w.set(5, 10, 5, STONE);
-    assert_eq!(quads(&w, (0, 0)), (6, 0));
+    assert_eq!(quads(&w, (0, 0)), (256 + 6, 0));
     w.set(6, 10, 5, STONE);
-    assert_eq!(quads(&w, (0, 0)), (10, 0), "相鄰兩塊中間那兩面不畫");
+    assert_eq!(quads(&w, (0, 0)), (256 + 10, 0), "相鄰兩塊中間那兩面不畫");
     w.set(5, 12, 5, GLASS);
-    assert_eq!(quads(&w, (0, 0)), (10, 6), "玻璃放半透明的網格");
+    assert_eq!(quads(&w, (0, 0)), (256 + 10, 6), "玻璃放半透明的網格");
 }
 
 #[test]
@@ -541,11 +582,12 @@ fn chest_moves_and_saves_v3() {
 #[test]
 fn saves_from_24_slots_still_load() {
     let mut c = Chunk::empty();
-    c.blocks[300] = CHEST0;
-    c.blocks[301] = CHEST0;
+    let (a, b) = (Chunk::idx(12, 1, 2) as u16, Chunk::idx(13, 1, 2) as u16);
+    c.blocks[a as usize] = CHEST0;
+    c.blocks[b as usize] = CHEST0;
     let full: [Slot; items::CHEST_SLOTS] = std::array::from_fn(|i| Slot::new(TORCH as Id, i as u16 + 1));
-    c.chests.insert(300, Box::new(full));
-    c.chests.insert(301, Box::new(full));
+    c.chests.insert(a, Box::new(full));
+    c.chests.insert(b, Box::new(full));
     let v5 = save::encode(&c);
     assert_eq!(save::decode(&v5).expect("VXC5").chests, c.chests, "30 格存了再讀一樣");
     // 做成 VXC4:每個箱子只留前 24 格(一格 8 bytes;最後 10 bytes 是空的田)
@@ -576,19 +618,22 @@ fn saves_from_24_slots_still_load() {
 
 #[test]
 fn old_v2_saves_still_load_and_bag_file_roundtrips() {
-    let c = terrain::Gen::new(SEED).generate((0, 0));
+    let g = terrain::Gen::new(SEED);
+    let c = g.generate((0, 0));
     let v4 = save::encode(&c);
     // VXC3:沒有最後的田(數量 2 bytes + 農場時鐘 8 bytes)
     let mut v3 = v4.clone();
     v3.truncate(v4.len() - 10);
     v3[..4].copy_from_slice(b"VXC3");
-    let back = save::decode(&v3).expect("VXC3 要讀得到");
+    let mut back = save::decode(&v3).expect("VXC3 要讀得到");
+    g.deepen((0, 0), &mut back);
     assert_eq!(back.blocks, c.blocks);
     // VXC2:再拿掉箱子數量(0 個 = 2 bytes)
     let mut v2 = v4.clone();
     v2.truncate(v4.len() - 12);
     v2[..4].copy_from_slice(b"VXC2");
-    let back = save::decode(&v2).expect("舊存檔要讀得到");
+    let mut back = save::decode(&v2).expect("舊存檔要讀得到");
+    g.deepen((0, 0), &mut back);
     assert_eq!(back.blocks, c.blocks);
     assert!(back.chests.is_empty());
 

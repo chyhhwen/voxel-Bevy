@@ -126,6 +126,22 @@ pub(crate) fn screenshot_and_quit(
                     g.world.set(p[0] + fx * 5 + rx * col, p[1], p[2] + fz * 5 + rz * col, block::TORCH);
                 }
             }
+            // deep:在世界最底下挖一間小房間、點上火把,站進去
+            if want.split(',').any(|x| x == "deep") {
+                let p = me.body.pos.map(|v| v.floor() as i32);
+                let y0 = world::Y0 + 1;
+                for x in p[0] - 4..=p[0] + 4 {
+                    for z in p[2] - 4..=p[2] + 4 {
+                        for y in y0..y0 + 4 {
+                            g.world.set(x, y, z, block::AIR);
+                        }
+                    }
+                }
+                for (dx, dz) in [(-3, -3), (3, -3), (-3, 3), (3, 3)] {
+                    g.world.set(p[0] + dx, y0, p[2] + dz, block::TORCH);
+                }
+                me.body.pos[1] = y0 as f32;
+            }
             // blocks:前面 6 格排一面牆,所有畫過的方塊(看貼圖用)
             if want.split(',').any(|x| x == "blocks") {
                 let p = me.body.pos.map(|v| v.floor() as i32);

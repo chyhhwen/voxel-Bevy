@@ -5,6 +5,8 @@
 //! VXC4(第 5 段):VXC3 後面再接種田:筆數 u16,每筆是格子編號 u16 + 值 f32(作物長了多少、耕地還濕幾小時),
 //! 最後是這個區塊的田算到農場時鐘第幾小時 f64。
 //! VXC5:跟 VXC4 一樣,只是箱子從 24 格變 30 格。
+//! VXC6:世界往下加深 64 格以後,0 以下改過的區塊才用:格子編號從最底下(y = −64)算。
+//! 0 以下沒改過的照樣存成 VXC5(只有 0 以上),讀進來 0 以下照種子補(`load`)。
 //! 第 1 段存的 VXC2、第 2–4 段的 VXC3、箱子 24 格的 VXC4 照樣讀得進來(多的格子是空的)。骨架版的 VXC1 讀不進來,所以存在另一個資料夾。
 
 use std::borrow::Cow;
@@ -18,14 +20,20 @@ use std::time::Duration;
 
 use crate::block::is_farm_cell;
 use crate::items::{self, BAG, Bag, CHEST_SLOTS, Slot};
-use crate::world::{CHUNK_LEN, Chunk, ChunkPos};
+use crate::terrain::Gen;
+use crate::world::{CH, CHUNK_LEN, CW, Chunk, ChunkPos};
 
-const MAGIC: &[u8; 4] = b"VXC5";
+const MAGIC: &[u8; 4] = b"VXC6";
+const MAGIC5: &[u8; 4] = b"VXC5";
 const MAGIC4: &[u8; 4] = b"VXC4";
 const MAGIC3: &[u8; 4] = b"VXC3";
 const MAGIC2: &[u8; 4] = b"VXC2";
 /// VXC3、VXC4 的箱子有幾格
 const OLD_CHEST: usize = 24;
+/// VXC5 以前一塊幾格(只有 0 以上)
+const OLD_LEN: usize = (CW * CH * CW) as usize;
+/// 以前的格子編號要加多少
+const LOW: usize = CHUNK_LEN - OLD_LEN;
 
 pub fn chunk_path(dir: &Path, cp: ChunkPos) -> PathBuf {
     dir.join(format!("c_{}_{}.bin", cp.0, cp.1))
@@ -45,9 +53,10 @@ fn rle(out: &mut Vec<u8>, v: &[u8]) {
     }
 }
 
-/// 解一段 RLE,剛好 CHUNK_LEN 格就停;回傳內容和用掉幾個位元組
-fn unrle(body: &[u8]) -> Option<(Vec<u8>, usize)> {
+/// 解一段 RLE,前面先空 low 格,剛好 CHUNK_LEN 格就停;回傳內容和用掉幾個位元組
+fn unrle(body: &[u8], low: usize) -> Option<(Vec<u8>, usize)> {
     let mut v = Vec::with_capacity(CHUNK_LEN);
+    v.resize(low, 0);
     let mut used = 0;
     while v.len() < CHUNK_LEN {
         let pair = body.get(used..used + 2)?;
@@ -62,15 +71,16 @@ fn unrle(body: &[u8]) -> Option<(Vec<u8>, usize)> {
 }
 
 pub fn encode(c: &Chunk) -> Vec<u8> {
-    let mut out = Vec::with_capacity(1024);
-    out.extend_from_slice(MAGIC);
-    rle(&mut out, &c.blocks);
-    rle(&mut out, &c.flow);
+    let mut out = Vec::with_capacity(4096);
+    let low = if c.deep { 0 } else { LOW };
+    out.extend_from_slice(if c.deep { MAGIC } else { MAGIC5 });
+    rle(&mut out, &c.blocks[low..]);
+    rle(&mut out, &c.flow[low..]);
     let mut keys: Vec<&u16> = c.chests.keys().collect();
     keys.sort_unstable();
     out.extend_from_slice(&(keys.len() as u16).to_le_bytes());
     for k in keys {
-        out.extend_from_slice(&k.to_le_bytes());
+        out.extend_from_slice(&(k - low as u16).to_le_bytes());
         for s in c.chests[k].iter() {
             out.extend_from_slice(&s.id.to_le_bytes());
             out.extend_from_slice(&s.n.to_le_bytes());
@@ -81,7 +91,7 @@ pub fn encode(c: &Chunk) -> Vec<u8> {
     keys.sort_unstable_by_key(|k| *k.0);
     out.extend_from_slice(&(keys.len() as u16).to_le_bytes());
     for (k, v) in keys {
-        out.extend_from_slice(&k.to_le_bytes());
+        out.extend_from_slice(&(k - low as u16).to_le_bytes());
         out.extend_from_slice(&v.to_le_bytes());
     }
     out.extend_from_slice(&c.farm_t.to_le_bytes());
@@ -95,6 +105,8 @@ fn slot_ok(id: u16, n: u16, g: u32) -> Slot {
 
 pub fn decode(bytes: &[u8]) -> Option<Chunk> {
     let (body, ver) = if let Some(b) = bytes.strip_prefix(MAGIC) {
+        (b, 6)
+    } else if let Some(b) = bytes.strip_prefix(MAGIC5) {
         (b, 5)
     } else if let Some(b) = bytes.strip_prefix(MAGIC4) {
         (b, 4)
@@ -103,8 +115,9 @@ pub fn decode(bytes: &[u8]) -> Option<Chunk> {
     } else {
         (bytes.strip_prefix(MAGIC2)?, 2)
     };
-    let (blocks, n) = unrle(body)?;
-    let (flow, m) = unrle(&body[n..])?;
+    let low = if ver >= 6 { 0 } else { LOW };
+    let (blocks, n) = unrle(body, low)?;
+    let (flow, m) = unrle(&body[n..], low)?;
     let mut rest = &body[n + m..];
     let mut chests = HashMap::new();
     let u16_ = |r: &mut &[u8]| -> Option<u16> {
@@ -115,7 +128,7 @@ pub fn decode(bytes: &[u8]) -> Option<Chunk> {
     if ver >= 3 {
         let count = u16_(&mut rest)?;
         for _ in 0..count {
-            let k = u16_(&mut rest)?;
+            let k = u16_(&mut rest)?.checked_add(low as u16)?;
             let mut s = Box::new([Slot::EMPTY; CHEST_SLOTS]);
             for q in s.iter_mut().take(if ver >= 5 { CHEST_SLOTS } else { OLD_CHEST }) {
                 let id = u16_(&mut rest)?;
@@ -134,7 +147,7 @@ pub fn decode(bytes: &[u8]) -> Option<Chunk> {
     if ver >= 4 {
         let count = u16_(&mut rest)?;
         for _ in 0..count {
-            let k = u16_(&mut rest)?;
+            let k = u16_(&mut rest)?.checked_add(low as u16)?;
             let (v, r) = rest.split_first_chunk::<4>()?;
             rest = r;
             let v = f32::from_le_bytes(*v);
@@ -152,7 +165,7 @@ pub fn decode(bytes: &[u8]) -> Option<Chunk> {
             farm.entry(i as u16).or_insert(0.0);
         }
     }
-    rest.is_empty().then_some(Chunk { blocks, flow, dirty: false, chests, farm, farm_t })
+    rest.is_empty().then_some(Chunk { blocks, flow, dirty: false, chests, farm, farm_t, deep: low == 0, shallow: low > 0 })
 }
 
 // ---- 寫檔 ----
@@ -289,6 +302,15 @@ pub fn has_chunk(dir: &Path, cp: ChunkPos) -> bool {
 
 pub fn load_chunk(dir: &Path, cp: ChunkPos) -> Option<Chunk> {
     decode(&read(&chunk_path(dir, cp))?)
+}
+
+/// 遊戲裡都用這個:讀存檔(加深以前存的,0 以下照種子補上),沒存過就生成
+pub fn load(dir: &Path, tg: &Gen, cp: ChunkPos) -> Chunk {
+    let Some(mut c) = load_chunk(dir, cp) else { return tg.generate(cp) };
+    if c.shallow {
+        tg.deepen(cp, &mut c);
+    }
+    c
 }
 
 /// 玩家和世界狀態,一行文字:x y z 水平角 仰角 快捷欄 第幾天 時間(0..1) 天氣

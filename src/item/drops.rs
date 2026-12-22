@@ -7,7 +7,7 @@ use crate::block::{LAVA, WATER};
 use crate::mobs::Held;
 use crate::items::{self, Bag, Id, Slot};
 use crate::physics::{EYE, box_free, fall_v, for_overlaps};
-use crate::world::World;
+use crate::world::{World, Y0};
 
 /// 最多幾個,再多最舊的消失
 pub const DROP_MAX: usize = 512;
@@ -76,7 +76,7 @@ impl Drops {
         }
         let t = self.rnd() * std::f32::consts::TAU;
         self.seq += 1;
-        self.born.push(Drop { id: self.seq, s, p: [p[0], p[1].max(0.0), p[2]], v, pick, rest: false, mt: 0.0, mag: false, t });
+        self.born.push(Drop { id: self.seq, s, p: [p[0], p[1].max(Y0 as f32), p[2]], v, pick, rest: false, mt: 0.0, mag: false, t });
     }
 
     /// 從站在 feet、面向 a(網頁版的角度:0 朝 +z)、仰角 b 的人手上丟出去:眼睛前面一點,往前上方飛 2–3 格
@@ -304,7 +304,7 @@ impl<'a> Pile<'a> {
             if hits(w, [d.p[0], y, d.p[2]]) {
                 if d.v[1] < 0.0 {
                     // 落地:落在底下最高的東西上(半磚、斜坡也是)
-                    let mut top = -1.0f32;
+                    let mut top = f32::MIN;
                     let cur = d.p[1];
                     for_overlaps(w, (d.p[0] - DROP_R, d.p[0] + DROP_R, y, cur + DROP_H, d.p[2] - DROP_R, d.p[2] + DROP_R), |_, _, _, _, hi, _| {
                         if hi <= cur + 1e-3 {
@@ -312,7 +312,7 @@ impl<'a> Pile<'a> {
                         }
                         true
                     });
-                    if top >= 0.0 {
+                    if top > f32::MIN {
                         d.p[1] = top;
                     }
                     ground = true;
@@ -321,8 +321,8 @@ impl<'a> Pile<'a> {
             } else {
                 d.p[1] = y;
             }
-            if d.p[1] < 0.0 {
-                d.p[1] = 0.0;
+            if d.p[1] < Y0 as f32 {
+                d.p[1] = Y0 as f32;
                 d.v[1] = 0.0;
                 ground = true;
             }

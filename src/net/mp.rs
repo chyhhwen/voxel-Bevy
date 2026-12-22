@@ -15,11 +15,11 @@ use crate::block::{self, CROP0};
 use crate::items::{self, CHEST_SLOTS, Id, Slot};
 use crate::rtc::{self, Ev, Peer};
 use crate::ui::Inv;
-use crate::world::{CH, CW, Chunk, ChunkPos, World};
+use crate::world::{CH, CW, Chunk, ChunkPos, World, Y0};
 use crate::{Game, Me};
 
 /// 連線的版本:不一樣就不讓連(訊息的意思可能變了)
-pub const VER: i64 = 16;
+pub const VER: i64 = 17;
 /// 一個房間最多幾個人(連房主)
 pub const MAX: usize = 8;
 /// 一則方塊變更最多幾格(訊息要小於 64 KB)
@@ -956,7 +956,7 @@ fn scan(net: &mut Net, w: &World) -> Vec<(ChunkPos, Vec<i32>)> {
         for (i, (a, b)) in c.blocks.iter().zip(sh.iter_mut()).enumerate() {
             if a != b {
                 *b = *a;
-                let (x, y, z) = (i as i32 % CW, i as i32 / (CW * CW), (i as i32 / CW) % CW);
+                let (x, y, z) = Chunk::cell(i);
                 e.extend_from_slice(&[cp.0 * CW + x, y, cp.1 * CW + z, *a as i32]);
             }
         }
@@ -974,7 +974,7 @@ fn apply_edits(net: &mut Net, w: &mut World, mut drops: Option<&mut crate::drops
             continue;
         }
         let (x, y, z, id) = (int(&p[0]) as i32, int(&p[1]) as i32, int(&p[2]) as i32, int(&p[3]));
-        if !(0..CH).contains(&y) || !(0..256).contains(&id) {
+        if !(Y0..CH).contains(&y) || !(0..256).contains(&id) {
             continue;
         }
         let id = id as u8;
@@ -1011,7 +1011,7 @@ fn apply_edits(net: &mut Net, w: &mut World, mut drops: Option<&mut crate::drops
                 continue;
             }
             let (x, y, z, v) = (int(&p[0]) as i32, int(&p[1]) as i32, int(&p[2]) as i32, int(&p[3]));
-            if !(0..CH).contains(&y) {
+            if !(Y0..CH).contains(&y) {
                 continue;
             }
             let b = w.get(x, y, z);
@@ -1032,8 +1032,8 @@ fn farm_g<'a>(w: &World, cps: impl Iterator<Item = &'a ChunkPos>) -> Vec<i32> {
         let mut ks: Vec<_> = c.farm.iter().filter(|(k, v)| **v > 0.0 && { let b = c.blocks[**k as usize]; b >= CROP0 || (22..=24).contains(&b) }).collect();
         ks.sort_by_key(|(k, _)| **k);
         for (&k, &v) in ks {
-            let k = k as i32;
-            g.extend_from_slice(&[cp.0 * CW + k % CW, k / (CW * CW), cp.1 * CW + (k / CW) % CW, (v.min(1.0) * 1000.0).round() as i32]);
+            let (x, y, z) = Chunk::cell(k as usize);
+            g.extend_from_slice(&[cp.0 * CW + x, y, cp.1 * CW + z, (v.min(1.0) * 1000.0).round() as i32]);
         }
     }
     g
@@ -1381,10 +1381,10 @@ fn spawn_near(g: &Game, me: &Me) -> [f32; 3] {
         let (x, z) = (p[0] + fx * f + fz * s, p[2] + fz * f - fx * s);
         let (bx, bz) = (x.floor() as i32, z.floor() as i32);
         let mut y = (p[1] + 1.5).floor() as i32;
-        while y > 0 && !block::solid(g.world.get(bx, y - 1, bz)) {
+        while y > Y0 && !block::solid(g.world.get(bx, y - 1, bz)) {
             y -= 1;
         }
-        if y > 0 && !block::solid(g.world.get(bx, y, bz)) && !block::solid(g.world.get(bx, y + 1, bz)) && (y as f32 - p[1]).abs() < 3.0 {
+        if y > Y0 && !block::solid(g.world.get(bx, y, bz)) && !block::solid(g.world.get(bx, y + 1, bz)) && (y as f32 - p[1]).abs() < 3.0 {
             return [x, y as f32, z];
         }
     }
@@ -1466,7 +1466,7 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
                 if crate::arena::locked(&ars, c) {
                     let (cp, lx, lz) = crate::world::split(c[0], c[2]);
                     if let Some(sh) = net.shadow.get_mut(&cp)
-                        && (0..CH).contains(&c[1])
+                        && (Y0..CH).contains(&c[1])
                     {
                         sh[Chunk::idx(lx, c[1], lz)] = int(&p[3]) as u8;
                     }
@@ -1793,7 +1793,12 @@ fn guest_ev(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, e: Ev, wipe
         }
         Ev::Bin(b) => match feed(&mut net.part, &b) {
             Ok(Some((cp, data))) => match crate::save::decode(&data) {
-                Some(c) => put(net, g, cp, c),
+                Some(mut c) => {
+                    if c.shallow {
+                        g.terrain.0.deepen(cp, &mut c);
+                    }
+                    put(net, g, cp, c)
+                }
                 None => net.leave = Some("收到壞掉的區塊,請重新連一次".into()),
             },
             Ok(None) => {}
@@ -2070,8 +2075,8 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
                 for (&k, v) in c.farm.iter_mut() {
                     let b = c.blocks[k as usize];
                     if b >= CROP0 || (22..=24).contains(&b) {
-                        let k = k as i32;
-                        *v = map.get(&(cp.0 * CW + k % CW, k / (CW * CW), cp.1 * CW + (k / CW) % CW)).copied().unwrap_or(0.0);
+                        let (x, y, z) = Chunk::cell(k as usize);
+                        *v = map.get(&(cp.0 * CW + x, y, cp.1 * CW + z)).copied().unwrap_or(0.0);
                     }
                 }
             }
@@ -2702,6 +2707,7 @@ mod tests {
             c.blocks[i] = if i < 256 * 12 { 3 } else if i % 97 == 0 { 7 } else { block::AIR };
         }
         c.blocks[256 * 12 + 5] = CROP0;
+        c.deep = true;
         c.farm.insert(256 * 12 + 5, 0.5);
         c.chests.insert(9, Box::new([Slot::new(1, 3); CHEST_SLOTS]));
         let mut s = c.clone();

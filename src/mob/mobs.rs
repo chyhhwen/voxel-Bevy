@@ -8,7 +8,7 @@ use crate::block::*;
 use crate::items::{self, Id};
 use crate::path;
 use crate::physics::{self, Player};
-use crate::world::{CH, World};
+use crate::world::{CH, World, Y0};
 
 /// 同時最多幾隻怪物
 pub const MOB_MAX: usize = 14;
@@ -945,7 +945,7 @@ fn ally_move(w: &World, a: &mut Ally, dx: f32, dz: f32, h: f32) {
     if fly > 0.0 {
         let mut gy = a.y.floor();
         let mut n = 0;
-        while gy > 0.0 && n < 16 && !solid_at(w, a.x, gy - 0.5, a.z) {
+        while gy > Y0 as f32 && n < 16 && !solid_at(w, a.x, gy - 0.5, a.z) {
             gy -= 1.0;
             n += 1;
         }
@@ -1016,7 +1016,7 @@ pub fn shadowed(w: &World, p: [f32; 3], d: [f32; 3]) -> bool {
         if c[1] >= CH {
             return false;
         }
-        if c[1] < 0 {
+        if c[1] < Y0 {
             return true;
         }
         let b = w.get(c[0], c[1], c[2]);
@@ -1233,11 +1233,11 @@ impl<'a> Herd<'a> {
                 continue;
             }
             let sol = |y: i32| solid(w.get(x, y, z));
-            let mut y = -1;
+            let mut y = Y0 - 1;
             if under {
                 let cy = me[1].floor() as i32;
                 let mut k = (CH - 3).min(cy + 8);
-                while k > 0.max(cy - 8) {
+                while k > Y0.max(cy - 8) {
                     if sol(k) && !sol(k + 1) && !sol(k + 2) && (env.torch)(x, k + 1, z) <= 6 && underground(w, x, k + 1, z) {
                         y = k + 1;
                         break;
@@ -1246,7 +1246,7 @@ impl<'a> Herd<'a> {
                 }
             } else {
                 let mut k = CH - 3;
-                while k > 0 {
+                while k > Y0 {
                     if sol(k) && !sol(k + 1) && !sol(k + 2) {
                         y = k + 1;
                         break;
@@ -1254,7 +1254,7 @@ impl<'a> Herd<'a> {
                     k -= 1;
                 }
             }
-            if y < 0 || (env.torch)(x, y, z) > 6 || is_liquid(w.get(x, y, z)) || shape(w.get(x, y - 1, z)) != 0 {
+            if y < Y0 || (env.torch)(x, y, z) > 6 || is_liquid(w.get(x, y, z)) || shape(w.get(x, y - 1, z)) != 0 {
                 continue;
             }
             // 結界裡面不會生怪物
@@ -1904,7 +1904,7 @@ impl<'a> Herd<'a> {
             let m: &mut Mob = &mut self.list[i];
             let off = |p: &[f32; 3]| (m.x - p[0]).abs() > 64.0 || (m.z - p[2]).abs() > 64.0;
             let far = off(&me.pos) && env.others.iter().all(off);
-            if m.y < -8.0 || far || !w.loaded(m.x.floor() as i32, m.z.floor() as i32) {
+            if m.y < Y0 as f32 - 8.0 || far || !w.loaded(m.x.floor() as i32, m.z.floor() as i32) {
                 self.kill(i);
                 continue;
             }
@@ -1938,7 +1938,7 @@ impl<'a> Herd<'a> {
                     a.vy -= 16.0 * h;
                 }
                 let (nx, ny, nz) = (a.x + a.vx * h, a.y + a.vy * h, a.z + a.vz * h);
-                if ny < 0.0 || solid_at(w, nx, ny, nz) {
+                if ny < Y0 as f32 || solid_at(w, nx, ny, nz) {
                     self.kill_arrow(i);
                 } else {
                     (a.x, a.y, a.z) = (nx, ny, nz);
@@ -1952,7 +1952,7 @@ impl<'a> Herd<'a> {
                 _ => {}
             }
             let (nx, mut ny, nz) = (a.x + a.vx * h, a.y + a.vy * h, a.z + a.vz * h);
-            if a.k == 4 && ny >= 0.0 {
+            if a.k == 4 && ny >= Y0 as f32 {
                 // 火輪:落到地上就貼著地滾(中心離地 0.45),前面一格高的爬上去,兩格高就撞碎
                 if solid_at(w, nx, ny - 0.45, nz) {
                     ny = (ny - 0.45).floor() + 1.45;
@@ -1962,7 +1962,7 @@ impl<'a> Herd<'a> {
                     ny += 1.0;
                 }
             }
-            if ny < 0.0 || solid_at(w, nx, ny, nz) {
+            if ny < Y0 as f32 || solid_at(w, nx, ny, nz) {
                 let a = self.kill_arrow(i);
                 match a.k {
                     1 | 2 => self.boom([a.x, a.y, a.z], a.d, a.br, out),
@@ -2333,7 +2333,7 @@ fn spot_near(w: &World, p: [f32; 3], a: f32) -> Option<[f32; 3]> {
             let pz = (p[2] + (a + o).cos() * d).floor() + 0.5;
             let y = p[1].floor() as i32;
             let mut gy = (y + 6).min(CH - 4);
-            while gy > (y - 8).max(0) {
+            while gy > (y - 8).max(Y0) {
                 let below = solid_at(w, px, gy as f32 - 1.0, pz);
                 if below && w.get(px.floor() as i32, gy, pz.floor() as i32) != WATER {
                     if body_hits(w, px, gy as f32, pz, 0.3, 1.6) {

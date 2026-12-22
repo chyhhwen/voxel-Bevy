@@ -181,10 +181,10 @@ pub fn make(site: Site, tg: &Gen, seed: u32, dir: &Path) -> Out {
     let mut unsaved: HashSet<ChunkPos> = HashSet::new();
     for cz in d0..=d1 {
         for cx in c0..=c1 {
-            let c = save::load_chunk(dir, (cx, cz)).unwrap_or_else(|| {
+            if !save::has_chunk(dir, (cx, cz)) {
                 unsaved.insert((cx, cz));
-                tg.generate((cx, cz))
-            });
+            }
+            let c = save::load(dir, tg, (cx, cz));
             before.insert((cx, cz), c.blocks.clone());
             w.chunks.insert((cx, cz), c);
         }
@@ -213,8 +213,7 @@ pub fn make(site: Site, tg: &Gen, seed: u32, dir: &Path) -> Out {
     let mut fresh = HashMap::new();
     for (cp, c) in std::mem::take(&mut w.chunks) {
         for (i, s) in &c.chests {
-            let i = *i as i32;
-            let (lx, y, lz) = (i % CW, i / (CW * CW), (i / CW) % CW);
+            let (lx, y, lz) = Chunk::cell(*i as usize);
             chests.push(([cp.0 * CW + lx, y, cp.1 * CW + lz], s.clone()));
         }
         let e: Vec<(u32, u8)> = c.blocks.iter().zip(&before[&cp]).enumerate().filter(|(_, (a, b))| a != b).map(|(i, (a, _))| (i as u32, *a)).collect();
@@ -345,8 +344,7 @@ pub fn put(sites: &mut Sites, world: &mut World, story: &mut crate::Story, dir: 
     for (cp, e) in &out.edits {
         if world.chunks.contains_key(cp) {
             for &(i, b) in e {
-                let i = i as i32;
-                let (lx, y, lz) = (i % CW, i / (CW * CW), (i / CW) % CW);
+                let (lx, y, lz) = Chunk::cell(i as usize);
                 world.set(cp.0 * CW + lx, y, cp.1 * CW + lz, b);
             }
             world.wake_chunk(*cp);
@@ -360,10 +358,11 @@ pub fn put(sites: &mut Sites, world: &mut World, story: &mut crate::Story, dir: 
             saved += 1;
             continue;
         }
-        let mut c = save::load_chunk(dir, *cp).unwrap_or_else(|| tg.generate(*cp));
+        let mut c = save::load(dir, tg, *cp);
         for &(i, b) in e {
             c.blocks[i as usize] = b;
             c.flow[i as usize] = 0;
+            c.deep |= Chunk::cell(i as usize).1 < 0;
         }
         c.dirty = true;
         for (p, s) in &out.chests {

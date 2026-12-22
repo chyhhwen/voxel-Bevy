@@ -13,7 +13,7 @@ use crate::terrain::WATER_LVL;
 use crate::textures::{TEX, layer};
 use crate::ui::Inv;
 use crate::village::{NPCS, Now};
-use crate::world::{CH, Chunk, OUTSIDE, World, split};
+use crate::world::{CH, Chunk, OUTSIDE, World, Y0, split};
 use crate::Me;
 
 const PX: usize = 3;
@@ -128,7 +128,7 @@ pub fn setup(commands: &mut Commands, images: &mut Assets<Image>, pix: &[u8]) {
 
 /// 一格最上面的方塊(玻璃看穿過去)
 fn column_top(at: impl Fn(i32) -> u8) -> (i32, u8) {
-    (0..CH).rev().map(|y| (y, at(y))).find(|&(_, b)| !matches!(b, AIR | TORCH | NAIL | GLASS)).unwrap_or((0, AIR))
+    (Y0..CH).rev().map(|y| (y, at(y))).find(|&(_, b)| !matches!(b, AIR | TORCH | NAIL | GLASS)).unwrap_or((Y0, AIR))
 }
 
 /// 地圖上一格的顏色。整直排都在同一個區塊,所以區塊只查一次:往下每看一格都問世界「這是哪個區塊」的話,
@@ -136,7 +136,7 @@ fn column_top(at: impl Fn(i32) -> u8) -> (i32, u8) {
 fn colour(world: &World, sea: usize, cols: &[[u8; 3]], x: i32, z: i32) -> [u8; 3] {
     let (cp, lx, lz) = split(x, z);
     let Some(chunk) = world.chunks.get(&cp) else { return [26, 20, 16] };
-    let at = |y: i32| if y < 0 { OUTSIDE } else { chunk.blocks[Chunk::idx(lx, y, lz)] };
+    let at = |y: i32| if y < Y0 { OUTSIDE } else { chunk.blocks[Chunk::idx(lx, y, lz)] };
     let (y, b) = column_top(at);
     let (c, relief) = if b >= CROP0 || is_farm(b) {
         let under = if b >= CROP0 { at(y - 1) } else { b };

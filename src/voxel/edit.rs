@@ -3,7 +3,7 @@
 
 use crate::block::*;
 use crate::physics::{DX, DZ, Player, RayHit, touches_player};
-use crate::world::{CH, World};
+use crate::world::{CH, World, Y0};
 
 /// 視線方向最接近哪一邊:0 +x、1 +z、2 −x、3 −z
 pub fn facing_dir(look: [f32; 3]) -> u8 {
@@ -19,7 +19,7 @@ pub fn facing_dir(look: [f32; 3]) -> u8 {
 /// 放進空格(水、岩漿、雜草會讓開),不能卡到玩家
 pub fn put_block(w: &mut World, p: &Player, x: i32, y: i32, z: i32, b: u8) -> bool {
     let cur = w.get(x, y, z);
-    if !(0..CH).contains(&y) || !w.loaded(x, z) || (cur != AIR && !is_liquid(cur) && cur != TALL) {
+    if !(Y0..CH).contains(&y) || !w.loaded(x, z) || (cur != AIR && !is_liquid(cur) && cur != TALL) {
         return false;
     }
     if solid(b) && touches_player(p, b, x, y, z) {
@@ -31,7 +31,7 @@ pub fn put_block(w: &mut World, p: &Player, x: i32, y: i32, z: i32, b: u8) -> bo
 /// 挖掉一格;旁邊的斜坡可能不再是角
 pub fn break_block(w: &mut World, [x, y, z]: [i32; 3]) -> u8 {
     let b = w.get(x, y, z);
-    if b == AIR || !(1..CH).contains(&y) {
+    if b == AIR || !(Y0 + 1..CH).contains(&y) {
         return AIR; // 最底層挖不掉
     }
     w.set(x, y, z, AIR);

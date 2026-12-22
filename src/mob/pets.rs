@@ -8,7 +8,7 @@ use crate::farm::{self, CROP_ITEM0, CROPS, Farm, SEED0};
 use crate::items::Id;
 use crate::mobs::{self, Held, Kind, Puff, body_hits, line_blocked, solid_at};
 use crate::physics;
-use crate::world::{CH, World};
+use crate::world::{CH, World, Y0};
 
 pub const ITEM_EGG: Id = 500;
 pub const ITEM_MILK: Id = 501;
@@ -853,7 +853,7 @@ impl<'a> Pen<'a> {
 fn ground_at(w: &World, x: i32, z: i32) -> (i32, u8, bool) {
     let mut y = CH - 1;
     let mut leafy = false;
-    while y > 0 {
+    while y > Y0 {
         let b = w.get(x, y, z);
         if crate::block::leafy(b) || crate::block::trunk(b) {
             leafy = true;
@@ -958,7 +958,7 @@ fn ground_below(w: &World, p: &Pet) -> f32 {
     let (x, z) = (p.x.floor() as i32, p.z.floor() as i32);
     let mut y = (CH - 1).min(p.y.floor() as i32);
     let mut n = 0;
-    while y > 0 && n < 20 {
+    while y > Y0 && n < 20 {
         let b = w.get(x, y - 1, z);
         if solid(b) || is_liquid(b) {
             return y as f32;
@@ -968,16 +968,16 @@ fn ground_below(w: &World, p: &Pet) -> f32 {
     }
     p.y - 20.0
 }
-/// 從 (x, y, z) 直直掉下去會站在哪(0 = 沒地方)
-fn stand_y(w: &World, x: f32, y: f32, z: f32) -> i32 {
+/// 從 (x, y, z) 直直掉下去會站在哪(None = 沒地方)
+fn stand_y(w: &World, x: f32, y: f32, z: f32) -> Option<i32> {
     let mut yy = (CH - 1).min(y.floor() as i32);
-    while yy > 0 {
+    while yy > Y0 {
         if solid_at(w, x, (yy - 1) as f32, z) {
-            return yy;
+            return Some(yy);
         }
         yy -= 1;
     }
-    0
+    None
 }
 /// 跳到主人旁邊(後面有地方就後面),站在地上
 fn teleport(w: &World, p: &mut Pet, l: &Lead, puffs: &mut Vec<Puff>) {
@@ -988,8 +988,8 @@ fn teleport(w: &World, p: &mut Pet, l: &Lead, puffs: &mut Vec<Puff>) {
     for (bk, sd) in [(1.6, 0.0), (1.3, 1.1), (1.3, -1.1), (0.0, 1.5), (0.0, -1.5), (-1.5, 0.0)] {
         let x = l.x - fx * bk + fz * sd;
         let z = l.z - fz * bk - fx * sd;
-        let y = stand_y(w, x, l.y + 1.0, z);
-        if y == 0 || l.y - y as f32 > 30.0 {
+        let Some(y) = stand_y(w, x, l.y + 1.0, z) else { continue };
+        if l.y - y as f32 > 30.0 {
             continue;
         }
         p.x = x;
@@ -1354,7 +1354,7 @@ impl Pen<'_> {
                 let in_row = 7.min(fans - row * 7);
                 let rad = 2.6 + row as f32 * 1.3 + d.r;
                 let dist = (l.x - p.x).hypot(l.z - p.z);
-                let py = if l.fly { stand_y(w, l.x, l.y, l.z) as f32 } else { l.y };
+                let py = if l.fly { stand_y(w, l.x, l.y, l.z).map_or(l.y, |y| y as f32) } else { l.y };
                 if dist > 20.0 || (py - p.y).abs() > if d.fly > 0.0 { 18.0 } else { 10.0 } || (p.stuck > 3.0 && dist > 5.0) {
                     teleport(w, p, l, &mut mob_out.puffs);
                     continue;
