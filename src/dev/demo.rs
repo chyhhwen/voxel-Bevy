@@ -366,6 +366,14 @@ pub(crate) fn screenshot_and_quit(
                 set_open_demo(&mut inv, &mut cursor);
                 inv.page = jobs::Page::Talk(0);
             }
+            // fisher:跟漁夫說話,魚釣夠了、銅錠也帶來了,可以升級釣竿
+            if want.split(',').any(|x| x == "fisher") {
+                g.quests.list.push(village::Quest { id: "f0".into(), step: 1, n: 0 });
+                inv.bag.s[0] = Slot::new(items::ROD, 1);
+                g.wallet.coins += 150;
+                set_open_demo(&mut inv, &mut cursor);
+                inv.page = jobs::Page::Talk(village::FISHER);
+            }
             // lamp:手上拿著竹燈籠
             if want.split(',').any(|x| x == "lamp") {
                 inv.bag.s[0] = Slot::new(block::TORCH as Id, 8);
@@ -591,10 +599,43 @@ pub(crate) fn screenshot_and_quit(
                 jobs::cast_now(&mut g, &mut inv, &mut me, look, i.min(1));
             }
         }
-        // hole:站在最近的洞口外面;cave:站在那個洞口下面的洞穴裡,旁邊點火把。區塊還沒載入就先過去等
+        // lake:站在離出生點最近的地底湖岸邊,四周點上火把、線拋在水上;hole:站在最近的洞口外面;cave:站在那個洞口下面的洞穴裡,旁邊點火把。區塊還沒載入就先過去等
         if !*posed
-            && let Some(cave) = want.split(',').find_map(|x| ["hole", "cave"].iter().position(|&k| k == x))
+            && let Some(cave) = want.split(',').find_map(|x| ["hole", "cave", "lake"].iter().position(|&k| k == x))
         {
+            if cave == 2
+                && let Some(l) = g.terrain.0.lakes(0, 0, 600).first().copied()
+            {
+                // 從湖的東邊往中間找第一格水,站在它外面
+                let y = l.level;
+                me.body.pos = [l.x as f32 + 0.5, y as f32 + 1.0, l.z as f32 + 0.5];
+                me.body.g = 0.0;
+                if (-1..=1).all(|k| (-1..=1).all(|j| g.world.loaded(l.x + k * 16, l.z + j * 16))) {
+                    *posed = true;
+                    let r = (0..20).rev().find(|&r| g.world.get(l.x + r, y, l.z) == block::WATER).unwrap_or(0);
+                    me.body.pos = [(l.x + r) as f32 + 1.9, y as f32 + 1.0, l.z as f32 + 0.5];
+                    (me.yaw, me.pitch) = (std::f32::consts::FRAC_PI_2, -0.12);
+                    println!("地底湖 {l:?},站在 {:?}", me.body.pos);
+                    for k in 0..16 {
+                        let a = k as f32 / 16.0 * std::f32::consts::TAU;
+                        let (dx, dz) = (a.cos(), a.sin());
+                        let edge = (0..20).rev().find(|&d| g.world.get(l.x + (dx * d as f32) as i32, y, l.z + (dz * d as f32) as i32) == block::WATER).unwrap_or(0) as f32 + 1.6;
+                        let c = [l.x + (dx * edge) as i32, y + 1, l.z + (dz * edge) as i32];
+                        if k % 2 == 0 && g.world.get(c[0], c[1], c[2]) == block::AIR && block::solid(g.world.get(c[0], y, c[2])) {
+                            g.world.set(c[0], c[1], c[2], block::TORCH);
+                        }
+                    }
+                    let sel = inv.sel;
+                    inv.bag.s[sel] = Slot::new(items::ROD + 3, 1);
+                    for k in 9..fish::FISH.len() as Id {
+                        inv.bag.give(fish::FISH0 + k, 1, 0);
+                    }
+                    for k in 0..fish::BAITS.len() as Id {
+                        inv.bag.give(items::BAIT0 + k, 5, 0);
+                    }
+                }
+                return;
+            }
             let far = |c: &ChunkPos| c.0 * c.0 + c.1 * c.1;
             let cp = (-40..=40).flat_map(|z| (-40..=40).map(move |x| (x, z))).filter(|&c| g.terrain.0.hole(c).is_some()).min_by_key(far);
             if let Some(cp) = cp
@@ -623,6 +664,11 @@ pub(crate) fn screenshot_and_quit(
                     }
                 }
             }
+        }
+        // lake:走到岸邊以後線一直在面前 6 格的水上
+        if *posed && fishing.line.is_none() && want.split(',').any(|x| x == "lake") {
+            let p = me.body.pos;
+            fishing.line = Some(fish::Line::still([p[0] - 6.0, p[1].floor() - 1.0 + mesh::WATER_Y, p[2]], false));
         }
         // 線在面前 6 格的水上:fish 只放一次(20 秒後才會上鉤),fishbite 每幀都放回去,一直咬著
         let bite = want.split(',').any(|x| x == "fishbite");

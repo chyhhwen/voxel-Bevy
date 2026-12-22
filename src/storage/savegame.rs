@@ -63,14 +63,16 @@ pub(crate) fn world_from_text(t: &str) -> (u8, [u16; 5], bool) {
     (bb, built, l.next().is_some_and(|v| v.trim() == "1"))
 }
 
-/// 世界第一次開:在出生點蓋起始村子(只有新世界)、放村民。地城和 Boss 場地走近了才蓋(sites.rs);
+/// 世界第一次開:在出生點蓋起始村子(只有新世界)、放村民(以前的世界少了誰就補誰)。地城和 Boss 場地走近了才蓋(sites.rs);
 /// 以前開的世界原本在出生點附近的地城和場地照舊留著(記在 dungeons.txt、arenas.txt)
 pub(crate) fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) -> (Vec<dungeon::Dun>, Vec<village::Spot>, Vec<arena::Arena>) {
     let dun = save::load_text(dir, "dungeons.txt").map(|t| dungeon::from_text(&t));
-    let npcs = save::load_text(dir, "npcs.txt").map(|t| village::spots_from(&t)).filter(|l| !l.is_empty());
+    let npcs = save::load_text(dir, "npcs.txt").map(|t| village::spots_from(&t)).unwrap_or_default();
     let ars = save::load_text(dir, "arenas.txt").map(|t| arena::from_text(&t));
-    if let (Some(d), Some(n), Some(a)) = (&dun, &npcs, &ars) {
-        return (d.clone(), n.clone(), a.clone());
+    if let (Some(d), Some(a)) = (&dun, &ars)
+        && npcs.len() == village::NPCS.len()
+    {
+        return (d.clone(), npcs, a.clone());
     }
     let t0 = std::time::Instant::now();
     let mut w = World::default();
@@ -83,7 +85,7 @@ pub(crate) fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) 
     }
     let n = if fresh && dun.is_none() { build::village(&mut w) } else { 0 };
     let list = dun.unwrap_or_default();
-    let spots = npcs.unwrap_or_else(|| village::place(&w));
+    let spots = village::place(&w, npcs);
     if let Err(e) = save::save_text(dir, "npcs.txt", &village::spots_text(&spots)) {
         error!("村民存檔失敗: {e}");
     }

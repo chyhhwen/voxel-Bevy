@@ -19,7 +19,7 @@ use crate::world::{CH, CW, Chunk, ChunkPos, World, Y0};
 use crate::{Game, Me};
 
 /// 連線的版本:不一樣就不讓連(訊息的意思可能變了)
-pub const VER: i64 = 18;
+pub const VER: i64 = 19;
 /// 一個房間最多幾個人(連房主)
 pub const MAX: usize = 8;
 /// 一則方塊變更最多幾格(訊息要小於 64 KB)
@@ -2026,7 +2026,7 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
                 net.q_sent = g.quests.to_text();
             } else {
                 g.quests.list.retain(|q| !q.id.starts_with('d'));
-                g.quests.day = [None; 4];
+                g.quests.day = Default::default();
                 net.q_sent = String::new();
             }
             arrive(net, g, inv, me, &m["f"], wipe);

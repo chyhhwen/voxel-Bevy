@@ -79,7 +79,14 @@ fn talk_of(g: &Game, inv: &Inv, i: usize) -> (String, Vec<village::Card>) {
     let w = Now { day: g.clock.day, found: &found, peace: g.story.peace, reg: g.prog.reg, tamed_kinds: tk };
     let count = |id: Id| inv.bag.count(id);
     let hint = |r: usize| format!("{}{}", crate::arena::hint(&g.story.arenas, &g.story.plan, r), crate::dungeon::hint(r));
-    village::talk(&g.quests, i, &w, inv.creative, g.rpg.job.is_some(), &count, &hint)
+    let (mut say, cards) = village::talk(&g.quests, i, &w, inv.creative, g.rpg.job.is_some(), &count, &hint);
+    if i == village::FISHER
+        && let Some(s) = crate::people::spots(&g.story, &g.npc_q).get(i)
+        && let Some(l) = g.terrain.0.lakes(s.x as i32, s.z as i32, 300).first()
+    {
+        say += &format!("\n\n聽說最近的地底湖在 X {}、Z {} 的底下,大約 Y {} 那麼深。", l.x, l.z, l.level + 1);
+    }
+    (say, cards)
 }
 
 pub fn talk_panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, i: usize, font: &UiFont) {
@@ -88,6 +95,19 @@ pub fn talk_panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, i: usize, f
         text(c, font, NPCS[i].n, 18.0, theme::GOLD);
         text(c, font, say, 15.0, theme::INK);
         for (k, cd) in cards.iter().enumerate() {
+            // 賣的東西:一樣一行
+            if cd.act == 'b' {
+                c.spawn((
+                    Node { column_gap: px(10), align_items: AlignItems::Center, padding: UiRect::axes(px(10), px(5)), border_radius: BorderRadius::all(px(8)), ..default() },
+                    BackgroundColor(theme::BTN_OFF),
+                ))
+                .with_children(|b| {
+                    b.spawn((Text::new(cd.title.clone()), font.tf(15.0), TextColor(theme::INK), Node { width: px(130), ..default() }));
+                    b.spawn((Text::new(cd.steps.join(" ")), font.tf(13.0), TextColor(theme::DIM), Node { flex_grow: 1.0, ..default() }));
+                    btn(b, font, &cd.verb, TalkHit::Card(k), true);
+                });
+                continue;
+            }
             c.spawn((
                 Node { flex_direction: FlexDirection::Column, row_gap: px(4), padding: UiRect::all(px(10)), border_radius: BorderRadius::all(px(8)), ..default() },
                 BackgroundColor(theme::BTN_OFF),
@@ -133,6 +153,20 @@ fn act(g: &mut Game, inv: &mut Inv, i: usize, k: usize, feet: [f32; 3]) {
                 inv.toast(t);
             }
         }
+        // 跟漁夫買:卡片編號是「物品 幾個 多少錢」
+        'b' => {
+            let v: Vec<u32> = cd.id.split(' ').filter_map(|s| s.parse().ok()).collect();
+            let &[id, n, p] = &v[..] else { return };
+            if g.wallet.coins < p {
+                inv.show_hint("金幣不夠", 1.5);
+            } else if inv.bag.room_for(id as Id, n as u16) < n as u16 {
+                inv.show_hint("背包滿了", 1.5);
+            } else {
+                g.wallet.coins -= p;
+                inv.give(id as Id, n as u16, 0);
+                inv.show_hint(format!("買了{}", cd.title), 1.5);
+            }
+        }
         'n' => {
             g.quests.drop(&cd.id);
             inv.show_hint("放棄了", 1.2);
@@ -149,6 +183,10 @@ fn act(g: &mut Game, inv: &mut Inv, i: usize, k: usize, feet: [f32; 3]) {
             if g.rpg.job.is_some() {
                 g.rpg.gain_xp(d.r.1 as i32);
             }
+            // 升級釣竿:背包裡有前一級的就拿去改,沒有就直接給一支新的
+            if village::rod_quest(&cd.id).is_some() {
+                inv.bag.take(d.r.2 - 1, 1);
+            }
             if d.r.2 != 0 {
                 let left = inv.give(d.r.2, d.r.3, 0);
                 if left > 0 {
@@ -156,7 +194,7 @@ fn act(g: &mut Game, inv: &mut Inv, i: usize, k: usize, feet: [f32; 3]) {
                     g.drops.at_feet(feet, Slot::new(d.r.2, left));
                 }
             }
-            if d.npc > 0 {
+            if cd.id.starts_with('d') {
                 inv.notes.push(Ev::Qd);
             }
             inv.toast(format!("任務完成:{}\n獎勵:{}", d.t, village::reward_text(d.r, g.rpg.job.is_some())));

@@ -115,8 +115,26 @@ pub struct Gen {
     lava_at: Mutex<HashMap<(i32, i32), Arc<Vec<Pool>>>>,
     /// 抽中可能有洞口的區塊:洞口挖掉哪些格(第一次用到才算)
     holes: Mutex<HashMap<ChunkPos, Option<Arc<Vec<Cell>>>>>,
+    /// 每一格的地底湖(第一次用到才找)
+    lake_at: Mutex<HashMap<(i32, i32), Option<Lake>>>,
     /// Boss 場地在哪(洞口要避開,第一次用到才算)
     arenas: OnceLock<[Option<[i32; 2]>; 5]>,
+}
+
+/// 地底湖:世界切成這麼大的格子,每格最多一座
+const LAKE_CELL: i32 = 96;
+/// 湖往下最深幾格(下面再留兩格石頭)
+const LAKE_DEEP: i32 = 5;
+
+/// 一座地底湖(世界座標):一個圓頂的大洞,中間是水,岸邊留一圈可以站的地
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lake {
+    pub x: i32,
+    pub z: i32,
+    /// 水面那一格的 y
+    pub level: i32,
+    /// 大洞的半徑(水大約到 0.72 倍)
+    pub r: f32,
 }
 
 /// 洞穴每 4 格算一次雜訊,中間用內插,比一格一格算快很多
@@ -148,6 +166,7 @@ impl Gen {
             perm,
             lava_at: Mutex::new(HashMap::new()),
             holes: Mutex::new(HashMap::new()),
+            lake_at: Mutex::new(HashMap::new()),
             arenas: OnceLock::new(),
         };
         // 網頁版:把 256×256 的原始高度排序,讓大約六分之一的地面在水面下
@@ -474,6 +493,54 @@ impl Gen {
         }
     }
 
+    /// 第 (i, j) 格的地底湖(抽中八成,還要找得到跟洞穴相通的地方)
+    fn lake(&self, i: i32, j: i32) -> Option<Lake> {
+        let r = |salt: u32| rand(i, 2, j, salt, self.seed);
+        if r(51) > 0.8 {
+            return None;
+        }
+        if let Some(l) = self.lake_at.lock().unwrap().get(&(i, j)) {
+            return *l;
+        }
+        // 試幾個地方,挑岸邊有洞穴通進來的;都沒有就這格沒有湖
+        let l = (0..16u32).find_map(|k| {
+            let r = |salt: u32| rand(i, 3 + k as i32, j, salt, self.seed);
+            let at = |c: i32, salt: u32| c * LAKE_CELL + 18 + (r(salt) * (LAKE_CELL - 36) as f32) as i32;
+            let l = Lake { x: at(i, 52), z: at(j, 53), level: -16 - (r(54) * 34.0) as i32, r: 10.0 + r(55) * 4.0 };
+            let (w, y) = (0.05 + 0.035 * l.level as f32 / Y0 as f32, l.level + 2);
+            let cave = |x: i32, z: i32| (0..2).all(|k| (self.noise3(x as f32 / 18.0, y as f32 / 11.0, z as f32 / 18.0, 41 + k) - 0.5).abs() < w * 0.7);
+            // 洞口的通道不能從湖裡穿過去
+            let (cx, cz) = (l.x.div_euclid(CW), l.z.div_euclid(CW));
+            if (-2..=2).any(|b| (-2..=2).any(|a| self.hole((cx + a, cz + b)).is_some())) {
+                return None;
+            }
+            (0..48)
+                .any(|a| {
+                    let (s, c) = (a as f32 / 48.0 * std::f32::consts::TAU).sin_cos();
+                    // 沿著這個方向找到大洞的邊:裡外都是洞穴才算通
+                    let p = |d: f32| (l.x + (c * d) as i32, l.z + (s * d) as i32);
+                    let edge = (4..24).map(|d| d as f32).find(|&d| self.lake_q(&l, p(d).0, p(d).1) >= 1.0).unwrap_or(24.0);
+                    [-1.0, 0.0, 1.0, 2.0, 3.0].iter().all(|&k| cave(p(edge + k).0, p(edge + k).1))
+                })
+                .then_some(l)
+        });
+        self.lake_at.lock().unwrap().insert((i, j), l);
+        l
+    }
+    /// 中心離 (x, z) dist 格內的地底湖,近的先
+    pub fn lakes(&self, x: i32, z: i32, dist: i32) -> Vec<Lake> {
+        let c = |v: i32| v.div_euclid(LAKE_CELL);
+        let far = |l: &Lake| ((l.x - x) as f32).hypot((l.z - z) as f32);
+        let mut out: Vec<Lake> = (c(z - dist)..=c(z + dist)).flat_map(|j| (c(x - dist)..=c(x + dist)).filter_map(move |i| self.lake(i, j))).filter(|l| far(l) <= dist as f32).collect();
+        out.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        out
+    }
+    /// 世界座標 (x, z) 離湖中心多遠(1 = 大洞的邊)。邊歪歪扭扭的,才不會是正圓
+    fn lake_q(&self, l: &Lake, x: i32, z: i32) -> f32 {
+        let d = ((x - l.x) as f32).hypot((z - l.z) as f32);
+        d * (0.84 + 0.32 * self.nf.at(x as f32 / 5.0 + 300.0, z as f32 / 5.0)) / l.r
+    }
+
     /// 這個區塊的洞口:從地面繞圈往下走到洞穴的通道,回傳要挖掉的格(區塊內座標)。
     /// 整條都在同一個區塊裡,所以旁邊是加深以前存的區塊也不會被切一半
     pub fn hole(&self, cp: ChunkPos) -> Option<Arc<Vec<Cell>>> {
@@ -576,7 +643,42 @@ impl Gen {
                 }
             }
         }
-        self.caves(cp, |x, y, z| c.set(x, y, z, AIR));
+        // 湖:每一欄先算離中心多遠
+        let (wx, wz) = (cp.0 * CW, cp.1 * CW);
+        let mut near: Vec<(i32, i32, i32, f32, f32)> = Vec::new();
+        for l in self.lakes(wx + 8, wz + 8, 32) {
+            for lz in 0..CW {
+                for lx in 0..CW {
+                    let q = self.lake_q(&l, wx + lx, wz + lz);
+                    if q < 1.0 + 2.5 / l.r {
+                        near.push((lx, lz, l.level, q, l.r));
+                    }
+                }
+            }
+        }
+        // 湖水周圍和下面不能有洞,水才不會漏光
+        let mut keep = [[(0, 0); CW as usize]; CW as usize];
+        for &(lx, lz, level, ..) in &near {
+            keep[lz as usize][lx as usize] = (level - LAKE_DEEP - 1, level);
+        }
+        self.caves(cp, |x, y, z| {
+            let (lo, hi) = keep[z as usize][x as usize];
+            if hi == 0 || !(lo..=hi).contains(&y) {
+                c.set(x, y, z, AIR);
+            }
+        });
+        for &(x, z, level, q, r) in near.iter().filter(|n| n.3 < 1.0) {
+            for y in level + 1..=level + 2 + ((1.0 - q * q).sqrt() * r * 0.5) as i32 {
+                c.set(x, y, z, AIR);
+            }
+            let w = 1.0 - (q / 0.72).powi(2);
+            if w > 0.0 {
+                // 岸邊兩格深,中間最深:到處都釣得到魚
+                for y in level - 1 - (w * (LAKE_DEEP - 1) as f32) as i32..=level {
+                    c.set(x, y, z, WATER);
+                }
+            }
+        }
         for &(x, y, z) in self.hole(cp).iter().flat_map(|h| h.iter()).filter(|p| p.1 < 0) {
             c.set(x, y, z, AIR);
         }

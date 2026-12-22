@@ -35,13 +35,15 @@ enum When {
     Cold,
     Rain,
     Night,
+    /// 只有地底湖(0 以下的水)
+    Deep,
 }
 
 const fn f(n: &'static str, p: u32, w: f32, when: When, back: [f32; 3], belly: [f32; 3]) -> Fish {
     Fish { n, p, w, when, c: [back, belly] }
 }
 
-pub const FISH: [Fish; 9] = [
+pub const FISH: [Fish; 13] = [
     f("鯽魚", 5, 30.0, When::Any, [112.0, 118.0, 92.0], [206.0, 202.0, 170.0]),
     f("鯉魚", 10, 14.0, When::Any, [124.0, 92.0, 52.0], [222.0, 184.0, 112.0]),
     f("泥鰍", 9, 24.0, When::Rain, [104.0, 84.0, 56.0], [196.0, 172.0, 122.0]),
@@ -51,6 +53,10 @@ pub const FISH: [Fish; 9] = [
     f("公魚", 12, 18.0, When::Cold, [140.0, 156.0, 172.0], [236.0, 242.0, 248.0]),
     f("鰻魚", 28, 10.0, When::Night, [62.0, 66.0, 58.0], [198.0, 192.0, 150.0]),
     f("錦鯉", 150, 1.5, When::Any, [226.0, 78.0, 44.0], [248.0, 244.0, 236.0]),
+    f("盲眼魚", 20, 30.0, When::Deep, [236.0, 196.0, 190.0], [250.0, 230.0, 224.0]),
+    f("燈籠魚", 35, 16.0, When::Deep, [52.0, 58.0, 96.0], [112.0, 126.0, 176.0]),
+    f("地震鯰", 60, 8.0, When::Deep, [74.0, 70.0, 84.0], [176.0, 168.0, 160.0]),
+    f("夜光龍魚", 300, 1.5, When::Deep, [36.0, 150.0, 150.0], [190.0, 255.0, 226.0]),
 ];
 
 pub fn fish_of(id: Id) -> Option<usize> {
@@ -60,6 +66,8 @@ pub fn fish_of(id: Id) -> Option<usize> {
 /// 物品說明:什麼時候釣得到
 pub fn how(k: usize) -> String {
     let when = match FISH[k].when {
+        When::Deep if FISH[k].w < 5.0 => "很少見,只有地底湖釣得到".to_string(),
+        When::Deep => "只有地底湖釣得到".to_string(),
         When::Any if FISH[k].w < 5.0 => "很少見的魚,什麼時候都有機會".to_string(),
         When::Any => "什麼時候都釣得到".to_string(),
         When::Season(s) => format!("{}天釣得到", crate::farm::SEASONS[s]),
@@ -79,12 +87,17 @@ pub struct Spot {
     pub rain: bool,
     /// 地區(4 = 雪山)
     pub region: usize,
+    /// 0 以下的水:只有地底的魚
+    pub deep: bool,
 }
 
 /// 這時候第 k 種魚多常見(0 = 釣不到)
 pub fn weight(k: usize, s: Spot) -> f32 {
+    if s.deep != (FISH[k].when == When::Deep) {
+        return 0.0;
+    }
     let ok = match FISH[k].when {
-        When::Any => true,
+        When::Any | When::Deep => true,
         When::Season(q) => s.season == q,
         When::Cold => s.season == 3 || s.region == 4,
         When::Rain => s.rain,
@@ -93,8 +106,9 @@ pub fn weight(k: usize, s: Spot) -> f32 {
     if ok { FISH[k].w } else { 0.0 }
 }
 
-/// 釣到哪一種(r:0..1 的亂數)
-pub fn pick(s: Spot, r: f32) -> usize {
+/// 釣到哪一種(r:0..1 的亂數)。rare:少見的魚(比重 10 以下)多幾倍
+pub fn pick(s: Spot, rare: f32, r: f32) -> usize {
+    let weight = |k, s| weight(k, s) * if FISH[k].w <= 10.0 { rare } else { 1.0 };
     let all: f32 = (0..FISH.len()).map(|k| weight(k, s)).sum();
     let mut left = r * all;
     for k in 0..FISH.len() {
@@ -107,15 +121,55 @@ pub fn pick(s: Spot, r: f32) -> usize {
     0
 }
 
+/// 釣竿一級:名字、等魚的時間 ×、咬住後幾秒內要收竿、少見的魚多幾倍
+pub struct Rod {
+    pub n: &'static str,
+    wait: f32,
+    bite: f32,
+    rare: f32,
+}
+/// 照等級排,編號是 ROD + 第幾級(存檔靠它)
+pub const RODS: [Rod; 4] = [
+    Rod { n: "釣竿", wait: 1.0, bite: 1.3, rare: 1.0 },
+    Rod { n: "銅釣竿", wait: 0.85, bite: 1.6, rare: 1.5 },
+    Rod { n: "翠玉釣竿", wait: 0.7, bite: 1.9, rare: 2.0 },
+    Rod { n: "緋緋色金釣竿", wait: 0.5, bite: 2.2, rare: 3.0 },
+];
+pub fn rod_of(id: Id) -> Option<usize> {
+    (items::ROD..items::ROD + RODS.len() as Id).contains(&id).then(|| (id - items::ROD) as usize)
+}
+pub fn rod_how(t: usize) -> String {
+    let r = &RODS[t];
+    let more = match t {
+        0 => "找漁夫接任務可以升級".to_string(),
+        _ => format!("上鉤快 {:.0}%,少見的魚多 {} 倍,收竿有 {} 秒", (1.0 / r.wait - 1.0) * 100.0, r.rare, r.bite),
+    };
+    format!("對著水右鍵拋竿(水要兩格深);浮標往下沉時再按一次收竿。{more}")
+}
+
+/// 魚餌:名字、說明、漁夫賣多少(一包 PACK 個)、等魚的時間 ×、少見的魚多幾倍
+pub struct Bait {
+    pub n: &'static str,
+    pub d: &'static str,
+    pub p: u32,
+    wait: f32,
+    rare: f32,
+}
+pub const PACK: u16 = 5;
+pub const BAITS: [Bait; 2] = [
+    Bait { n: "蚯蚓", d: "上鉤快一倍", p: 20, wait: 0.5, rare: 1.0 },
+    Bait { n: "螢光餌", d: "少見的魚多 3 倍", p: 100, wait: 1.0, rare: 3.0 },
+];
+pub fn bait_of(id: Id) -> Option<usize> {
+    (items::BAIT0..items::BAIT0 + BAITS.len() as Id).contains(&id).then(|| (id - items::BAIT0) as usize)
+}
+
 /// 拋出去的速度(格/秒);平拋大約 8 格,往上一點最遠 11 格左右
 const CAST_V: f32 = 14.0;
 /// 人離浮標超過這麼遠,線就收回來
 const LINE_MAX: f32 = 20.0;
 /// 等幾秒會有魚(最短、最長);下雨時快一倍
 const WAIT: (f32, f32) = (8.0, 20.0);
-/// 魚咬住後,幾秒內要收竿
-const BITE: f32 = 1.3;
-
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum St {
     /// 還在空中
@@ -131,6 +185,10 @@ pub struct Line {
     pub p: [f32; 3],
     v: [f32; 3],
     pub st: St,
+    /// 用第幾級的釣竿拋的
+    pub rod: usize,
+    /// 鉤子上掛著的餌(魚咬住時吃掉)
+    pub bait: Option<usize>,
 }
 
 /// 這一步發生的事
@@ -149,13 +207,13 @@ pub fn wait_time(r: f32) -> f32 {
 }
 
 impl Line {
-    pub fn cast(eye: [f32; 3], look: [f32; 3]) -> Line {
-        Line { p: eye, v: look.map(|v| v * CAST_V), st: St::Fly }
+    pub fn cast(eye: [f32; 3], look: [f32; 3], rod: usize) -> Line {
+        Line { p: eye, v: look.map(|v| v * CAST_V), st: St::Fly, rod, bait: None }
     }
 
     /// 已經浮在水上的線(截圖示範、測試用)
     pub fn still(p: [f32; 3], bite: bool) -> Line {
-        Line { p, v: [0.0; 3], st: if bite { St::Bite(BITE) } else { St::Wait(WAIT.1) } }
+        Line { p, v: [0.0; 3], st: if bite { St::Bite(RODS[0].bite) } else { St::Wait(WAIT.1) }, rod: 0, bait: None }
     }
 
     /// 往前走 dt 秒。wait:魚要等幾秒才來(落水、魚跑掉時才問);rain:浮標那裡在下雨
@@ -189,7 +247,7 @@ impl Line {
                     return Some(News::Fail("水不見了"));
                 }
                 let t = t - if rain { dt * 2.0 } else { dt };
-                self.st = if t > 0.0 { St::Wait(t) } else { St::Bite(BITE) };
+                self.st = if t > 0.0 { St::Wait(t) } else { St::Bite(RODS[self.rod].bite) };
                 (t <= 0.0).then_some(News::Bite)
             }
             St::Bite(t) => {
@@ -239,14 +297,15 @@ pub fn tick(
 ) {
     let (me, tf) = me.into_inner();
     let pull = std::mem::take(&mut fishing.pull);
-    if inv.held() != items::ROD || health.dead || !me.ready {
+    let rod = rod_of(inv.held());
+    let Some(rod) = rod.filter(|_| !health.dead && me.ready) else {
         fishing.line = None;
         return;
-    }
+    };
     let eye = tf.translation;
     let Some(line) = &mut fishing.line else {
         if pull {
-            fishing.line = Some(Line::cast(eye.to_array(), tf.forward().to_array()));
+            fishing.line = Some(Line::cast(eye.to_array(), tf.forward().to_array(), rod));
             sfx.play(Snd::Swing);
             inv.swing = 0.18;
         }
@@ -259,21 +318,24 @@ pub fn tick(
     }
     let [x, _, z] = line.p.map(|v| v.floor() as i32);
     let region = terrain.0.region_at_world(x, z) as usize;
-    let rain = weather::wet(clock.wx[region.min(4)]);
+    let deep = line.p[1] < 0.0;
+    let rain = !deep && weather::wet(clock.wx[region.min(4)]);
     let splash = |fx: &mut fx::Fx, p: [f32; 3], n: u32| fx.puff(&mobs::Puff::new(p, 0xcfe6f6, n, 0.3, 2.2));
     if pull {
         let (p, st) = (line.p, line.st);
+        let rare = RODS[line.rod].rare * line.bait.map_or(1.0, |k| BAITS[k].rare);
         fishing.line = None;
         inv.swing = 0.18;
         if matches!(st, St::Bite(_)) {
             inv.show_hint("", 0.0); // 「上鉤了」不用再留著
-            let spot = Spot { season: clock.season(), night: crate::sun_now(clock.tod).0 <= 0.0, rain, region };
-            let k = pick(spot, clock.rnd());
+            let spot = Spot { season: clock.season(), night: crate::sun_now(clock.tod).0 <= 0.0, rain, region, deep };
+            let k = pick(spot, rare, clock.rnd());
             splash(&mut fx, p, 14);
             sfx.play(Snd::Pickup);
             inv.toast(format!("釣到了{}!", FISH[k].n));
             // 創造模式:生存背包不動
             if !inv.creative {
+                inv.notes.push(crate::prog::Ev::Fish(deep));
                 let left = inv.give(FISH0 + k as Id, 1, 0);
                 if left > 0 {
                     drops.at_feet(me.body.pos, Slot::new(FISH0 + k as Id, left));
@@ -282,8 +344,25 @@ pub fn tick(
         }
         return;
     }
-    let news = line.step(&world, time.delta_secs().min(0.1), rain, || wait_time(clock.rnd()));
+    // 背包裡排最前面的餌;要等下一條魚的時候掛上去
+    let bait = if inv.creative { None } else { inv.bag.s.iter().filter(|s| !s.is_empty()).find_map(|s| bait_of(s.id)) };
+    let k = RODS[line.rod].wait * bait.map_or(1.0, |b| BAITS[b].wait);
+    let news = line.step(&world, time.delta_secs().min(0.1), rain, || wait_time(clock.rnd()) * k);
     let p = line.p;
+    if matches!(news, Some(News::Splash | News::Lost)) {
+        line.bait = bait;
+    }
+    let hold = RODS[line.rod].bite;
+    if news == Some(News::Bite)
+        && let Some(b) = line.bait
+    {
+        // 中途把餌拿走了:就當沒掛
+        if inv.bag.take(items::BAIT0 + b as Id, 1) {
+            inv.dirty = true;
+        } else {
+            line.bait = None;
+        }
+    }
     match news {
         Some(News::Splash) => {
             splash(&mut fx, p, 8);
@@ -292,7 +371,7 @@ pub fn tick(
         Some(News::Bite) => {
             splash(&mut fx, p, 12);
             sfx.play(Snd::Bite);
-            inv.show_hint("上鉤了!按右鍵收竿", BITE);
+            inv.show_hint("上鉤了!按右鍵收竿", hold);
         }
         Some(News::Lost) => inv.show_hint("魚跑掉了,再等下一條", 1.5),
         Some(News::Fail(why)) => {

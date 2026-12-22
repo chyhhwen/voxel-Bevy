@@ -117,7 +117,7 @@ pub(crate) fn interact(
     }
     g.mining.cd = 0.15;
     // 線拋出去了:右鍵一定是收竿,就算準心剛好對著箱子、村民或動物
-    if held == items::ROD && fishing.line.is_some() {
+    if fish::rod_of(held).is_some() && fishing.line.is_some() {
         fishing.pull = once;
         return;
     }
@@ -330,7 +330,7 @@ pub(crate) fn interact(
         return;
     }
     // 釣竿:拋竿(fish::tick)
-    if held == items::ROD {
+    if fish::rod_of(held).is_some() {
         fishing.pull = once;
         return;
     }

@@ -190,6 +190,114 @@ fn hihi_ore_is_deep_and_makes_the_best_tools() {
     }
 }
 
+/// 地底湖:水不會漏、到處都兩格深以上、岸邊站得住、跟洞穴連著、多常見
+#[test]
+fn underground_lakes_hold_water_and_open_into_caves() {
+    let g = terrain::Gen::new(crate::SEED);
+    let all = g.lakes(0, 0, 260);
+    println!("260 格內 {} 座地底湖,最近的 {:?}", all.len(), all[0]);
+    assert!(all.len() >= 6 && (all[0].x as f32).hypot(all[0].z as f32) < 160.0);
+    let mut open = 0;
+    for l in all.iter().take(8) {
+        let (cx, cz) = (l.x.div_euclid(CW), l.z.div_euclid(CW));
+        let mut w = World::default();
+        for z in cz - 3..=cz + 3 {
+            for x in cx - 3..=cx + 3 {
+                w.chunks.insert((x, z), g.generate((x, z)));
+            }
+        }
+        let (mut water, mut shore, mut dry) = (0, 0, std::collections::HashSet::new());
+        for z in l.z - 20..=l.z + 20 {
+            for x in l.x - 20..=l.x + 20 {
+                for y in Y0..0 {
+                    if w.get(x, y, z) != WATER {
+                        continue;
+                    }
+                    water += 1;
+                    for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0)] {
+                        let b = w.get(x + dx, y + dy, z + dz);
+                        assert!(b == WATER || solid(b), "{l:?} 的水 {:?} 旁邊是空的,會漏", (x, y, z));
+                    }
+                    if y == l.level {
+                        assert!(w.get(x, y - 1, z) == WATER && w.get(x, y + 1, z) == AIR && w.get(x, y + 2, z) == AIR, "水面 {x} {z}");
+                    }
+                }
+                let y = l.level + 1;
+                if w.get(x, y, z) == AIR && w.get(x, y + 1, z) == AIR && solid(w.get(x, y - 1, z)) {
+                    shore += 1;
+                    dry.insert((x, y, z));
+                }
+            }
+        }
+        assert!(water > 150 && shore > 60, "{l:?} 水 {water} 岸 {shore}");
+        // 從岸邊沿著空的地方走出去,走得到湖外面 12 格以上就是跟洞穴連著
+        let first = *dry.iter().next().unwrap();
+        let mut seen = std::collections::HashSet::from([first]);
+        let mut q = vec![first];
+        while let Some((x, y, z)) = q.pop() {
+            if ((x - l.x) as f32).hypot((z - l.z) as f32) > l.r + 12.0 {
+                open += 1;
+                break;
+            }
+            for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+                let p = (x + dx, y + dy, z + dz);
+                if p.1 < 0 && w.get(p.0, p.1, p.2) == AIR && seen.insert(p) {
+                    q.push(p);
+                }
+            }
+        }
+    }
+    println!("最近 {} 座有 {open} 座跟洞穴連著", all.len().min(8));
+    assert!(open == all.len().min(8));
+}
+
+/// 漁夫:釣魚加交材料一級一級升釣竿、每天的小事、賣魚餌;升過幾級存得住
+#[test]
+fn fisher_upgrades_rods_and_sells_bait() {
+    use crate::prog::Ev;
+    use crate::village::{FISHER, NPCS, Now, Quests, def, talk};
+    let w = Now { day: 3, found: &[], peace: true, reg: 0, tamed_kinds: 0 };
+    let mut q = Quests::default();
+    let hint = |_: usize| String::new();
+    for t in 0..3usize {
+        let id = format!("f{t}");
+        assert_eq!(q.offer(FISHER, &w), id);
+        assert!(q.accept(&id).is_some());
+        assert!(q.offer(FISHER, &w).starts_with("d4_"), "升級的事接了,還是可以做今天的小事");
+        let d = def(&id).unwrap();
+        assert_eq!((d.npc, d.r.2, d.r.3), (FISHER, items::ROD + 1 + t as Id, 1));
+        // 第三級只算地底湖釣到的
+        q.note(Ev::Fish(false), 1);
+        assert_eq!(q.list[0].n, (t < 2) as u32);
+        for _ in 0..12 {
+            q.note(Ev::Fish(true), 1);
+        }
+        assert_eq!(q.list[0].step, 1);
+        let crate::village::Need::Give(mat) = d.st[1].need else { panic!() };
+        assert!(q.hand_in(&id, 3, &|_| 0).is_none(), "材料不夠");
+        assert_eq!(Quests::from_text(&q.to_text()), q);
+        let (give, _) = q.hand_in(&id, 3, &|i| if i == mat { 9 } else { 0 }).unwrap();
+        assert_eq!(give, Some((mat, d.st[1].n)));
+        assert_eq!(q.rod, t + 1);
+    }
+    assert_eq!(Quests::from_text(&q.to_text()).rod, 3);
+    assert!(q.offer(FISHER, &w).starts_with("d4_"), "升完了剩每天的小事,而且升級不算今天的事");
+    let old = "quest1\n1\n3 - -\nd1_harv_-1_10 0 4\ngift\n";
+    let o = Quests::from_text(old);
+    assert!(o.rod == 0 && o.day[1] == Some(3) && o.day[FISHER].is_none() && o.gift && o.list.len() == 1, "以前的存檔");
+    let (say, cards) = talk(&q, FISHER, &w, false, true, &|_| 0, &hint);
+    let shop: Vec<_> = cards.iter().filter(|c| c.act == 'b').map(|c| c.title.as_str()).collect();
+    assert_eq!(shop, ["釣竿", "蚯蚓 ×5", "螢光餌 ×5"]);
+    println!("{}:{say}\n{}", NPCS[FISHER].n, cards.iter().map(|c| format!("{} | {} | {} | {}", c.title, c.steps.join(","), c.reward, c.verb)).collect::<Vec<_>>().join("\n"));
+    // 餌和釣竿:少見的魚真的變多
+    use crate::fish::{self, FISH, Spot};
+    let s = Spot { season: 0, night: false, rain: false, region: 0, deep: true };
+    let part = |rare: f32| (0..4000).filter(|&i| FISH[fish::pick(s, rare, i as f32 / 4000.0)].p == 300).count() as f32 / 40.0;
+    println!("地底湖釣到夜光龍魚:普通 {:.1}%,螢光餌 {:.1}%,加上緋緋色金釣竿 {:.1}%", part(1.0), part(3.0), part(9.0));
+    assert!(part(3.0) > part(1.0) * 2.0 && part(9.0) < 25.0);
+    assert!((0..4000).all(|i| fish::pick(s, 1.0, i as f32 / 4000.0) >= 9), "地底湖只有地底的魚");
+}
+
 /// 地底有多少洞、連不連得起來、洞口多常見、走不走得到
 #[test]
 fn caves_connect_and_holes_reach_them() {
@@ -293,6 +401,7 @@ fn caves_connect_and_holes_reach_them() {
             }
         }
     }
+    println!("洞口 {:?}", holes.iter().map(|c| (c.0 * CW + 8, c.1 * CW + 8)).collect::<Vec<_>>());
     println!("0 以下 {:.1}% 是洞,最大一片佔 {:.1}%;{n}×{n} 格有 {} 個洞口,最近的離出生點 {near:.0} 格", share * 100.0, main * 100.0, holes.len());
     assert!((0.04..0.12).contains(&share) && main > 0.9 && !holes.is_empty());
 }
@@ -2241,7 +2350,7 @@ fn village_quests_main_story_and_daily_jobs() {
     // 三個村民的日常:每個 id 都讀得懂,同一天一樣、做完了當天不再給
     for day in 1..60 {
         let w = Now { day, found: &found, peace: false, reg: 0b11, tamed_kinds: day % 2 };
-        for i in 1..4 {
+        for i in 1..5 {
             let id = daily_id(i, &w);
             assert!(def(&id).is_some(), "第 {day} 天村民 {i}:{id}");
             assert_eq!(daily_id(i, &w), id);
@@ -2293,19 +2402,22 @@ fn villagers_stand_on_open_ground_near_spawn() {
             w.chunks.insert((cx, cz), g.generate((cx, cz)));
         }
     }
-    let l = crate::village::place(&w);
-    assert_eq!(l.len(), 4);
+    let l = crate::village::place(&w, vec![]);
+    assert_eq!(l.len(), 5);
     for (i, s) in l.iter().enumerate() {
         let (x, y, z) = (s.x.floor() as i32, s.y as i32, s.z.floor() as i32);
         assert!(solid(w.get(x, y - 1, z)), "村民 {i} 腳下是空的");
         assert_eq!(w.get(x, y + 1, z), AIR);
-        assert!(s.x.hypot(s.z) < 19.0);
+        assert!(s.x.hypot(s.z) < if i == crate::village::FISHER { 61.0 } else { 19.0 });
         for o in &l[..i] {
             assert!((o.x - s.x).hypot(o.z - s.z) >= 4.0);
         }
     }
     let back = crate::village::spots_from(&crate::village::spots_text(&l));
-    assert_eq!(back.len(), 4);
+    assert_eq!(back.len(), 5);
+    // 以前的世界只有四個人:原本的不動,補上漁夫
+    let more = crate::village::place(&w, back[..4].to_vec());
+    assert!(more.len() == 5 && more[..4] == back[..4]);
 }
 
 /// 網頁版存檔:tests/web-save-sample.json 是拿網頁版 index.html 原封不動的 packTile 做的
@@ -4290,7 +4402,7 @@ fn pond(deep: i32) -> World {
 fn fish_come_with_the_season_night_and_rain() {
     use crate::fish::{self, FISH, FISH0, Spot};
     let can = |n: &str, s: Spot| fish::weight(FISH.iter().position(|q| q.n == n).unwrap(), s) > 0.0;
-    let day = Spot { season: 0, night: false, rain: false, region: 0 };
+    let day = Spot { season: 0, night: false, rain: false, region: 0, deep: false };
     assert!(can("鯽魚", day) && can("錦鯉", day) && can("山女魚", day));
     assert!(!can("香魚", day) && !can("鮭魚", day) && !can("公魚", day) && !can("鰻魚", day) && !can("泥鰍", day));
     assert!(can("香魚", Spot { season: 1, ..day }) && can("鮭魚", Spot { season: 2, ..day }) && can("公魚", Spot { season: 3, ..day }));
@@ -4299,9 +4411,9 @@ fn fish_come_with_the_season_night_and_rain() {
     // 每種情形:抽到的都是釣得到的,平均賣價印出來看
     for season in 0..4 {
         for (night, rain) in [(false, false), (true, false), (false, true)] {
-            let s = Spot { season, night, rain, region: 0 };
+            let s = Spot { season, night, rain, region: 0, deep: false };
             let n = 4000;
-            let got: Vec<usize> = (0..n).map(|i| fish::pick(s, i as f32 / n as f32)).collect();
+            let got: Vec<usize> = (0..n).map(|i| fish::pick(s, 1.0, i as f32 / n as f32)).collect();
             assert!(got.iter().all(|&k| fish::weight(k, s) > 0.0));
             let avg = got.iter().map(|&k| FISH[k].p).sum::<u32>() as f32 / n as f32;
             let koi = got.iter().filter(|&&k| FISH[k].n == "錦鯉").count() as f32 / n as f32 * 100.0;
@@ -4329,7 +4441,7 @@ fn fishing_line_lands_waits_and_bites() {
     };
     let (eye, look) = ([1.0, 12.5, 7.5], [0.9, -0.436, 0.0]);
     let w = pond(3);
-    let mut l = Line::cast(eye, look);
+    let mut l = Line::cast(eye, look, 0);
     assert_eq!(run(&w, &mut l, false).0, News::Splash);
     assert!((l.p[1] - 10.875).abs() < 1e-4 && l.p[0] > 2.0 && l.p[0] < 13.0, "浮在水面上:{:?}", l.p);
     let (n, t) = run(&w, &mut l, false);
@@ -4340,7 +4452,7 @@ fn fishing_line_lands_waits_and_bites() {
     let (n, t) = run(&w, &mut l, true);
     assert!(n == News::Bite && (t - 5.0).abs() < 0.1, "下雨:{t}");
     // 拋不成的:太淺、地上、岩漿、結冰、等到一半水沒了
-    let fail = |w: &World| run(w, &mut Line::cast(eye, look), false).0;
+    let fail = |w: &World| run(w, &mut Line::cast(eye, look, 0), false).0;
     assert!(matches!(fail(&pond(1)), News::Fail(s) if s.contains("太淺")));
     assert_eq!(fail(&flat_world(1, 10)), News::Fail("沒拋到水裡"));
     let mut lava = pond(2);
@@ -4419,6 +4531,24 @@ fn ecs_fishing_puts_the_catch_in_the_bag() {
     pull(&mut w);
     assert!(w.resource::<Fishing>().line.is_none() && count(&w) == 1);
     assert_eq!(w.resource::<crate::ui::Inv>().held(), items::ROD);
+    // 餌:等魚的時候掛上去,咬住時吃掉一個;釣竿好一點,收竿的時間長一點
+    w.resource_mut::<crate::ui::Inv>().bag.s[0] = Slot::new(items::ROD + 3, 1);
+    w.resource_mut::<crate::ui::Inv>().bag.s[5] = Slot::new(items::BAIT0, 2);
+    pull(&mut w);
+    let mut waited = 0.0;
+    for _ in 0..4000 {
+        w.resource_mut::<Time>().advance_by(std::time::Duration::from_millis(16));
+        w.run_system_once(fish::tick).unwrap();
+        if matches!(w.resource::<Fishing>().line, Some(Line { st: St::Bite(_), .. })) {
+            break;
+        }
+        waited += 0.016;
+    }
+    assert!((1.9..6.5).contains(&waited), "最好的釣竿加蚯蚓:2 到 5 秒就上鉤 {waited}");
+    let l = w.resource::<Fishing>().line.as_ref().map(|l| (l.rod, l.bait, l.st)).unwrap();
+    assert!(l.0 == 3 && l.1 == Some(0) && matches!(l.2, St::Bite(t) if t > 2.0));
+    assert_eq!(w.resource::<crate::ui::Inv>().bag.count(items::BAIT0), 1, "吃掉一個");
+    w.resource_mut::<Fishing>().line = None;
     // 換手上的東西、走太遠:線收回來
     w.resource_mut::<Fishing>().line = bite();
     w.resource_mut::<crate::ui::Inv>().sel = 1;

@@ -1410,6 +1410,48 @@ fn fish_icon(k: usize) -> Icon {
             }
             s.set(3.0, 8.0, [240.0, 236.0, 200.0]);
         }
+        // 眼睛的地方蓋掉,只剩一點淡淡的痕跡
+        "盲眼魚" => {
+            fish_body(s, 8.0, 2.6, |_, dy| if dy < -0.3 { hi } else if dy < 0.3 { back } else { belly });
+            s.set(3.0, 7.4, shade_c(back, 0.88));
+        }
+        // 頭上一根桿子吊著小燈,眼睛很大
+        "燈籠魚" => {
+            fish_body(s, 9.5, 4.0, |x, dy| if dy > 0.2 && x % 3 == 0 { [150.0, 230.0, 255.0] } else if dy < 0.1 { back } else { belly });
+            s.set(4.0, 8.0, [250.0, 246.0, 200.0]);
+            for (x, y) in [(6.0, 4.0), (5.0, 3.0), (4.0, 3.0), (3.0, 3.0)] {
+                s.set(x, y, hi);
+            }
+            for (x, y) in [(2.0, 4.0), (1.0, 4.0), (2.0, 5.0), (1.0, 5.0)] {
+                s.set(x, y, [255.0, 232.0, 120.0]);
+            }
+        }
+        // 扁扁的大頭,兩邊長鬍鬚,身上閃電的紋路
+        "地震鯰" => {
+            fish_body(s, 8.0, 3.6, |x, dy| if dy < 0.3 && matches!((x, (dy * 3.0).round() as i32), (6 | 9, -2) | (7 | 10, -1) | (6 | 9, 0)) { [255.0, 214.0, 84.0] } else if dy < 0.25 { back } else { belly });
+            for (x, y) in [(1.0, 9.0), (0.0, 10.0), (0.0, 11.0), (2.0, 11.0), (1.0, 12.0), (1.0, 13.0)] {
+                s.set(x, y, hi);
+            }
+        }
+        // 細長的龍身、背鰭一排、金角,肚子發亮
+        "夜光龍魚" => {
+            for i in 0..=70 {
+                let t = i as f32 / 70.0;
+                let (x, y) = (3.0 + t * 11.5, 8.5 + (t * 6.6).sin() * 2.6);
+                let r = 2.3 * (1.0 - t * 0.6);
+                for k in 0..=6 {
+                    let v = k as f32 / 3.0 - 1.0;
+                    s.set(x, y + v * r, if v < -0.3 { back } else if v < 0.35 { hi } else { belly });
+                }
+                if i % 12 < 5 && i > 12 {
+                    s.set(x, y - r - 1.0, [255.0, 214.0, 96.0]);
+                }
+            }
+            for (x, y) in [(4.0, 5.0), (5.0, 4.0), (6.0, 3.0)] {
+                s.set(x, y, [255.0, 214.0, 96.0]);
+            }
+            s.set(3.0, 8.0, [28.0, 28.0, 34.0]);
+        }
         "錦鯉" => fish_body(s, 8.0, 3.4, |x, dy| if matches!(x, 2..=4 | 7..=9 | 12) && dy < 0.45 { back } else { belly }),
         n => {
             // 香魚、公魚細一點
@@ -1429,12 +1471,33 @@ fn fish_icon(k: usize) -> Icon {
     })
 }
 
+/// 魚餌:蚯蚓是彎彎的一條,螢光餌是三顆發亮的小球
+fn bait_icon(k: usize) -> Icon {
+    sprite(|s| {
+        if k == 0 {
+            for i in 0..=50 {
+                let t = i as f32 / 50.0;
+                let (x, y) = (2.5 + t * 10.5, 8.0 + (t * 9.0).sin() * 3.0);
+                let c = if i % 8 < 2 { [166.0, 84.0, 84.0] } else { [214.0, 124.0, 116.0] };
+                s.set(x, y, if (18..26).contains(&i) { [236.0, 166.0, 150.0] } else { c });
+                s.set(x, y + 1.0, [150.0, 72.0, 76.0]);
+            }
+            return;
+        }
+        for (x, y, r) in [(5.0, 9.5, 2.8), (10.5, 10.5, 2.4), (8.5, 5.0, 2.2)] {
+            disk(s, x, y, r, r, |dx, dy, _, _| if dx + dy < -0.5 { [240.0, 255.0, 214.0] } else if dx * dx + dy * dy < 0.6 { [168.0, 244.0, 142.0] } else { [84.0, 176.0, 96.0] });
+        }
+    })
+}
+
 /// 釣竿:細長的竹竿,竿尖垂一條線,掛著紅白浮標
-fn rod_icon() -> Icon {
+fn rod_icon(t: usize) -> Icon {
+    // 竿身、竹節或包上去的金屬
+    let (c, d) = [([196.0, 170.0, 92.0], [128.0, 104.0, 48.0]), ([214.0, 172.0, 142.0], [150.0, 104.0, 78.0]), ([112.0, 208.0, 148.0], [48.0, 130.0, 90.0]), ([246.0, 120.0, 78.0], [178.0, 44.0, 44.0])][t];
     sprite(|s| {
         for i in 0..12 {
             let f = i as f32;
-            s.set(1.0 + f, 14.0 - f, if i % 4 == 3 { [128.0, 104.0, 48.0] } else { [196.0, 170.0, 92.0] });
+            s.set(1.0 + f, 14.0 - f, if i % 4 == 3 { d } else { c });
             if i < 4 {
                 s.set(2.0 + f, 14.0 - f, STICK_D);
             }
@@ -1460,7 +1523,12 @@ fn farm_icons(m: &mut HashMap<Id, Icon>) {
     for k in 0..crate::fish::FISH.len() {
         m.insert(crate::fish::FISH0 + k as Id, fish_icon(k));
     }
-    m.insert(items::ROD, rod_icon());
+    for t in 0..crate::fish::RODS.len() {
+        m.insert(items::ROD + t as Id, rod_icon(t));
+    }
+    for k in 0..crate::fish::BAITS.len() {
+        m.insert(items::BAIT0 + k as Id, bait_icon(k));
+    }
 }
 
 // ---- 寵物(第 6 段):蛋、雞蛋牛奶蜂蜜松茸、每種動物的側面小圖 ----

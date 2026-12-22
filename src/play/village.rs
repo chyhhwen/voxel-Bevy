@@ -1,14 +1,15 @@
-//! 村民和任務(跟著世界存,像職業一樣)。出生點附近站著四個村民,每個世界放一次(舊存檔第一次開時放)。
-//! 村長照順序派你去打五個地區的 Boss(一次一章);另外三個人每天各有一件小事。任務靠 prog::Ev 往前走,
+//! 村民和任務(跟著世界存,像職業一樣)。出生點附近站著五個村民,每個世界放一次(舊存檔第一次開時放;以前只有四個的,補上漁夫)。
+//! 村長照順序派你去打五個地區的 Boss(一次一章);另外四個人每天各有一件小事;漁夫還會幫你把釣竿一級一級升上去(f0–f2),也賣魚餌。任務靠 prog::Ev 往前走,
 //! 所以任務算的跟成就算的一樣。任務記成 (id, 第幾步, 數到多少),文字從 def(id) 來。
 //! 照網頁版 NPCS / questDef / dailyId / npcOffer / questNote / npcAct 移過來。
 
 use crate::block::*;
 use crate::farm::{CROP_ITEM0, CROPS};
+use crate::fish;
 use crate::items::{self, BOSS0, BOSS_N, Id, SCROLL, SCROLL2};
 use crate::mobs::KINDS;
 use crate::prog::{Ev, REG_MOBS};
-use crate::terrain::REGION_NAMES;
+use crate::terrain::{REGION_NAMES, WATER_LVL};
 use crate::world::{CH, World};
 
 pub struct Npc {
@@ -20,11 +21,22 @@ pub struct Npc {
     pub hi: &'static str,
 }
 
-pub const NPCS: [Npc; 4] = [
+pub const NPCS: [Npc; 5] = [
     Npc { n: "村長", look: 0, col: 4, hi: "村子平靜的日子,都靠你們這些冒險者了。" },
     Npc { n: "農夫禾吉", look: 1, col: 2, hi: "種田最要緊的是耐心,還有水。" },
     Npc { n: "獵人鐵平", look: 2, col: 1, hi: "晚上怪物比較多,出門記得帶竹燈籠。" },
     Npc { n: "牧場小雪", look: 3, col: 7, hi: "動物吃到最愛的食物,會跟你更親喔。" },
+    Npc { n: "漁夫海吉", look: 4, col: 0, hi: "釣魚急不得,浮標沉下去再收竿。" },
+];
+/// 漁夫是第幾個村民
+pub const FISHER: usize = 4;
+
+/// 升級釣竿:要釣幾條、是不是要在地底湖釣、交什麼材料、幾個、金幣、經驗
+const ROD_UP: [(u32, bool, Id, u32, u32, u32); 3] = [(5, false, items::IRON_INGOT, 5, 50, 30), (10, false, items::DIAMOND_ITEM, 3, 120, 80), (5, true, items::HIHI_ITEM, 3, 300, 200)];
+const ROD_TXT: [&str; 3] = [
+    "你那支竹竿太軟了,大魚一拉就跑。釣幾條魚給我看看,再帶點銅來,我幫你包上銅。",
+    "手法不錯!再練練,帶翠玉來,我把竿尖換成翠玉的,魚一碰就知道。",
+    "地底下有湖,裡面的魚從沒見過太陽。去那裡釣幾條,再帶緋緋色金來,我做一支最好的給你。",
 ];
 
 const MAIN_TXT: [&str; 5] = [
@@ -49,6 +61,8 @@ pub enum Need {
     Cook,
     Feed,
     Tame,
+    /// 釣魚(true:只算地底湖釣到的)
+    Fish(bool),
     /// 把東西交給村民
     Give(Id),
 }
@@ -67,7 +81,7 @@ pub struct Def {
     pub r: (u32, u32, Id, u16),
 }
 
-/// 任務的內容;id 不對回 None。m0–m4 村長的五章 · d<村民>_<事>_<什麼>_<幾個> 一天的小事
+/// 任務的內容;id 不對回 None。m0–m4 村長的五章 · f0–f2 漁夫升級釣竿 · d<村民>_<事>_<什麼>_<幾個> 一天的小事
 pub fn def(id: &str) -> Option<Def> {
     if let Some(r) = id.strip_prefix('m').and_then(|s| s.parse::<usize>().ok()).filter(|&r| r < 5 && id.len() == 2) {
         let k = REG_MOBS[r];
@@ -79,6 +93,19 @@ pub fn def(id: &str) -> Option<Def> {
                 Step { need: Need::Boss(r), n: 1, words: format!("打倒{}", BOSS_N[r]) },
             ],
             r: (MAIN_C[r], MAIN_X[r], MAIN_IT[r].0, MAIN_IT[r].1),
+        });
+    }
+    if let Some(t) = rod_quest(id) {
+        let (n, deep, mat, k, coins, xp) = ROD_UP[t];
+        let rod = items::ROD + t as Id + 1;
+        return Some(Def {
+            npc: FISHER,
+            t: format!("升級成{}", items::name(rod)),
+            st: vec![
+                Step { need: Need::Fish(deep), n, words: format!("{}釣到 {n} 條魚", if deep { "在地底湖" } else { "" }) },
+                Step { need: Need::Give(mat), n: k, words: format!("帶 {k} 個{}給海吉", items::name(mat)) },
+            ],
+            r: (coins, xp, rod, 1),
         });
     }
     let rest = id.strip_prefix('d')?;
@@ -107,9 +134,17 @@ pub fn def(id: &str) -> Option<Def> {
         }
         (3, "feed", -1) => (Need::Feed, format!("餵寵物 {n} 次"), 70),
         (3, "tame", -1) => (Need::Tame, format!("馴服 {n} 隻動物"), 120),
+        (FISHER, "fish", -1) => (Need::Fish(false), format!("釣到 {n} 條魚"), 70),
+        (FISHER, "give", a) if fish::fish_of(a as Id).is_some() => (Need::Give(a as Id), format!("帶 {n} 條{}給海吉", items::name(a as Id)), 80),
         _ => return None,
     };
-    Some(Def { npc: i, t: w.clone(), st: vec![Step { need, n, words: w }], r: (c, c >> 1, 0, 0) })
+    // 漁夫多給幾個蚯蚓
+    let (it, k) = if i == FISHER { (items::BAIT0, 3) } else { (0, 0) };
+    Some(Def { npc: i, t: w.clone(), st: vec![Step { need, n, words: w }], r: (c, c >> 1, it, k) })
+}
+/// f0–f2:升到第幾級之前那一級
+pub fn rod_quest(id: &str) -> Option<usize> {
+    id.strip_prefix('f').and_then(|s| s.parse::<usize>().ok()).filter(|&t| t < ROD_UP.len() && id.len() == 2)
 }
 
 fn hash32(v: u32) -> u32 {
@@ -151,6 +186,12 @@ pub fn daily_id(i: usize, w: &Now) -> String {
             }
             format!("d2_kill_-1_{}", 8 + (h >> 8) % 3 * 2)
         }
+        // 鯽魚、鯉魚什麼時候都釣得到
+        FISHER => match pick {
+            0 => format!("d4_fish_-1_{}", 3 + (h >> 8) % 3),
+            1 => format!("d4_give_{}_3", fish::FISH0),
+            _ => format!("d4_give_{}_2", fish::FISH0 + 1),
+        },
         _ => {
             if w.tamed_kinds > 0 {
                 "d3_feed_-1_3".into()
@@ -175,8 +216,10 @@ pub struct Quests {
     pub list: Vec<Quest>,
     /// 主線做完幾章
     pub ch: u32,
-    /// 村民 1–3 的事做完的那天
-    pub day: [Option<u32>; 4],
+    /// 村民 1–4 的事做完的那天
+    pub day: [Option<u32>; NPCS.len()],
+    /// 漁夫幫你升了幾級釣竿
+    pub rod: usize,
     /// 村長的見面禮(雛翼)拿過了
     pub gift: bool,
 }
@@ -191,6 +234,10 @@ impl Quests {
     pub fn offer(&self, i: usize, w: &Now) -> String {
         if i == 0 {
             return if self.ch < 5 && !self.list.iter().any(|q| q.id.starts_with('m')) { format!("m{}", self.ch) } else { String::new() };
+        }
+        // 漁夫:先把釣竿升完(一次一級),接了那件還是可以做今天的小事
+        if i == FISHER && self.rod < ROD_UP.len() && !self.list.iter().any(|q| q.id.starts_with('f')) {
+            return format!("f{}", self.rod);
         }
         if self.day[i] == Some(w.day) || self.list.iter().any(|q| q.id.starts_with(&format!("d{i}_"))) {
             return String::new();
@@ -226,6 +273,7 @@ impl Quests {
                 (Need::Kill(Some(k)), Ev::Kill(j)) => k == j,
                 (Need::Boss(r), Ev::Boss(j)) => r == j,
                 (Need::Harv, Ev::Harv) | (Need::Cook, Ev::Cook) | (Need::Feed, Ev::Feed) | (Need::Tame, Ev::Tame) => true,
+                (Need::Fish(deep), Ev::Fish(d)) => d || !deep,
                 _ => false,
             };
             if !hit {
@@ -268,7 +316,9 @@ impl Quests {
         let q = self.list.remove(k);
         let d = def(id)?;
         let give = d.st.get(q.step).and_then(|s| if let Need::Give(i) = s.need { Some((i, s.n)) } else { None });
-        if d.npc > 0 {
+        if let Some(t) = rod_quest(id) {
+            self.rod = self.rod.max(t + 1);
+        } else if d.npc > 0 {
             self.day[d.npc] = Some(day);
         } else {
             self.ch = self.ch.max(id[1..].parse::<u32>().unwrap_or(0) + 1).min(5);
@@ -311,12 +361,15 @@ impl Quests {
 
     pub fn to_text(&self) -> String {
         let mut s = format!("quest1\n{}\n", self.ch);
-        s += &format!("{}\n", (1..4).map(|i| self.day[i].map_or("-".to_string(), |d| d.to_string())).collect::<Vec<_>>().join(" "));
+        s += &format!("{}\n", (1..NPCS.len()).map(|i| self.day[i].map_or("-".to_string(), |d| d.to_string())).collect::<Vec<_>>().join(" "));
         for q in &self.list {
             s += &format!("{} {} {}\n", q.id, q.step, q.n);
         }
         if self.gift {
             s += "gift\n";
+        }
+        if self.rod > 0 {
+            s += &format!("rod {}\n", self.rod);
         }
         s
     }
@@ -328,7 +381,7 @@ impl Quests {
         }
         out.ch = l.next().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0).min(5);
         if let Some(days) = l.next() {
-            for (k, d) in days.split_whitespace().take(3).enumerate() {
+            for (k, d) in days.split_whitespace().take(NPCS.len() - 1).enumerate() {
                 out.day[k + 1] = d.parse().ok();
             }
         }
@@ -338,6 +391,9 @@ impl Quests {
                 continue;
             }
             let v: Vec<&str> = line.split_whitespace().collect();
+            if v.len() == 2 && v[0] == "rod" {
+                out.rod = v[1].parse().unwrap_or(0).min(ROD_UP.len());
+            }
             if v.len() == 3
                 && let Some(d) = def(v[0])
                 && !out.list.iter().any(|q| q.id == v[0])
@@ -362,7 +418,7 @@ pub fn stone_recipe(r: usize) -> String {
 /// 對話框:村民說的話,和任務卡片
 pub struct Card {
     pub id: String,
-    /// 按鈕:'o' 接受、'i' 交任務、'n' 放棄;' ' 不能按
+    /// 按鈕:'o' 接受、'i' 交任務、'n' 放棄、'b' 買東西;' ' 不能按
     pub act: char,
     pub title: String,
     pub steps: Vec<String>,
@@ -439,7 +495,9 @@ pub fn talk(q: &Quests, i: usize, w: &Now, creative: bool, job: bool, count: &dy
         && let Some(d) = def(&off)
     {
         if mine.is_empty() {
-            say = if i > 0 {
+            say = if let Some(t) = rod_quest(&off) {
+                ROD_TXT[t].into()
+            } else if i > 0 {
                 format!("{}今天能幫我個忙嗎?", nn.hi)
             } else {
                 let r = off[1..].parse::<usize>().unwrap_or(0);
@@ -464,6 +522,19 @@ pub fn talk(q: &Quests, i: usize, w: &Now, creative: bool, job: bool, count: &dy
     } else if i > 0 && mine.is_empty() && off.is_empty() {
         say = if q.day[i] == Some(w.day) { "今天辛苦了,明天再來找我吧。".into() } else { "和平模式沒有怪物,今天沒有委託。".into() };
     }
+    // 漁夫賣的東西:一列一樣
+    if i == FISHER && !creative {
+        let mut shop = vec![(items::ROD, 1, 30, "拿著它對水右鍵拋竿")];
+        shop.extend(fish::BAITS.iter().enumerate().map(|(k, b)| (items::BAIT0 + k as Id, fish::PACK, b.p, b.d)));
+        cards.extend(shop.into_iter().map(|(id, n, p, d)| Card {
+            id: format!("{id} {n} {p}"),
+            act: 'b',
+            title: if n > 1 { format!("{} ×{n}", items::name(id)) } else { items::name(id).into() },
+            steps: vec![d.into()],
+            reward: String::new(),
+            verb: format!("買 · {p} 元"),
+        }));
+    }
     (say, cards)
 }
 
@@ -476,27 +547,55 @@ pub struct Spot {
     pub a: f32,
 }
 
-/// 每個人在出生點附近空曠、天然的地上,各在自己那一邊
-pub fn place(w: &World) -> Vec<Spot> {
-    let mut out: Vec<Spot> = Vec::new();
-    for i in 0..NPCS.len() {
+/// 這一欄站得住人的地方(空曠、天然的地上),沒有就是 None
+fn stand(w: &World, x: i32, z: i32) -> Option<i32> {
+    let mut y = CH - 1;
+    while y > 0 && !solid(w.get(x, y, z)) {
+        y -= 1;
+    }
+    y += 1;
+    let at = w.get(x, y, z);
+    let ok = y < CH - 3
+        && matches!(w.get(x, y - 1, z), GRASS | DIRT | SAND | SNOWB | GRAVEL | PAVING | STONE)
+        && (at == AIR || at == TALL)
+        && w.get(x, y + 1, z) == AIR;
+    ok.then_some(y)
+}
+
+/// 漁夫站在離出生點最近、釣得到魚的水邊(60 格內)
+fn shore(w: &World, others: &[Spot]) -> Option<Spot> {
+    let water = |x: i32, z: i32| w.get(x, WATER_LVL, z) == WATER && w.get(x, WATER_LVL - 1, z) == WATER;
+    let mut best: Option<(i32, Spot)> = None;
+    for z in -60..=60 {
+        for x in -60..=60 {
+            let d = x * x + z * z;
+            if d > 3600 || best.is_some_and(|b| b.0 <= d) || !(-2..=2).any(|k| water(x + k, z) || water(x, z + k)) {
+                continue;
+            }
+            let Some(y) = stand(w, x, z).filter(|&y| y <= WATER_LVL + 3) else { continue };
+            let (fx, fz) = (x as f32 + 0.5, z as f32 + 0.5);
+            if others.iter().all(|o| (o.x - fx).hypot(o.z - fz) >= 4.0) {
+                best = Some((d, Spot { x: fx, y: y as f32, z: fz, a: (-fx).atan2(-fz) }));
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// 每個人在出生點附近空曠、天然的地上,各在自己那一邊;漁夫在水邊。out:已經站好的(舊世界只有四個人)
+pub fn place(w: &World, mut out: Vec<Spot>) -> Vec<Spot> {
+    for i in out.len()..NPCS.len() {
+        if i == FISHER
+            && let Some(s) = shore(w, &out)
+        {
+            out.push(s);
+            continue;
+        }
         'find: for r in if i > 0 { 6 } else { 3 }..=18 {
             for s in 0..12 {
                 let an = i as f32 * 1.5708 + 0.8 + (s >> 1) as f32 * if s & 1 == 1 { 0.22 } else { -0.22 };
                 let (x, z) = ((an.cos() * r as f32).floor() as i32, (an.sin() * r as f32).floor() as i32);
-                let mut y = CH - 1;
-                while y > 0 && !solid(w.get(x, y, z)) {
-                    y -= 1;
-                }
-                y += 1;
-                let at = w.get(x, y, z);
-                if y >= CH - 3
-                    || !matches!(w.get(x, y - 1, z), GRASS | DIRT | SAND | SNOWB | GRAVEL | PAVING | STONE)
-                    || (at != AIR && at != TALL)
-                    || w.get(x, y + 1, z) != AIR
-                {
-                    continue;
-                }
+                let Some(y) = stand(w, x, z) else { continue };
                 let (fx, fz) = (x as f32 + 0.5, z as f32 + 0.5);
                 if out.iter().any(|o| (o.x - fx).hypot(o.z - fz) < 4.0) {
                     continue;
