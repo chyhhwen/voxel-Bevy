@@ -1053,13 +1053,13 @@ fn draw_panel(
             Node {
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
-                row_gap: px(10),
+                row_gap: px(7),
                 padding: UiRect::new(px(6), px(6), px(10), px(8)),
                 max_height: vh(92),
                 overflow: Overflow::scroll_y(),
                 ..default()
             },
-            ScrollPosition(Vec2::new(0.0, (at * 73.0 - 220.0).max(0.0))),
+            ScrollPosition(Vec2::new(0.0, (at * 70.0 - 220.0).max(0.0))),
             Hit::Panel,
             TabCol,
         ))

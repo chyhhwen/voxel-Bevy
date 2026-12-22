@@ -1307,7 +1307,7 @@ impl Pen<'_> {
                     teleport(w, p, l, &mut mob_out.puffs);
                 }
             }
-            if p.y < -4.0 {
+            if p.y < Y0 as f32 - 4.0 {
                 if p.wild {
                     bury(&mut self.st.gone, list.remove(k));
                     continue;

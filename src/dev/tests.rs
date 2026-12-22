@@ -3566,6 +3566,45 @@ fn pets_sit_beg_sleep_and_play() {
     assert!(both > 0, "追著玩過");
 }
 
+/// 帶寵物下到地底:跟著你走,不會一直冒煙瞬移;叫牠待在家的留在原地
+#[test]
+fn pets_walk_with_you_underground() {
+    use crate::pets::{self, Lead, Pets, Sky};
+    let day = Sky { dayf: 1.0, sun_el: 1.0, season: 0 };
+    for f in [11, -5, -40, Y0 + 1] {
+        let mut w = flat_world(2, 30);
+        for x in -30..=40 {
+            for z in 0..=16 {
+                for y in f..f + 5 {
+                    w.set(x, y, z, AIR);
+                }
+            }
+        }
+        for mode in [0, 1] {
+            let mut pp = Pets::new(3);
+            let mut ps = pets::Pen::alone(&mut pp);
+            let y = f as f32;
+            let i = ps.add(0, [5.5, y, 8.5], false);
+            let p = &mut ps.list[i];
+            (p.mode, p.hx, p.hy, p.hz) = (mode, 5.5, y, 8.5);
+            let mut mm = Mobs::new(1);
+            let mut herd = mobs::Herd::alone(&mut mm);
+            let mut l = Lead { x: 8.5, y, z: 8.5, a: 0.0, fly: false, held: 0, dead: false };
+            let mut puffs = 0;
+            for _ in 0..250 {
+                l.x += 0.05;
+                let mut mo = Out::default();
+                ps.tick(&mut w, &l, &[], &mut herd, &day, 0.02, &mut crate::pets::Out::default(), &mut mo);
+                puffs += mo.puffs.iter().filter(|p| !p.glyph).count();
+            }
+            let p = &ps.list[i];
+            assert_eq!((puffs, p.y), (0, y), "地板 {f}、mode {mode}:沒有瞬移");
+            let (you, home) = ((p.x - l.x).hypot(p.z - l.z), (p.x - 5.5).hypot(p.z - 8.5));
+            assert!(if mode == 0 { you < 8.0 && home > 5.0 } else { home < 6.0 }, "地板 {f}、mode {mode}:離你 {you}、離家 {home}");
+        }
+    }
+}
+
 #[test]
 fn mobs_go_around_a_wall_to_a_flying_player() {
     // 你飛在牆另一邊 6 格高:怪物還是繞過牆,走到你正下方
