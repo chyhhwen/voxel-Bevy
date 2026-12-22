@@ -990,6 +990,7 @@ fn env<'a>(w: &'a World, day: bool, creative: bool, torch: &'a dyn Fn(i32, i32, 
         watchers: &[],
         sight: mobs::SIGHT,
         more: 1.0,
+        level: &mobs::LEVELS[2],
         strikes: &[],
     }
 }
@@ -1252,6 +1253,134 @@ fn mobs_spawn_only_in_the_dark_at_night() {
         m.spawn(&e, me, true);
     }
     assert!(m.list.is_empty());
+}
+
+/// 難度:越簡單怪物越少、越久才來一隻,下雨的晚上一樣多一半;調低時多的馬上拿掉(離你遠的先),Boss 和自己叫的留著
+#[test]
+fn difficulty_sets_how_many_monsters_come() {
+    let w = flat_world(3, 10);
+    let me0 = [8.5, 11.0, 8.5];
+    let mut per_min = [0; 3];
+    for (k, l) in mobs::LEVELS.iter().enumerate() {
+        for (more, cap) in [(1.0, l.max), (crate::weather::RAIN_MOBS, l.max * 3 / 2)] {
+            let e = Env { level: l, more, ..env(&w, false, false, &dark) };
+            let mut mm = Mobs::new(9);
+            let mut m = mobs::Herd::alone(&mut mm);
+            for _ in 0..400 {
+                m.spawn(&e, me0, false);
+            }
+            assert_eq!(m.list.len(), cap, "{}", l.n);
+        }
+        // 一出現就打倒:一分鐘來幾隻
+        let e = Env { level: l, ..env(&w, false, false, &dark) };
+        let mut mm = Mobs::new(9);
+        let mut m = mobs::Herd::alone(&mut mm);
+        let (mut me, mut hp) = (Player::new(me0), Health::with_hp(9999, 9999));
+        for _ in 0..3000 {
+            m.tick(&e, &mut me, &mut hp, 0.02, &mut Out::default());
+            while !m.list.is_empty() {
+                m.kill(0);
+                per_min[k] += 1;
+            }
+        }
+    }
+    println!("晚上的平地,一分鐘來幾隻(簡單、普通、困難):{per_min:?}");
+    assert!((6..=9).contains(&per_min[0]) && (11..=13).contains(&per_min[1]) && (22..=25).contains(&per_min[2]), "{per_min:?}");
+
+    let e = env(&w, false, false, &dark);
+    let mut mm = Mobs::new(9);
+    let mut m = mobs::Herd::alone(&mut mm);
+    let boss = m.add(Mobs::boss_kind(0), [60.5, 11.0, 8.5]);
+    let boss = m.list[boss].id;
+    m.spawn_called(&w, 0, false, [40.5, 11.0, 8.5], 0.0).unwrap();
+    let called = m.list[1].id;
+    for _ in 0..400 {
+        m.spawn(&e, me0, false);
+    }
+    let far = |m: &mobs::Herd| m.list.iter().filter(|q| !q.called && q.kind().boss.is_none()).map(|q| (q.x - 8.5).hypot(q.z - 8.5)).fold(0.0, f32::max);
+    let before = far(&m);
+    m.trim(me0, mobs::LEVELS[0].max);
+    assert!(m.list.len() == 4 && m.list.iter().any(|q| q.id == boss) && m.list.iter().any(|q| q.id == called));
+    assert!(far(&m) < before, "遠的先拿掉");
+}
+
+/// world.txt:難度跟著世界存;以前的存檔、亂寫的數字都當普通
+#[test]
+fn difficulty_is_kept_in_the_world_file() {
+    use crate::savegame::world_from_text;
+    assert_eq!(world_from_text("w7\n3\n1 2 3 4 5\n1\n2\n"), (3, [1, 2, 3, 4, 5], true, 2));
+    for t in ["w7\n0\n0 0 0 0 0\n0\n", "w7\n0\n0 0 0 0 0\n0\n9\n", "w7\n0\n0 0 0 0 0\n0\nx\n", "", "w6\n1\n"] {
+        assert_eq!(world_from_text(t).3, mobs::LEVEL0, "{t:?}");
+    }
+}
+
+/// 怪物和動物:離每個玩家都超過 8 格,而且不在誰眼前冒出來(平地上,面前沒東西擋著的都不行)
+#[test]
+fn nothing_appears_beside_a_player_or_in_plain_sight() {
+    use crate::pets::{self, Lead, Pets, Sky};
+    use mobs::Eye;
+    let mut w = flat_world(4, 10);
+    for x in -64..80 {
+        for z in -64..80 {
+            w.set(x, 10, z, GRASS);
+        }
+    }
+    let e = env(&w, false, false, &dark);
+    // 你看 +z,朋友在旁邊看 −x;朋友低著頭
+    let eyes = vec![Eye { p: [8.5, 11.0, 8.5], a: 0.0, b: 0.0 }, Eye { p: [24.5, 11.0, 8.5], a: -std::f32::consts::FRAC_PI_2, b: -0.6 }];
+    let ok = |p: [f32; 3], who: &str| {
+        for q in &eyes {
+            let (dx, dz) = (p[0] - q.p[0], p[2] - q.p[2]);
+            let d = dx.hypot(dz);
+            assert!(d > mobs::SPAWN_R, "{who} 離人 {d} 格");
+            assert!((dx * q.a.sin() + dz * q.a.cos()) / d < 0.5, "{who} 出現在眼前:{p:?}");
+        }
+    };
+    let mut n = 0;
+    for s in 1..=40 {
+        let mut mm = Mobs::new(s * 31);
+        mm.eyes = eyes.clone();
+        let mut m = mobs::Herd::alone(&mut mm);
+        for k in 0..20 {
+            m.spawn(&e, eyes[k % 2].p, false);
+        }
+        n += m.list.len();
+        m.list.iter().for_each(|q| ok([q.x, q.y, q.z], "怪物"));
+    }
+    println!("800 次裡生了 {n} 隻(上限 {})", 40 * mobs::MOB_MAX);
+    assert!(n > 40 * mobs::MOB_MAX * 9 / 10, "背後和旁邊還是生得出來");
+    // 動物
+    let day = Sky { dayf: 1.0, sun_el: 1.0, season: 0 };
+    let lead = |q: &Eye| Lead { x: q.p[0], y: q.p[1], z: q.p[2], a: q.a, fly: false, held: 0, dead: false };
+    let mut seen = 0;
+    let mut land = w;
+    for s in 1..=40 {
+        let mut mm = Mobs::new(1);
+        mm.eyes = eyes.clone();
+        let mut herd = mobs::Herd::alone(&mut mm);
+        let mut pp = Pets::new(s);
+        let mut ps = pets::Pen::alone(&mut pp);
+        let mut had = std::collections::HashSet::new();
+        for _ in 0..1500 {
+            ps.tick(&mut land, &lead(&eyes[0]), &[("朋友".into(), lead(&eyes[1]))], &mut herd, &day, 0.02, &mut pets::Out::default(), &mut Out::default());
+            for q in ps.list.iter().filter(|q| q.wild) {
+                if had.insert(q.id) {
+                    ok([q.x, q.y, q.z], "動物");
+                    seen += 1;
+                }
+            }
+        }
+    }
+    assert!(seen > 60, "動物也還是會來:{seen}");
+    // 中間有牆擋著,面前也可以
+    for x in -10..30 {
+        for y in 11..20 {
+            land.set(x, y, 20, STONE);
+        }
+    }
+    let me = &eyes[..1];
+    assert!(!mobs::in_sight(&land, me, [8.5, 11.0, 28.5]) && mobs::in_sight(&land, me, [8.5, 11.0, 18.5]), "牆後面看不到,牆前面看得到");
+    assert!(mobs::in_sight(&land, me, [8.5, 11.0, 1.5]) && !mobs::in_sight(&land, me, [8.5, 11.0, -1.5]), "背後:7 格不行,10 格可以");
 }
 
 /// 地底專屬的妖怪:只在 0 以下生、地區的怪物不下來;黃泉醜女更深才有;−32 以下更硬。編號接在 Boss 後面,舊存檔的數字不動
@@ -3020,7 +3149,7 @@ fn ecs_villagers_and_players_are_entities() {
     use crate::village::Spot;
     let mut w = bevy::ecs::world::World::new();
     let sp = |x: f32| Spot { x, y: 10.0, z: 2.0, a: 0.0 };
-    w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), arenas: Vec::new(), peace: false, born_npcs: (0..4).map(|i| sp(i as f32)).collect(), wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: vec![], ver: 0, shrines: Vec::new(), warp: None });
+    w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), arenas: Vec::new(), peace: false, level: crate::mobs::LEVEL0, born_npcs: (0..4).map(|i| sp(i as f32)).collect(), wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: vec![], ver: 0, shrines: Vec::new(), warp: None });
     w.insert_resource(crate::people::People::default());
     let n = |w: &mut bevy::ecs::world::World| w.query::<&Person>().iter(w).count();
     w.run_system_once(|st: bevy::prelude::Res<crate::Story>, q: Folk| assert_eq!(crate::people::spots(&st, &q).len(), 4, "還沒變成實體也看得到")).unwrap();
@@ -4106,7 +4235,7 @@ fn wing_ceiling_and_glide() {
 fn no_flying_over_arenas() {
     use crate::wings::no_fly;
     let a = crate::arena::Arena { r: 0, a: [100, 40, 100] };
-    let s = crate::Story { boss_beaten: 0, built: [0; 5], dungeons: vec![], arenas: vec![a], peace: false, born_npcs: vec![], wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: vec![], ver: 0, shrines: Vec::new(), warp: None };
+    let s = crate::Story { boss_beaten: 0, built: [0; 5], dungeons: vec![], arenas: vec![a], peace: false, level: crate::mobs::LEVEL0, born_npcs: vec![], wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: vec![], ver: 0, shrines: Vec::new(), warp: None };
     assert!(no_fly(&s, [100.5, 45.0, 100.5]));
     assert!(no_fly(&s, [100.5, 200.0, 105.0]), "多高都算");
     assert!(no_fly(&s, [111.5, 45.0, 100.5]), "圍牆外 1 格也算");
@@ -4769,7 +4898,7 @@ fn ecs_site_drops_stale_loads() {
     let dir = temp_saves("site");
     let mut w = ecs_world();
     w.insert_resource(crate::Saves { dir: dir.clone(), save_now: false, import: None, import_go: false, frozen: false });
-    w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), arenas: Vec::new(), peace: false, born_npcs: Vec::new(), wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: Vec::new(), ver: 0, shrines: Vec::new(), warp: None });
+    w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), arenas: Vec::new(), peace: false, level: crate::mobs::LEVEL0, born_npcs: Vec::new(), wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: Vec::new(), ver: 0, shrines: Vec::new(), warp: None });
     w.spawn(someone(8.5, 11.0, 8.5));
     let i = Chunk::idx(3, 50, 4);
     let out = Out { site: Site { kind: Kind::Dungeon, cell: (0, 0), x: 80, z: 80 }, made: Made::Dungeon(None), edits: vec![((5, 5), vec![(i as u32, PLANK)]), ((0, 0), vec![(i as u32, PLANK)])], fresh: Default::default(), chests: Vec::new(), ms: 0.0 };
@@ -5021,7 +5150,7 @@ fn ecs_panel_click_does_not_reach_the_world() {
     w.init_resource::<crate::Tut>();
     w.init_resource::<crate::fish::Fishing>();
     w.insert_resource(crate::Saves { dir: std::env::temp_dir().join("voxel-unused"), save_now: false, import: None, import_go: false, frozen: false });
-    w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), arenas: Vec::new(), peace: false, born_npcs: Vec::new(), wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: Vec::new(), ver: 0, shrines: Vec::new(), warp: None });
+    w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), arenas: Vec::new(), peace: false, level: crate::mobs::LEVEL0, born_npcs: Vec::new(), wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: Vec::new(), ver: 0, shrines: Vec::new(), warp: None });
     let mut land = flat_world(1, 10);
     let (a, b) = ([8, 12, 6], [400, 11, 400]);
     land.set(a[0], a[1], a[2], SHRINE);
@@ -5308,4 +5437,134 @@ fn ecs_title_buttons_take_a_whole_click() {
     assert_eq!(drag(&mut w, quit, quit), (Stage::Loading, false), "載入中");
     *w.resource_mut::<Stage>() = Stage::Title;
     assert_eq!(drag(&mut w, quit, quit), (Stage::Title, true), "離開遊戲");
+}
+
+/// 量隨機地圖(平常不跑):每張有沒有黃泉、五座 Boss 場地、村子、水,東西離出生點多遠。
+/// VOXEL_MAPS=幾張、VOXEL_MAPS_ARENA=其中幾張連 Boss 場地都真的蓋蓋看
+#[test]
+#[ignore]
+fn survey_random_maps() {
+    use crate::{arena, build, sites, village};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let num = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let (maps, deep) = (num("VOXEL_MAPS", 200), num("VOXEL_MAPS_ARENA", 40));
+    let next = AtomicUsize::new(0);
+    // 每張:(種子, 名字 → 數字)
+    let all: Mutex<Vec<(u32, Vec<(&'static str, f32)>)>> = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                loop {
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    if k >= maps {
+                        return;
+                    }
+                    let seed = if k == 0 { crate::SEED } else { (k as u32).wrapping_mul(0x9e37_79b9) ^ 0x1234_5678 };
+                    let mut v: Vec<(&'static str, f32)> = Vec::new();
+                    let t = std::time::Instant::now();
+                    let g = terrain::Gen::new(seed);
+                    v.push(("ms 開始", t.elapsed().as_secs_f32() * 1e3));
+                    let t = std::time::Instant::now();
+                    let y = g.yomi().map(|y| y.door());
+                    v.push(("ms 找黃泉", t.elapsed().as_secs_f32() * 1e3));
+                    v.push(("黃泉", y.map_or(f32::NAN, |d| (d[0] as f32).hypot(d[1] as f32))));
+                    let plan = sites::arena_targets(&g);
+                    for (r, p) in plan.iter().enumerate() {
+                        v.push((["場地 草原", "場地 森林", "場地 砂丘", "場地 火山", "場地 雪山"][r], p.map_or(f32::NAN, |p| (p[0] as f32).hypot(p[1] as f32))));
+                    }
+                    let near = sites::near(seed, &plan, 0.0, 0.0, 1200.0);
+                    let first = |k: sites::Kind| near.iter().find(|s| s.kind == k).map_or(f32::NAN, |s| (s.x as f32).hypot(s.z as f32));
+                    v.push(("地城", first(sites::Kind::Dungeon)));
+                    v.push(("別的村子", first(sites::Kind::Village)));
+                    v.push(("地底湖", g.lakes(0, 0, 900).first().map_or(f32::NAN, |l| (l.x as f32).hypot(l.z as f32))));
+                    let mut hole = f32::NAN;
+                    'far: for ring in 0..40i32 {
+                        for b in -ring..=ring {
+                            for a in -ring..=ring {
+                                if a.abs().max(b.abs()) == ring && g.hole((a, b)).is_some() {
+                                    let d = ((a * 16 + 8) as f32).hypot((b * 16 + 8) as f32);
+                                    hole = hole.min(d);
+                                }
+                            }
+                        }
+                        if hole.is_finite() && (ring * 16) as f32 > hole {
+                            break 'far;
+                        }
+                    }
+                    v.push(("洞口", hole));
+                    let mut near_r = [f32::NAN; 5];
+                    for z in (-800..=800).step_by(16) {
+                        for x in (-800..=800).step_by(16) {
+                            let r = g.region_at_world(x, z) as usize;
+                            near_r[r] = near_r[r].min((x as f32).hypot(z as f32));
+                        }
+                    }
+                    for r in 1..5 {
+                        v.push((["", "地區 森林", "地區 砂丘", "地區 火山", "地區 雪山"][r], near_r[r]));
+                    }
+                    let t = std::time::Instant::now();
+                    let mut w = area(&g, 0, 0, build::VILLAGE_R + 16);
+                    v.push(("ms 生出生點", t.elapsed().as_secs_f32() * 1e3));
+                    let wet = |w: &World, x: i32, z: i32| w.get(x, terrain::WATER_LVL, z) == WATER && w.get(x, terrain::WATER_LVL - 1, z) == WATER;
+                    let mut pond = f32::NAN;
+                    for z in -76..=76 {
+                        for x in -76..=76 {
+                            if wet(&w, x, z) {
+                                pond = pond.min((x as f32).hypot(z as f32));
+                            }
+                        }
+                    }
+                    v.push(("釣得到魚的水", pond));
+                    let t = std::time::Instant::now();
+                    v.push(("村子幾棟", build::village(&mut w) as f32));
+                    let sp = village::place(&w, Vec::new());
+                    v.push(("ms 蓋村子", t.elapsed().as_secs_f32() * 1e3));
+                    v.push(("村民幾個", sp.len() as f32));
+                    v.push(("漁夫離水", sp.get(village::FISHER).map_or(f32::NAN, |s| {
+                        let mut d = f32::NAN;
+                        for z in -5..=5 {
+                            for x in -5..=5 {
+                                if wet(&w, s.x.floor() as i32 + x, s.z.floor() as i32 + z) {
+                                    d = d.min((x as f32).hypot(z as f32));
+                                }
+                            }
+                        }
+                        d
+                    })));
+                    let mut top = 63;
+                    while !solid(w.get(0, top, 0)) {
+                        top -= 1;
+                    }
+                    v.push(("出生點高度", top as f32));
+                    if k < deep {
+                        let mut ok = 0;
+                        for (r, p) in plan.iter().enumerate() {
+                            let Some([x, z]) = *p else { continue };
+                            let mut w = area(&g, x, z, arena::REACH);
+                            if arena::build_at(&mut w, &g, seed, r, x, z).is_some() {
+                                ok += 1;
+                            } else {
+                                println!("種子 {seed}:{r} 區的 Boss 場地蓋不起來");
+                            }
+                        }
+                        v.push(("場地真的蓋幾座", ok as f32));
+                    }
+                    all.lock().unwrap().push((seed, v));
+                }
+            });
+        }
+    });
+    let all = all.into_inner().unwrap();
+    let names: Vec<&str> = all.iter().max_by_key(|a| a.1.len()).unwrap().1.iter().map(|x| x.0).collect();
+    println!("{} 張地圖:名字 | 沒有 | 最小 | 10% | 中間 | 90% | 最大 | 原本那張", all.len());
+    for n in names {
+        let mut v: Vec<f32> = all.iter().filter_map(|a| a.1.iter().find(|x| x.0 == n).map(|x| x.1)).collect();
+        let none = v.iter().filter(|x| x.is_nan()).count();
+        v.retain(|x| x.is_finite());
+        v.sort_by(f32::total_cmp);
+        let at = |q: f32| v.get(((v.len().max(1) - 1) as f32 * q) as usize).copied().unwrap_or(f32::NAN);
+        let old = all.iter().find(|a| a.0 == crate::SEED).and_then(|a| a.1.iter().find(|x| x.0 == n)).map_or(f32::NAN, |x| x.1);
+        println!("{n} | {none} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {old:.0}", at(0.0), at(0.1), at(0.5), at(0.9), at(1.0));
+    }
 }

@@ -1146,17 +1146,14 @@ pub fn ray_box(o: [f32; 3], d: [f32; 3], lo: [f32; 3], hi: [f32; 3]) -> f32 {
 }
 
 impl Pen<'_> {
-    /// 每隔幾秒:也許在 14–34 格外、不在你正前方的地方出現一隻野生動物
-    fn spawn_animal(&mut self, w: &World, l: &Lead, sky: &Sky) {
+    /// 每隔幾秒:也許在 14–34 格外、沒人看得到的地方出現一隻野生動物(eyes:大家站在哪、看哪邊)
+    fn spawn_animal(&mut self, w: &World, l: &Lead, eyes: &[mobs::Eye], sky: &Sky) {
         if self.list.iter().filter(|p| p.wild).count() >= WILD_MAX {
             return;
         }
         for tries in (0..6).rev() {
             let ang = self.st.rng.f() * 6.2832;
             let r = 14.0 + self.st.rng.f() * 20.0;
-            if (ang + l.a).sin() > 0.6 && r < 28.0 {
-                continue;
-            }
             let x = (l.x + ang.cos() * r).floor() as i32;
             let z = (l.z + ang.sin() * r).floor() as i32;
             if !w.loaded(x, z) {
@@ -1168,6 +1165,9 @@ impl Pen<'_> {
             }
             if hab == 0 || y >= CH - 4 || solid(w.get(x, y + 1, z)) || solid(w.get(x, y + 2, z)) {
                 continue;
+            }
+            if mobs::in_sight(w, eyes, [x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5]) {
+                continue; // 不在誰旁邊、也不在誰眼前冒出來
             }
             if hab == 1 && tries > 1 && self.st.rng.f() < 0.5 {
                 continue; // 樹林和水邊也要有機會
@@ -1209,7 +1209,7 @@ impl Pen<'_> {
             self.st.spawn_t = (4.0 + self.st.rng.f() * 3.0) / (1 + others.len()) as f32;
             let k = self.st.rng.pick(others.len() + 1);
             let at = others.get(k).map_or(*l, |o| o.1);
-            self.spawn_animal(w, &at, sky);
+            self.spawn_animal(w, &at, mobs.eyes(), sky);
         }
         let host = *l;
         // 每隻要看的人:野生的看最近的那個,寵物看主人(主人不在就待著不動)

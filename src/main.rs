@@ -284,6 +284,8 @@ pub struct Story {
     pub arenas: Vec<arena::Arena>,
     /// 和平模式:不生怪物、叫不出 Boss(設定)
     pub peace: bool,
+    /// 難度:mobs::LEVELS 的第幾級(設定)
+    pub level: usize,
     /// 村民是實體(people::Person + village::Spot);這裡只放還沒變成實體的(people::sync 生成)
     pub born_npcs: Vec<village::Spot>,
     /// 下次 people::sync 先拿掉所有村民(進朋友的世界)
@@ -684,7 +686,7 @@ fn setup(
         Some(t) => Some(t.trim().parse::<u8>().unwrap_or(0) & 63),
         None => Some(0),
     };
-    let (boss_beaten, built, peace) = save::load_text(&dir, "world.txt").map_or((0, [0; 5], false), |t| world_from_text(&t));
+    let (boss_beaten, built, peace, level) = save::load_text(&dir, "world.txt").map_or((0, [0; 5], false, mobs::LEVEL0), |t| world_from_text(&t));
     let dir_for_drops = dir.clone();
     let bag = save::load_bag(&dir).unwrap_or_else(items::Bag::new_kit);
     let rpg = save::load_rpg(&dir).map(|t| rpg::Rpg::from_text(&t)).unwrap_or_default();
@@ -737,7 +739,7 @@ fn setup(
     commands.insert_resource(pets);
     commands.insert_resource(worn);
     commands.insert_resource(Wallet { coins });
-    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, born_npcs: npcs, wipe_npcs: false, prog_t: 1.0, plan, villages, ver: 0, shrines, warp: None });
+    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, level, born_npcs: npcs, wipe_npcs: false, prog_t: 1.0, plan, villages, ver: 0, shrines, warp: None });
     commands.insert_resource(prog);
     commands.insert_resource(quests);
     commands.insert_resource(Tut { on: tut, ..default() });

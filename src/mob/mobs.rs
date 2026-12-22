@@ -10,8 +10,17 @@ use crate::path;
 use crate::physics::{self, Player};
 use crate::world::{CH, World, Y0};
 
-/// 同時最多幾隻怪物
+/// 同時最多幾隻怪物(難度可以再少)
 pub const MOB_MAX: usize = 14;
+/// 難度(設定頁選):自己冒出來的怪物最多幾隻、隔幾秒來一隻。Boss 叫的手下、用召喚物叫的不受影響
+pub struct Level {
+    pub n: &'static str,
+    pub max: usize,
+    pub every: f32,
+}
+pub static LEVELS: [Level; 3] = [Level { n: "簡單", max: 4, every: 8.0 }, Level { n: "普通", max: 8, every: 5.0 }, Level { n: "困難", max: MOB_MAX, every: 2.5 }];
+/// 新世界、還沒有難度的舊存檔:普通
+pub const LEVEL0: usize = 1;
 /// 玩家的血量上限(10 顆心,一顆 2 點)
 pub const HP_MAX: i32 = 20;
 /// 近戰打得到多遠
@@ -734,12 +743,39 @@ pub struct Env<'a> {
     pub sight: f32,
     /// 晚上地面上的怪物多幾倍(平常 1,下雨 1.5)
     pub more: f32,
+    /// 難度:最多幾隻、多久來一隻
+    pub level: &'static Level,
     /// 這一步打下來的閃電(打到的地方)
     pub strikes: &'a [[f32; 3]],
 }
 
 /// 怪物平常幾格內會發現你
 pub const SIGHT: f32 = 16.0;
+/// 怪物和動物冒出來的地方,離每個玩家都要超過幾格
+pub const SPAWN_R: f32 = 8.0;
+
+/// 一個玩家站在哪(腳)、看哪邊(面向:0 朝 +z;抬頭多少)
+#[derive(Clone, Copy)]
+pub struct Eye {
+    pub p: [f32; 3],
+    pub a: f32,
+    pub b: f32,
+}
+
+/// 東西在 p(腳的位置)冒出來,會不會被誰看到:離他 8 格以內,或在他面前、中間沒東西擋著
+pub fn in_sight(w: &World, eyes: &[Eye], p: [f32; 3]) -> bool {
+    eyes.iter().any(|e| {
+        let eye = [e.p[0], e.p[1] + physics::EYE, e.p[2]];
+        let d = [p[0] - eye[0], p[1] + 0.9 - eye[1], p[2] - eye[2]];
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if (p[0] - e.p[0]).hypot(p[2] - e.p[2]).hypot(p[1] - e.p[1]) <= SPAWN_R {
+            return true;
+        }
+        // 看的方向四周 70 度:視野開到最大(上下 100 度),寬螢幕的角落也在裡面
+        let front = (d[0] * e.a.sin() + d[2] * e.a.cos()) * e.b.cos() + d[1] * e.b.sin();
+        front > 0.34 * len && [0.3, 1.5].iter().any(|h| !line_blocked(w, eye, [p[0], p[1] + h, p[2]]))
+    })
+}
 /// 閃電打到幾格內的人和怪物、扣幾點血(一顆心 2 點)
 pub const BOLT_R: f32 = 3.0;
 pub const BOLT_DMG: i32 = 4;
@@ -909,6 +945,8 @@ pub struct Mobs {
     pub shot: Vec<([f32; 3], [f32; 3], u8)>,
     seq: u32,
     spawn_t: f32,
+    /// 大家站在哪、看哪邊(walk.rs 每幀放進來):怪物和動物不在人眼前冒出來
+    pub eyes: Vec<Eye>,
     rng: u32,
 }
 
@@ -1293,6 +1331,10 @@ impl<'a> Herd<'a> {
         self.allies.clear();
         self.st.clear();
     }
+    /// 大家站在哪、看哪邊(生動物時也要避開)
+    pub fn eyes(&self) -> &[Eye] {
+        &self.st.eyes
+    }
     /// 放一隻(測試和示範用)
     pub fn add(&mut self, k: usize, p: [f32; 3]) -> usize {
         self.st.seq += 1;
@@ -1300,10 +1342,20 @@ impl<'a> Herd<'a> {
         self.list.len() - 1
     }
 
-    /// 在暗處、離你 10–30 格的地方生一隻。晚上:地面上;under(白天晚上都會):地道裡,你上下 8 格內
+    /// 難度調低:多出來的馬上拿掉,離 me 最遠的先。Boss 和自己叫出來的留著
+    pub fn trim(&mut self, me: [f32; 3], max: usize) {
+        while self.list.len() > max {
+            let d = |i: usize| (self.list[i].x - me[0]).powi(2) + (self.list[i].z - me[2]).powi(2);
+            let far = (0..self.list.len()).filter(|&i| !self.list[i].called && self.list[i].kind().boss.is_none()).max_by(|&a, &b| d(a).total_cmp(&d(b)));
+            let Some(i) = far else { return };
+            self.kill(i);
+        }
+    }
+
+    /// 在暗處、離你 10–30 格、沒人看得到的地方生一隻。晚上:地面上;under(白天晚上都會):地道裡,你上下 8 格內
     pub fn spawn(&mut self, env: &Env, me: [f32; 3], under: bool) -> bool {
         // 下雨的晚上,地面上可以多到 1.5 倍
-        let cap = if under { MOB_MAX } else { (MOB_MAX as f32 * env.more) as usize };
+        let cap = if under { env.level.max } else { (env.level.max as f32 * env.more) as usize };
         if self.list.len() >= cap {
             return false;
         }
@@ -1339,6 +1391,10 @@ impl<'a> Herd<'a> {
                 }
             }
             if y < Y0 || (env.torch)(x, y, z) > 6 || is_liquid(w.get(x, y, z)) || shape(w.get(x, y - 1, z)) != 0 {
+                continue;
+            }
+            // 不在誰旁邊、也不在誰眼前冒出來
+            if in_sight(w, &self.st.eyes, [x as f32 + 0.5, y as f32, z as f32 + 0.5]) {
                 continue;
             }
             // 結界裡面不會生怪物
@@ -2170,7 +2226,7 @@ impl<'a> Herd<'a> {
         }
         self.st.spawn_t -= h;
         if self.st.spawn_t <= 0.0 {
-            self.st.spawn_t = 2.5;
+            self.st.spawn_t = env.level.every;
             // 連線時輪流在每個人身邊生(跟網頁版 someone() 一樣)
             let n = env.others.len();
             let pick = if n == 0 { n } else { (self.rnd() * (n + 1) as f32) as usize };

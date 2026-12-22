@@ -157,6 +157,9 @@ pub(crate) fn movement(
         // 連線時一起玩的人(房主這邊的怪物也會追他們)
         let (others, other_ids) = g.net.targets(&g.player_q);
         let watchers = g.net.watchers(&g.player_q);
+        // 大家站在哪、看哪邊:怪物和動物不在誰的 8 格內、也不在誰眼前冒出來
+        let mut eyes = vec![mobs::Eye { p: me.body.pos, a, b: me.pitch }];
+        eyes.extend(g.player_q.iter().map(|(_, o)| mobs::Eye { p: o.p, a: o.a, b: o.b }));
         let guest = g.net.guest();
         // 連線時一起玩的人:他們身邊也有動物,他們的寵物跟著他們
         let pet_others: Vec<(String, pets::Lead)> = if g.net.host() {
@@ -170,9 +173,11 @@ pub(crate) fn movement(
         let more = if weather::wet(here) { weather::RAIN_MOBS } else { 1.0 };
         let strikes: Vec<[f32; 3]> = precip.strikes.iter().map(|s| s.to_array()).collect();
         let Game { world, mobs, health, chunks, terrain, rpg, pets, story, net, mob_q, arrow_q, ally_q, player_q, .. } = &mut g;
+        mobs.eyes = eyes;
         let mut herd = mobs::herd(mobs, mob_q, arrow_q, ally_q);
         let mut pen = pets.pen();
         let (terrain_gen, peace) = (&terrain.0, &story.peace);
+        let level = &mobs::LEVELS[story.level];
         // 小龍身邊 16 格(上下 16 格)不會生怪物
         let dragons: Vec<[f32; 3]> = pen.list.iter().filter(|p| !p.wild && p.s == pets::DRAGON).map(|p| [p.x, p.y, p.z]).collect();
         let peace = *peace;
@@ -193,7 +198,7 @@ pub(crate) fn movement(
             health.hurt(fell, None, body, creative);
             health.lava(world, body, h, creative);
             let strikes = if step == 0 { &strikes[..] } else { &[] };
-            let env = mobs::Env { world, dayf, sun_el, sun, torch: &torch_at, region: &region, creative, no_spawn: &no_spawn, others: &others, watchers: &watchers, sight, more, strikes };
+            let env = mobs::Env { world, dayf, sun_el, sun, torch: &torch_at, region: &region, creative, no_spawn: &no_spawn, others: &others, watchers: &watchers, sight, more, level, strikes };
             herd.tick(&env, body, health, h, &mut out);
             rpg.tick(h, creative, health.dead);
             let lead = pets::Lead { x: body.pos[0], y: body.pos[1], z: body.pos[2], a, fly: creative, held: inv.held(), dead: health.dead };

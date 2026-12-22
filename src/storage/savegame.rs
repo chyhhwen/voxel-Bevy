@@ -45,22 +45,25 @@ pub(crate) fn use_data_dir() -> Result<(), String> {
         .map_err(|e| format!("存檔的資料夾打不開,這次玩的不會存下來:{e}"))
 }
 
-/// world.txt:打倒過的 Boss、蓋過的藍圖、和平模式
+/// world.txt:打倒過的 Boss、蓋過的藍圖、和平模式、難度
 pub(crate) fn world_text(g: &Game) -> String {
-    format!("w7\n{}\n{}\n{}\n", g.story.boss_beaten, g.story.built.map(|b| b.to_string()).join(" "), g.story.peace as u8)
+    format!("w7\n{}\n{}\n{}\n{}\n", g.story.boss_beaten, g.story.built.map(|b| b.to_string()).join(" "), g.story.peace as u8, g.story.level)
 }
 
-pub(crate) fn world_from_text(t: &str) -> (u8, [u16; 5], bool) {
+pub(crate) fn world_from_text(t: &str) -> (u8, [u16; 5], bool, usize) {
     let mut l = t.lines();
     if l.next() != Some("w7") {
-        return (0, [0; 5], false);
+        return (0, [0; 5], false, mobs::LEVEL0);
     }
     let bb = l.next().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(0) & 31;
     let mut built = [0u16; 5];
     for (k, v) in l.next().unwrap_or("").split_whitespace().take(5).enumerate() {
         built[k] = v.parse().unwrap_or(0);
     }
-    (bb, built, l.next().is_some_and(|v| v.trim() == "1"))
+    let peace = l.next().is_some_and(|v| v.trim() == "1");
+    // 以前的存檔沒有這一行:普通
+    let level = l.next().and_then(|v| v.trim().parse().ok()).filter(|&k| k < mobs::LEVELS.len()).unwrap_or(mobs::LEVEL0);
+    (bb, built, peace, level)
 }
 
 /// 世界第一次開:在出生點蓋起始村子(只有新世界)、放村民(以前的世界少了誰就補誰)。地城和 Boss 場地走近了才蓋(sites.rs);

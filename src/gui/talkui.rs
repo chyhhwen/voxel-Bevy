@@ -7,6 +7,7 @@ use bevy::window::CursorOptions;
 use crate::bind::{self, Act};
 use crate::items::{Id, Slot};
 use crate::jobs::Page;
+use crate::mobs::LEVELS;
 use crate::prog::{ACH, CATS, Ev};
 use crate::ui::{Hit, Inv, UiFont};
 use crate::theme;
@@ -21,6 +22,8 @@ pub enum TalkHit {
     Card(usize),
     Bye,
     Peace,
+    /// 難度換成第幾級(mobs::LEVELS)
+    Level(usize),
     /// 音量調小 / 調大一格
     Vol(i8),
     /// 視野角度換成幾度
@@ -272,6 +275,14 @@ pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
             text(r, font, "開著時不會生怪物,也叫不出 Boss", 13.0, theme::DIM);
         });
         c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+            label(r, font, "難度");
+            for (k, l) in LEVELS.iter().enumerate() {
+                btn(r, font, l.n, TalkHit::Level(k), k == g.story.level);
+            }
+            let l = &LEVELS[g.story.level];
+            text(r, font, format!("怪物最多 {} 隻,每 {} 秒來一隻", l.max, l.every), 13.0, theme::DIM);
+        });
+        c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
             let v = g.sfx.vol_step();
             label(r, font, "音量");
             btn(r, font, "−", TalkHit::Vol(-1), false);
@@ -345,6 +356,12 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
             } else {
                 inv.toast("和平模式關掉了");
             }
+        }
+        TalkHit::Level(_) if g.net.guest() => inv.toast("這是房主的世界,難度由房主決定"),
+        TalkHit::Level(k) => {
+            g.story.level = k;
+            g.herd().trim(feet, LEVELS[k].max);
+            inv.toast(format!("難度:{}", LEVELS[k].n));
         }
         TalkHit::Vol(d) => {
             g.sfx.vol = (g.sfx.vol_step() + d as i32).clamp(0, VOL_MAX) as f32 / VOL_MAX as f32;
