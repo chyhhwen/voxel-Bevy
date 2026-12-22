@@ -550,11 +550,10 @@ pub(crate) fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::
             let v = [(g.rnd() - 0.5) * 4.0, 4.5, (g.rnd() - 0.5) * 4.0];
             g.drops.spawn(s, [p[0], p[1] + 1.0, p[2]], v, 0.8);
         };
-        // 黃泉沒有自己的套裝:五區的隨便兩件,加一把冥府太刀
+        // 黃泉的 Boss 掉兩件,加一把冥府太刀
         let yomi = reg == arena::YOMI;
         for _ in 0..1 + yomi as usize {
-            let set = if yomi { (g.rnd() * 5.0) as usize % 5 } else { reg };
-            let id = gear::id(2 + set, (g.rnd() * 5.0) as usize % 5);
+            let id = gear::id(2 + reg, (g.rnd() * 5.0) as usize % 5);
             let gg = gear::roll(gear::Src::Boss, &mut || g.rnd());
             at(g, Slot { id, n: 1, g: gg });
         }
@@ -572,7 +571,9 @@ pub(crate) fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::
     }
     for p in out.gear {
         let reg = g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
-        let id = gear::id(2 + reg.min(4), (g.rnd() * 5.0) as usize % 5);
+        // 0 以下是黃泉:掉冥骨套裝
+        let set = if p[1] < 0.0 { gear::YOMI_SET } else { 2 + reg.min(4) };
+        let id = gear::id(set, (g.rnd() * 5.0) as usize % 5);
         let gg = gear::roll(gear::Src::Drop, &mut || g.rnd());
         g.drops.spawn(Slot { id, n: 1, g: gg }, p, [0.0, 3.4, 0.0], 0.4);
     }

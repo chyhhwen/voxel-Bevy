@@ -265,6 +265,15 @@ pub fn armor_paint(s: usize, p: Vec3, n: Vec3, a: Vec3, b: Vec3) -> [f32; 3] {
     let size = b - a;
     let f = (p - a) / size.max(Vec3::splat(1e-4));
     let mul = |k: f32| col.map(|v| (v * k).min(1.0));
+    // 冥骨:胴前後是一根根肋骨(縫裡透藍光),兜正面兩個黑眼窩
+    if s == gear::YOMI_SET && n.z.abs() > 0.5 && size.x > 0.4 {
+        if size.y > 0.3 && f.y > 0.12 && p.x.abs() > 0.025 && ((f.y * 5.0 + p.x.abs() * 1.5).fract() < 0.36) {
+            return if p.x.abs() < 0.12 { [0.2, 0.46, 0.86] } else { [0.13, 0.12, 0.15] };
+        }
+        if n.z > 0.5 && size.y < 0.3 && (0.3..0.8).contains(&f.y) && (0.06..0.17).contains(&p.x.abs()) {
+            return [0.1, 0.09, 0.12];
+        }
+    }
     // 下緣一圈鑲邊
     if f.y < 0.1 && size.y > 0.12 && n.y.abs() < 0.5 {
         return mul(0.62);

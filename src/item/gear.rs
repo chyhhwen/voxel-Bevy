@@ -4,7 +4,12 @@
 
 use crate::items::Id;
 
+/// 裝備的編號:前七套 900–969(每套 10 個);970–993 是職業道具,所以第八套(冥骨)從 1000 起
 pub const GEAR0: Id = 900;
+const GEAR1: Id = 1000;
+const OLD_SETS: usize = 7;
+/// 冥骨套裝:地底 0 以下的怪物和餓者髑髏會掉(地區的套裝是 2 + 地區,黃泉接在五區後面)
+pub const YOMI_SET: usize = 2 + crate::arena::YOMI;
 pub const G24: u32 = 16_777_216;
 
 pub struct Part {
@@ -75,7 +80,7 @@ pub struct Set {
     /// 哪一區的怪物會掉(鐵、鑽石沒有)
     pub reg: Option<usize>,
 }
-pub static SETS: [Set; 7] = [
+pub static SETS: [Set; 8] = [
     Set { n: "銅", t: 1.0, col: [200.0, 128.0, 80.0], acc: Stat::Crit, mat: 105, reg: None },
     Set { n: "翠玉", t: 1.6, col: [96.0, 196.0, 138.0], acc: Stat::Cdr, mat: 106, reg: None },
     Set { n: "傘紙", t: 1.3, col: [212.0, 72.0, 66.0], acc: Stat::Hp, mat: 850, reg: Some(0) },
@@ -83,15 +88,18 @@ pub static SETS: [Set; 7] = [
     Set { n: "琥珀", t: 1.8, col: [236.0, 164.0, 56.0], acc: Stat::Spd, mat: 852, reg: Some(2) },
     Set { n: "熔岩", t: 2.2, col: [255.0, 110.0, 32.0], acc: Stat::Atk, mat: 853, reg: Some(3) },
     Set { n: "寒冰", t: 2.2, col: [150.0, 214.0, 255.0], acc: Stat::Def, mat: 854, reg: Some(4) },
+    Set { n: "冥骨", t: 2.5, col: [216.0, 206.0, 178.0], acc: Stat::Crit, mat: 855, reg: Some(crate::arena::YOMI) },
 ];
 
 pub fn id(set: usize, part: usize) -> Id {
-    GEAR0 + set as Id * 10 + part as Id
+    let (g, s) = if set < OLD_SETS { (GEAR0, set) } else { (GEAR1, set - OLD_SETS) };
+    g + s as Id * 10 + part as Id
 }
 /// (套裝, 部位);不是裝備就 None
 pub fn of(id: Id) -> Option<(usize, usize)> {
-    let k = id.checked_sub(GEAR0)? as usize;
-    (k / 10 < SETS.len() && k % 10 < PARTS.len()).then_some((k / 10, k % 10))
+    let (k, first, sets) = if id < GEAR1 { (id.checked_sub(GEAR0)?, 0, OLD_SETS) } else { (id - GEAR1, OLD_SETS, SETS.len() - OLD_SETS) };
+    let (s, p) = (k as usize / 10, k as usize % 10);
+    (s < sets && p < PARTS.len()).then_some((first + s, p))
 }
 pub fn all() -> Vec<Id> {
     (0..SETS.len()).flat_map(|s| (0..PARTS.len()).map(move |p| id(s, p))).collect()

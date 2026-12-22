@@ -887,7 +887,7 @@ fn how0(id: Id) -> String {
         return format!("右鍵在面前叫出一隻{}。叫出來的不怕太陽,創造模式的人也追(打不痛)", crate::mobs::KINDS[k].n);
     }
     if id == MAT0 + 5 {
-        return "地底 0 以下的骨武者、鬼火、黃泉醜女掉的素材,可以做餓者髑髏召喚石,也可以賣錢".into();
+        return "地底 0 以下的骨武者、鬼火、黃泉醜女掉的素材,可以做冥骨套裝和餓者髑髏召喚石,也可以賣錢".into();
     }
     if (MAT0..MAT0 + 5).contains(&id) {
         let k = (id - MAT0) as usize;

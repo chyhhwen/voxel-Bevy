@@ -3855,6 +3855,37 @@ fn boss_bar_turns_deep_red_under_half_and_glows_when_healing() {
 }
 
 /// 套裝:同一套不同部位才算;3 件加一次戒指的屬性,5 件再加 1.5 倍;兩個同套戒指只算一件
+/// 冥骨套裝:編號來回一樣、不跟別的東西撞號、合得出來、穿起來看得到、存檔讀得回來;原本七套的編號沒動
+#[test]
+fn bone_set_has_its_own_ids() {
+    use crate::gear::{self, G24, SETS, Worn, YOMI_SET};
+    assert_eq!((gear::id(6, 4), gear::id(YOMI_SET, 0), SETS[YOMI_SET].n), (964, 1000, "冥骨"));
+    for id in gear::all() {
+        let (s, p) = gear::of(id).unwrap();
+        assert_eq!(gear::id(s, p), id);
+        assert!(items::name(id).starts_with(SETS[s].n), "{id} 是 {}", items::name(id));
+        assert!(crate::tools::of(id).is_none() && crate::wings::tier_of(id).is_none() && items::mob_index(id).is_none());
+        assert!(items::RECIPES.iter().any(|r| r.out.0 == id));
+    }
+    for id in [899, 970, 993, 999, 1005, 1010] {
+        assert!(gear::of(id).is_none(), "{id}");
+    }
+    let mut w = Worn::default();
+    for k in 0..5 {
+        w.s[k] = Slot { id: gear::id(YOMI_SET, k), n: 1, g: 3 * G24 + 5 };
+    }
+    w.changed();
+    assert_eq!(crate::wings::look_armor(crate::wings::look(&w)), [Some(YOMI_SET); 3]);
+    let back = Worn::from_text(&w.to_text());
+    assert_eq!((back.sum, back.set_count(YOMI_SET)), (w.sum, 5));
+    for k in 0..5 {
+        let r = items::RECIPES.iter().find(|r| r.out.0 == gear::id(YOMI_SET, k)).unwrap();
+        println!("{}:{}", items::name(r.out.0), r.ins.iter().map(|i| format!("{}×{}", items::name(i.0), i.1)).collect::<Vec<_>>().join("、"));
+    }
+    println!("普通一套的屬性 {:?}", { let mut p = Worn::default(); for k in 0..5 { p.s[k] = Slot::new(gear::id(YOMI_SET, k), 1); } p.changed(); p.sum });
+    println!("寒冰一套的屬性 {:?}", { let mut p = Worn::default(); for k in 0..5 { p.s[k] = Slot::new(gear::id(6, k), 1); } p.changed(); p.sum });
+}
+
 #[test]
 fn set_bonus_counts_distinct_parts() {
     use crate::gear::{Stat, Worn, id};
@@ -3869,9 +3900,9 @@ fn set_bonus_counts_distinct_parts() {
         w
     };
     // 確認過的那張表:3 件 / 5 件
-    let want3 = [4, 6, 1, 11, 7, 13, 11];
-    let want5 = [10, 16, 3, 27, 18, 33, 27];
-    for si in 0..7 {
+    let want3 = [4, 6, 1, 11, 7, 13, 11, 10];
+    let want5 = [10, 16, 3, 27, 18, 33, 27, 25];
+    for si in 0..crate::gear::SETS.len() {
         assert_eq!((crate::gear::set_value(si, 3), crate::gear::set_value(si, 5)), (want3[si], want5[si]), "第 {si} 套");
         assert_eq!(crate::gear::set_value(si, 2), 0);
     }
