@@ -582,6 +582,39 @@ pub(crate) fn screenshot_and_quit(
                 jobs::cast_now(&mut g, &mut inv, &mut me, look, i.min(1));
             }
         }
+        // hole:站在最近的洞口外面;cave:站在那個洞口下面的洞穴裡,旁邊點火把。區塊還沒載入就先過去等
+        if !*posed
+            && let Some(cave) = want.split(',').find_map(|x| ["hole", "cave"].iter().position(|&k| k == x))
+        {
+            let far = |c: &ChunkPos| c.0 * c.0 + c.1 * c.1;
+            let cp = (-40..=40).flat_map(|z| (-40..=40).map(move |x| (x, z))).filter(|&c| g.terrain.0.hole(c).is_some()).min_by_key(far);
+            if let Some(cp) = cp
+                && let Some(cells) = g.terrain.0.hole(cp)
+            {
+                let end = if cave == 1 { cells.iter().min_by_key(|p| p.1) } else { cells.iter().max_by_key(|p| p.1) };
+                let &(x, y, z) = end.unwrap();
+                let (bx, bz) = ((cp.0 * CW + x) as f32 + 0.5, (cp.1 * CW + z) as f32 + 0.5);
+                me.body.pos = [bx, y as f32, bz];
+                if cave == 0 {
+                    // 往外退幾步、飛高一點,回頭往下看洞口
+                    let (dx, dz) = (x as f32 - 7.5, z as f32 - 7.5);
+                    let l = dx.hypot(dz).max(1.0);
+                    let (px, pz) = (bx + dx / l * 4.0, bz + dz / l * 4.0);
+                    let h = g.terrain.0.height_g(px.floor() as i32 + terrain::OFF, pz.floor() as i32 + terrain::OFF);
+                    me.body.pos = [px, h as f32 + 6.0, pz];
+                    me.body.flying = true;
+                    (me.yaw, me.pitch) = (dx.atan2(dz), -0.6);
+                }
+                me.body.g = 0.0;
+                if g.world.chunks.contains_key(&cp) {
+                    *posed = true;
+                    println!("洞口區塊 {cp:?},站在 {:?}", me.body.pos);
+                    if cave == 1 {
+                        g.world.set(cp.0 * CW + x, y, cp.1 * CW + z + 1, block::TORCH);
+                    }
+                }
+            }
+        }
         // 線在面前 6 格的水上:fish 只放一次(20 秒後才會上鉤),fishbite 每幀都放回去,一直咬著
         let bite = want.split(',').any(|x| x == "fishbite");
         if bite || (!*posed && want.split(',').any(|x| x == "fish")) {

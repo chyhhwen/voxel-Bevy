@@ -9,9 +9,10 @@
 //! 網頁版用 Math.random 放的東西(礦、樹、芒草、池子)這裡改用座標雜湊,結果固定但跟網頁版不會一模一樣。
 
 use crate::block::*;
-use crate::world::{CH, CW, Chunk, ChunkPos, Y0};
+use crate::sites;
+use crate::world::{CH, CW, Cell, Chunk, ChunkPos, Y0};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// 一塊地區大約幾格寬(中心排成格子,再各自偏一點)
 pub const PATCH: i32 = 320;
@@ -112,7 +113,18 @@ pub struct Gen {
     perm: [u8; 5],
     /// 每塊火山的岩漿池(第一次用到才算)
     lava_at: Mutex<HashMap<(i32, i32), Arc<Vec<Pool>>>>,
+    /// 抽中可能有洞口的區塊:洞口挖掉哪些格(第一次用到才算)
+    holes: Mutex<HashMap<ChunkPos, Option<Arc<Vec<Cell>>>>>,
+    /// Boss 場地在哪(洞口要避開,第一次用到才算)
+    arenas: OnceLock<[Option<[i32; 2]>; 5]>,
 }
+
+/// 洞穴每 4 格算一次雜訊,中間用內插,比一格一格算快很多
+const STEP: i32 = 4;
+const LAT: usize = (CW / STEP + 1) as usize;
+const LAY: usize = (-Y0 / STEP + 1) as usize;
+/// 抽中的區塊比例,抽中了還要地形合適才真的有洞口
+const HOLE_P: f32 = 0.06;
 
 /// 冰湖的格子大小(網頁版 256×256 的雪山約有 6 個冰湖,大約每 1,900 欄一個)
 const POND_CELL: i32 = 44;
@@ -135,6 +147,8 @@ impl Gen {
             shift: 0.0,
             perm,
             lava_at: Mutex::new(HashMap::new()),
+            holes: Mutex::new(HashMap::new()),
+            arenas: OnceLock::new(),
         };
         // 網頁版:把 256×256 的原始高度排序,讓大約六分之一的地面在水面下
         let mut raw = Vec::with_capacity(256 * 256);
@@ -396,7 +410,159 @@ impl Gen {
         self.pool(x, z, r, 4, 4, &snow, true).or_else(|| self.pool(x, z, 1, 4, 4, &snow, true))
     }
 
-    /// 0 以下的地底:只看種子,跟 0 以上有什麼無關,所以加深以前的存檔也接得上
+    /// 平滑的 3D 雜訊 0..1(洞穴用)
+    fn noise3(&self, x: f32, y: f32, z: f32, salt: u32) -> f32 {
+        let (xi, yi, zi) = (x.floor(), y.floor(), z.floor());
+        let s = |t: f32| t * t * (3.0 - 2.0 * t);
+        let (u, v, w) = (s(x - xi), s(y - yi), s(z - zi));
+        let (xi, yi, zi) = (xi as i32, yi as i32, zi as i32);
+        let h = |a: i32, b: i32, c: i32| rand(xi + a, yi + b, zi + c, salt, self.seed);
+        let m = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let side = |c: i32| m(m(h(0, 0, c), h(1, 0, c), u), m(h(0, 1, c), h(1, 1, c), u), v);
+        m(side(0), side(1), w)
+    }
+
+    /// 這個區塊 0 以下哪些格是洞穴。兩片彎彎曲曲的面交叉的地方就是一條通道,所以到處都連得起來;越深越寬
+    fn caves(&self, cp: ChunkPos, mut f: impl FnMut(i32, i32, i32)) {
+        let mut n = [[[[0f32; LAT]; LAT]; LAY]; 2];
+        for (k, n) in n.iter_mut().enumerate() {
+            for (j, n) in n.iter_mut().enumerate() {
+                for (l, n) in n.iter_mut().enumerate() {
+                    for (i, n) in n.iter_mut().enumerate() {
+                        let at = |c: i32, i: usize| (c * CW + i as i32 * STEP) as f32 / 18.0;
+                        *n = self.noise3(at(cp.0, i), (Y0 + j as i32 * STEP) as f32 / 11.0, at(cp.1, l), 41 + k as u32) - 0.5;
+                    }
+                }
+            }
+        }
+        // 通道多寬:靠近 0 和世界底收起來
+        let width = |y: i32| {
+            let d = y as f32 / Y0 as f32;
+            let end = ((-3 - y) as f32 / 8.0).min((y - Y0 - 1) as f32 / 5.0).clamp(0.0, 1.0);
+            (0.05 + 0.035 * d) * end
+        };
+        for j in 0..LAY - 1 {
+            for l in 0..LAT - 1 {
+                for i in 0..LAT - 1 {
+                    // 八個角都在同一邊、離得夠遠:這 4×4×4 不會有洞
+                    let near = |n: &[[[f32; LAT]; LAT]; LAY]| {
+                        let c = [n[j][l][i], n[j][l][i + 1], n[j][l + 1][i], n[j][l + 1][i + 1], n[j + 1][l][i], n[j + 1][l][i + 1], n[j + 1][l + 1][i], n[j + 1][l + 1][i + 1]];
+                        let none = c.iter().all(|&v| v > 0.085) || c.iter().all(|&v| v < -0.085);
+                        (!none).then_some(c)
+                    };
+                    let (Some(a), Some(b)) = (near(&n[0]), near(&n[1])) else { continue };
+                    for dy in 0..STEP {
+                        let y = Y0 + j as i32 * STEP + dy;
+                        let wide = width(y);
+                        for dz in 0..STEP {
+                            for dx in 0..STEP {
+                                let (u, v, w) = (dx as f32 / STEP as f32, dy as f32 / STEP as f32, dz as f32 / STEP as f32);
+                                let m = |a: f32, b: f32, t: f32| a + (b - a) * t;
+                                let tri = |c: &[f32; 8]| m(m(m(c[0], c[1], u), m(c[2], c[3], u), w), m(m(c[4], c[5], u), m(c[6], c[7], u), w), v);
+                                if tri(&a).abs() < wide && tri(&b).abs() < wide {
+                                    f(i as i32 * STEP + dx, y, l as i32 * STEP + dz);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 這個區塊的洞口:從地面繞圈往下走到洞穴的通道,回傳要挖掉的格(區塊內座標)。
+    /// 整條都在同一個區塊裡,所以旁邊是加深以前存的區塊也不會被切一半
+    pub fn hole(&self, cp: ChunkPos) -> Option<Arc<Vec<Cell>>> {
+        if rand(cp.0, 0, cp.1, 43, self.seed) >= HOLE_P {
+            return None;
+        }
+        if let Some(h) = self.holes.lock().unwrap().get(&cp) {
+            return h.clone();
+        }
+        let h = self.dig_hole(cp).map(Arc::new);
+        self.holes.lock().unwrap().insert(cp, h.clone());
+        h
+    }
+    fn dig_hole(&self, cp: ChunkPos) -> Option<Vec<Cell>> {
+        // 離出生點、村子、地城、Boss 場地遠一點
+        let (mx, mz) = ((cp.0 * CW + 8) as f32, (cp.1 * CW + 8) as f32);
+        let arenas = self.arenas.get_or_init(|| sites::arena_targets(self));
+        let far = |x: i32, z: i32, r: i32| (x as f32 - mx).hypot(z as f32 - mz) > r as f32 + 20.0;
+        if !far(0, 0, crate::build::VILLAGE_R) || !sites::near(self.seed, arenas, mx, mz, 150.0).iter().all(|s| far(s.x, s.z, s.reach())) {
+            return None;
+        }
+        // 地面要平緩、不靠水、沒有池子
+        let (gx0, gz0) = (cp.0 * CW + OFF, cp.1 * CW + OFF);
+        let mut hs = [[0i32; 16]; 16];
+        for lz in 0..CW {
+            for lx in 0..CW {
+                hs[lz as usize][lx as usize] = self.height_g(gx0 + lx, gz0 + lz);
+            }
+        }
+        let all = || hs.iter().flatten();
+        let (lo, hi) = (*all().min()?, *all().max()?);
+        if lo <= WATER_LVL + 1 || hi - lo > 6 || !self.pools(gx0, gz0).is_empty() {
+            return None;
+        }
+        let mut cave = std::collections::HashSet::new();
+        self.caves(cp, |x, y, z| {
+            cave.insert((x, y, z));
+        });
+        // 繞著區塊中間轉,每走兩格往下一格,碰到洞穴就停
+        let r = |salt: u32| rand(cp.0, 1, cp.1, salt, self.seed);
+        let (turn, spin) = (r(44) * std::f32::consts::TAU, if r(45) < 0.5 { 1.0 } else { -1.0 });
+        let (big, wide) = (4.4f32, 1.9f32);
+        let at = |s: f32| {
+            let a = turn + spin * s / big;
+            (7.5 + big * a.cos(), 7.5 + big * a.sin())
+        };
+        let (sx, sz) = at(0.0);
+        let top = hs[sz.round() as usize][sx.round() as usize] + 1;
+        let mut out = std::collections::BTreeSet::new();
+        let mut met = None;
+        for k in 0..400 {
+            let s = k as f32 * 0.5;
+            let y = top - (s / 2.0) as i32;
+            if y < Y0 + 4 || met.is_some_and(|m| s > m + 2.0) {
+                break;
+            }
+            let (px, pz) = at(s);
+            for lz in 0..CW {
+                for lx in 0..CW {
+                    if (lx as f32 - px).hypot(lz as f32 - pz) > wide {
+                        continue;
+                    }
+                    // 頭上四格;離地面不到兩格厚的就整個打開
+                    let h = hs[lz as usize][lx as usize];
+                    let up = if h - (y + 3) < 3 { h.max(y + 3) } else { y + 3 };
+                    for yy in y..=up {
+                        out.insert((lx, yy, lz));
+                        if met.is_none() && y < -10 && yy <= y + 1 && cave.contains(&(lx, yy, lz)) {
+                            met = Some(s);
+                        }
+                    }
+                }
+            }
+        }
+        met.map(|_| out.into_iter().collect())
+    }
+
+    /// 影響這個區塊(網頁版座標)的池子
+    fn pools(&self, gx0: i32, gz0: i32) -> Vec<Pool> {
+        let mut pools: Vec<Pool> = self.lava_near(gx0, gz0);
+        for cz in (gz0 - 6).div_euclid(POND_CELL)..=(gz0 + CW + 6).div_euclid(POND_CELL) {
+            for cx in (gx0 - 6).div_euclid(POND_CELL)..=(gx0 + CW + 6).div_euclid(POND_CELL) {
+                if let Some(p) = self.ice_pond(cx, cz) {
+                    if p.x1 >= gx0 - 1 && p.x0 <= gx0 + CW && p.z1 >= gz0 - 1 && p.z0 <= gz0 + CW {
+                        pools.push(p);
+                    }
+                }
+            }
+        }
+        pools
+    }
+
+    /// 0 以下的地底(礦、洞穴):只看種子,跟 0 以上有什麼無關,所以加深以前的存檔也接得上
     pub fn deepen(&self, cp: ChunkPos, c: &mut Chunk) {
         let (gx0, gz0) = (cp.0 * CW + OFF, cp.1 * CW + OFF);
         for y in Y0..0 {
@@ -405,6 +571,10 @@ impl Gen {
                     c.set(lx, y, lz, self.ore(gx0 + lx, y, gz0 + lz));
                 }
             }
+        }
+        self.caves(cp, |x, y, z| c.set(x, y, z, AIR));
+        for &(x, y, z) in self.hole(cp).iter().flat_map(|h| h.iter()).filter(|p| p.1 < 0) {
+            c.set(x, y, z, AIR);
         }
         c.shallow = false;
     }
@@ -417,16 +587,7 @@ impl Gen {
         let gz0 = cp.1 * CW + OFF;
         let inside = |gx: i32, gz: i32| (gx0..gx0 + CW).contains(&gx) && (gz0..gz0 + CW).contains(&gz);
         // 影響這個區塊的池子
-        let mut pools: Vec<Pool> = self.lava_near(gx0, gz0);
-        for cz in (gz0 - 6).div_euclid(POND_CELL)..=(gz0 + CW + 6).div_euclid(POND_CELL) {
-            for cx in (gx0 - 6).div_euclid(POND_CELL)..=(gx0 + CW + 6).div_euclid(POND_CELL) {
-                if let Some(p) = self.ice_pond(cx, cz) {
-                    if p.x1 >= gx0 - 1 && p.x0 <= gx0 + CW && p.z1 >= gz0 - 1 && p.z0 <= gz0 + CW {
-                        pools.push(p);
-                    }
-                }
-            }
-        }
+        let pools = self.pools(gx0, gz0);
         // 每一欄:草(水邊是沙)、泥土、沙、石頭和礦;砂丘全是沙、雪山頂上雪、火山是岩石
         let mut hs = [[0i32; 16]; 16];
         let mut rs = [[0u8; 16]; 16];
@@ -486,6 +647,16 @@ impl Gen {
                 }
             }
         }
+        // 洞口:挖開,頂上懸空的沙換成石頭才不會塌
+        for &(x, y, z) in self.hole(cp).iter().flat_map(|h| h.iter()).filter(|p| p.1 >= 0) {
+            c.set(x, y, z, AIR);
+            if c.get(x, y + 1, z) == SAND {
+                c.set(x, y + 1, z, STONE);
+            }
+        }
+        // 有洞口的區塊不長樹,洞口才看得到
+        let holes: Vec<ChunkPos> = (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (cp.0 + dx, cp.1 + dz))).filter(|&p| self.hole(p).is_some()).collect();
+        let bare = |gx: i32, gz: i32| holes.contains(&((gx - OFF).div_euclid(CW), (gz - OFF).div_euclid(CW)));
         // 樹:草原一叢一叢圓樹冠(春天一部分開櫻花)、森林是高高的杉木,中間一片片竹林、雪山零星幾棵雪松。
         // 範圍多看兩圈,隔壁區塊的樹冠才會長過來
         let near_pool = |gx: i32, gz: i32| pools.iter().any(|p| gx >= p.x0 - 1 && gx <= p.x1 + 1 && gz >= p.z0 - 1 && gz <= p.z1 + 1);
@@ -514,7 +685,7 @@ impl Gen {
                     1 => 0.05 + 0.05 * grove,
                     _ => 0.02,
                 };
-                if rand(gx, 0, gz, 5, self.seed) >= p || near_pool(gx, gz) {
+                if rand(gx, 0, gz, 5, self.seed) >= p || near_pool(gx, gz) || bare(gx, gz) {
                     continue;
                 }
                 let roll = rand(gx, 0, gz, 6, self.seed);

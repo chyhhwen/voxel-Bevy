@@ -166,8 +166,8 @@ pub struct Terrain(pub Arc<terrain::Gen>);
 /// 區塊:背景讀和畫的工作、網格實體、火把光、兩種材質
 #[derive(Resource)]
 pub struct Chunks {
-    /// 每個區塊的兩個網格(不透明、半透明)
-    pub entities: HashMap<ChunkPos, [Option<Entity>; 2]>,
+    /// 每個區塊的三個網格(不透明、半透明、0 以下不透明)
+    pub entities: HashMap<ChunkPos, [Option<Entity>; 3]>,
     /// 正在背景讀(或生成)的
     pub loads: HashMap<ChunkPos, Task<world::Chunk>>,
     /// 正在背景畫的、等著要畫的
@@ -478,7 +478,7 @@ fn main() {
                 (movement, interact, fish::tick, jobs::cast, combat_ui).chain().run_if(playing),
                 simulate,
                 (farming, tick_drops, mp::system, mobview::sync, dropview::sync).chain().run_if(playing),
-                (people::sync, start_meshing, finish_meshing).chain(),
+                (people::sync, start_meshing, finish_meshing, chunks::show_deep).chain(),
                 (ui::draw, ui::left_hand, hud, bossbar::update, dropview::place, mobview::place, mobview::dying).chain().run_if(playing),
                 mobview::sun_light,
                 petui::name_tags.run_if(playing),

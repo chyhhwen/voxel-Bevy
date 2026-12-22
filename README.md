@@ -26,6 +26,7 @@
 | 🛡️ **裝備** | 身上九格:頭、身體、腳、武器、飾品 ×2、背(翅膀)、職業道具、左手(燈籠)。五種稀有度、隨機屬性;同一套穿 3 件、5 件各有一段套裝效果,穿上的盔甲和翅膀看得到,一起玩的人也看得到。 |
 | 🌦️ **天氣** | 晴、雨、雪、雷雨、霧、火山灰,每個地區各自換。下雨會幫田澆水,下雨的晚上怪物多一半;下雪在屋外走路慢 15%;起霧時怪物 8 格內才發現你(平常 16 格);雷雨的閃電會打中 3 格內沒有屋頂遮的人和怪。 |
 | 📜 **任務** | 出生點附近四個村民:村長的五章主線,另外三個村民每天各有一個委託。 |
+| 🕳️ **地底** | 地面往下到 y = −64,0 以下有連成一片的洞穴,越深翠玉礦越多。可以自己挖下去,也可以找洞口:繞圈往下的通道,最近的離出生點約 120 格。裡面很暗,會生怪,記得帶竹燈籠。 |
 | 🏰 **地城** | 古墳石室散在世界各處(最近的約 230 格外,之後每 384 格左右一座),走近才挖出來。離出生點越遠越難:房間越多、怪物血越厚打越痛,最深處寶箱的東西越好。 |
 | 🏘️ **村子** | 出生點有村長的村子;往外大約每 300 到 500 格有一座小村子(神社、民家,有時有五重塔、庭園),走近才蓋,小地圖上是朱紅色方塊。 |
 | 🌀 **祠** | 4 個石頭、2 個木頭、1 個銅錠做一座祠,放在地上。對祠右鍵列出所有的祠,挑一座傳過去,每次 10 點魔力,被打之後 5 秒內不行。名字照地區自動取(森林之祠、森林之祠 2),大家共用同一份清單,連線也是,最多 16 座。 |
@@ -167,7 +168,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 <details>
 <summary><b>🛠️ 開發:改之前要知道的</b></summary>
 
-- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 78 個檔、41,093 行,`cargo test` 142 個測試(其中 4 個是匯出、量速度用的,要加 `--ignored` 才跑)。
+- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 78 個檔、41,436 行,`cargo test` 143 個測試(其中 4 個是匯出、量速度用的,要加 `--ignored` 才跑)。
 - **`src/` 一個資料夾一類**(下面的表)。程式裡還是寫短名字(`crate::mobs`),由 `main.rs` 轉出。加新檔要改兩個地方:那個資料夾的 `mod.rs` 加 `pub mod`,`main.rs` 的 `use` 加名字。
 
 | 資料夾 | 放什麼 |
@@ -204,6 +205,8 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **一起玩的人在 `mp::system` 外面要看 `Game.player_q`**。`Net.players` 只在 `mp::system` 裡面有東西:開頭從實體抄進來,最後寫回去。
 - **規則檔不碰畫面**(`voxel/world.rs`、`mob/mobs.rs`、`play/farm.rs`、`mob/pets.rs`、`play/rpg.rs` 這些),`cargo test` 不用開視窗;系統可以用 `run_system_once` 測(`dev/tests.rs` 最後的 `ecs_` 測試)。
 - **世界從 y = −64(`world::Y0`)到 63**:掃整欄用 `Y0..CH`,算格子編號用 `Chunk::idx` / `cell`,不要自己乘。0 以下只看種子(`Gen::deepen`),沒改過就只存 0 以上(VXC5),改過才整塊存(VXC6);讀區塊用 `save::load`,它會把 0 以下補滿。
+- **洞穴和洞口在 `voxel/terrain.rs`**(`caves`、`hole`):洞穴只在 0 以下。洞口整條都在同一個區塊裡,旁邊是以前存的區塊才不會被切一半;要避開出生點、村子、地城、Boss 場地、水和池子。
+- **0 以下的面是另一個網格**(`MeshData::deep`):在地面上時只畫 4 個區塊內的(`chunks::show_deep`)。
 - **方塊和物品編號跟網頁版一樣,只能往後加**:存檔和讀網頁版存檔都靠它。竹子(86)、杉葉(87)之後是電腦版自己的編號。
 - **自己畫的圖在 `assets/art/`**:`blocks.bin` 每塊 1 byte 方塊編號 + 上、側、下三面(16×16 RGBA 橫排成 48×16),`icons.bin` 每個 1 byte 編號 + 64×64 RGBA,編進執行檔、蓋掉程式畫的。要拿現在的樣子來畫:`VOXEL_ART_DIR=資料夾 cargo test export_art -- --ignored`。
 - **竹子不是整格方塊**:`voxel/mesh.rs` 的 `bamboo()` 畫成八角柱,側面取貼圖中間 4 欄,上下的圓縮到竿頂;碰撞還是整格。
@@ -218,7 +221,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **連線測試**:兩個電腦版各在自己的資料夾跑,設 `VOXEL_NET_TEST=資料夾`:碼寫到裡面的 `out.txt`、從 `in.txt` 讀對方的碼,放一個空檔 `open` 就開房間。
 - **查卡頓**:`VOXEL_FPS=1 cargo run`,主控台每秒印一行幀數、平均、最慢一幀、超過 33 ms 的幀數。啟動時 `AdapterInfo` 那行是用哪張顯示卡、哪種繪圖介面。
 - **按鍵在 `gui/bind.rs`**:遊戲裡問按了沒用 `Act::Jump.down(&keys)`、`.hit(&keys)`,提示裡的鍵名用 `.name()`,不要直接寫 `KeyCode`。新動作加在 `Act` 和 `ACTS`。
-- **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`title` 主畫面、`loading` 載入中、`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`、`wall`、`flank`、`roar`、`boss`、`petplay`、`shots`、`fly`、`wings`、`blocks`、`shrine`、`shrines`、`nails`、`fish`、`fishbite`、`deep`、`menu`、`keys`…),`VOXEL_WX=0..5` 指定天氣,`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。拍怪物用 `VOXEL_TOD=0.268`,太陽太高會把怪物曬死。
+- **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`title` 主畫面、`loading` 載入中、`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`、`wall`、`flank`、`roar`、`boss`、`petplay`、`shots`、`fly`、`wings`、`blocks`、`shrine`、`shrines`、`nails`、`fish`、`fishbite`、`deep`、`hole`、`cave`、`menu`、`keys`…),`VOXEL_WX=0..5` 指定天氣,`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。拍怪物用 `VOXEL_TOD=0.268`,太陽太高會把怪物曬死。
 
 </details>
 
@@ -226,6 +229,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 每一次改動一行,新的在上面。
 
+- 地底有洞穴了,都連在一起;地面上有洞口,沿著繞圈的通道走得下去、走得回來。以前開的世界,沒動過的地方也會長出洞口。
 - 世界往下加深 64 格(最底 y = −64),越深翠玉礦越多。舊世界也能接著往下挖,地面以上的東西都沒動;新版挖過 0 以下的世界,舊版不能再開。連線的兩邊都要更新。
 - 可以釣魚:拿釣竿對著水右鍵拋竿,浮標往下沉時再按一次收竿。9 種魚看季節、晚上、下雨、雪山出現,新增 4 道魚料理。連線版本升到 16,兩邊都要更新。
 - 版本升到 1.2.0,重新打包商店版。

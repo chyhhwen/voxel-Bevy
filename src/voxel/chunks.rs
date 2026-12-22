@@ -232,22 +232,38 @@ pub(crate) fn finish_meshing(mut commands: Commands, mut ch: ResMut<Chunks>, wor
             continue;
         }
         ch.torch.insert(cp, std::mem::take(&mut data.torch));
-        let old = ch.entities.remove(&cp).unwrap_or([None, None]);
+        let old = ch.entities.remove(&cp).unwrap_or([None; 3]);
         for e in old.into_iter().flatten() {
             commands.entity(e).despawn();
         }
         let tf = Transform::from_xyz((cp.0 * CW) as f32, 0.0, (cp.1 * CW) as f32);
-        let mut es = [None, None];
-        for (k, (buf, mat)) in [(data.solid, ch.solid.clone()), (data.blend, ch.blend.clone())].into_iter().enumerate() {
+        let mut es = [None; 3];
+        for (k, (buf, mat)) in [(data.solid, ch.solid.clone()), (data.blend, ch.blend.clone()), (data.deep, ch.solid.clone())].into_iter().enumerate() {
             if buf.is_empty() {
                 continue;
             }
             let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(buf))), MeshMaterial3d(mat), tf));
-            if k == 1 {
-                e.insert(bevy::light::NotShadowCaster); // 水和玻璃不擋太陽
+            if k > 0 {
+                e.insert(bevy::light::NotShadowCaster); // 水和玻璃不擋太陽,地底本來就照不到
             }
             es[k] = Some(e.id());
         }
         ch.entities.insert(cp, es);
+    }
+}
+
+/// 在地面上時,離你這麼多區塊以外的地底不畫(看不到)
+const DEEP_NEAR: i32 = 4;
+/// 眼睛低於這個高度就當作在地底,全部都畫
+const DEEP_EYE: f32 = 12.0;
+
+/// 地底的網格要不要畫。洞穴的面跟地面以上差不多多,在地面上走的時候不用全部畫
+pub(crate) fn show_deep(ch: Res<Chunks>, me: Single<&Me>, mut vis: Query<&mut Visibility>) {
+    let c = chunk_of(me.body.pos);
+    let down = me.body.pos[1] < DEEP_EYE;
+    for (cp, es) in &ch.entities {
+        let Some(mut v) = es[2].and_then(|e| vis.get_mut(e).ok()) else { continue };
+        let near = (cp.0 - c.0).pow(2) + (cp.1 - c.1).pow(2) <= DEEP_NEAR * DEEP_NEAR;
+        v.set_if_neq(if down || near { Visibility::Inherited } else { Visibility::Hidden });
     }
 }

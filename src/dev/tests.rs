@@ -39,7 +39,7 @@ fn quads(w: &World, cp: (i32, i32)) -> (usize, usize) {
     let mut p = Pad::copy(w, cp);
     p.light();
     let m = mesh::build(&p);
-    (m.solid.idx.len() / 6, m.blend.idx.len() / 6)
+    ((m.solid.idx.len() + m.deep.idx.len()) / 6, m.blend.idx.len() / 6)
 }
 
 /// 跑液體直到停下來(最多 n 秒)
@@ -149,6 +149,113 @@ fn deep_world_digs_saves_and_upgrades_old_chunks() {
     // 上面三格是石頭才算地底下;那裡站得住、水流得下去
     assert!(crate::mobs::underground(&w, x, -30, z));
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// 地底有多少洞、連不連得起來、洞口多常見、走不走得到
+#[test]
+fn caves_connect_and_holes_reach_them() {
+    let g = terrain::Gen::new(crate::SEED);
+    let r = 16;
+    let mut w = World::default();
+    for cz in -r..=r {
+        for cx in -r..=r {
+            w.chunks.insert((cx, cz), g.generate((cx, cz)));
+        }
+    }
+    let n = (2 * r + 1) * CW;
+    let air = |x: i32, y: i32, z: i32| y < 0 && w.get(x, y, z) == AIR;
+    // 每塊洞穴有多大
+    let mut seen = std::collections::HashSet::new();
+    let (mut total, mut best) = (0usize, std::collections::HashSet::new());
+    for (&cp, c) in &w.chunks {
+        for (i, &b) in c.blocks.iter().enumerate() {
+            let (x, y, z) = Chunk::cell(i);
+            let p = (cp.0 * CW + x, y, cp.1 * CW + z);
+            if b != AIR || y >= 0 || !seen.insert(p) {
+                continue;
+            }
+            let mut part = std::collections::HashSet::from([p]);
+            let mut q = vec![p];
+            while let Some((x, y, z)) = q.pop() {
+                for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+                    let p = (x + dx, y + dy, z + dz);
+                    if air(p.0, p.1, p.2) && seen.insert(p) {
+                        part.insert(p);
+                        q.push(p);
+                    }
+                }
+            }
+            total += part.len();
+            if part.len() > best.len() {
+                best = part;
+            }
+        }
+    }
+    let share = total as f32 / (n * n * -Y0) as f32;
+    let main = best.len() as f32 / total as f32;
+    // 洞口:從地面用走的(每次上下 1 格,回得來)走到最大的那片洞穴
+    let holes: Vec<_> = w.chunks.keys().copied().filter(|&cp| g.hole(cp).is_some()).collect();
+    let mut near = f32::MAX;
+    for &cp in &holes {
+        near = near.min((cp.0 as f32 * 16.0 + 8.0).hypot(cp.1 as f32 * 16.0 + 8.0));
+        let cells = g.hole(cp).unwrap();
+        assert!(cells.iter().all(|p| (1..CW - 1).contains(&p.0) && (1..CW - 1).contains(&p.2)), "洞口整個在一個區塊裡,邊上留一格牆");
+        let ok = |x: i32, y: i32, z: i32| solid(w.get(x, y - 1, z)) && !solid(w.get(x, y, z)) && !solid(w.get(x, y + 1, z));
+        // 從區塊角落的地面開始走
+        let (x, z) = (cp.0 * CW, cp.1 * CW);
+        let start = (x, g.height_g(x + terrain::OFF, z + terrain::OFF) + 1, z);
+        let mut seen = std::collections::HashMap::from([(start, start)]);
+        let mut q = std::collections::VecDeque::from([start]);
+        let mut got = None;
+        while let Some((x, y, z)) = q.pop_front() {
+            if best.contains(&(x, y, z)) {
+                got = Some((x, y, z));
+                break;
+            }
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                for dy in [1, 0, -1] {
+                    let p = (x + dx, y + dy, z + dz);
+                    let head = match dy {
+                        1 => !solid(w.get(x, y + 2, z)),
+                        -1 => !solid(w.get(p.0, y + 1, p.2)),
+                        _ => true,
+                    };
+                    if (p.0 - cp.0 * CW - 8).abs() < 24 && (p.2 - cp.1 * CW - 8).abs() < 24 && ok(p.0, p.1, p.2) && head && !seen.contains_key(&p) {
+                        seen.insert(p, (x, y, z));
+                        q.push_back(p);
+                    }
+                }
+            }
+        }
+        let low = seen.keys().map(|p| p.1).min().unwrap();
+        let min = cells.iter().map(|p| p.1).min().unwrap();
+        let Some(end) = got else { panic!("洞口 {cp:?} 走不到洞穴:走到最低 {low},通道最低 {min}") };
+        // 用玩家的物理真的走下去,再走上來
+        let mut way = vec![end];
+        while *way.last().unwrap() != start {
+            way.push(seen[way.last().unwrap()]);
+        }
+        way.reverse();
+        let mut p = Player::new([start.0 as f32 + 0.5, start.1 as f32, start.2 as f32 + 0.5]);
+        let back: Vec<_> = way.iter().rev().copied().collect();
+        for t in way.iter().chain(&back) {
+            let mut n = 0;
+            loop {
+                let (dx, dz) = (t.0 as f32 + 0.5 - p.pos[0], t.2 as f32 + 0.5 - p.pos[2]);
+                if dx.hypot(dz) < 0.3 && (p.pos[1] - t.1 as f32).abs() < 0.1 {
+                    break;
+                }
+                if t.1 as f32 > p.pos[1] + 0.1 {
+                    physics::jump(&w, &mut p);
+                }
+                assert_eq!(physics::step(&w, &mut p, 0.02, dx.atan2(dz), 0.0, 1.0, 4.3, 0.0), 0, "不會摔傷");
+                n += 1;
+                assert!(n < 500, "洞口 {cp:?} 卡在 {:?},要去 {t:?}", p.pos);
+            }
+        }
+    }
+    println!("0 以下 {:.1}% 是洞,最大一片佔 {:.1}%;{n}×{n} 格有 {} 個洞口,最近的離出生點 {near:.0} 格", share * 100.0, main * 100.0, holes.len());
+    assert!((0.04..0.12).contains(&share) && main > 0.9 && !holes.is_empty());
 }
 
 #[test]
@@ -416,12 +523,12 @@ fn measure() {
     let pads: Vec<Pad> = cps.iter().map(|&cp| Pad::copy(&w, cp)).collect();
     let copy_t = start.elapsed();
     let start = std::time::Instant::now();
-    let (mut tris, mut verts) = (0, 0);
+    let (mut tris, mut deep) = (0, 0);
     for mut p in pads {
         p.light();
         let m = mesh::build(&p);
         tris += (m.solid.idx.len() + m.blend.idx.len()) / 3;
-        verts += m.solid.pos.len() + m.blend.pos.len();
+        deep += m.deep.idx.len() / 3;
     }
     let mesh_t = start.elapsed();
     let sizes: Vec<usize> = w.chunks.values().map(|c| save::encode(c).len()).collect();
@@ -430,7 +537,7 @@ fn measure() {
     println!("視距 {r}:{n} 個區塊");
     println!("生成 {:?}(每個 {:?})", gen_t, gen_t / n as u32);
     println!("抄周圍(主執行緒){:?}(每個 {:?})", copy_t, copy_t / n as u32);
-    println!("光 + 網格(背景){:?}(每個 {:?}),共 {tris} 個三角形、{verts} 個頂點", mesh_t, mesh_t / n as u32);
+    println!("光 + 網格(背景){:?}(每個 {:?}),地面以上 {tris} 個三角形、地底 {deep} 個", mesh_t, mesh_t / n as u32);
     println!("一個區塊原始 {} 位元組 × 2,壓縮後平均 {avg}、最大 {max}", CHUNK_LEN);
 }
 
@@ -4534,7 +4641,7 @@ fn ecs_title_waits_until_loaded() {
     // 區塊都好了,附近還有東西要蓋:還是等
     for cp in crate::chunks::around() {
         w.resource_mut::<crate::World>().chunks.insert(cp, Chunk::empty());
-        w.resource_mut::<crate::Chunks>().entities.insert(cp, [None, None]);
+        w.resource_mut::<crate::Chunks>().entities.insert(cp, [None; 3]);
     }
     w.run_system(tick).unwrap();
     assert!(pct(&w) < 1.0);

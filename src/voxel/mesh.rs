@@ -5,7 +5,7 @@
 //! 不透明和挖洞的(樹葉)放一個網格,半透明的(水、玻璃、紙拉門)放另一個。
 
 use crate::block::*;
-use crate::light::{PX, Pad, pidx};
+use crate::light::{PAD, PX, Pad, pidx};
 use crate::textures::{TALL_L, layer};
 use crate::world::{CH, CW, Chunk, Y0};
 
@@ -40,6 +40,8 @@ impl Buffers {
 pub struct MeshData {
     pub solid: Buffers,
     pub blend: Buffers,
+    /// 0 以下不透明的面。另外放一個網格:在地面上時遠處的地底不用畫
+    pub deep: Buffers,
     /// 這個區塊的火把光(照 Chunk::idx 排),給怪物生成和亮度用
     pub torch: Vec<u8>,
 }
@@ -61,8 +63,8 @@ struct V {
 }
 
 impl Ctx<'_> {
-    /// 在 a 格前面那一面的角落 AO(網頁版 cornerAO),fu、fv 是面上的位置
-    fn ao(&self, a: [i32; 3], axis: usize, fu: f32, fv: f32) -> f32 {
+    /// 在 a 格前面那一面四個角落的 AO(網頁版 cornerAO)
+    fn ao(&self, a: [i32; 3], axis: usize) -> [f32; 4] {
         let u = if axis == 0 { [0, 0, 1] } else { [1, 0, 0] };
         let v = if axis == 1 { [0, 0, 1] } else { [0, 1, 0] };
         let o = |du: i32, dv: i32| {
@@ -71,12 +73,7 @@ impl Ctx<'_> {
         };
         let (s0, s1, s2, s3) = (o(-1, 0), o(1, 0), o(0, -1), o(0, 1));
         let corner = |sa: f32, sb: f32, du: i32, dv: i32| if sa * sb > 0.5 { 0.0 } else { 3.0 - sa - sb - o(du, dv) };
-        let v00 = corner(s0, s2, -1, -1);
-        let v10 = corner(s1, s2, 1, -1);
-        let v01 = corner(s0, s3, -1, 1);
-        let v11 = corner(s1, s3, 1, 1);
-        let m = |a: f32, b: f32, t: f32| a + (b - a) * t;
-        0.42 + 0.58 * m(m(v00, v10, fu), m(v01, v11, fu), fv) / 3.0
+        [corner(s0, s2, -1, -1), corner(s1, s2, 1, -1), corner(s0, s3, -1, 1), corner(s1, s3, 1, 1)]
     }
 
     /// 火把光和天光:在 q 這一點對周圍八格中心做三線性內插(跟網頁版的 3D 材質一樣)
@@ -85,6 +82,10 @@ impl Ctx<'_> {
         let c = [s[0].floor() as i32, s[1].floor() as i32, s[2].floor() as i32];
         let f = [s[0] - c[0] as f32, s[1] - c[1] as f32, s[2] - c[2] as f32];
         let (mut t, mut k) = (0.0, 0.0);
+        // 八格都在複本裡(幾乎都是)就直接算編號,不用一格一格查有沒有超出去
+        let inside = (Y0..CH - 1).contains(&c[1]) && [c[0], c[2]].iter().all(|v| (-PAD..CW + PAD - 1).contains(v));
+        let base = if inside { pidx(c[0], c[1], c[2]) } else { 0 };
+        let (row, layer) = (PX as usize, (PX * PX) as usize);
         for dy in 0..2 {
             for dz in 0..2 {
                 for dx in 0..2 {
@@ -92,6 +93,12 @@ impl Ctx<'_> {
                         * (if dy == 1 { f[1] } else { 1.0 - f[1] })
                         * (if dz == 1 { f[2] } else { 1.0 - f[2] });
                     if w == 0.0 {
+                        continue;
+                    }
+                    if inside {
+                        let i = base + dx as usize + dz as usize * row + dy as usize * layer;
+                        t += w * self.p.torch[i] as f32;
+                        k += w * self.p.sky[i] as f32;
                         continue;
                     }
                     let (x, y, z) = (c[0] + dx, c[1] + dy, c[2] + dz);
@@ -116,8 +123,9 @@ impl Ctx<'_> {
         } else {
             2
         };
-        let mut cols = Vec::with_capacity(4);
-        for v in vs {
+        let corners = if ao.is_none() { self.ao(front, axis) } else { [0.0; 4] };
+        let mut cols = [[0f32; 4]; 4];
+        for (v, col) in vs.iter().zip(&mut cols) {
             let wp = [cell[0] as f32 + v.p[0], cell[1] as f32 + v.p[1], cell[2] as f32 + v.p[2]];
             let (t, s) = self.lights([wp[0] + n[0] * 0.5, wp[1] + n[1] * 0.5, wp[2] + n[2] * 0.5]);
             let a = ao.unwrap_or_else(|| {
@@ -127,11 +135,19 @@ impl Ctx<'_> {
                     1 => (fp[0], fp[2]),
                     _ => (fp[0], fp[1]),
                 };
-                self.ao(front, axis, fu.clamp(0.0, 1.0), fv.clamp(0.0, 1.0))
+                let (fu, fv) = (fu.clamp(0.0, 1.0), fv.clamp(0.0, 1.0));
+                let m = |a: f32, b: f32, t: f32| a + (b - a) * t;
+                0.42 + 0.58 * m(m(corners[0], corners[1], fu), m(corners[2], corners[3], fu), fv) / 3.0
             });
-            cols.push([t, s, a, flags as f32 / 255.0]);
+            *col = [t, s, a, flags as f32 / 255.0];
         }
-        let buf = if blend { &mut self.out.blend } else { &mut self.out.solid };
+        let buf = if blend {
+            &mut self.out.blend
+        } else if cell[1] < 0 {
+            &mut self.out.deep
+        } else {
+            &mut self.out.solid
+        };
         let base = buf.pos.len() as u32;
         for (v, c) in vs.iter().zip(cols) {
             buf.pos.push([cell[0] as f32 + v.p[0], cell[1] as f32 + v.p[1], cell[2] as f32 + v.p[2]]);
@@ -292,7 +308,7 @@ fn cube(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
         }
         let n = NORMALS[d];
         let axis = face_axis(d);
-        let vs: Vec<V> = box_face(d, [0.0; 3], [1.0; 3]).iter().map(|&q| V { p: q, uv: face_uv(q, axis, n) }).collect();
+        let vs = box_face(d, [0.0; 3], [1.0; 3]).map(|q| V { p: q, uv: face_uv(q, axis, n) });
         cx.face(blend, [x, y, z], &vs, n, layer(b, face_f(d)), flags, [x + s[0], y + s[1], z + s[2]], None, tree);
     }
 }
@@ -368,7 +384,7 @@ fn liquid(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
         }
         let n = NORMALS[d];
         let axis = face_axis(d);
-        let vs: Vec<V> = box_face(d, [0.0; 3], [1.0, top, 1.0]).iter().map(|&q| V { p: q, uv: face_uv(q, axis, n) }).collect();
+        let vs = box_face(d, [0.0; 3], [1.0, top, 1.0]).map(|q| V { p: q, uv: face_uv(q, axis, n) });
         let front = if d == 2 && top < 1.0 { [x, y, z] } else { [x + s[0], y + s[1], z + s[2]] };
         cx.face(blend, [x, y, z], &vs, n, layer(b, face_f(d)), flags, front, None, 0.0);
     }
@@ -390,7 +406,7 @@ fn shaped(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
             }
             let n = NORMALS[d];
             let axis = face_axis(d);
-            let vs: Vec<V> = box_face(d, lo, hi).iter().map(|&q| V { p: q, uv: face_uv(q, axis, n) }).collect();
+            let vs = box_face(d, lo, hi).map(|q| V { p: q, uv: face_uv(q, axis, n) });
             let front = if edge { [x + s[0], y + s[1], z + s[2]] } else { [x, y, z] };
             cx.face(false, [x, y, z], &vs, n, lay(face_f(d)), flags, front, None, 0.0);
         }
@@ -467,7 +483,7 @@ fn shaped(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
     }
     if !opaque_cube(p.get(x, y - 1, z)) {
         let n = NORMALS[3];
-        let vs: Vec<V> = box_face(3, [0.0; 3], [1.0; 3]).iter().map(|&q| V { p: q, uv: face_uv(q, 1, n) }).collect();
+        let vs = box_face(3, [0.0; 3], [1.0; 3]).map(|q| V { p: q, uv: face_uv(q, 1, n) });
         cx.face(false, [x, y, z], &vs, n, lay(2), flags, [x, y - 1, z], None, 0.0);
     }
 }
