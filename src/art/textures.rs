@@ -4,7 +4,7 @@
 use crate::block::*;
 
 pub const TEX: usize = 16;
-pub const LAYERS: usize = 265;
+pub const LAYERS: usize = 266;
 /// 竹子(上下、側)、杉葉:256 層之後新加的
 pub const BAMBOO_L: usize = 256;
 /// 杉葉:258 上、260 側、261 下(259 是竹子下面)
@@ -13,6 +13,8 @@ pub const SUGI_L: usize = 258;
 pub const SHRINE_L: usize = 262;
 /// 結界釘(每一面都一樣:上面一截朱紅繩,下面是鐵)
 pub const NAIL_L: usize = 264;
+/// 緋緋色金礦(每一面都一樣)
+pub const HIHI_L: usize = 265;
 pub const CRACK0: usize = 96;
 pub const TALL_L: usize = 240;
 pub const EGG_L: usize = 241;
@@ -76,6 +78,9 @@ pub fn layer(b: u8, f: usize) -> usize {
     }
     if b == NAIL {
         return NAIL_L;
+    }
+    if b == HIHI {
+        return HIHI_L;
     }
     if b >= CROP0 {
         return PLANT0 + (b - CROP0) as usize;
@@ -340,6 +345,20 @@ pub fn jade_px(px: &mut [u8]) {
     }
 }
 
+/// 緋緋色金礦跟翠玉礦用同一張圖:寶石的點換成緋紅、亮的地方偏金,石頭不動
+pub fn hihi_px(px: &mut [u8]) {
+    for p in px.chunks_exact_mut(4) {
+        let (r, g, b) = (p[0] as f32, p[1] as f32, p[2] as f32);
+        if p[3] > 0 && b > r + 30.0 && g > r + 30.0 {
+            let l = (r * 0.3 + g * 0.6 + b * 0.1) / 255.0;
+            let c = if l < 0.6 { [250.0 * (0.45 + l), 40.0 + 60.0 * l, 50.0] } else { [255.0, 90.0 + (l - 0.6) * 330.0, 60.0 + (l - 0.6) * 140.0] };
+            for k in 0..3 {
+                p[k] = c[k].min(255.0) as u8;
+            }
+        }
+    }
+}
+
 fn apply_art(t: &mut Tex) {
     let rec = 1 + 48 * 16 * 4;
     let mut done = [false; LAYERS];
@@ -351,6 +370,15 @@ fn apply_art(t: &mut Tex) {
                 continue;
             }
             done[l] = true;
+            // 直的橫的對調,跟翠玉礦的紋路才不會一模一樣
+            if b == DIAMOND && f == 1 {
+                t.paint(HIHI_L, |x, y| {
+                    let s = (x * 48 + f * 16 + y) * 4;
+                    let mut p: [u8; 4] = px[s..s + 4].try_into().unwrap();
+                    hihi_px(&mut p);
+                    p.map(|v| v as f32)
+                });
+            }
             for y in 0..TEX {
                 for x in 0..TEX {
                     let s = (y * 48 + f * 16 + x) * 4;

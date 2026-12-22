@@ -59,8 +59,10 @@ pub const SUGI: u8 = 87;
 pub const SHRINE: u8 = 88;
 /// 結界釘:釘在地上,8 格內的連成線、圍成圈,擋住怪物和動物(ward.rs)
 pub const NAIL: u8 = 89;
+/// 緋緋色金礦:只在 −32 以下,要翠玉鎬才挖得動
+pub const HIHI: u8 = 90;
 /// 最後一個方塊編號(之後到作物之前的編號都當空氣)
-pub const LAST: u8 = NAIL;
+pub const LAST: u8 = HIHI;
 /// 作物格:128 + 作物*4 + 階段(第 5 段才會用到)
 pub const CROP0: u8 = 128;
 
@@ -220,6 +222,7 @@ pub fn name(b: u8) -> &'static str {
         COAL => "煤礦",
         IRON => "銅礦",
         DIAMOND => "翠玉礦",
+        HIHI => "緋緋色金礦",
         GRASS => "草地",
         FARM => "耕地",
         FARM_W => "濕潤的耕地",

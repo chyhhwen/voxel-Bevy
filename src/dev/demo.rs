@@ -141,6 +141,15 @@ pub(crate) fn screenshot_and_quit(
                     g.world.set(p[0] + dx, y0, p[2] + dz, block::TORCH);
                 }
                 me.body.pos[1] = y0 as f32;
+                // 牆上露出新礦和翠玉礦,手上拿緋緋色金鎬
+                for (dx, dy, b) in [(-1, 1, block::HIHI), (0, 2, block::HIHI), (1, 1, block::DIAMOND), (2, 1, block::HIHI), (-2, 2, block::IRON)] {
+                    g.world.set(p[0] + dx, y0 + dy, p[2] - 5, b);
+                }
+                let sel = inv.sel;
+                inv.bag.s[sel] = Slot::new(114, 1);
+                for id in [block::HIHI as Id, items::HIHI_ITEM, 124] {
+                    inv.bag.give(id, 1, 0);
+                }
             }
             // blocks:前面 6 格排一面牆,所有畫過的方塊(看貼圖用)
             if want.split(',').any(|x| x == "blocks") {

@@ -151,6 +151,44 @@ fn deep_world_digs_saves_and_upgrades_old_chunks() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// 緋緋色金礦:只在 −32 以下、有一定的量,要翠玉鎬才挖得動,做得出最高一級的鎬和刀
+#[test]
+fn hihi_ore_is_deep_and_makes_the_best_tools() {
+    let g = terrain::Gen::new(crate::SEED);
+    let (mut n, mut seen, mut jade, mut old_jade) = (0, 0, 0, 0);
+    for k in 0..100 {
+        let c = g.generate((k % 10 + 20, k / 10 - 5));
+        for (i, &b) in c.blocks.iter().enumerate() {
+            let (x, y, z) = Chunk::cell(i);
+            jade += (b == DIAMOND) as i32;
+            old_jade += (b == DIAMOND && y >= 0) as i32;
+            if b != HIHI {
+                continue;
+            }
+            assert!(y < -32, "y = {y} 不該有緋緋色金礦");
+            n += 1;
+            let air = |x: i32, y: i32, z: i32| (0..CW).contains(&x) && (0..CW).contains(&z) && y >= Y0 && c.get(x, y, z) == AIR;
+            seen += (air(x + 1, y, z) || air(x - 1, y, z) || air(x, y + 1, z) || air(x, y - 1, z) || air(x, y, z + 1) || air(x, y, z - 1)) as i32;
+        }
+    }
+    println!("100 個區塊:緋緋色金礦 {n} 個,露在洞穴牆上的 {seen} 個;翠玉礦 {jade} 個(0 以上 {old_jade} 個)");
+    assert!((600..1800).contains(&n) && seen > 10);
+    assert!(items::tier_hint(HIHI, 112).is_some() && items::tier_hint(HIHI, 113).is_none());
+    assert_eq!(items::drop_of(HIHI), items::HIHI_ITEM);
+    // 每樣東西的說明都寫得出來(工具的等級是查表的)
+    for id in items::all() {
+        let _ = items::how(id);
+    }
+    assert!(items::how(114).contains("最快") && !items::how(items::HIHI_ITEM).is_empty());
+    for (id, k) in [(114, 3), (124, 2)] {
+        let r = items::RECIPES.iter().find(|r| r.out.0 == id).expect("合得出來");
+        assert_eq!(r.ins[0], (items::HIHI_ITEM, k));
+        let (new, old) = (items::info(id), items::info(id - 1));
+        assert!(new.dmg > old.dmg && new.spd > old.spd);
+        println!("{} 傷害 {}、速度 {};{} 傷害 {}、速度 {}", new.name, new.dmg, new.spd, old.name, old.dmg, old.spd);
+    }
+}
+
 /// 地底有多少洞、連不連得起來、洞口多常見、走不走得到
 #[test]
 fn caves_connect_and_holes_reach_them() {

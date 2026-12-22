@@ -422,7 +422,7 @@ fn sprinkler(col: C) -> Icon {
 /// 所有物品的小圖。tex 是 `textures::make()` 的材質。
 pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
     let mut m: HashMap<Id, Icon> = HashMap::new();
-    for id in [SAND, DIRT, WOOD, LEAF, GLASS, STONE, COAL, IRON, DIAMOND, GRASS, SNOWB, ICE, BASALT, MAGMA, BAMBOO, SUGI] {
+    for id in [SAND, DIRT, WOOD, LEAF, GLASS, STONE, COAL, IRON, DIAMOND, HIHI, GRASS, SNOWB, ICE, BASALT, MAGMA, BAMBOO, SUGI] {
         m.insert(id as Id, cube_icon(tex, id));
     }
     for id in [ROOF, PLASTER, TIMBER, CEDAR, SHOJI, TATAMI, LACQUER, GRAVEL, PAVING, PLANK] {
@@ -551,26 +551,32 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
             }
         }),
     );
-    m.insert(
-        items::IRON_INGOT,
-        sprite(|s| {
-            for y in 5..12 {
-                for x in 1..15 {
-                    let (xf, yf) = (x as f32, y as f32);
-                    let top = y < 8 && xf >= 4.0 - (yf - 5.0) && xf <= 13.0 - (yf - 5.0) + 1.0 && xf >= 1.0 + (7.0 - yf);
-                    let front = y >= 8 && (2..=12).contains(&x);
-                    let side = y >= 8 && x > 12 && xf <= 14.0 - (yf - 8.0) * 0.6;
-                    if top {
-                        s.set(xf, yf, [240.0, 236.0, 228.0]);
-                    } else if front {
-                        s.set(xf, yf, if y == 8 { [214.0, 206.0, 196.0] } else { [196.0, 188.0, 178.0] });
-                    } else if side {
-                        s.set(xf, yf, [150.0, 142.0, 134.0]);
+    // 錠:上面、前面最上一排、前面、側面的顏色
+    for (id, [t, e, f, d]) in [
+        (items::IRON_INGOT, [[240.0, 236.0, 228.0], [214.0, 206.0, 196.0], [196.0, 188.0, 178.0], [150.0, 142.0, 134.0]]),
+        (items::HIHI_ITEM, [[255.0, 206.0, 120.0], [246.0, 120.0, 78.0], [220.0, 68.0, 54.0], [150.0, 36.0, 42.0]]),
+    ] {
+        m.insert(
+            id,
+            sprite(|s| {
+                for y in 5..12 {
+                    for x in 1..15 {
+                        let (xf, yf) = (x as f32, y as f32);
+                        let top = y < 8 && xf >= 4.0 - (yf - 5.0) && xf <= 13.0 - (yf - 5.0) + 1.0 && xf >= 1.0 + (7.0 - yf);
+                        let front = y >= 8 && (2..=12).contains(&x);
+                        let side = y >= 8 && x > 12 && xf <= 14.0 - (yf - 8.0) * 0.6;
+                        if top {
+                            s.set(xf, yf, t);
+                        } else if front {
+                            s.set(xf, yf, if y == 8 { e } else { f });
+                        } else if side {
+                            s.set(xf, yf, d);
+                        }
                     }
                 }
-            }
-        }),
-    );
+            }),
+        );
+    }
     m.insert(
         items::DIAMOND_ITEM,
         // 翠玉:一顆勾玉(大圓的一半 + 上面的頭 - 下面挖掉),頭上有穿繩的洞
@@ -627,7 +633,7 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
     for k in 0..5 {
         m.insert(items::MAT0 + k as Id, mat_icon(k));
     }
-    const TIER_C: [C; 5] = [[0.0; 3], [168.0, 128.0, 76.0], [140.0, 140.0, 140.0], [226.0, 226.0, 226.0], [96.0, 196.0, 138.0]];
+    const TIER_C: [C; 6] = [[0.0; 3], [168.0, 128.0, 76.0], [140.0, 140.0, 140.0], [226.0, 226.0, 226.0], [96.0, 196.0, 138.0], [232.0, 84.0, 58.0]];
     for id in items::all() {
         if let Some((k, t)) = items::info(id).tool {
             m.insert(id, tool_sprite(k, TIER_C[t as usize]));
@@ -821,6 +827,11 @@ fn art_icons(m: &mut HashMap<Id, Icon>) {
         // 80 畫的是以前的仙人掌,這格改成芒草了,先不用
         if id == SUSUKI as Id {
             continue;
+        }
+        if id == DIAMOND as Id {
+            let mut rgba = r[1..].to_vec();
+            crate::textures::hihi_px(&mut rgba);
+            m.insert(HIHI as Id, Icon { size: ART_SIZE, rgba });
         }
         if let Some(ic) = m.get_mut(&id) {
             let mut rgba = r[1..].to_vec();

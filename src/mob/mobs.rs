@@ -988,7 +988,7 @@ pub fn underground(w: &World, x: i32, y: i32, z: i32) -> bool {
     let mut n = 0;
     let mut k = y + 2;
     while k < CH && n < 3 {
-        if matches!(w.get(x, k, z), GRASS | DIRT | STONE | SAND | COAL | IRON | DIAMOND | SNOWB | BASALT | MAGMA) {
+        if matches!(w.get(x, k, z), GRASS | DIRT | STONE | SAND | COAL | IRON | DIAMOND | HIHI | SNOWB | BASALT | MAGMA) {
             n += 1;
         }
         k += 1;

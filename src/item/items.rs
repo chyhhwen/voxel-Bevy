@@ -1,7 +1,7 @@
 //! 物品:名字、挖多久、要什麼工具、挖下來給什麼、一組幾個;背包 30 格;合成表;箱子的格子怎麼搬。
 //! 照網頁版的 IT / TKIND / RCP / give / take / chestApply / chDrop。不依賴 Bevy,`cargo test` 測得到。
 //!
-//! 物品編號跟網頁版一樣:方塊 1–99 就是方塊編號,100–106 材料,110 起工具,160–164 水壺水桶肥料。
+//! 物品編號跟網頁版一樣:方塊 1–99 就是方塊編號,100–107 材料,110 起工具,160–164 水壺水桶肥料。
 //! 種子 200 起、作物 300 起、料理 400 起(第 5 段);寵物、裝備、召喚石、藍圖的編號也照網頁版,等各自的階段再加進來。
 
 use std::collections::HashMap;
@@ -19,6 +19,8 @@ pub const STICK: Id = 103;
 pub const COAL_ITEM: Id = 104;
 pub const IRON_INGOT: Id = 105;
 pub const DIAMOND_ITEM: Id = 106;
+/// 緋緋色金:地底 −32 以下的礦挖出來的,做最高一級的鎬和刀
+pub const HIHI_ITEM: Id = 107;
 pub const CAN: Id = 160;
 pub const BUCKET: Id = 161;
 pub const WATER_BUCKET: Id = 162;
@@ -70,7 +72,7 @@ pub struct Info {
     pub hd: f32,
     /// 用哪種工具挖得快
     pub tl: Option<Tool>,
-    /// 要幾級以上的工具才挖得動(1 木、2 石、3 鐵、4 鑽石)
+    /// 要幾級以上的工具才挖得動(1 木、2 石、3 鐵、4 鑽石、5 緋緋色金)
     pub tr: u8,
     /// 挖下來給什麼(0 = 自己)
     pub dp: Id,
@@ -84,12 +86,12 @@ pub struct Info {
     pub bow: bool,
 }
 
-/// 工具的四種材料等級:名字、用什麼做
-pub const TMAT: [(&str, Id); 5] = [("", 0), ("竹", WOOD as Id), ("石", STONE as Id), ("銅", IRON_INGOT), ("翠玉", DIAMOND_ITEM)];
+/// 工具的五種材料等級:名字、用什麼做
+pub const TMAT: [(&str, Id); 6] = [("", 0), ("竹", WOOD as Id), ("石", STONE as Id), ("銅", IRON_INGOT), ("翠玉", DIAMOND_ITEM), ("緋緋色金", HIHI_ITEM)];
 /// 工具種類:種類、名字、第一個編號、要幾個材料、基本傷害、有幾級
 const TKIND: [(Tool, &str, Id, u16, i32, u8); 5] = [
-    (Tool::Pick, "鎬", 110, 3, 2, 4),
-    (Tool::Sword, "刀", 120, 2, 4, 4),
+    (Tool::Pick, "鎬", 110, 3, 2, 5),
+    (Tool::Sword, "刀", 120, 2, 4, 5),
     (Tool::Axe, "斧", 130, 3, 3, 3),
     (Tool::Shovel, "鏟", 140, 1, 1, 3),
     (Tool::Hoe, "鋤", 150, 2, 1, 4),
@@ -118,6 +120,7 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     put(COAL, b("煤礦", 2.2, Some(Pick), 1, COAL_ITEM, 0));
     put(IRON, b("銅礦", 2.8, Some(Pick), 2, IRON_INGOT, 0));
     put(DIAMOND, b("翠玉礦", 4.2, Some(Pick), 3, DIAMOND_ITEM, 0));
+    put(HIHI, b("緋緋色金礦", 6.0, Some(Pick), 4, HIHI_ITEM, 0));
     put(GRASS, b("草地", 0.6, Some(Shovel), 0, DIRT as Id, 0));
     put(FARM, b("耕地", 0.55, Some(Shovel), 0, DIRT as Id, 0));
     put(FARM_W, b("濕潤的耕地", 0.55, Some(Shovel), 0, DIRT as Id, 0));
@@ -172,6 +175,7 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     it.insert(COAL_ITEM, m("煤炭", 0, 5));
     it.insert(IRON_INGOT, m("銅錠", 0, 15));
     it.insert(DIAMOND_ITEM, m("翠玉", 0, 80));
+    it.insert(HIHI_ITEM, m("緋緋色金", 0, 200));
     for (k, name, first, _, d, tiers) in TKIND {
         for t in 1..=tiers {
             let spd = ((1.0 + t as f32 * 1.9) * 10.0).round() / 10.0;
@@ -780,7 +784,7 @@ fn how0(id: Id) -> String {
         return match k {
             Tool::Pick => format!(
                 "鎬:挖石頭和礦石,{}",
-                ["", "能挖石頭、煤礦", "也能挖銅礦", "也能挖翠玉礦", "什麼礦都能挖,最快"][t as usize]
+                ["", "能挖石頭、煤礦", "也能挖銅礦", "也能挖翠玉礦", "也能挖緋緋色金礦", "什麼礦都能挖,最快"][t as usize]
             ),
             Tool::Sword => format!("刀:打怪物,每下 {} 點傷害", it.dmg),
             Tool::Axe => "斧頭:砍木頭、木板很快".into(),
@@ -802,6 +806,7 @@ fn how0(id: Id) -> String {
         COAL_ITEM => "做竹燈籠的材料",
         IRON_INGOT => "做銅工具、銅壺、澆水壺、灑水器",
         DIAMOND_ITEM => "做翠玉工具和高級灑水器,也很值錢",
+        HIHI_ITEM => "做緋緋色金鎬和緋緋色金刀,也很值錢",
         STAFF => "陰陽師的錫杖:近戰每下 3 點傷害",
         SCROLL => "右鍵讀:經驗 +40",
         SCROLL2 => "右鍵讀:經驗 +200",
