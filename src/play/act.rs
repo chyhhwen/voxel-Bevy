@@ -37,6 +37,7 @@ pub(crate) fn interact(
     me: Single<(&Me, &Transform)>,
     mut gizmos: Gizmos,
     mut hands: Local<Hands>,
+    mut fishing: ResMut<fish::Fishing>,
 ) {
     let (me, tf) = me.into_inner();
     let dt = time.delta_secs().min(0.1);
@@ -115,6 +116,11 @@ pub(crate) fn interact(
         return;
     }
     g.mining.cd = 0.15;
+    // 線拋出去了:右鍵一定是收竿,就算準心剛好對著箱子、村民或動物
+    if held == items::ROD && fishing.line.is_some() {
+        fishing.pull = once;
+        return;
+    }
     let o = physics::target(&g.world, eye, look, held == items::BUCKET);
     let b = o.as_ref().map_or(block::AIR, |o| g.world.get(o.block[0], o.block[1], o.block[2]));
     // 動物:餵、馴服、摸摸(比準心的方塊近才算)
@@ -321,6 +327,11 @@ pub(crate) fn interact(
             g.sfx.play(sound::Snd::Eat);
             inv.swing = 0.18;
         }
+        return;
+    }
+    // 釣竿:拋竿(fish::tick)
+    if held == items::ROD {
+        fishing.pull = once;
         return;
     }
     let it = items::info(held);

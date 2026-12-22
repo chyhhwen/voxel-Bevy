@@ -4081,6 +4081,178 @@ fn ecs_site_drops_stale_loads() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 平地中間挖一個池子(x、z 各 2..13),水面在 y = 10,deep 格深
+fn pond(deep: i32) -> World {
+    let mut w = flat_world(1, 10);
+    for x in 2..13 {
+        for z in 2..13 {
+            for y in 11 - deep..=10 {
+                w.set(x, y, z, WATER);
+            }
+        }
+    }
+    w
+}
+
+/// 什麼時候釣得到什麼;料理用的魚編號沒有寫錯
+#[test]
+fn fish_come_with_the_season_night_and_rain() {
+    use crate::fish::{self, FISH, FISH0, Spot};
+    let can = |n: &str, s: Spot| fish::weight(FISH.iter().position(|q| q.n == n).unwrap(), s) > 0.0;
+    let day = Spot { season: 0, night: false, rain: false, region: 0 };
+    assert!(can("鯽魚", day) && can("錦鯉", day) && can("山女魚", day));
+    assert!(!can("香魚", day) && !can("鮭魚", day) && !can("公魚", day) && !can("鰻魚", day) && !can("泥鰍", day));
+    assert!(can("香魚", Spot { season: 1, ..day }) && can("鮭魚", Spot { season: 2, ..day }) && can("公魚", Spot { season: 3, ..day }));
+    assert!(can("鰻魚", Spot { night: true, ..day }) && can("泥鰍", Spot { rain: true, ..day }));
+    assert!(can("公魚", Spot { season: 1, region: 4, ..day }), "雪山一年四季都有");
+    // 每種情形:抽到的都是釣得到的,平均賣價印出來看
+    for season in 0..4 {
+        for (night, rain) in [(false, false), (true, false), (false, true)] {
+            let s = Spot { season, night, rain, region: 0 };
+            let n = 4000;
+            let got: Vec<usize> = (0..n).map(|i| fish::pick(s, i as f32 / n as f32)).collect();
+            assert!(got.iter().all(|&k| fish::weight(k, s) > 0.0));
+            let avg = got.iter().map(|&k| FISH[k].p).sum::<u32>() as f32 / n as f32;
+            let koi = got.iter().filter(|&&k| FISH[k].n == "錦鯉").count() as f32 / n as f32 * 100.0;
+            println!("{}天 晚上 {night} 下雨 {rain}:一條平均 {avg:.1} 元,錦鯉 {koi:.1}%", crate::farm::SEASONS[season]);
+        }
+    }
+    for (dish, want) in [("烤鯽魚", "鯽魚"), ("鹽烤香魚", "香魚"), ("鮭魚飯糰", "鮭魚"), ("鰻魚飯", "鰻魚")] {
+        let d = crate::farm::DISHES.iter().find(|d| d.n == dish).unwrap();
+        assert!(d.i.iter().any(|&(c, _)| c >= FISH0 as usize && items::name(c as Id) == want), "{dish}");
+    }
+    assert!(items::how(FISH0).contains("煮成料理") && !items::how(FISH0 + 8).contains("料理"));
+}
+
+/// 拋竿:要落在兩格深的水上;等、上鉤、沒收竿就跑掉、再等下一條;下雨快一倍
+#[test]
+fn fishing_line_lands_waits_and_bites() {
+    use crate::fish::{Line, News, St};
+    let run = |w: &World, l: &mut Line, rain: bool| {
+        for i in 1..5000 {
+            if let Some(n) = l.step(w, 0.02, rain, || 10.0) {
+                return (n, i as f32 * 0.02);
+            }
+        }
+        panic!("一直沒有結果");
+    };
+    let (eye, look) = ([1.0, 12.5, 7.5], [0.9, -0.436, 0.0]);
+    let w = pond(3);
+    let mut l = Line::cast(eye, look);
+    assert_eq!(run(&w, &mut l, false).0, News::Splash);
+    assert!((l.p[1] - 10.875).abs() < 1e-4 && l.p[0] > 2.0 && l.p[0] < 13.0, "浮在水面上:{:?}", l.p);
+    let (n, t) = run(&w, &mut l, false);
+    assert!(n == News::Bite && (t - 10.0).abs() < 0.1, "{t}");
+    let (n, t) = run(&w, &mut l, false);
+    assert!(n == News::Lost && (1.0..1.6).contains(&t), "{t}");
+    assert_eq!(l.st, St::Wait(10.0));
+    let (n, t) = run(&w, &mut l, true);
+    assert!(n == News::Bite && (t - 5.0).abs() < 0.1, "下雨:{t}");
+    // 拋不成的:太淺、地上、岩漿、結冰、等到一半水沒了
+    let fail = |w: &World| run(w, &mut Line::cast(eye, look), false).0;
+    assert!(matches!(fail(&pond(1)), News::Fail(s) if s.contains("太淺")));
+    assert_eq!(fail(&flat_world(1, 10)), News::Fail("沒拋到水裡"));
+    let mut lava = pond(2);
+    let mut ice = pond(3);
+    for x in 2..13 {
+        for z in 2..13 {
+            lava.set(x, 10, z, LAVA);
+            ice.set(x, 10, z, ICE);
+        }
+    }
+    assert_eq!(fail(&lava), News::Fail("岩漿裡沒有魚"));
+    assert_eq!(fail(&ice), News::Fail("沒拋到水裡"));
+    let mut l = Line::still([7.5, 10.875, 7.5], false);
+    assert_eq!(run(&flat_world(1, 10), &mut l, false).0, News::Fail("水不見了"));
+}
+
+/// 出生點附近的水大多夠深,拿到釣竿就釣得到
+#[test]
+fn water_near_spawn_is_deep_enough_to_fish() {
+    let g = terrain::Gen::new(crate::SEED);
+    let w = area(&g, 0, 0, 96);
+    let (mut all, mut deep) = (0, 0);
+    let mut near = f32::MAX;
+    for x in -90..=90 {
+        for z in -90..=90 {
+            let y = terrain::WATER_LVL;
+            if w.get(x, y, z) == WATER {
+                all += 1;
+                if w.get(x, y - 1, z) == WATER {
+                    deep += 1;
+                    near = near.min((x as f32).hypot(z as f32));
+                }
+            }
+        }
+    }
+    println!("出生點 90 格內:水面 {all} 格,兩格深以上 {deep} 格,最近的離出生點 {near:.0} 格");
+    assert!(deep * 2 > all && near < 60.0);
+}
+
+/// 整套走一次:右鍵拋竿、上鉤時收竿拿到魚;太早收沒有魚;換手上的東西線就收回來;創造模式不給東西;背包滿了掉在腳邊
+#[test]
+fn ecs_fishing_puts_the_catch_in_the_bag() {
+    use crate::fish::{self, FISH, FISH0, Fishing, Line, St};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+    let mut w = ecs_world();
+    w.insert_resource(pond(3));
+    w.init_resource::<Fishing>();
+    w.init_resource::<crate::drops::Drops>();
+    w.insert_resource(crate::sfx::Sfx::default());
+    let mut me = someone(1.0, 11.0, 7.5);
+    me.ready = true;
+    w.spawn((me, Transform::from_xyz(1.0, 12.5, 7.5).looking_to(Vec3::new(0.9, -0.436, 0.0), Vec3::Y)));
+    let count = |w: &bevy::ecs::world::World| (0..FISH.len() as Id).map(|k| w.resource::<crate::ui::Inv>().bag.count(FISH0 + k)).sum::<u32>();
+    let pull = |w: &mut bevy::ecs::world::World| {
+        w.resource_mut::<Fishing>().pull = true;
+        w.run_system_once(fish::tick).unwrap();
+    };
+    // 手上不是釣竿:什麼事都沒有
+    pull(&mut w);
+    assert!(w.resource::<Fishing>().line.is_none());
+    w.resource_mut::<crate::ui::Inv>().bag.s[0] = Slot::new(items::ROD, 1);
+    pull(&mut w);
+    assert!(matches!(w.resource::<Fishing>().line, Some(Line { st: St::Fly, .. })));
+    for _ in 0..200 {
+        w.resource_mut::<Time>().advance_by(std::time::Duration::from_millis(16));
+        w.run_system_once(fish::tick).unwrap();
+    }
+    assert!(matches!(w.resource::<Fishing>().line, Some(Line { st: St::Wait(_), .. })), "浮在水上等");
+    // 太早收:沒有魚
+    pull(&mut w);
+    assert!(w.resource::<Fishing>().line.is_none() && count(&w) == 0);
+    // 上鉤時收:一條,釣竿還在
+    let bite = || Some(Line::still([7.5, 10.875, 7.5], true));
+    w.resource_mut::<Fishing>().line = bite();
+    pull(&mut w);
+    assert!(w.resource::<Fishing>().line.is_none() && count(&w) == 1);
+    assert_eq!(w.resource::<crate::ui::Inv>().held(), items::ROD);
+    // 換手上的東西、走太遠:線收回來
+    w.resource_mut::<Fishing>().line = bite();
+    w.resource_mut::<crate::ui::Inv>().sel = 1;
+    w.run_system_once(fish::tick).unwrap();
+    assert!(w.resource::<Fishing>().line.is_none());
+    w.resource_mut::<crate::ui::Inv>().sel = 0;
+    w.resource_mut::<Fishing>().line = Some(Line::still([30.5, 10.875, 7.5], true));
+    pull(&mut w);
+    assert!(w.resource::<Fishing>().line.is_none() && count(&w) == 1);
+    // 創造模式:背包不動
+    w.resource_mut::<crate::ui::Inv>().creative = true;
+    w.resource_mut::<crate::ui::Inv>().cinv[0] = items::ROD;
+    w.resource_mut::<Fishing>().line = bite();
+    pull(&mut w);
+    assert_eq!(count(&w), 1);
+    w.resource_mut::<crate::ui::Inv>().creative = false;
+    // 背包滿了:掉在腳邊
+    for s in w.resource_mut::<crate::ui::Inv>().bag.s[1..].iter_mut() {
+        *s = Slot::new(BED as Id, 64);
+    }
+    w.resource_mut::<Fishing>().line = bite();
+    pull(&mut w);
+    assert_eq!((count(&w), w.resource::<crate::drops::Drops>().born.len()), (0, 1));
+}
+
 /// 停在主畫面的世界(什麼都還沒載入),和它的視窗
 fn title_world() -> (bevy::ecs::world::World, bevy::ecs::entity::Entity) {
     use bevy::prelude::*;
@@ -4121,6 +4293,7 @@ fn ecs_panel_click_does_not_reach_the_world() {
     w.init_resource::<crate::prog::Prog>();
     w.init_resource::<crate::village::Quests>();
     w.init_resource::<crate::Tut>();
+    w.init_resource::<crate::fish::Fishing>();
     w.insert_resource(crate::Saves { dir: std::env::temp_dir().join("voxel-unused"), save_now: false, import: None, import_go: false, frozen: false });
     w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), arenas: Vec::new(), peace: false, born_npcs: Vec::new(), wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: Vec::new(), ver: 0, shrines: Vec::new(), warp: None });
     let mut land = flat_world(1, 10);

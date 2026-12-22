@@ -1235,6 +1235,11 @@ fn dish_icon(d: &crate::farm::Dish) -> Icon {
                 }
             }
         }
+        "fish" => {
+            // 烤魚:長盤子上一整條,身上幾道焦痕
+            disk(s, 7.5, 11.0, 7.4, 3.0, |dx, dy, _, _| if dx * dx + dy * dy > 0.6 { wd } else { w });
+            fish_body(s, 8.5, 2.2, |x, dy| if (4..10).contains(&x) && x % 3 == 0 { cd } else if dy < -0.2 { ch } else { c });
+        }
         "plate" => {
             disk(s, 7.5, 10.0, 7.0, 3.2, |dx, dy, _, _| if dx * dx + dy * dy > 0.6 { wd } else { w });
             disk(s, 7.5, 9.0, 4.2, 2.2, |dx, _, _, _| if dx < -0.3 { ch } else { c });
@@ -1362,6 +1367,75 @@ fn dish_icon(d: &crate::farm::Dish) -> Icon {
     })
 }
 
+/// 一條魚:頭朝左、尾巴朝右,中間在第 cy 列,ry 是半個身體高。col(x, dy):第 x 欄、離中間多遠(−1 背 … 1 肚子)的顏色
+fn fish_body(s: &mut Sprite, cy: f32, ry: f32, col: impl Fn(i32, f32) -> C) {
+    disk(s, 6.5, cy, 5.5, ry, |_, dy, x, _| col(x as i32, dy));
+    for (x, h) in [(11, 0.5), (12, 1.0), (13, 2.0), (14, 3.0)] {
+        for y in 0..16 {
+            let d = y as f32 - cy;
+            if d.abs() <= h {
+                s.set(x as f32, y as f32, col(x, (d / ry).clamp(-1.0, 1.0)));
+            }
+        }
+    }
+    s.set(3.0, cy - 0.6, [28.0, 28.0, 34.0]);
+}
+
+/// 釣到的魚:背深肚子淺;鰻魚、泥鰍是細長彎彎的一條,錦鯉有一塊一塊的斑
+fn fish_icon(k: usize) -> Icon {
+    let q = &crate::fish::FISH[k];
+    let [back, belly] = q.c;
+    let hi = shade_c(back, 1.25);
+    sprite(|s| match q.n {
+        "鰻魚" | "泥鰍" => {
+            let r = if q.n == "鰻魚" { 1.6 } else { 1.2 };
+            for i in 0..=60 {
+                let t = i as f32 / 60.0;
+                let (x, y) = (2.0 + t * 12.0, 8.0 + (t * 5.6).sin() * 3.2);
+                let r = r * (1.0 - t * 0.55);
+                s.set(x, y - r, back);
+                s.set(x, y, if t < 0.25 { hi } else { back });
+                s.set(x, y + r, belly);
+            }
+            s.set(3.0, 8.0, [240.0, 236.0, 200.0]);
+        }
+        "錦鯉" => fish_body(s, 8.0, 3.4, |x, dy| if matches!(x, 2..=4 | 7..=9 | 12) && dy < 0.45 { back } else { belly }),
+        n => {
+            // 香魚、公魚細一點
+            let ry = if matches!(n, "香魚" | "公魚") { 2.4 } else { 3.4 };
+            fish_body(s, 8.0, ry, |x, dy| {
+                if n == "山女魚" && dy.abs() < 0.35 && x % 3 == 1 {
+                    shade_c(back, 0.6)
+                } else if dy < -0.55 {
+                    hi
+                } else if dy < 0.15 {
+                    back
+                } else {
+                    belly
+                }
+            });
+        }
+    })
+}
+
+/// 釣竿:細長的竹竿,竿尖垂一條線,掛著紅白浮標
+fn rod_icon() -> Icon {
+    sprite(|s| {
+        for i in 0..12 {
+            let f = i as f32;
+            s.set(1.0 + f, 14.0 - f, if i % 4 == 3 { [128.0, 104.0, 48.0] } else { [196.0, 170.0, 92.0] });
+            if i < 4 {
+                s.set(2.0 + f, 14.0 - f, STICK_D);
+            }
+        }
+        for y in 3..9 {
+            s.set(13.0, y as f32, [226.0, 228.0, 224.0]);
+        }
+        s.set(13.0, 9.0, [244.0, 242.0, 236.0]);
+        s.set(13.0, 10.0, [212.0, 52.0, 42.0]);
+    })
+}
+
 /// 把種田的小圖都放進表裡
 fn farm_icons(m: &mut HashMap<Id, Icon>) {
     use crate::farm::{CROP_ITEM0, CROPS, DISH0, DISHES, SEED0};
@@ -1372,6 +1446,10 @@ fn farm_icons(m: &mut HashMap<Id, Icon>) {
     for (j, d) in DISHES.iter().enumerate() {
         m.insert(DISH0 + j as Id, dish_icon(d));
     }
+    for k in 0..crate::fish::FISH.len() {
+        m.insert(crate::fish::FISH0 + k as Id, fish_icon(k));
+    }
+    m.insert(items::ROD, rod_icon());
 }
 
 // ---- 寵物(第 6 段):蛋、雞蛋牛奶蜂蜜松茸、每種動物的側面小圖 ----

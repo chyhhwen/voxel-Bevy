@@ -12,12 +12,13 @@ use crate::theme;
 
 
 /// 一定買得到的東西 [編號, 價錢](藍圖接在後面,種子看發現了哪些)
-const SHOP: [(Id, u32); 17] = [
+const SHOP: [(Id, u32); 18] = [
     (150, 20),
     (152, 150),
     (160, 30),
     (161, 40),
     (163, 12),
+    (items::ROD, 30),
     (block::SPRINK as Id, 160),
     (block::SPRINK2 as Id, 480),
     (block::BED as Id, 80),

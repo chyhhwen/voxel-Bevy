@@ -27,7 +27,7 @@ use item::{drops, dropview, gear, items, market, tools, wings};
 use mob::{mobs, mobview, people, pets};
 use net::{mp, rtc};
 use place::{arena, build, dungeon, shrine, sites};
-use play::{act, creative, farm, fx, jobs, prog, rpg, tutorial, village, walk};
+use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
 use sky::{daynight, weather};
 use storage::{save, savegame, websave};
 use voxel::{block, chunks, edit, light, mesh, path, physics, terrain, ward, world};
@@ -464,9 +464,10 @@ fn main() {
         .add_systems(Update, theme::bright)
         .add_systems(PostUpdate, typein::ime_spot.after(bevy::ui::UiSystems::Layout))
         .init_resource::<HandLamps>()
+        .init_resource::<fish::Fishing>()
         .add_systems(PreUpdate, wings::cam_restore)
         .add_systems(PostUpdate, wings::cam_apply.before(bevy::transform::TransformSystems::Propagate))
-        .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup, weather::setup))
+        .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup, fish::setup, weather::setup))
         .add_systems(
             Update,
             (
@@ -474,7 +475,7 @@ fn main() {
                 title::tick.run_if(not(playing)),
                 (netui::typing, grab_cursor, petui::type_name, bind::capture, ui::keys, ui::panel_mouse, view::drag, look).chain().run_if(playing),
                 (stream_chunks, daynight::hand_lamps, clock).chain(),
-                (movement, interact, jobs::cast, combat_ui).chain().run_if(playing),
+                (movement, interact, fish::tick, jobs::cast, combat_ui).chain().run_if(playing),
                 simulate,
                 (farming, tick_drops, mp::system, mobview::sync, dropview::sync).chain().run_if(playing),
                 (people::sync, start_meshing, finish_meshing).chain(),
@@ -489,6 +490,7 @@ fn main() {
                     minimap::draw,
                     jobs::draw_fx,
                     fx::draw_wards,
+                    fish::draw,
                     jobs::hud,
                     weather::update,
                     autosave,

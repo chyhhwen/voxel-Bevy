@@ -24,7 +24,7 @@ pub(crate) fn screenshot_and_quit(
     mut posed: Local<bool>,
     (mut shots, mut last_shot): (Local<u32>, Local<f32>),
     mut crowd: Local<Option<(Vec3, Vec3, Vec3, f32)>>,
-    mut vt: ResMut<Time<Virtual>>,
+    (mut vt, mut fishing): (ResMut<Time<Virtual>>, ResMut<fish::Fishing>),
 ) {
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
     let (mut me, tf) = me.into_inner();
@@ -372,6 +372,36 @@ pub(crate) fn screenshot_and_quit(
                     g.world.set(x, y + 1, z, block::NAIL);
                 }
             }
+            // fish:面前挖一個三格深的池子,手上拿釣竿、線已經拋出去;fishbite:魚正咬著
+            if want.split(',').any(|x| x == "fish" || x == "fishbite") {
+                let p = me.body.pos.map(|v| v.floor() as i32);
+                let l = look[0].hypot(look[2]).max(1e-6);
+                let (fx, fz) = ((look[0] / l).round() as i32, (look[2] / l).round() as i32);
+                for f in 2..=13 {
+                    for r in -6..=6i32 {
+                        let (x, z) = (p[0] + fx * f - fz * r, p[2] + fz * f + fx * r);
+                        let edge = f == 2 || f == 13 || r.abs() == 6;
+                        for y in p[1] - 5..p[1] + 6 {
+                            let b = if y >= p[1] {
+                                block::AIR
+                            } else if edge || y == p[1] - 5 {
+                                block::GRASS
+                            } else if y == p[1] - 1 {
+                                block::AIR
+                            } else {
+                                block::WATER
+                            };
+                            g.world.set(x, y, z, b);
+                        }
+                    }
+                }
+                let sel = inv.sel;
+                inv.bag.s[sel] = Slot::new(items::ROD, 1);
+                for k in 0..fish::FISH.len() as Id {
+                    inv.bag.give(fish::FISH0 + k, 1 + k, 0);
+                }
+                inv.dirty = true;
+            }
             // shrine:面前和左右遠一點各擺一座祠;shrines:再打開面前那座的清單
             if want.split(',').any(|x| x == "shrine" || x == "shrines") {
                 let p = me.body.pos;
@@ -535,6 +565,15 @@ pub(crate) fn screenshot_and_quit(
                 let look = tf.forward().to_array();
                 jobs::cast_now(&mut g, &mut inv, &mut me, look, i.min(1));
             }
+        }
+        // 線在面前 6 格的水上:fish 只放一次(20 秒後才會上鉤),fishbite 每幀都放回去,一直咬著
+        let bite = want.split(',').any(|x| x == "fishbite");
+        if bite || (!*posed && want.split(',').any(|x| x == "fish")) {
+            *posed = true;
+            let p = me.body.pos;
+            let l = look[0].hypot(look[2]).max(1e-6);
+            let at = [p[0] + look[0] / l * 6.0, p[1].floor() - 2.0 + mesh::WATER_Y, p[2] + look[2] / l * 6.0];
+            fishing.line = Some(fish::Line::still(at, bite));
         }
         if want.contains("mine")
             && let Some(h) = &hit

@@ -6,7 +6,7 @@ use bevy::prelude::*;
 
 use crate::block::*;
 use crate::farm::{CROP_ITEM0, CROPS, DISH0, DISHES, SEED0};
-use crate::gear;
+use crate::{fish, gear};
 use crate::items::{self, BOSS_N, BOSS0, BP_LIST, BP0, GENTLE, Id, STEEP};
 use crate::pets;
 use crate::ui::{Hit, Icons, Inv, UiFont, icon};
@@ -25,7 +25,7 @@ pub fn catalog() -> Vec<(&'static str, Vec<Id>)> {
         }),
         ("藍圖", (0..BP_LIST.len()).map(|k| BP0 + k as Id).collect()),
         ("裝置", b(&[SPRINK, SPRINK2, BED, CHEST0, SHRINE, NAIL])),
-        ("工具", vec![110, 111, 112, 113, 130, 131, 132, 140, 141, 142]),
+        ("工具", vec![110, 111, 112, 113, 130, 131, 132, 140, 141, 142, items::ROD]),
         ("武器", vec![120, 121, 122, 123, 100, 101, items::STAFF]),
         ("裝備", gear::all()),
         ("翅膀", (0..crate::wings::TIERS.len()).map(|t| crate::wings::WING0 + t as Id).collect()),
@@ -37,6 +37,7 @@ pub fn catalog() -> Vec<(&'static str, Vec<Id>)> {
         ("材料", vec![103, 104, 105, 106, 102, 850, 851, 852, 853, 854]),
         ("種子", (0..CROPS.len()).map(|c| SEED0 + c as Id).collect()),
         ("作物", (0..CROPS.len()).map(|c| CROP_ITEM0 + c as Id).collect()),
+        ("魚", (0..fish::FISH.len()).map(|k| fish::FISH0 + k as Id).collect()),
         ("料理", (0..DISHES.len()).map(|j| DISH0 + j as Id).collect()),
         ("寵物", {
             let mut v = b(&[EGG, EGG + 1, EGG3]);

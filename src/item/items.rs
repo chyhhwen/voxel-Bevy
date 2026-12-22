@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use crate::block::*;
-use crate::{farm, gear};
+use crate::{farm, fish, gear};
 
 pub type Id = u16;
 
@@ -24,6 +24,8 @@ pub const BUCKET: Id = 161;
 pub const WATER_BUCKET: Id = 162;
 pub const FERT: Id = 163;
 pub const LAVA_BUCKET: Id = 164;
+/// 釣竿(fish.rs)
+pub const ROD: Id = 165;
 /// 各區域怪物掉的素材(850 + 區域):破傘紙、天狗羽、砂丘琥珀、熔岩核心、寒冰結晶
 pub const MAT0: Id = 850;
 /// 錫杖(陰陽師)、技能書(四本,順序:武士、弓手、陰陽師、式神使)、修練卷軸
@@ -183,6 +185,10 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     it.insert(WATER_BUCKET, m("裝水的銅壺", 1, 0));
     it.insert(FERT, m("肥料", 0, 4));
     it.insert(LAVA_BUCKET, m("裝岩漿的銅壺", 1, 0));
+    it.insert(ROD, m("釣竿", 1, 0));
+    for (k, q) in fish::FISH.iter().enumerate() {
+        it.insert(fish::FISH0 + k as Id, m(q.n, 0, q.p));
+    }
     for (k, (name, sell)) in MATS.iter().enumerate() {
         it.insert(MAT0 + k as Id, m(name, 0, *sell));
     }
@@ -250,7 +256,7 @@ pub fn max_stack(id: Id) -> u16 {
 /// 畫面右下角會畫出來的手上東西:只有武器和工具(方塊、素材、食物都不畫)
 pub fn in_hand(id: Id) -> bool {
     let i = info(id);
-    i.tool.is_some() || i.bow || i.dmg > 0 || matches!(id, CAN | BUCKET | WATER_BUCKET | LAVA_BUCKET) || crate::tools::of(id).is_some()
+    i.tool.is_some() || i.bow || i.dmg > 0 || matches!(id, CAN | BUCKET | WATER_BUCKET | LAVA_BUCKET | ROD) || crate::tools::of(id).is_some()
 }
 /// 拿在手上照亮幾格(0 = 不會亮)。只是看得清楚,不會擋怪物出生,也不會幫作物照光:那要放在地上
 pub fn hand_light(id: Id) -> f32 {
@@ -529,6 +535,7 @@ pub static RECIPES: LazyLock<Vec<Recipe>> = LazyLock::new(|| {
         r(&[(stone, 4), (torch, 1)], (TOURO as Id, 1)),
         r(&[(stone, 4), (wood, 2), (IRON_INGOT, 1)], (SHRINE as Id, 1)),
         r(&[(IRON_INGOT, 1), (DARK_CORE, 1)], (NAIL as Id, 4)),
+        r(&[(BAMBOO as Id, 2), (IRON_INGOT, 1)], (ROD, 1)),
         // 職業(第 4 段)
         r(&[(STICK, 2), (COAL_ITEM, 1)], (STAFF, 1)),
         r(&[(IRON_INGOT, 3), (plank, 4)], (BOOK0, 1)),
@@ -787,6 +794,7 @@ fn how0(id: Id) -> String {
         LAVA_BUCKET => "右鍵把岩漿倒出來(碰到水變成火山岩)",
         WATER_BUCKET => "右鍵把水倒出來(稻米、甘蔗、芋頭要種在水旁邊)",
         FERT => "對耕地右鍵施肥,作物長快 50%",
+        ROD => "對著水右鍵拋竿(水要兩格深);浮標往下沉時再按一次收竿。下雨時比較快上鉤",
         BOW => "右鍵射箭(背包裡要有箭)",
         ARROW => "弓的箭,用木頭做",
         DARK_CORE => "怪物掉的,可以做竹燈籠和肥料",
@@ -829,6 +837,9 @@ fn how0(id: Id) -> String {
     }
     if (crate::pets::ITEM_EGG..=crate::pets::ITEM_TRUFFLE).contains(&id) {
         return "料理材料,也可以賣錢".into();
+    }
+    if let Some(k) = fish::fish_of(id) {
+        return fish::how(k);
     }
     if (22..=24).contains(&id) {
         return "放在地上會孵出寵物,旁邊放竹燈籠孵得快一倍".into();

@@ -1,4 +1,4 @@
-//! 種田:32 種作物、耕地、澆水、施肥、季節、雜交、收成、25 道料理和吃了的效果。
+//! 種田:32 種作物、耕地、澆水、施肥、季節、雜交、收成、料理和吃了的效果。
 //! 照網頁版的 CROPS / DISHES / growInfo / tickFarm / tryBreed / till / plant / waterAt / fertilize / harvest /
 //! breakFarmBlock / eat / cookDish 搬過來。不依賴 Bevy,`cargo test` 測得到。
 //!
@@ -125,7 +125,7 @@ pub const CROPS: [Crop; 32] = [
     Crop { n: "星光果", arch: Arch::Star, ic: "star", s: 2, g: 16.0, r: 0.0, w: false, p: 400, sd: 200, a: 26, b: 27, f: [255.0, 228.0, 90.0], l: [70.0, 138.0, 50.0], x: None, glow: true, tall: false, big: false },
     Crop { n: "月光花", arch: Arch::Flower, ic: "moon", s: 12, g: 14.0, r: 0.0, w: false, p: 350, sd: 175, a: 28, b: 24, f: [140.0, 204.0, 255.0], l: [70.0, 138.0, 50.0], x: None, glow: true, tall: false, big: false },
 ];
-pub const DISHES: [Dish; 33] = [
+pub const DISHES: [Dish; 37] = [
     Dish { n: "麵包", i: &[(0, 3)], heal: 4, p: 30, fx: &[], ic: "bread", col: [214.0, 160.0, 90.0] },
     Dish { n: "烤馬鈴薯", i: &[(2, 2)], heal: 5, p: 28, fx: &[], ic: "plate", col: [206.0, 160.0, 90.0] },
     Dish { n: "白飯", i: &[(6, 2)], heal: 5, p: 30, fx: &[], ic: "bowl", col: [246.0, 244.0, 236.0] },
@@ -160,6 +160,11 @@ pub const DISHES: [Dish; 33] = [
     Dish { n: "蜂蜜水", i: &[(502, 1)], heal: 4, p: 45, fx: &[(Fx::Breed, 180.0)], ic: "cup", col: [242.0, 186.0, 60.0] },
     Dish { n: "蜂蜜蛋糕", i: &[(0, 2), (500, 1), (502, 1)], heal: 12, p: 170, fx: &[(Fx::Yield, 300.0)], ic: "cake", col: [236.0, 172.0, 60.0] },
     Dish { n: "松茸飯", i: &[(6, 2), (503, 1)], heal: 14, p: 280, fx: &[(Fx::Dig, 300.0), (Fx::Yield, 300.0)], ic: "bowl", col: [214.0, 190.0, 150.0] },
+    // 釣到的魚(編號 520 起,fish.rs)
+    Dish { n: "烤鯽魚", i: &[(520, 1)], heal: 4, p: 14, fx: &[], ic: "fish", col: [196.0, 146.0, 88.0] },
+    Dish { n: "鹽烤香魚", i: &[(524, 1)], heal: 6, p: 38, fx: &[(Fx::Run, 90.0)], ic: "fish", col: [206.0, 176.0, 104.0] },
+    Dish { n: "鮭魚飯糰", i: &[(6, 2), (525, 1)], heal: 10, p: 75, fx: &[(Fx::Dig, 180.0)], ic: "onigiri", col: [236.0, 140.0, 110.0] },
+    Dish { n: "鰻魚飯", i: &[(6, 2), (527, 1), (14, 1)], heal: 14, p: 110, fx: &[(Fx::Hp, 300.0), (Fx::Night, 180.0)], ic: "bowl", col: [142.0, 82.0, 40.0] },
 ];
 
 pub fn seed_crop(id: Id) -> Option<usize> {

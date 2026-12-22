@@ -339,7 +339,8 @@ fn bamboo(cx: &mut Ctx, x: i32, y: i32, z: i32) {
     }
 }
 
-const WATER_Y: f32 = 0.875;
+/// 水面在那一格的多高
+pub const WATER_Y: f32 = 0.875;
 
 fn liquid(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
     let p = cx.p;
