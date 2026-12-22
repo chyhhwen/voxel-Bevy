@@ -672,6 +672,8 @@ fn setup(
     for a in &arenas {
         plan[a.r] = None;
     }
+    // 黃泉的祭壇照種子算,不在存檔裡
+    let arenas: Vec<arena::Arena> = arenas.into_iter().chain(arena::yomi(&terrain_gen0)).collect();
     let villages = sites0.villages.clone();
     let shrines = save::load_text(&dir, "shrines.txt").map(|t| shrine::from_text(&t)).unwrap_or_default();
     commands.insert_resource(sites0);

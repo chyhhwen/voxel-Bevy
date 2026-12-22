@@ -1,10 +1,12 @@
 //! Boss 的場地:每個地區一座圓形石台,正中間一座祭壇,朝村子那道門上一座鳥居。拿那一區的召喚石站在祭壇旁邊右鍵,
 //! Boss 才會出來(在石台上)。第一次有人走近預定的地方時才蓋(sites.rs),存在 arenas.txt。
 //! 只蓋在沒動過的地上;都是普通方塊,所以網頁版和連線的人看到的一樣。
+//!
+//! 第六座在黃泉(YOMI,地底最深處,整個世界一座):跟洞穴、湖一樣照種子直接生在地形裡(yomi_hall),不用存、不用傳。
 
 use crate::block::*;
-use crate::terrain::{Gen, OFF, REGION_NAMES, WATER_LVL};
-use crate::world::{CH, World};
+use crate::terrain::{Gen, OFF, REGION_NAMES, WATER_LVL, YOMI_R, YOMI_Y};
+use crate::world::{CH, CW, Chunk, World};
 
 /// 石台半徑(格)
 pub const R: i32 = 10;
@@ -14,6 +16,81 @@ pub const NEAR: f32 = 4.5;
 pub const LEASH: f32 = R as f32 - 1.0;
 /// 石台上沒有人時,Boss 每秒回最大血量的這麼多(0.03 = 約 33 秒回滿)
 pub const HEAL: f32 = 0.03;
+
+/// 黃泉的 Boss 和祭壇的編號(接在五個地區後面)
+pub const YOMI: usize = 5;
+
+/// 這座祭壇在哪一區
+pub fn place(r: usize) -> &'static str {
+    REGION_NAMES.get(r).copied().unwrap_or("黃泉")
+}
+
+/// 黃泉的祭壇(照種子算的)
+pub fn yomi(tg: &Gen) -> Option<Arena> {
+    tg.yomi().map(|y| y.hall).map(|[x, z]| Arena { r: YOMI, a: [x, YOMI_Y + 2, z] })
+}
+
+/// 黃泉的大廳:圓頂的大洞,中間一座石台(跟地面上的一樣大)和祭壇,外面圍一圈水(三途川),
+/// 四座紅橋、橋頭各一座鳥居。(ox, oz):這個區塊的角落離大廳中心多遠
+pub fn yomi_hall(c: &mut Chunk, ox: i32, oz: i32) {
+    let f = YOMI_Y;
+    let pillar = |dx: i32, dz: i32| {
+        (0..8).any(|k| {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4 + std::f32::consts::FRAC_PI_8;
+            ((a.cos() * (R - 2) as f32).round() as i32, (a.sin() * (R - 2) as f32).round() as i32) == (dx, dz)
+        })
+    };
+    for lz in 0..CW {
+        for lx in 0..CW {
+            let (dx, dz) = (ox + lx, oz + lz);
+            let d = (dx as f32).hypot(dz as f32);
+            if d >= YOMI_R {
+                continue;
+            }
+            for y in f + 1..=f + 3 + (10.0 * (1.0 - (d / YOMI_R).powi(2)).sqrt()) as i32 {
+                c.set(lx, y, lz, AIR);
+            }
+            let (near, far) = (dx.abs().min(dz.abs()), dx.abs().max(dz.abs()));
+            let river = d > R as f32 + 0.5 && d < R as f32 + 2.5;
+            let floor = match () {
+                _ if river && near > 1 => WATER,
+                _ if river => LACQUER,
+                _ if d >= R as f32 + 2.5 => GRAVEL,
+                _ if (5.5..6.5).contains(&d) || d <= 2.5 => PAVING,
+                _ => BASALT,
+            };
+            c.set(lx, f, lz, floor);
+            for y in f - 2..f {
+                c.set(lx, y, lz, BASALT);
+            }
+            let mut col = |h: i32, b: u8| c.set(lx, f + h, lz, b);
+            if pillar(dx, dz) {
+                (1..=3).for_each(|h| col(h, BASALT));
+                col(4, TOURO);
+            }
+            if far <= 1 {
+                col(1, BASALT);
+                if near == 1 {
+                    col(2, TOURO);
+                }
+                if far == 0 {
+                    col(2, LACQUER);
+                    col(3, LACQUER);
+                }
+            }
+            // 鳥居:兩根柱子、一根橫的貫、上面一根、頂上的笠木
+            if far == R + 3 && near <= 3 {
+                if near == 2 {
+                    (1..=3).for_each(|h| col(h, LACQUER));
+                }
+                if near <= 2 {
+                    col(4, LACQUER);
+                }
+                col(5, SLAB_ROOF);
+            }
+        }
+    }
+}
 
 /// p 站在這座石台上:圍牆以內(站在牆上也算)、上下 6 格內
 pub fn on_arena(home: [f32; 3], p: [f32; 3]) -> bool {
@@ -53,14 +130,15 @@ pub fn from_json(v: &serde_json::Value) -> Vec<Arena> {
         .flatten()
         .filter_map(|e| {
             let v: Vec<i64> = e.as_array()?.iter().filter_map(|x| x.as_i64()).collect();
-            (v.len() == 4 && (0..5).contains(&v[0])).then(|| Arena { r: v[0] as usize, a: [v[1] as i32, v[2] as i32, v[3] as i32] })
+            (v.len() == 4 && (0..=YOMI as i64).contains(&v[0])).then(|| Arena { r: v[0] as usize, a: [v[1] as i32, v[2] as i32, v[3] as i32] })
         })
         .collect()
 }
 
+/// 存檔用(黃泉那座照種子算,不存)
 pub fn to_text(list: &[Arena]) -> String {
     let mut s = String::from("arena1\n");
-    for o in list {
+    for o in list.iter().filter(|o| o.r != YOMI) {
         s += &format!("{} {} {} {}\n", o.r, o.a[0], o.a[1], o.a[2]);
     }
     s
@@ -260,10 +338,10 @@ pub fn locked(list: &[Arena], [x, y, z]: [i32; 3]) -> bool {
 /// plan:還沒蓋好的場地會在哪(走近了才蓋)
 pub fn summon_at(list: &[Arena], plan: &[Option<[i32; 2]>; 5], r: usize, n: &str, p: [f32; 3]) -> Result<Option<[f32; 3]>, String> {
     let Some(o) = list.iter().find(|o| o.r == r) else {
-        return match plan[r] {
+        return match plan.get(r).copied().flatten() {
             Some([x, z]) => {
                 let (dx, dz) = (x as f32 - p[0], z as f32 - p[2]);
-                Err(format!("{n}要在{}的祭壇叫出來:往{}走約 {} 格", REGION_NAMES[r], dir8(dx, dz), dx.hypot(dz).round() as i32))
+                Err(format!("{n}要在{}的祭壇叫出來:往{}走約 {} 格", place(r), dir8(dx, dz), dx.hypot(dz).round() as i32))
             }
             None => Ok(None),
         };
@@ -274,10 +352,16 @@ pub fn summon_at(list: &[Arena], plan: &[Option<[i32; 2]>; 5], r: usize, n: &str
     if d <= NEAR && (p[1] - b[1]).abs() < 4.0 {
         return Ok(Some(b));
     }
-    if d <= R as f32 + 1.0 {
+    if d <= R as f32 + 1.0 && (p[1] - b[1]).abs() < 6.0 {
         return Err(format!("走到中間的祭壇旁邊再用({n}的召喚石)"));
     }
-    Err(format!("{n}要在{}的祭壇叫出來:往{}走約 {} 格(小地圖上的紅色記號)", REGION_NAMES[r], dir8(dx, dz), d.round() as i32))
+    if r == YOMI {
+        // 不在正上方就說往哪走;在旁邊就只差高度
+        let flat = dx.hypot(dz);
+        let go = if flat > R as f32 { format!("往{}走約 {} 格,", dir8(dx, dz), flat.round() as i32) } else { String::new() };
+        return Err(format!("{n}要在黃泉的祭壇叫出來:{go}在地底 y = {}(小地圖上的紅色記號,旁邊的鳥居是入口)", b[1] as i32));
+    }
+    Err(format!("{n}要在{}的祭壇叫出來:往{}走約 {} 格(小地圖上的紅色記號)", place(r), dir8(dx, dz), d.round() as i32))
 }
 
 /// 用召喚石:創造模式在哪裡都叫得出來(站在祭壇旁邊就照樣從石台出來),生存模式照 summon_at 的規則

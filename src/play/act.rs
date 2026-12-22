@@ -280,7 +280,7 @@ pub(crate) fn interact(
                 }
             };
             // 創造模式:哪一區都叫得出來
-            let here = if inv.creative { r } else { g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize };
+            let here = if inv.creative || r == arena::YOMI { r } else { g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize };
             let peace = g.story.peace;
             let Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut g;
             match mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_boss(world, r, here, peace, p, me.yaw + std::f32::consts::PI, home) {
@@ -550,9 +550,17 @@ pub(crate) fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::
             let v = [(g.rnd() - 0.5) * 4.0, 4.5, (g.rnd() - 0.5) * 4.0];
             g.drops.spawn(s, [p[0], p[1] + 1.0, p[2]], v, 0.8);
         };
-        let id = gear::id(2 + reg, (g.rnd() * 5.0) as usize % 5);
-        let gg = gear::roll(gear::Src::Boss, &mut || g.rnd());
-        at(g, Slot { id, n: 1, g: gg });
+        // 黃泉沒有自己的套裝:五區的隨便兩件,加一把冥府太刀
+        let yomi = reg == arena::YOMI;
+        for _ in 0..1 + yomi as usize {
+            let set = if yomi { (g.rnd() * 5.0) as usize % 5 } else { reg };
+            let id = gear::id(2 + set, (g.rnd() * 5.0) as usize % 5);
+            let gg = gear::roll(gear::Src::Boss, &mut || g.rnd());
+            at(g, Slot { id, n: 1, g: gg });
+        }
+        if yomi {
+            at(g, Slot::new(items::YOMI_SWORD, 1));
+        }
         at(g, Slot::new(items::MAT0 + reg as Id, 4));
         at(g, Slot::new(items::DARK_CORE, kd.core as u16));
         if let Some(b) = kd.boss {
@@ -560,7 +568,7 @@ pub(crate) fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::
         }
         g.story.boss_beaten |= 1 << reg;
         inv.notes.push(prog::Ev::Boss(reg));
-        inv.toast(format!("打倒了 {}!牠掉了一件裝備", kd.n));
+        inv.toast(if yomi { format!("打倒了 {}!牠掉了冥府太刀", kd.n) } else { format!("打倒了 {}!牠掉了一件裝備", kd.n) });
     }
     for p in out.gear {
         let reg = g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;

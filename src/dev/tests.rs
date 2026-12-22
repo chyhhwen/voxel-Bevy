@@ -1243,7 +1243,7 @@ fn deep_yokai_live_only_below_zero() {
         }
     }
     let e = env(&w, true, false, &dark);
-    let mut seen = [[0u32; 17]; 3];
+    let mut seen = [[0u32; KINDS.len()]; 3];
     for (i, f) in [16, -12, -40].into_iter().enumerate() {
         for s in 0..60 {
             let mut mm = Mobs::new(s * 77 + 5);
@@ -1259,12 +1259,78 @@ fn deep_yokai_live_only_below_zero() {
         }
     }
     println!("生出來的(0 以上、−12、−40):{seen:?}");
-    let of = |i: usize, reg: i8| (0..17).filter(|&k| KINDS[k].reg == reg).map(|k| seen[i][k]).sum::<u32>();
+    let of = |i: usize, reg: i8| (0..KINDS.len()).filter(|&k| KINDS[k].reg == reg).map(|k| seen[i][k]).sum::<u32>();
     assert!(of(0, YOMI) == 0 && of(0, 0) > 0, "0 以上照舊");
     for i in [1, 2] {
         assert!(of(i, 0) == 0 && of(i, -1) > 0 && of(i, YOMI) > of(i, -1), "地底的妖怪比較多");
     }
     assert!(seen[1][hag] == 0 && seen[2][hag] > 0);
+}
+
+/// 黃泉:找得到地方、從地面的洞口用走的走得到祭壇旁邊、水不會漏、祭壇完整;換種子也有
+#[test]
+fn yomi_hall_is_reachable_on_foot() {
+    use crate::arena;
+    for seed in [crate::SEED, SEED, 777] {
+        let t0 = std::time::Instant::now();
+        let g = terrain::Gen::new(seed);
+        let o = arena::yomi(&g).expect("找得到黃泉");
+        let find = t0.elapsed().as_secs_f32() * 1000.0;
+        let [ax, ay, az] = o.a;
+        let w = area(&g, ax, az, 130);
+        assert_eq!((w.get(ax, ay, az), w.get(ax, ay + 1, az), w.get(ax + 1, ay, az + 1)), (LACQUER, LACQUER, TOURO));
+        assert!(arena::locked(&[o], o.a));
+        // 水的旁邊和底下不是水就是實心的
+        let mut water = 0;
+        for x in ax - 16..=ax + 16 {
+            for z in az - 16..=az + 16 {
+                if w.get(x, terrain::YOMI_Y, z) == WATER && (x - ax).pow(2) + (z - az).pow(2) < 200 {
+                    water += 1;
+                    for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+                        let b = w.get(x + dx, terrain::YOMI_Y + dy, z + dz);
+                        assert!(b == WATER || solid(b), "水會漏:{b}");
+                    }
+                }
+            }
+        }
+        // 從坡道外面的地面開始走(一次上下 1 格,所以也走得回來)
+        let ok = |x: i32, y: i32, z: i32| solid(w.get(x, y - 1, z)) && !solid(w.get(x, y, z)) && !solid(w.get(x, y + 1, z)) && !is_liquid(w.get(x, y, z));
+        let mut start = vec![];
+        let cp = g.yomi().unwrap().cp;
+        let (x, z) = (cp.0 * CW, cp.1 * CW);
+        let (x0, z0) = (x, z);
+        start.push((x, g.height_g(x + terrain::OFF, z + terrain::OFF) + 1, z));
+        let mut dist: std::collections::HashMap<(i32, i32, i32), u32> = start.iter().map(|&p| (p, 0)).collect();
+        let mut q: std::collections::VecDeque<_> = start.into();
+        let mut got = None;
+        while let Some(p) = q.pop_front() {
+            let (x, y, z) = p;
+            if (x - ax).abs() <= 2 && (z - az).abs() <= 2 && y == terrain::YOMI_Y + 1 {
+                got = Some(dist[&p]);
+                break;
+            }
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                for dy in [1, 0, -1] {
+                    let n = (x + dx, y + dy, z + dz);
+                    let head = match dy {
+                        1 => !solid(w.get(x, y + 2, z)),
+                        -1 => !solid(w.get(n.0, y + 1, n.2)),
+                        _ => true,
+                    };
+                    // 地面上只在坡道附近走
+                    if n.1 > 0 && ((n.0 - x0 - 8).abs() > 12 || (n.2 - z0 - 8).abs() > 12) {
+                        continue;
+                    }
+                    if head && ok(n.0, n.1, n.2) && !dist.contains_key(&n) {
+                        dist.insert(n, dist[&p] + 1);
+                        q.push_back(n);
+                    }
+                }
+            }
+        }
+        println!("種子 {seed}:黃泉在 {:?}(離出生點 {:.0} 格),找了 {find:.0} ms,坡道在 {x0} {z0},水 {water} 格,從地面走 {got:?} 步", o.a, (ax as f32).hypot(az as f32));
+        assert!(water > 60 && got.is_some());
+    }
 }
 
 /// 真的地形裡,站在洞穴裡一分鐘(24 次)生得出幾隻
@@ -1344,6 +1410,70 @@ fn deep_yokai_tricks() {
         }
         assert_eq!(hp.web > 0.0, !creative);
     }
+}
+
+/// 餓者髑髏:骨刺先亮再刺,站著不動會中、走開就沒事;剩一半血叫骨武者;石台上才叫得出來
+#[test]
+fn gashadokuro_spikes_can_be_dodged() {
+    use crate::arena::{self, YOMI};
+    let w = flat_world(3, 10);
+    let e = env(&w, false, false, &dark);
+    let k = Mobs::boss_kind(YOMI);
+    assert_eq!((k, KINDS[k].n), (17, items::BOSS_N[YOMI]));
+    for dodge in [false, true] {
+        let mut mm = Mobs::new(7);
+        let mut m = mobs::Herd::alone(&mut mm);
+        let i = m.add(k, [8.5, 11.0, 20.5]);
+        m.list[i].home = Some([8.5, 11.0, 20.5]);
+        (m.list[i].sc, m.list[i].ck) = (0.0, 99.0);
+        let (mut me, mut hp) = (Player::new([8.5, 11.0, 8.5]), Health::with_hp(200, 200));
+        let (mut lit, mut hurt_at) = (0, None);
+        for s in 0..90 {
+            m.tick(&e, &mut me, &mut hp, 0.02, &mut Out::default());
+            m.list[0].sc = 9.0;
+            m.list[0].ck = 99.0;
+            if m.arrows.iter().any(|a| a.k == 6) {
+                lit += 1;
+                if dodge {
+                    // 往旁邊走,離每一根都遠一點
+                    let far = |p: [f32; 3], m: &mobs::Herd| m.arrows.iter().map(|a| (a.x - p[0]).hypot(a.z - p[2])).fold(9.0, f32::min);
+                    let best = (0..16).map(|q| (q as f32 / 16.0 * 6.283).sin_cos()).map(|(s, c)| [me.pos[0] + c * 0.08, 11.0, me.pos[2] + s * 0.08]).max_by(|a, b| far(*a, &m).total_cmp(&far(*b, &m))).unwrap();
+                    me.pos = best;
+                }
+            }
+            if hp.hp < 200 && hurt_at.is_none() {
+                hurt_at = Some(s as f32 * 0.02);
+            }
+        }
+        println!("骨刺亮了 {:.1} 秒;躲 = {dodge},第 {hurt_at:?} 秒受傷,剩 {}", lit as f32 * 0.02, hp.hp);
+        assert!((0.9..1.3).contains(&(lit as f32 * 0.02)));
+        assert_eq!(hp.hp < 200, !dodge);
+        assert!(m.arrows.is_empty(), "刺出來的骨刺會消失");
+    }
+    // 剩一半血:怒吼,之後會叫骨武者
+    let mut mm = Mobs::new(7);
+    let mut m = mobs::Herd::alone(&mut mm);
+    let i = m.add(k, [8.5, 11.0, 14.5]);
+    m.list[i].hp = m.list[i].mx / 2 - 1;
+    let (mut me, mut hp) = (Player::new([8.5, 11.0, 8.5]), Health::with_hp(9999, 9999));
+    for _ in 0..1000 {
+        m.tick(&e, &mut me, &mut hp, 0.02, &mut Out::default());
+    }
+    assert!(m.list.iter().any(|q| q.kind().n == "骨武者"));
+    // 召喚石:照種子算的祭壇,不在旁邊會說往哪走;存檔不寫它、連線會傳
+    let g = terrain::Gen::new(crate::SEED);
+    let o = arena::yomi(&g).unwrap();
+    let b = o.base();
+    let at = |p: [f32; 3]| arena::summon_at(&[o], &[None; 5], YOMI, items::BOSS_N[YOMI], p);
+    assert_eq!(at([b[0] + 2.0, b[1], b[2]]), Ok(Some(b)));
+    let far = at([0.5, 40.0, 0.5]).unwrap_err();
+    let above = at([b[0], 40.0, b[2]]).unwrap_err();
+    println!("{far}\n{above}");
+    assert!(far.contains("黃泉") && far.contains("走約") && !above.contains("走約"));
+    assert!(arena::from_text(&arena::to_text(&[o])).is_empty());
+    assert_eq!(arena::from_json(&serde_json::json!(arena::to_json(&[o]))), vec![o]);
+    let r = items::RECIPES.iter().find(|r| r.out.0 == items::BOSS0 + 5).expect("做得出召喚石");
+    println!("召喚石:{:?}", r.ins.iter().map(|i| format!("{} ×{}", items::name(i.0), i.1)).collect::<Vec<_>>());
 }
 
 // ---- 第 4 階段:職業技能 ----

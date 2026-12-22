@@ -39,7 +39,10 @@ pub const SCROLL: Id = 820;
 pub const SCROLL2: Id = 821;
 /// Boss 召喚石(860 + 區域):在那一區的祭壇旁邊右鍵叫出牠的 Boss(arena.rs)
 pub const BOSS0: Id = 860;
-pub const BOSS_N: [&str; 5] = ["大唐傘", "大天狗", "土蜘蛛", "輪入道", "雪女"];
+/// 前五個照地區,最後一個在黃泉
+pub const BOSS_N: [&str; 6] = ["大唐傘", "大天狗", "土蜘蛛", "輪入道", "雪女", "餓者髑髏"];
+/// 冥府太刀:只有餓者髑髏會掉
+pub const YOMI_SWORD: Id = 125;
 /// 怪物召喚符(只有一般怪物):右鍵叫出一隻。只在創造模式的目錄裡,做不出來也撿不到。
 /// 地面上的九種是 870–878;880 起是翅膀,所以後來加的(mobs::KINDS 14 起)從 886 接著排
 pub const MOB0: Id = 870;
@@ -191,6 +194,7 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
             it.insert(first + t as Id - 1, Info { name, st: 1, tool: Some((k, t)), spd, dmg, ..Default::default() });
         }
     }
+    it.insert(YOMI_SWORD, Info { name: "冥府太刀".into(), st: 1, sell: 600, tool: Some((Sword, 5)), spd: 10.5, dmg: 14, ..Default::default() });
     it.insert(CAN, m("澆水壺", 1, 0));
     it.insert(BUCKET, m("銅壺", 1, 0));
     it.insert(WATER_BUCKET, m("裝水的銅壺", 1, 0));
@@ -579,10 +583,12 @@ pub static RECIPES: LazyLock<Vec<Recipe>> = LazyLock::new(|| {
             v.push(r(ing, (gear::id(si, p), 1)));
         }
     }
-    // 召喚石:那區的素材和暗核(最難的兩隻再加一顆鑽石)
-    for k in 0..5u16 {
-        let mut ing = vec![(MAT0 + k, if k == 0 { 10 } else { 8 }), (DARK_CORE, [4, 6, 6, 8, 8][k as usize])];
-        if k >= 3 {
+    // 召喚石:那區的素材和暗核(最難的兩隻再加一顆鑽石,黃泉的加一顆緋緋色金)
+    for k in 0..6u16 {
+        let mut ing = vec![(MAT0 + k, if k == 0 { 10 } else { 8 }), (DARK_CORE, [4, 6, 6, 8, 8, 10][k as usize])];
+        if k == 5 {
+            ing.push((HIHI_ITEM, 1));
+        } else if k >= 3 {
             ing.push((DIAMOND_ITEM, 1));
         }
         v.push(r(&ing, (BOSS0 + k, 1)));
@@ -798,6 +804,7 @@ fn how0(id: Id) -> String {
                 "鎬:挖石頭和礦石,{}",
                 ["", "能挖石頭、煤礦", "也能挖銅礦", "也能挖翠玉礦", "也能挖緋緋色金礦", "什麼礦都能挖,最快"][t as usize]
             ),
+            Tool::Sword if id == YOMI_SWORD => format!("刀:打怪物,每下 {} 點傷害。做不出來,只有餓者髑髏會掉", it.dmg),
             Tool::Sword => format!("刀:打怪物,每下 {} 點傷害", it.dmg),
             Tool::Axe => "斧頭:砍木頭、木板很快".into(),
             Tool::Shovel => "鏟子:挖泥土、沙土、草地很快".into(),
@@ -871,13 +878,16 @@ fn how0(id: Id) -> String {
     }
     if (BOSS0..BOSS0 + BOSS_N.len() as Id).contains(&id) {
         let k = (id - BOSS0) as usize;
+        if k == crate::arena::YOMI {
+            return "拿著它右鍵會告訴你黃泉在哪(地底最深處);到那裡的祭壇旁邊右鍵叫出餓者髑髏".into();
+        }
         return format!("帶到{}的祭壇(小地圖上的紅色菱形),站在祭壇旁邊右鍵叫出{}", crate::terrain::REGION_NAMES[k], BOSS_N[k]);
     }
     if let Some(k) = mob_index(id) {
         return format!("右鍵在面前叫出一隻{}。叫出來的不怕太陽,創造模式的人也追(打不痛)", crate::mobs::KINDS[k].n);
     }
     if id == MAT0 + 5 {
-        return "地底 0 以下的骨武者、鬼火、黃泉醜女掉的素材,可以賣錢".into();
+        return "地底 0 以下的骨武者、鬼火、黃泉醜女掉的素材,可以做餓者髑髏召喚石,也可以賣錢".into();
     }
     if (MAT0..MAT0 + 5).contains(&id) {
         let k = (id - MAT0) as usize;

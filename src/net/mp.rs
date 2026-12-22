@@ -19,7 +19,7 @@ use crate::world::{CH, CW, Chunk, ChunkPos, World, Y0};
 use crate::{Game, Me};
 
 /// 連線的版本:不一樣就不讓連(訊息的意思可能變了)
-pub const VER: i64 = 20;
+pub const VER: i64 = 21;
 /// 一個房間最多幾個人(連房主)
 pub const MAX: usize = 8;
 /// 一則方塊變更最多幾格(訊息要小於 64 KB)
@@ -1563,7 +1563,7 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
                     Err(why) => Some(why),
                     Ok(home) => {
                         let p = home.unwrap_or(p);
-                        let here = if cr { r as usize } else { g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize };
+                        let here = if cr || r as usize == crate::arena::YOMI { r as usize } else { g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize };
                         let peace = g.story.peace;
                         let crate::Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut *g;
                         match crate::mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_boss(world, r as usize, here, peace, p, a, home) {
@@ -2364,10 +2364,11 @@ fn ent(net: &mut Net, g: &mut Game, m: &Value) {
             Some(a) => {
                 (a.x, a.y, a.z, a.vx, a.vy, a.vz) = (p[0], p[1], p[2], v[0], v[1], v[2]);
                 a.life = 4.0;
+                a.k = int(&r[7]).clamp(0, 7) as u8;
             }
             None => {
                 let mut a = crate::mobs::Arrow::new(p, v, 4.0, 0);
-                a.k = int(&r[7]).clamp(0, 5) as u8;
+                a.k = int(&r[7]).clamp(0, 7) as u8;
                 a.ghost = Some(hid);
                 herd.arrows.push(Held::New(a));
             }

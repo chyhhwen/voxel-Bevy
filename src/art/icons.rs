@@ -636,7 +636,7 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
     const TIER_C: [C; 6] = [[0.0; 3], [168.0, 128.0, 76.0], [140.0, 140.0, 140.0], [226.0, 226.0, 226.0], [96.0, 196.0, 138.0], [232.0, 84.0, 58.0]];
     for id in items::all() {
         if let Some((k, t)) = items::info(id).tool {
-            m.insert(id, tool_sprite(k, TIER_C[t as usize]));
+            m.insert(id, tool_sprite(k, if id == items::YOMI_SWORD { [104.0, 132.0, 214.0] } else { TIER_C[t as usize] }));
         }
     }
     m.insert(
@@ -844,7 +844,7 @@ fn art_icons(m: &mut HashMap<Id, Icon>) {
 }
 
 /// 各區的顏色(召喚石中間透出來的光):傘紙紅、天狗靛藍、砂丘金、火山橘、雪山冰藍
-const MAT_COL: [C; 5] = [[212.0, 72.0, 66.0], [88.0, 104.0, 190.0], [236.0, 164.0, 56.0], [255.0, 110.0, 32.0], [150.0, 214.0, 255.0]];
+const MAT_COL: [C; 6] = [[212.0, 72.0, 66.0], [88.0, 104.0, 190.0], [236.0, 164.0, 56.0], [255.0, 110.0, 32.0], [150.0, 214.0, 255.0], [96.0, 150.0, 255.0]];
 
 /// 網頁版 matIcon
 fn mat_icon(k: usize) -> Icon {
@@ -2057,8 +2057,10 @@ fn stage7_icons(m: &mut HashMap<Id, Icon>) {
     for k in crate::mobs::normals() {
         m.insert(items::mob_charm(k), mob_icon(&crate::mobs::KINDS[k]));
     }
-    for k in 0..5 {
+    for k in 0..items::BOSS_N.len() {
         m.insert(items::BOSS0 + k as Id, summon_icon(k));
+    }
+    for k in 0..5 {
         m.insert(items::BP0 + k as Id, blueprint_icon(k));
     }
 }

@@ -599,6 +599,50 @@ pub(crate) fn screenshot_and_quit(
                 jobs::cast_now(&mut g, &mut inv, &mut me, look, i.min(1));
             }
         }
+        // yomi:站在黃泉的祭壇旁邊,手上拿召喚石、背包有緋緋色金刀;yomiboss:從大廳邊看餓者髑髏,地上一半是還沒刺出來的骨刺;yomigate:站在坡道入口的鳥居前面
+        if !*posed
+            && let Some(gate) = want.split(',').find_map(|x| ["yomi", "yomigate", "yomiboss"].iter().position(|&k| k == x))
+            && let Some(q) = g.terrain.0.yomi()
+        {
+            let (cp, hall, posts) = (q.cp, q.hall, q.gate.0);
+            let (bx, bz) = ((cp.0 * CW) as f32, (cp.1 * CW) as f32);
+            if gate == 1 {
+                let (gx, gz) = ((posts[0].0 + posts[1].0) as f32 / 2.0 + 0.5, (posts[0].1 + posts[1].1) as f32 / 2.0 + 0.5);
+                // 坡道從鳥居往一邊下去:站在另一邊看過去
+                let first = q.path.iter().max_by_key(|p| p.1).copied().unwrap();
+                let (dx, dz) = (first.0 as f32 + 0.5 - gx, first.2 as f32 + 0.5 - gz);
+                let l = dx.hypot(dz).max(0.1);
+                let (px, pz) = (bx + gx - dx / l * 11.0, bz + gz - dz / l * 11.0);
+                let h = g.terrain.0.height_g(px.floor() as i32 + terrain::OFF, pz.floor() as i32 + terrain::OFF);
+                me.body.pos = [px, h as f32 + 4.0, pz];
+                me.body.flying = true;
+                (me.yaw, me.pitch) = ((-dx).atan2(-dz), -0.3);
+            } else {
+                me.body.pos = [hall[0] as f32 + 0.5, terrain::YOMI_Y as f32 + 1.0, hall[1] as f32 + if gate == 2 { 11.5 } else { 4.5 }];
+                (me.yaw, me.pitch) = (0.0, if gate == 2 { 0.12 } else { 0.05 });
+            }
+            me.body.g = 0.0;
+            if (-1..=1).all(|k| (-1..=1).all(|j| g.world.loaded(me.body.pos[0] as i32 + k * 16, me.body.pos[2] as i32 + j * 16))) {
+                *posed = true;
+                println!("黃泉 {hall:?},坡道 {cp:?},站在 {:?}", me.body.pos);
+                let sel = inv.sel;
+                inv.bag.s[sel] = Slot::new(items::BOSS0 + 5, 1);
+                inv.bag.s[(sel + 1) % 6] = Slot::new(124, 1);
+                if gate == 2 {
+                    let (x, y, z) = (hall[0] as f32 + 0.5, terrain::YOMI_Y as f32 + 1.0, hall[1] as f32 + 0.5);
+                    let mut herd = g.herd();
+                    let i = herd.add(mobs::Mobs::boss_kind(5), [x + 2.5, y, z - 4.0]);
+                    let m = &mut herd.list[i];
+                    (m.ck, m.sc, m.home) = (999.0, 999.0, Some([x, y, z]));
+                    for (k, (dx, dz)) in [(-2.5, 4.5), (-4.5, 6.0), (-0.5, 6.5), (-6.0, 3.0)].into_iter().enumerate() {
+                        let mut a = mobs::Arrow::new([x + dx, y + 0.02, z + dz], [0.0; 3], 999.0, 0);
+                        (a.mob, a.k) = (true, 6 + (k as u8 & 1));
+                        herd.arrows.push(mobs::Held::New(a));
+                    }
+                }
+            }
+            return;
+        }
         // lake:站在離出生點最近的地底湖岸邊,四周點上火把、線拋在水上;hole:站在最近的洞口外面;cave:站在那個洞口下面的洞穴裡,旁邊點火把。區塊還沒載入就先過去等
         if !*posed
             && let Some(cave) = want.split(',').find_map(|x| ["hole", "cave", "lake"].iter().position(|&k| k == x))

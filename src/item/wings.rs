@@ -93,7 +93,7 @@ pub fn ceil(w: &World, pos: [f32; 3], t: usize) -> f32 {
 pub fn no_fly(story: &crate::Story, p: [f32; 3]) -> bool {
     let arena = story.arenas.iter().any(|a| {
         let b = a.base();
-        (p[0] - b[0]).hypot(p[2] - b[2]) <= crate::arena::R as f32 + 2.0 && p[1] > b[1] - 8.0
+        (p[0] - b[0]).hypot(p[2] - b[2]) <= crate::arena::R as f32 + 2.0 && p[1] > b[1] - 8.0 && (a.r != crate::arena::YOMI || p[1] < b[1] + 14.0)
     });
     arena || story.dungeons.iter().any(|d| in_dungeon(d, p))
 }

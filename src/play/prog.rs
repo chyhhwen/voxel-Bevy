@@ -88,7 +88,7 @@ macro_rules! ach {
     };
 }
 
-pub const ACH: [Ach; 30] = [
+pub const ACH: [Ach; 31] = [
     ach!("out", "踏出草原", "走進草原以外的地區", |p, _| bits(p.reg & 30), |_| 1, 0),
     ach!("reg5", "五區走透透", "五個地區都去過", |p, _| bits(p.reg), |_| 5, 0),
     ach!("dun1", "地城探險", "走到一座地城最深處的寶箱房", |p, _| bits(p.dun), |_| 1, 0),
@@ -100,6 +100,7 @@ pub const ACH: [Ach; 30] = [
     ach!("kreg", "五區清道夫", "五個地區自己的怪各打倒一隻", |p, _| REG_MOBS.iter().filter(|&&k| p.kk.get(k).copied().unwrap_or(0) > 0).count() as u32, |_| 5, 1),
     ach!("b1", "王者之路", "打倒一隻 Boss", |p, _| bosses(p), |_| 1, 1),
     ach!("b5", "五王討伐", "五隻 Boss 都打倒過", |p, _| bosses(p), |_| 5, 1),
+    ach!("yomi", "黃泉歸來", "打倒黃泉的餓者髑髏", |p, _| p.kk.get(17).copied().unwrap_or(0), |_| 1, 1),
     ach!("h1", "第一次收成", "收成一次作物", |p, _| p.harv, |_| 1, 2),
     ach!("h200", "大豐收", "收成 200 次", |p, _| p.harv, |_| 200, 2),
     ach!("c16", "培育家", "這個世界發現 16 種作物", |_, c| c.crops, |_| 16, 2),

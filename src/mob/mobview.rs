@@ -1032,11 +1032,32 @@ pub struct MobLook {
     silk_mat: Handle<StandardMaterial>,
     wheel_mesh: Handle<Mesh>,
     wheel_mat: Handle<StandardMaterial>,
+    /// 餓者髑髏的骨刺
+    spike_mesh: Handle<Mesh>,
     /// 鬼火吐的藍火
     blue_mat: Handle<StandardMaterial>,
 }
 
 /// 火輪:外圈橘紅、裡圈黃的兩個八角方環。顏色畫在頂點上,朝前後的面亮、朝外和朝裡的面暗(不受光也看得出一面一面)
+/// 骨刺:一根一根往上縮的方塊,高 1(畫的時候再拉長、壓扁)
+fn spike_mesh() -> Mesh {
+    let mut b = Buf::default();
+    for (x, z, r, h) in [(0.0, 0.0, 0.3, 1.0f32), (-0.42, 0.2, 0.2, 0.62), (0.38, -0.3, 0.2, 0.7), (0.3, 0.42, 0.16, 0.5), (-0.3, -0.42, 0.18, 0.55)] {
+        for k in 0..4 {
+            let (r1, y0, y1) = (r * (1.0 - k as f32 * 0.24), h * k as f32 / 4.0, h * (k + 1) as f32 / 4.0);
+            let (lo, hi) = (Vec3::new(x - r1, y0, z - r1), Vec3::new(x + r1, y1, z + r1));
+            let c = mix([0.3, 0.62, 1.0], [0.93, 0.9, 0.78], (k as f32 / 2.0).min(1.0));
+            for d in 0..3 {
+                for s in [false, true] {
+                    let (q, n) = face_corners(lo, hi, d, s);
+                    b.quad(q, n, mul(c, shade(n)));
+                }
+            }
+        }
+    }
+    b.mesh().unwrap()
+}
+
 fn wheel_mesh() -> Mesh {
     let ring = |inner: f32, outer: f32, c: [f32; 3]| {
         let mut m = Torus::new(inner, outer).mesh().minor_resolution(4).major_resolution(8).build();
@@ -1077,6 +1098,7 @@ pub fn setup(
     look.arrow_mat = mats.add(StandardMaterial { base_color: Color::srgb_u8(0xd9, 0xd2, 0xc0), unlit: true, ..default() });
     look.fire_mesh = meshes.add(Cuboid::new(0.32, 0.32, 0.32));
     look.fire_mat = mats.add(StandardMaterial { base_color: Color::srgb(1.0, 0.62, 0.2), unlit: true, ..default() });
+    look.spike_mesh = meshes.add(spike_mesh());
     look.blue_mat = mats.add(StandardMaterial { base_color: Color::srgb(0.36, 0.76, 1.0), unlit: true, ..default() });
     look.silk_mesh = meshes.add(Cuboid::new(0.26, 0.26, 0.26));
     look.silk_mat = mats.add(StandardMaterial { base_color: Color::srgb_u8(0xf4, 0xf2, 0xea), unlit: true, ..default() });
@@ -1300,6 +1322,7 @@ pub fn sync(
             3 => (&ml.silk_mesh, &ml.silk_mat),
             4 => (&ml.wheel_mesh, &ml.wheel_mat),
             5 => (&ml.fire_mesh, &ml.blue_mat),
+            6 | 7 => (&ml.spike_mesh, &ml.wheel_mat),
             _ => (&ml.fire_mesh, &ml.fire_mat),
         };
         commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), Transform::from_xyz(a.x, a.y, a.z), Visibility::Hidden, ArrowView, a));
@@ -1383,7 +1406,17 @@ pub fn place(
     }
     for (a, mut t0, mut vis) in &mut arrow_q {
         let pos = Vec3::new(a.x, a.y, a.z);
-        if a.k == 4 {
+        if a.k >= 6 {
+            // 骨刺:先在地上攤平、一閃一閃(快刺出來時閃得更快),刺出來就拉高,最後縮回去
+            let s = if a.k == 6 {
+                let f = 0.5 + 0.5 * (t * if a.life < 0.4 { 40.0 } else { 16.0 }).sin();
+                Vec3::new(1.5 + 0.3 * f, 0.04, 1.5 + 0.3 * f)
+            } else {
+                Vec3::new(1.4, 2.4 * (a.life / 0.2).min(1.0), 1.4)
+            };
+            *t0 = Transform::from_translation(pos).with_scale(s);
+            *vis = Visibility::Visible;
+        } else if a.k == 4 {
             // 火輪:直立的環,朝前進方向滾
             let dir = Vec3::new(a.vx, 0.0, a.vz).normalize_or(Vec3::Z);
             let look = Transform::IDENTITY.looking_to(dir, Vec3::Y).rotation;

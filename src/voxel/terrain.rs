@@ -117,6 +117,8 @@ pub struct Gen {
     holes: Mutex<HashMap<ChunkPos, Option<Arc<Vec<Cell>>>>>,
     /// 每一格的地底湖(第一次用到才找)
     lake_at: Mutex<HashMap<(i32, i32), Option<Lake>>>,
+    /// 黃泉的大廳在哪(第一次用到才找)
+    yomi_at: OnceLock<Option<Yomi>>,
     /// Boss 場地在哪(洞口要避開,第一次用到才算)
     arenas: OnceLock<[Option<[i32; 2]>; 5]>,
 }
@@ -135,6 +137,21 @@ pub struct Lake {
     pub level: i32,
     /// 大洞的半徑(水大約到 0.72 倍)
     pub r: f32,
+}
+
+/// 黃泉:世界底下只有一座的大廳(半徑、地板那一格的 y),餓者髑髏在這裡
+pub const YOMI_R: f32 = 15.0;
+pub const YOMI_Y: i32 = -60;
+pub struct Yomi {
+    /// 大廳中心(世界座標 x, z)
+    pub hall: [i32; 2],
+    /// 坡道在哪個區塊、挖掉哪些格(區塊內座標)
+    pub cp: ChunkPos,
+    pub path: Arc<Vec<Cell>>,
+    /// 坡道入口的鳥居:兩根柱子站的格(區塊內 x, z)和橫梁的 y
+    pub gate: ([(i32, i32); 2], i32),
+    /// 從坡底往大廳的方向
+    u: (f32, f32),
 }
 
 /// 洞穴每 4 格算一次雜訊,中間用內插,比一格一格算快很多
@@ -168,6 +185,7 @@ impl Gen {
             holes: Mutex::new(HashMap::new()),
             lake_at: Mutex::new(HashMap::new()),
             arenas: OnceLock::new(),
+            yomi_at: OnceLock::new(),
         };
         // 網頁版:把 256×256 的原始高度排序,讓大約六分之一的地面在水面下
         let mut raw = Vec::with_capacity(256 * 256);
@@ -541,6 +559,37 @@ impl Gen {
         d * (0.84 + 0.32 * self.nf.at(x as f32 / 5.0 + 300.0, z as f32 / 5.0)) / l.r
     }
 
+    /// 黃泉:整個世界一座,離出生點最近、蓋得下的地方。一條繞圈的坡道(黃泉比良坂)從地面通到最底下,
+    /// 坡底一條短短的通道接到大廳
+    pub fn yomi(&self) -> Option<&Yomi> {
+        self.yomi_at
+            .get_or_init(|| {
+                (7..64).find_map(|ring: i32| {
+                    let mut at: Vec<ChunkPos> = (-ring..=ring).flat_map(|b| (-ring..=ring).map(move |a| (a, b))).filter(|c| c.0.abs().max(c.1.abs()) == ring).collect();
+                    at.sort_by_key(|c| (c.0 * c.0 + c.1 * c.1, *c));
+                    at.into_iter().find_map(|cp| self.dig_yomi(cp))
+                })
+            })
+            .as_ref()
+    }
+    fn dig_yomi(&self, cp: ChunkPos) -> Option<Yomi> {
+        let near = |k: i32| (-k..=k).any(|b| (-k..=k).any(|a| self.hole((cp.0 + a, cp.1 + b)).is_some()));
+        let (mx, mz) = (cp.0 * CW + 8, cp.1 * CW + 8);
+        if near(1) || !self.lakes(mx, mz, 70).is_empty() {
+            return None;
+        }
+        let hs = self.hole_ground(cp)?;
+        let (path, u, gate) = self.spiral(cp, &hs, None)?;
+        // 大廳在坡底往外 34 格
+        let hall = [mx + (u.0 * 34.0).round() as i32, mz + (u.1 * 34.0).round() as i32];
+        // 大廳碰不到別的洞口的通道
+        let (hx, hz) = (hall[0].div_euclid(CW), hall[1].div_euclid(CW));
+        if (-2..=2).any(|b| (-2..=2).any(|a| self.hole((hx + a, hz + b)).is_some())) {
+            return None;
+        }
+        Some(Yomi { hall, cp, path: Arc::new(path), gate, u })
+    }
+
     /// 這個區塊的洞口:從地面繞圈往下走到洞穴的通道,回傳要挖掉的格(區塊內座標)。
     /// 整條都在同一個區塊裡,所以旁邊是加深以前存的區塊也不會被切一半
     pub fn hole(&self, cp: ChunkPos) -> Option<Arc<Vec<Cell>>> {
@@ -554,7 +603,23 @@ impl Gen {
         self.holes.lock().unwrap().insert(cp, h.clone());
         h
     }
+    /// 這個區塊要挖的坡道:洞口,或黃泉比良坂
+    pub fn shaft(&self, cp: ChunkPos) -> Option<Arc<Vec<Cell>>> {
+        match self.yomi() {
+            Some(y) if y.cp == cp => Some(y.path.clone()),
+            _ => self.hole(cp),
+        }
+    }
     fn dig_hole(&self, cp: ChunkPos) -> Option<Vec<Cell>> {
+        let hs = self.hole_ground(cp)?;
+        let mut cave = std::collections::HashSet::new();
+        self.caves(cp, |x, y, z| {
+            cave.insert((x, y, z));
+        });
+        self.spiral(cp, &hs, Some(&cave)).map(|s| s.0)
+    }
+    /// 這個區塊的地面適合挖洞口嗎(適合就回傳每一欄的高度)
+    fn hole_ground(&self, cp: ChunkPos) -> Option<[[i32; 16]; 16]> {
         // 離出生點、村子、地城、Boss 場地遠一點
         let (mx, mz) = ((cp.0 * CW + 8) as f32, (cp.1 * CW + 8) as f32);
         let arenas = self.arenas.get_or_init(|| sites::arena_targets(self));
@@ -575,11 +640,12 @@ impl Gen {
         if lo <= WATER_LVL + 1 || hi - lo > 6 || !self.pools(gx0, gz0).is_empty() {
             return None;
         }
-        let mut cave = std::collections::HashSet::new();
-        self.caves(cp, |x, y, z| {
-            cave.insert((x, y, z));
-        });
-        // 繞著區塊中間轉,每走兩格往下一格,碰到洞穴就停
+        Some(hs)
+    }
+    /// 繞著區塊中間轉、每走兩格往下一格的坡道。cave:碰到這些洞穴就停(碰不到就 None);沒給就一直到黃泉的地板。
+    /// 回傳挖掉的格、坡底往外的方向、入口鳥居
+    #[allow(clippy::type_complexity)]
+    fn spiral(&self, cp: ChunkPos, hs: &[[i32; 16]; 16], cave: Option<&std::collections::HashSet<Cell>>) -> Option<(Vec<Cell>, (f32, f32), ([(i32, i32); 2], i32))> {
         let r = |salt: u32| rand(cp.0, 1, cp.1, salt, self.seed);
         let (turn, spin) = (r(44) * std::f32::consts::TAU, if r(45) < 0.5 { 1.0 } else { -1.0 });
         let (big, wide) = (4.4f32, 1.9f32);
@@ -591,12 +657,17 @@ impl Gen {
         let top = hs[sz.round() as usize][sx.round() as usize] + 1;
         let mut out = std::collections::BTreeSet::new();
         let mut met = None;
-        for k in 0..400 {
+        let mut end = 0.0;
+        for k in 0..600 {
             let s = k as f32 * 0.5;
-            let y = top - (s / 2.0) as i32;
+            let mut y = top - (s / 2.0) as i32;
+            if cave.is_none() && y <= YOMI_Y + 1 {
+                (y, met) = (YOMI_Y + 1, met.or(Some(s)));
+            }
             if y < Y0 + 4 || met.is_some_and(|m| s > m + 2.0) {
                 break;
             }
+            end = s;
             let (px, pz) = at(s);
             for lz in 0..CW {
                 for lx in 0..CW {
@@ -608,14 +679,19 @@ impl Gen {
                     let up = if h - (y + 3) < 3 { h.max(y + 3) } else { y + 3 };
                     for yy in y..=up {
                         out.insert((lx, yy, lz));
-                        if met.is_none() && y < -10 && yy <= y + 1 && cave.contains(&(lx, yy, lz)) {
+                        if met.is_none() && y < -10 && yy <= y + 1 && cave.is_some_and(|c| c.contains(&(lx, yy, lz))) {
                             met = Some(s);
                         }
                     }
                 }
             }
         }
-        met.map(|_| out.into_iter().collect())
+        // 鳥居跨在入口上:一根在繞圈的裡面、一根在外面
+        let post = |r: f32| ((7.5 + r * turn.cos()).round() as i32, (7.5 + r * turn.sin()).round() as i32);
+        let posts = [post(big - 2.8), post(big + 2.8)];
+        let gate = (posts, posts.iter().map(|p| hs[p.1 as usize][p.0 as usize]).max()? + 5);
+        let a = turn + spin * end / big;
+        met.map(|_| (out.into_iter().collect(), (a.cos(), a.sin()), gate))
     }
 
     /// 影響這個區塊(網頁版座標)的池子
@@ -661,8 +737,14 @@ impl Gen {
         for &(lx, lz, level, ..) in &near {
             keep[lz as usize][lx as usize] = (level - LAKE_DEEP - 1, level);
         }
+        // 黃泉大廳的地板下面也不挖洞
+        let hall = self.yomi().map(|y| y.hall).filter(|h| (h[0] - wx - 8).abs() < 30 && (h[1] - wz - 8).abs() < 30);
+        let from = |x: i32, z: i32| hall.map_or(f32::MAX, |h| ((wx + x - h[0]) as f32).hypot((wz + z - h[1]) as f32));
         self.caves(cp, |x, y, z| {
             let (lo, hi) = keep[z as usize][x as usize];
+            if y <= YOMI_Y && from(x, z) < YOMI_R + 2.5 {
+                return;
+            }
             if hi == 0 || !(lo..=hi).contains(&y) {
                 c.set(x, y, z, AIR);
             }
@@ -679,10 +761,39 @@ impl Gen {
                 }
             }
         }
-        for &(x, y, z) in self.hole(cp).iter().flat_map(|h| h.iter()).filter(|p| p.1 < 0) {
+        for &(x, y, z) in self.shaft(cp).iter().flat_map(|h| h.iter()).filter(|p| p.1 < 0) {
             c.set(x, y, z, AIR);
         }
+        if let Some(q) = self.yomi() {
+            self.slope_floor(q, cp, c, Y0..0);
+            // 坡底到大廳的通道:寬 3 格、高 4 格,石板地
+            for lz in 0..CW {
+                for lx in 0..CW {
+                    let (dx, dz) = ((wx + lx - q.cp.0 * CW - 8) as f32 + 0.5, (wz + lz - q.cp.1 * CW - 8) as f32 + 0.5);
+                    let (along, side) = (dx * q.u.0 + dz * q.u.1, dx * q.u.1 - dz * q.u.0);
+                    if (3.5..34.0 - YOMI_R + 1.5).contains(&along) && side.abs() < 1.7 {
+                        c.set(lx, YOMI_Y, lz, PAVING);
+                        (1..=4).for_each(|h| c.set(lx, YOMI_Y + h, lz, AIR));
+                    }
+                }
+            }
+        }
+        if let Some(h) = hall {
+            crate::arena::yomi_hall(c, wx - h[0], wz - h[1]);
+        }
         c.shallow = false;
+    }
+
+    /// 黃泉比良坂的地板鋪石板(洞穴從下面穿過去的地方也補起來)。只動高度在 ys 裡的
+    fn slope_floor(&self, q: &Yomi, cp: ChunkPos, c: &mut Chunk, ys: std::ops::Range<i32>) {
+        if q.cp != cp {
+            return;
+        }
+        for &(x, y, z) in q.path.iter().filter(|p| ys.contains(&(p.1 - 1))) {
+            if q.path.binary_search(&(x, y - 1, z)).is_err() {
+                c.set(x, y - 1, z, PAVING);
+            }
+        }
     }
 
     /// 生成一個區塊
@@ -754,14 +865,34 @@ impl Gen {
             }
         }
         // 洞口:挖開,頂上懸空的沙換成石頭才不會塌
-        for &(x, y, z) in self.hole(cp).iter().flat_map(|h| h.iter()).filter(|p| p.1 >= 0) {
+        for &(x, y, z) in self.shaft(cp).iter().flat_map(|h| h.iter()).filter(|p| p.1 >= 0) {
             c.set(x, y, z, AIR);
             if c.get(x, y + 1, z) == SAND {
                 c.set(x, y + 1, z, STONE);
             }
         }
+        if let Some(q) = self.yomi().filter(|q| q.cp == cp) {
+            self.slope_floor(q, cp, &mut c, 0..CH);
+            // 入口的朱紅鳥居
+            let ([p0, p1], top) = q.gate;
+            for (x, z) in [p0, p1] {
+                (hs[z as usize][x as usize] + 1..=top).for_each(|y| c.set(x, y, z, LACQUER));
+            }
+            let n = (p1.0 - p0.0).abs().max((p1.1 - p0.1).abs()) * 2;
+            for k in -2..=n + 2 {
+                let t = k as f32 / n as f32;
+                let at = |a: i32, b: i32| (a as f32 + (b - a) as f32 * t).round() as i32;
+                let (x, z) = (at(p0.0, p1.0), at(p0.1, p1.1));
+                if (0..CW).contains(&x) && (0..CW).contains(&z) {
+                    if (0..=n).contains(&k) {
+                        c.set(x, top - 1, z, LACQUER);
+                    }
+                    c.set(x, top + 1, z, SLAB_ROOF);
+                }
+            }
+        }
         // 有洞口的區塊不長樹,洞口才看得到
-        let holes: Vec<ChunkPos> = (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (cp.0 + dx, cp.1 + dz))).filter(|&p| self.hole(p).is_some()).collect();
+        let holes: Vec<ChunkPos> = (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (cp.0 + dx, cp.1 + dz))).filter(|&p| self.shaft(p).is_some()).collect();
         let bare = |gx: i32, gz: i32| holes.contains(&((gx - OFF).div_euclid(CW), (gz - OFF).div_euclid(CW)));
         // 樹:草原一叢一叢圓樹冠(春天一部分開櫻花)、森林是高高的杉木,中間一片片竹林、雪山零星幾棵雪松。
         // 範圍多看兩圈,隔壁區塊的樹冠才會長過來
