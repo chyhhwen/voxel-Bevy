@@ -178,6 +178,53 @@ fn village_kinds(seed: u32, cell: (i32, i32)) -> Vec<usize> {
     k
 }
 
+/// 起始村子叫什麼(每張地圖都一樣:主線的村民住在這裡)
+pub const HOME_NAME: &str = "櫻花村";
+const NAMES: [&str; 24] = [
+    "朝霧", "夕暮", "月見", "花見", "楓葉", "竹音", "雪見", "螢火", "青葉", "石燈", "鶴舞", "風鈴", "白鷺", "水車", "松風", "藤花", "梅香", "桔梗", "紅葉", "千鳥",
+    "夜雨", "星見", "麥浪", "柿子",
+];
+/// 村子的名字:k = 0 是起始村子,其他照蓋好的順序(villages.txt;房主送給客人的清單也是這個順序)。
+/// 每張地圖的順序不同,用完 24 個才會重複(後面加號碼)
+pub fn village_name(seed: u32, k: usize) -> String {
+    let Some(i) = k.checked_sub(1) else { return HOME_NAME.into() };
+    let n = NAMES.len();
+    // 跟 24 互質的間隔:24 個剛好各輪到一次
+    let step = [1, 5, 7, 11, 13, 17, 19, 23][(seed as usize / n) % 8];
+    let name = NAMES[(seed as usize % n + i % n * step) % n];
+    if i < n { format!("{name}村") } else { format!("{name}村 {}", i / n + 1) }
+}
+
+/// 村子的安全區跟著村子的清單走(客人的清單是房主送的);走進村子時說出名字
+pub fn zones(
+    mut world: bevy::prelude::ResMut<World>,
+    mut story: bevy::prelude::ResMut<crate::Story>,
+    mut inv: bevy::prelude::ResMut<crate::ui::Inv>,
+    terrain: bevy::prelude::Res<crate::Terrain>,
+    me: bevy::prelude::Single<&crate::Me>,
+) {
+    let mid = |v: &[i32; 3]| [v[0] as f32 + 0.5, v[2] as f32 + 0.5];
+    if world.safe.len() != story.villages.len() + 1 || !story.villages.iter().zip(&world.safe[1..]).all(|(v, s)| mid(v) == *s) {
+        world.safe = std::iter::once([0.5, 0.5]).chain(story.villages.iter().map(mid)).collect();
+        story.here = None;
+    }
+    // 面板開著(剛開始選職業)先不說,關掉了才看得到
+    if inv.open || !me.ready {
+        return;
+    }
+    let p = me.body.pos;
+    let far = |c: &[f32; 2]| (p[0] - c[0]).hypot(p[2] - c[1]);
+    // 站在邊上走來走去不會一直說:走遠一點才算離開
+    if story.here.is_some_and(|k| world.safe.get(k).is_some_and(|c| far(c) < crate::mobs::SAFE_R + 8.0)) {
+        return;
+    }
+    story.here = world.safe.iter().position(|c| far(c) < crate::mobs::SAFE_R);
+    if let Some(k) = story.here {
+        let n = village_name(terrain.0.seed, k);
+        inv.toast(if story.peace { n } else { format!("{n} · 村子裡怪物進不來") });
+    }
+}
+
 /// 蓋好的結果:記下什麼(村子 x, y, z 和蓋了哪幾棟 · 地城 · 場地;None = 找不到地方)
 #[derive(Clone, Debug)]
 pub enum Made {

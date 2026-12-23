@@ -970,14 +970,15 @@ pub fn body_hits(w: &World, x: f32, y: f32, z: f32, r: f32, ht: f32) -> bool {
 
 /// 一軸一軸走,撞牆就停(也停住被打飛);往下撞到就站上去。回傳橫的被牆擋掉多少
 /// (不能拿走了多遠去推算:離原點一千格以外 f32 的誤差就會被當成撞牆,在平地上亂跳)。
-/// 結界的線也過不去(Boss 除外),但不算撞牆:不會一直對著線跳
+/// 結界的線、村子的邊也過不去(Boss 除外),但不算撞牆:不會一直對著線跳
 fn body_move(w: &World, m: &mut Mob, dx: f32, dy: f32, dz: f32) -> f32 {
     let (r, ht) = (0.3, 1.6);
     let mut lost = 0.0;
-    let warded = m.kind().boss.is_none() && !w.wards.lines.is_empty();
+    let small = m.kind().boss.is_none();
+    let warded = small && !w.wards.lines.is_empty();
     let (x0, z0) = (m.x, m.z);
     m.x += dx;
-    if warded && w.wards.blocks([x0, z0], [m.x, z0], m.y) {
+    if warded && w.wards.blocks([x0, z0], [m.x, z0], m.y) || small && enters(w, [x0, m.y, z0], [m.x, m.y, z0]) {
         m.x = x0;
         m.kx = 0.0;
     } else if body_hits(w, m.x, m.y, m.z, r, ht) {
@@ -986,7 +987,7 @@ fn body_move(w: &World, m: &mut Mob, dx: f32, dy: f32, dz: f32) -> f32 {
         lost += dx.abs();
     }
     m.z += dz;
-    if warded && w.wards.blocks([m.x, z0], [m.x, m.z], m.y) {
+    if warded && w.wards.blocks([m.x, z0], [m.x, m.z], m.y) || small && enters(w, [m.x, m.y, z0], [m.x, m.y, m.z]) {
         m.z = z0;
         m.kz = 0.0;
     } else if body_hits(w, m.x, m.y, m.z, r, ht) {
@@ -1116,6 +1117,22 @@ pub fn underground(w: &World, x: i32, y: i32, z: i32) -> bool {
         k += 1;
     }
     n >= 3
+}
+
+/// 村子的安全區離村子中心幾格(最遠的房子都在裡面)
+pub const SAFE_R: f32 = 72.0;
+/// p(腳的位置)在哪個村子的地面上(world.safe 的第幾個)。底下的洞穴、地道不算,照樣有怪物
+pub fn safe_in(w: &World, p: [f32; 3]) -> Option<usize> {
+    let k = w.safe.iter().position(|c| (p[0] - c[0]).hypot(p[2] - c[1]) < SAFE_R)?;
+    (!underground(w, p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32)).then_some(k)
+}
+/// 村子裡:不生怪物,怪物走不進來,也不理村子裡的人(Boss 不管;自己叫出來的會追你)
+pub fn safe(w: &World, p: [f32; 3]) -> bool {
+    safe_in(w, p).is_some()
+}
+/// 這一步會不會從外面踩進村子
+pub fn enters(w: &World, from: [f32; 3], to: [f32; 3]) -> bool {
+    !w.safe.is_empty() && safe(w, to) && !safe(w, from)
 }
 
 /// 從這點往太陽看,有沒有不透光的方塊擋住
@@ -1397,8 +1414,9 @@ impl<'a> Herd<'a> {
             if in_sight(w, &self.st.eyes, [x as f32 + 0.5, y as f32, z as f32 + 0.5]) {
                 continue;
             }
-            // 結界裡面不會生怪物
-            if (env.no_spawn)(x as f32 + 0.5, y as f32, z as f32 + 0.5) || w.wards.inside([x as f32 + 0.5, z as f32 + 0.5], y as f32) {
+            // 結界、村子裡面不會生怪物
+            let at = [x as f32 + 0.5, y as f32, z as f32 + 0.5];
+            if (env.no_spawn)(at[0], at[1], at[2]) || w.wards.inside([at[0], at[2]], at[1]) || safe(w, at) {
                 continue;
             }
             // 0 以下是黃泉:地區的怪物不下來,換成地底專屬的
@@ -1729,7 +1747,10 @@ impl<'a> Herd<'a> {
     pub fn tick(&mut self, env: &Env, me: &mut Player, hp: &mut Health, h: f32, out: &mut Out) {
         let w = env.world;
         let me_ok = !hp.dead && !env.creative;
-        let flank = flank_slots(self.list.iter().map(|m| &**m), me_ok, me.pos, env.others, env.sight);
+        // 一般的怪物不理村子裡的人(位置當作無限遠,編號不變)
+        let calm = |p: &[f32; 3]| if safe(w, *p) { [f32::INFINITY; 3] } else { *p };
+        let (me_seen, seen) = (calm(&me.pos), env.others.iter().map(calm).collect::<Vec<_>>());
+        let flank = flank_slots(self.list.iter().map(|m| &**m), me_ok, me_seen, &seen, env.sight);
         // 叫出來的(Boss、召喚符)連創造模式的人也追。創造模式的客人排在 others 後面:編號超過 others,walk.rs 找不到人就不會扣血
         let all_others = [env.others, env.watchers].concat();
         // 閃電:3 格內、頭上沒東西擋的你和怪物都扣血
@@ -1760,6 +1781,12 @@ impl<'a> Herd<'a> {
             m.ck = (m.ck - h).max(0.0);
             m.at = (m.at - h).max(0.0);
             m.jc = (m.jc - h).max(0.0);
+            // 已經在村子裡的(村子剛蓋好、從洞裡跳出來):化成煙
+            if kd.boss.is_none() && !m.called && safe(w, [m.x, m.y, m.z]) {
+                out.puffs.push(Puff::new([m.x, m.y + 1.0, m.z], 0xd8d2e8, 12, 0.7, 1.8));
+                self.kill(i);
+                continue;
+            }
             if kd.boss.is_none() && !m.called && env.dayf > 0.5 && env.sun_el > 0.15 && !shadowed(w, [m.x, m.y + 1.7, m.z], env.sun) {
                 m.bn += h;
                 if m.bn > 1.6 {
@@ -1792,8 +1819,8 @@ impl<'a> Herd<'a> {
             knock_slow(m, h);
             let (px, pz) = (m.x, m.z);
             // 追最近的人(16 格內):你,或連線時一起玩的人(ti = Some(第幾個))
-            let (me_ok, others) = if kd.boss.is_some() || m.called { (!hp.dead, &all_others[..]) } else { (me_ok, env.others) };
-            let (ti, tp, d) = match pick_target(m, me_ok, me.pos, others, env.sight) {
+            let (me_ok, me_at, others) = if kd.boss.is_some() || m.called { (!hp.dead, me.pos, &all_others[..]) } else { (me_ok, me_seen, &seen[..]) };
+            let (ti, tp, d) = match pick_target(m, me_ok, me_at, others, env.sight) {
                 Some((t, p, d)) => (Some(t), p, d),
                 None => (None, me.pos, env.sight),
             };
@@ -1993,7 +2020,7 @@ impl<'a> Herd<'a> {
                         }
                         let a = self.rnd() * std::f32::consts::TAU;
                         let (x, y, z) = (mx_ + a.cos() * 2.2, my_ + 0.2, mz_ + a.sin() * 2.2);
-                        if !body_hits(w, x, y, z, 0.3, 1.6) && !w.wards.between([mx_, mz_], [x, z], my_) {
+                        if !body_hits(w, x, y, z, 0.3, 1.6) && !w.wards.between([mx_, mz_], [x, z], my_) && !safe(w, [x, y, z]) {
                             self.add(k, [x, y, z]);
                             out.puffs.push(Puff::new([x, y + 1.0, z], b.fx, 8, 0.8, 1.8));
                             n += 1;

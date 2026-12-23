@@ -48,12 +48,13 @@ pub fn cell_of(w: &World, p: [f32; 3]) -> Option<[i32; 3]> {
     (0..4).map(|k| y - k).find(|&yy| stand(w, x, yy, z)).map(|yy| [x, yy, z])
 }
 
-/// 從 a 走到 b 會不會被結界擋住。at:怪物真正的位置,起點 a 那格用它算(格子中心可能在線的另一邊);
-/// None = 不管結界(Boss)
+/// 從 a 走到 b 會不會被結界擋住、會不會踩進村子。at:怪物真正的位置,起點 a 那格用它算(格子中心可能在線的另一邊);
+/// None = 不管結界和村子(Boss)
 fn warded(w: &World, at: Option<[f32; 2]>, start: [i32; 3], a: [i32; 3], b: [i32; 3]) -> bool {
     let Some(at) = at else { return false };
     let mid = |c: [i32; 3]| [c[0] as f32 + 0.5, c[2] as f32 + 0.5];
-    w.wards.blocks(if a == start { at } else { mid(a) }, mid(b), b[1] as f32)
+    let (p, q) = (if a == start { at } else { mid(a) }, mid(b));
+    w.wards.blocks(p, q, b[1] as f32) || crate::mobs::enters(w, [p[0], a[1] as f32, p[1]], [q[0], b[1] as f32, q[1]])
 }
 
 fn key(c: [i32; 3]) -> i64 {
@@ -176,7 +177,7 @@ pub fn straight(w: &World, a: [i32; 3], b: [i32; 3]) -> bool {
     true
 }
 
-/// 直直走得過去嗎(每一步最多爬 1 格、掉 3 格,不碰岩漿、不跨過結界):可以就不用找路
+/// 直直走得過去嗎(每一步最多爬 1 格、掉 3 格,不碰岩漿、不跨過結界、不踩進村子):可以就不用找路
 pub fn direct(w: &World, a: [i32; 3], b: [f32; 3], at: Option<[f32; 2]>) -> bool {
     if at.is_some_and(|at| w.wards.blocks(at, [b[0], b[2]], a[1] as f32)) {
         return false;
@@ -191,6 +192,7 @@ pub fn direct(w: &World, a: [i32; 3], b: [f32; 3], at: Option<[f32; 2]>) -> bool
         if x == c[0] && z == c[2] {
             continue;
         }
+        let from = c;
         if (x - c[0]).abs() + (z - c[2]).abs() > 1 {
             // 斜著跨過格子角:兩條邊有一條走得過去就好
             let ok = [(x, c[2]), (c[0], z)].iter().find_map(|&(mx, mz)| {
@@ -206,6 +208,9 @@ pub fn direct(w: &World, a: [i32; 3], b: [f32; 3], at: Option<[f32; 2]>) -> bool
                 Some(y) => c = [x, y, z],
                 None => return false,
             }
+        }
+        if at.is_some() && crate::mobs::enters(w, from.map(|v| v as f32 + 0.5), c.map(|v| v as f32 + 0.5)) {
+            return false;
         }
     }
     true

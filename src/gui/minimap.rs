@@ -1,6 +1,6 @@
 //! 右上角的圓形小地圖(外面一圈黃銅羅盤,標 N E S W):你身邊 64 × 64 格(按 M 放大成 128 × 128),北邊朝上,一格 3 個像素。
 //! 地面顏色是那一格最上面方塊的材質平均色(草和葉子照季節、水越深越暗、耕地和作物看得出來),高的地方亮一點。
-//! 地面走一格只算新露出來的那一排,其他的每一幀輪流重算幾排(半秒一輪,看得到改過的地方);怪物(Boss 大一點、金色)、村民(❗ 黃、✓ 綠)、地城入口(紫)、你的寵物(白)和你
+//! 地面走一格只算新露出來的那一排,其他的每一幀輪流重算幾排(半秒一輪,看得到改過的地方);怪物(Boss 大一點、金色)、村民(❗ 黃、✓ 綠)、地城入口(紫)、你的寵物(白)、村子的安全區(淡黃虛線)和你
 //! 每 0.1 秒畫上去。照網頁版 drawMini / mapColour / mapNpcs 移過來。
 
 use bevy::asset::RenderAssetUsages;
@@ -247,6 +247,16 @@ pub fn draw(time: Res<Time>, world: Res<World>, clock: Res<crate::Clock>, mobs: 
             for dx in -4..=4 {
                 let edge = dx * dx == 16 || dz * dz == 16;
                 put(data, sx(cx) + dx as f32, (cz - z0 as f32) * PX as f32 + dz as f32, if edge { [185, 140, 255] } else { [20, 18, 28] });
+            }
+        }
+    }
+    // 村子的安全區:淡黃色的虛線,怪物進不來
+    for c in &world.safe {
+        for k in 0..150 {
+            let a = k as f32 / 150.0 * std::f32::consts::TAU;
+            let (x, z) = (sx(c[0] + a.cos() * crate::mobs::SAFE_R), (c[1] + a.sin() * crate::mobs::SAFE_R - z0 as f32) * PX as f32);
+            for (dx, dz) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                put(data, x + dx, z + dz, [255, 236, 150]);
             }
         }
     }

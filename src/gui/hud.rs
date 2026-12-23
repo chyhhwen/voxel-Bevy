@@ -17,6 +17,8 @@ pub(crate) fn hud(
     let p = me.body.pos;
     let (wx, wz) = (p[0].floor() as i32, p[2].floor() as i32);
     let region = terrain::REGION_NAMES[terrain.0.region_at_world(wx, wz) as usize];
+    // 站在村子裡(地面上):地區後面加村子的名字
+    let village = mobs::safe_in(&world, p).map_or(String::new(), |k| format!(" · {}", sites::village_name(terrain.0.seed, k)));
     let mins = (clock.tod * 24.0 * 60.0) as u32;
     let help = if inv.open {
         String::new()
@@ -31,7 +33,7 @@ pub(crate) fn hud(
         "點一下畫面開始玩".to_string()
     };
     let info = format!(
-        "第 {} 天  {}  {:02}:{:02}  {}  金幣 {}\n{}",
+        "第 {} 天  {}  {:02}:{:02}  {}  金幣 {}\n{}{village}",
         clock.day,
         SEASONS[clock.season()],
         mins / 60,

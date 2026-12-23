@@ -99,6 +99,8 @@ pub struct World {
     nails: HashMap<ChunkPos, Vec<[i32; 3]>>,
     /// 結界釘連成的線和圈
     pub wards: Wards,
+    /// 村子的安全區:每個村子的中心 (x, z),第 0 個是起始村子(sites::zones 照村子的清單放;用法見 mobs::safe)
+    pub safe: Vec<[f32; 2]>,
 }
 
 const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];

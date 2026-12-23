@@ -4695,6 +4695,132 @@ fn mobs_walk_around_a_single_line() {
     }
 }
 
+/// 村子的安全區:地面上不生怪物,怪物走不進來、也不理裡面的人;外面和底下的洞照舊,Boss 不管
+#[test]
+fn villages_keep_monsters_out() {
+    let mut w = flat_world(8, 10);
+    w.safe = vec![[0.5, 0.5]];
+    let r = mobs::SAFE_R;
+    let far = |b: &mobs::Mob| (b.x - 0.5).hypot(b.z - 0.5);
+    let at = |d: f32, a: f32| [0.5 + a.cos() * d, 11.0, 0.5 + a.sin() * d];
+    // 晚上站在村子中間一隻都不生;站在邊上只生在外面
+    let e = env(&w, false, false, &dark);
+    let mut mm = Mobs::new(9);
+    let mut m = mobs::Herd::alone(&mut mm);
+    for _ in 0..400 {
+        m.spawn(&e, at(0.0, 0.0), false);
+    }
+    assert!(m.list.is_empty());
+    for _ in 0..400 {
+        m.spawn(&e, at(r, 0.0), false);
+    }
+    assert_eq!(m.list.len(), mobs::MOB_MAX);
+    assert!(m.list.iter().all(|b| far(b) >= r));
+    // 你站在裡面(離邊 1 格):外面的怪物不理你,被打飛也飛不進來;射箭的也不射你
+    let none = |_: f32, _: f32, _: f32| true;
+    let e = Env { no_spawn: &none, ..env(&w, false, false, &dark) };
+    let mut mm = Mobs::new(3);
+    let mut m = mobs::Herd::alone(&mut mm);
+    let k = melee_kind();
+    let archer = KINDS.iter().position(|k| k.shoot > 0 && k.boss.is_none()).unwrap();
+    for (kind, a) in [(k, 0.0), (k, 0.05), (archer, 0.03), (archer, -0.04)] {
+        m.add(kind, at(r + 1.5, a));
+    }
+    let mut me = Player::new(at(r - 1.0, 0.0));
+    let mut hp = Health::default();
+    for _ in 0..4 {
+        for i in 0..m.list.len() {
+            let p = at(r + 9.0, 0.0);
+            m.hurt(i, 0, p[0], p[2], &mut Out::default());
+        }
+        run(&mut m, &e, &mut me, &mut hp, 2.0);
+        assert!(m.list.len() == 4 && m.list.iter().all(|b| far(b) >= r));
+    }
+    assert_eq!(hp.hp, mobs::HP_MAX);
+    // 一起玩的人:村子裡的不打,外面的照打(編號沒弄錯)
+    let others = [at(r - 1.0, 0.0), at(r + 2.0, 0.02)];
+    let out = run(&mut m, &Env { others: &others, ..env(&w, false, false, &dark) }, &mut me, &mut hp, 5.0);
+    assert!(!out.hit_others.is_empty() && out.hit_others.iter().all(|h| h.0 == 1));
+    assert_eq!(hp.hp, mobs::HP_MAX);
+    // 你站在外面:牠貼著邊繞過來,一步都沒有踩進村子
+    let mut mm = Mobs::new(4);
+    let mut m = mobs::Herd::alone(&mut mm);
+    m.add(k, at(r + 0.1, 0.2));
+    me.pos = at(r + 0.1, 0.0);
+    for _ in 0..600 {
+        m.tick(&e, &mut me, &mut hp, 0.02, &mut Out::default());
+        assert!(far(&m.list[0]) >= r - 1e-3, "踩進村子了:{}", far(&m.list[0]));
+    }
+    assert!(hp.hp < mobs::HP_MAX, "繞過來打到你");
+    // 找路也一樣:不穿過村子
+    let p = crate::path::find(&w, [-2, 11, 80], [30, 11, 72], Some([-1.5, 80.5])).unwrap();
+    assert!(p.iter().all(|c| !mobs::safe(&w, [c[0] as f32 + 0.5, 11.0, c[2] as f32 + 0.5])), "{p:?}");
+    // 原本就在裡面的化成煙,不算打倒;自己叫出來的留著、會追你;Boss 照樣走進來
+    let mut mm = Mobs::new(5);
+    let mut m = mobs::Herd::alone(&mut mm);
+    m.add(k, at(20.0, 1.0));
+    m.spawn_called(&w, k, false, at(30.0, 0.0), 0.0).unwrap();
+    let boss = m.add(Mobs::boss_kind(0), at(r + 3.0, 0.0));
+    let boss = m.list[boss].id;
+    me.pos = at(30.0, 0.0);
+    hp = Health::with_hp(9999, 9999);
+    let out = run(&mut m, &e, &mut me, &mut hp, 6.0);
+    assert!(out.killed.is_empty() && !out.puffs.is_empty());
+    assert!(m.list.iter().all(|b| b.called || b.id == boss) && m.list.iter().any(|b| b.called));
+    assert!(hp.hp < 9999, "叫出來的會打你");
+    me.pos = at(r - 8.0, 0.0);
+    m.list.iter_mut().find(|b| b.id == boss).map(|b| (b.x, b.z) = (0.5 + r + 3.0, 0.5)).unwrap();
+    run(&mut m, &e, &mut me, &mut hp, 6.0);
+    assert!(m.list.iter().any(|b| b.id == boss && far(b) < r - 1.0), "Boss 走得進來");
+    // 底下的洞:照樣追、照樣打
+    for z in -6..=6 {
+        for x in -6..=6 {
+            for y in 2..=4 {
+                w.set(x, y, z, AIR);
+            }
+        }
+    }
+    let e = Env { no_spawn: &none, ..env(&w, false, false, &dark) };
+    let mut mm = Mobs::new(6);
+    let mut m = mobs::Herd::alone(&mut mm);
+    m.add(k, [5.5, 2.0, 0.5]);
+    let mut me = Player::new([-3.5, 2.0, 0.5]);
+    let mut hp = Health::default();
+    run(&mut m, &e, &mut me, &mut hp, 6.0);
+    assert!(m.list.len() == 1 && hp.hp < mobs::HP_MAX, "洞裡的怪物還在");
+}
+
+/// 走進村子說一次名字,離開走遠再回來才又說;安全區跟著村子的清單走
+#[test]
+fn walking_into_a_village_tells_its_name() {
+    use bevy::ecs::system::RunSystemOnce;
+    use crate::sites::{HOME_NAME, village_name, zones};
+    for seed in [0, 7, 42, crate::SEED, u32::MAX] {
+        let l: std::collections::HashSet<String> = (0..=24).map(|k| village_name(seed, k)).collect();
+        assert_eq!(l.len(), 25, "{l:?}");
+        assert_eq!(village_name(seed, 0), HOME_NAME);
+        assert_eq!(village_name(seed, 25), format!("{} 2", village_name(seed, 1)));
+    }
+    let mut w = ecs_world();
+    w.insert_resource(crate::Story { villages: vec![[400, 20, -30]], ..Default::default() });
+    w.resource_mut::<crate::ui::Inv>().open = false;
+    let me = w.spawn(crate::Me { body: Player::new([90.5, 11.0, 0.5]), yaw: 0.0, pitch: 0.0, jump_cd: 0.0, ready: true, from_save: false, space_t: -9.0 }).id();
+    let mut go = |x: f32, z: f32| {
+        w.get_mut::<crate::Me>(me).unwrap().body.pos = [x, 11.0, z];
+        w.run_system_once(zones).unwrap();
+        let n = std::mem::take(&mut w.resource_mut::<crate::ui::Inv>().toasts).into_iter().map(|t| t.0).collect::<Vec<_>>();
+        (n, w.resource::<crate::Story>().here)
+    };
+    let hi = |k| vec![format!("{} · 村子裡怪物進不來", village_name(SEED, k))];
+    assert_eq!(go(90.5, 0.5), (vec![], None));
+    assert_eq!(go(60.5, 0.5), (hi(0), Some(0)));
+    assert_eq!(go(74.5, 0.5), (vec![], Some(0)), "在邊上走來走去不會一直說");
+    assert_eq!(go(60.5, 0.5), (vec![], Some(0)));
+    assert_eq!(go(90.5, 0.5), (vec![], None));
+    assert_eq!(go(400.5, 0.5), (hi(1), Some(1)));
+    assert_eq!(w.resource::<World>().safe, vec![[0.5, 0.5], [400.5, -29.5]]);
+}
+
 #[test]
 fn animals_stay_in_the_ring_even_flyers() {
     use crate::pets::{Lead, PETS, Pen, Pets, Sky};
@@ -5783,6 +5909,8 @@ fn village_buildings_have_doors_furniture_and_full_chests() {
             }
             // 箱子:一棟一個,裡面有東西;民家是兩樣吃的、三種種子
             let (x0, x1, z0, z1) = build::plan_rect(lot.k, lot.x, lot.z, lot.r);
+            // 整棟都在安全區裡
+            assert!((x0.abs().max(x1.abs()) as f32 + 1.0).hypot(z0.abs().max(z1.abs()) as f32 + 1.0) < mobs::SAFE_R, "{lot:?} 有一角在安全區外面");
             for y in lot.y..lot.y + 4 {
                 for z in z0..=z1 {
                     for x in x0..=x1 {

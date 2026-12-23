@@ -299,6 +299,8 @@ pub struct Story {
     pub plan: [Option<[i32; 2]>; 5],
     /// 蓋好的村子(出生點的不算)
     pub villages: Vec<[i32; 3]>,
+    /// 現在在哪個村子(World.safe 的第幾個)
+    pub here: Option<usize>,
     /// 村子裡蓋好的每一棟(出生點的也算;以前的版本蓋的沒有記)
     pub homes: Vec<build::Lot>,
     /// 地城、場地、村子、祠的清單改了就加一(房主再送給客人)
@@ -511,6 +513,7 @@ fn main() {
                 .chain(),
         )
         .add_systems(Update, sites::tick.after(stream_chunks).before(simulate))
+        .add_systems(Update, sites::zones.after(stream_chunks).before(movement).run_if(playing))
         .add_systems(Update, (shrine::tick, shrine::land).chain().after(stream_chunks).before(movement))
         .add_systems(Update, drop_file.before(ui::draw))
         .add_systems(Update, swap_world.after(title::tick).run_if(|s: Res<Saves>| s.new_world))
