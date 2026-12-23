@@ -317,6 +317,12 @@ impl Quests {
             self.list.retain(|q| q.id != id);
         }
     }
+    /// 第一次到朋友的世界:主線、釣竿、見面禮照自己的;村民每天的任務從頭開始,那裡的住戶也都還沒見過
+    pub fn abroad(&mut self) {
+        self.list.retain(|q| !q.id.starts_with('d'));
+        self.day = Default::default();
+        self.folk.clear();
+    }
     /// 交任務:拿掉任務、記下;回傳要交出的東西和獎勵(main 扣東西、給獎勵)
     pub fn hand_in(&mut self, id: &str, day: u32, count: &dyn Fn(Id) -> u32) -> Option<(Option<(Id, u32)>, Def)> {
         let k = self.list.iter().position(|q| q.id == id)?;

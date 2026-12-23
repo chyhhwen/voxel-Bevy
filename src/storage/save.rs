@@ -14,9 +14,9 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Once};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::block::is_farm_cell;
 use crate::items::{self, BAG, Bag, CHEST_SLOTS, Slot};
@@ -210,9 +210,24 @@ fn queue() -> MutexGuard<'static, Queue> {
     QUEUE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// 一直被別的程式佔住、這次讀不到的檔:裡面可能比遊戲現在用的(備份)新
+static HELD: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Mutex::default);
+fn held() -> MutexGuard<'static, HashSet<PathBuf>> {
+    HELD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// 先寫暫存檔再改名,存到一半當掉也不會留下壞掉的檔。
 /// sync:改名前等資料真的進硬碟;不等的話,斷電後可能只剩一個改好名字的空檔
 fn write(path: &Path, bytes: &[u8], sync: bool) -> io::Result<()> {
+    // 沒讀到的檔,蓋過去之前先留一份 .bad。還被佔著就算寫不進去,等一下會再試
+    let mut unread = held();
+    if unread.contains(path) {
+        if path.exists() {
+            fs::copy(path, path.with_extension("bad"))?;
+        }
+        unread.remove(path);
+    }
+    drop(unread);
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -297,7 +312,7 @@ pub fn backup(dir: &Path, day: &str) -> io::Result<()> {
         if last.is_some_and(|l| is(&l).is_ok_and(|m| m == now) && fs::hard_link(&l, &to).is_ok()) {
             continue;
         }
-        fs::copy(&from, &to)?;
+        patient(|| fs::copy(&from, &to))?;
         // 時間跟原檔一樣,下次才比得出來有沒有變
         let _ = fs::File::options().write(true).open(&to).and_then(|f| f.set_modified(now.1));
     }
@@ -310,14 +325,14 @@ pub fn backup(dir: &Path, day: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// 從最新的備份往回找,第一份讀得懂的:(內容, 哪一天)
-pub fn from_backup<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> Option<(T, String)> {
+/// 從最新的備份往回找,第一份讀得懂的:(內容, 哪一天)。put_back:順便寫回原本的地方
+pub fn from_backup<T>(path: &Path, put_back: bool, parse: impl Fn(&[u8]) -> Option<T>) -> Option<(T, String)> {
     let (dir, name) = (path.parent()?, path.file_name()?);
     backups(dir).into_iter().find_map(|d| {
         let bytes = fs::read(dir.join(BACKUP).join(&d).join(name)).ok()?;
         let v = parse(&bytes)?;
         // 補回去:這塊之後沒再改就不會再存,下次開還是要有
-        if let Err(e) = write(path, &bytes, true) {
+        if put_back && let Err(e) = write(path, &bytes, true) {
             bevy::log::error!("備份補不回去 {}: {e}", path.display());
         }
         Some((v, d))
@@ -339,8 +354,12 @@ fn load_with<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
         }
         Err(_) => {}
     }
-    let _ = fs::rename(path, path.with_extension("bad"));
-    let (v, day) = from_backup(path, parse).unzip();
+    // 改不了名字 = 還被別的程式佔住,裡面可能是好的、比備份新:先用備份玩,不要寫回去蓋掉它
+    let gone = fs::rename(path, path.with_extension("bad")).is_ok() || !path.exists();
+    if !gone {
+        held().insert(path.to_path_buf());
+    }
+    let (v, day) = from_backup(path, gone, parse).unzip();
     note_bad(path, day);
     v
 }
@@ -419,20 +438,25 @@ fn waiting(path: &Path) -> Option<Arc<Data>> {
     q.jobs.iter().rev().chain(&q.failed).find(|j| j.0 == path).map(|j| j.1.clone())
 }
 
-/// 讀檔:先看清單,沒有才讀硬碟。檔案在卻打不開(防毒、OneDrive 佔住一下子)就多試幾次,不要當成沒存過
+/// 檔案在卻打不開(防毒、OneDrive 佔住一下子):最多等 2 秒再試
+fn patient<T>(f: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    let t0 = Instant::now();
+    loop {
+        match f() {
+            Err(e) if e.kind() != io::ErrorKind::NotFound && t0.elapsed() < Duration::from_secs(2) => std::thread::sleep(Duration::from_millis(40)),
+            r => return r,
+        }
+    }
+}
+
+/// 讀檔:先看清單,沒有才讀硬碟。沒存過是 None;一直打不開是 Err,不要當成沒存過
 fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
     if let Some(d) = waiting(path) {
         return Ok(Some(d.bytes().into_owned()));
     }
-    let mut tries = 0;
-    loop {
-        match fs::read(path) {
-            Ok(b) => return Ok(Some(b)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) if tries == 4 => return Err(e),
-            Err(_) => std::thread::sleep(Duration::from_millis(40)),
-        }
-        tries += 1;
+    match patient(|| fs::read(path)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        r => r.map(Some),
     }
 }
 

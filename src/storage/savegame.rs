@@ -133,7 +133,7 @@ pub(crate) fn seed_of(dir: &std::path::Path, ask: Option<u32>) -> u32 {
     if std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some()) {
         if dir.join(files[0]).exists() {
             // 兩份都壞了:備份裡還有
-            let old = save::from_backup(&dir.join(files[0]), |b| std::str::from_utf8(b).ok()?.trim().parse::<u32>().ok());
+            let old = save::from_backup(&dir.join(files[0]), true, |b| std::str::from_utf8(b).ok()?.trim().parse::<u32>().ok());
             if let Some((s, _)) = old {
                 return s;
             }
@@ -423,8 +423,14 @@ pub(crate) fn drop_file(mut drops: MessageReader<bevy::window::FileDragAndDrop>,
     }
 }
 
+/// 關遊戲時存檔。按視窗的 X,要結束的通知在那一幀的最後才發,發完就沒有下一幀了:
+/// 沒排在 OnAppExitSystems 的話每次都早一步,最後幾秒沒存到
+pub(crate) fn plugin(app: &mut App) {
+    app.add_systems(Last, save_on_exit.in_set(bevy::app::OnAppExitSystems));
+}
+
 /// 關遊戲:存好、等背景都寫完。還在主畫面就關掉的話,什麼都沒變,不用存
-pub(crate) fn save_on_exit(mut exit: MessageReader<AppExit>, mut g: Game, stage: Res<Stage>, me: Query<&Me>, inv: Option<Res<Inv>>) {
+fn save_on_exit(mut exit: MessageReader<AppExit>, mut g: Game, stage: Res<Stage>, me: Query<&Me>, inv: Option<Res<Inv>>) {
     if exit.read().next().is_none() {
         return;
     }

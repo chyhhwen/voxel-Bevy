@@ -5178,6 +5178,51 @@ fn daily_backups_repair_broken_files() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 存檔只是被別的程式(防毒、OneDrive)佔住:等它放開再讀。一直不放就先用備份,但比較新的那份不能弄丟
+#[cfg(windows)]
+#[test]
+fn a_locked_save_is_not_a_broken_one() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let _one = BAD_LIST.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = temp_saves("held");
+    save::save_text(&dir, "held.txt", "昨天").unwrap();
+    save::backup(&dir, "2026-12-22").unwrap();
+    save::save_text(&dir, "held.txt", "今天").unwrap();
+    let hold = || std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("held.txt")).unwrap();
+    let told = || save::take_bad().into_iter().filter(|f| f.0 == "held.txt").collect::<Vec<_>>();
+    let a_moment = || {
+        let h = hold();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            drop(h);
+        })
+    };
+    // 佔住一下子
+    let t = a_moment();
+    assert_eq!(save::load_text(&dir, "held.txt").unwrap(), "今天");
+    t.join().unwrap();
+    assert_eq!(told(), []);
+    // 一直不放
+    let h = hold();
+    assert_eq!(save::load_text(&dir, "held.txt").unwrap(), "昨天");
+    assert_eq!(told(), [("held.txt".to_string(), Some("2026-12-22".to_string()))]);
+    assert!(save::save_text(&dir, "held.txt", "昨天,接著玩").is_err(), "還佔著,寫不進去");
+    drop(h);
+    let now = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
+    assert_eq!((now("held.txt").as_deref(), now("held.bad")), (Some("今天"), None), "沒有被備份蓋掉");
+    // 遊戲接著存:沒讀到的那份留在 .bad,之後再存也不會動到它
+    for s in ["昨天,接著玩", "昨天,又玩一下"] {
+        save::save_text(&dir, "held.txt", s).unwrap();
+        assert_eq!((now("held.txt").as_deref(), now("held.bad").as_deref()), (Some(s), Some("今天")));
+    }
+    // 備份時剛好有檔被佔住一下子:也等得到,不會整份做不成
+    let t = a_moment();
+    save::backup(&dir, "2026-12-23").unwrap();
+    t.join().unwrap();
+    assert_eq!(now("backup/2026-12-23/held.txt").as_deref(), Some("昨天,又玩一下"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// 同一份存檔只能開一個:第二個進不去,第一個關了就可以
 #[test]
 fn one_game_per_save() {
@@ -6779,6 +6824,25 @@ fn villagers_give_and_ask_once_a_day() {
     assert!(Quests::from_text("ch 2\n").folk.is_empty());
 }
 
+/// 第一次到朋友的世界:主線照自己的;村民每天的任務和住戶從頭開始(編號一樣的住戶是另一個人,要收得到見面禮)
+#[test]
+fn a_first_visit_meets_everyone_anew() {
+    use crate::folk::{Deal, today, who};
+    use crate::village::{Quest, Quests};
+    let (_, homes) = village_of(SEED);
+    let q = who(SEED, &homes, 0).unwrap();
+    let mut mem = Quests { ch: 2, rod: 1, gift: true, ..Default::default() };
+    mem.accept("m2").unwrap();
+    mem.list.push(Quest { id: "d3_tame_-1_1".into(), step: 0, n: 0 });
+    mem.day[1] = Some(9);
+    mem.folk.insert(0, 9);
+    assert_eq!(today(&mem, &q, 0, SEED, 9, &[]), None, "自己的世界:今天幫過了");
+    mem.abroad();
+    assert!(matches!(today(&mem, &q, 0, SEED, 9, &[]), Some(Deal::Gift(..))), "朋友的世界:第一次見面");
+    assert_eq!(mem.list.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), ["m2"]);
+    assert_eq!((mem.ch, mem.rod, mem.gift, mem.day), (2, 1, true, Default::default()));
+}
+
 /// 客人那邊:照房主傳來的位置滑過去,沒傳來的收起來;走路時腳會擺
 #[test]
 fn guests_see_the_hosts_villagers() {
@@ -6820,6 +6884,35 @@ fn game_world() -> bevy::ecs::world::World {
     w.init_resource::<crate::folk::Folks>();
     w.init_resource::<bevy::prelude::Messages<bevy::app::AppExit>>();
     w
+}
+
+/// 按視窗右上角的 X:要結束的通知在那一幀的最後才發,存檔要排在它後面,不然最後幾秒都不見
+#[test]
+fn closing_the_window_saves_first() {
+    use bevy::prelude::*;
+    use bevy::window::{PrimaryWindow, WindowCloseRequested, WindowPlugin};
+    // 跟遊戲一樣的順序:Bevy 關視窗的系統,加上我們的存檔
+    let mut app = App::new();
+    app.add_plugins((WindowPlugin::default(), crate::savegame::plugin));
+    let mut last = app.world_mut().resource_mut::<Schedules>().remove(Last).unwrap();
+    let dir = temp_saves("close");
+    std::fs::create_dir_all(dir.join("main")).unwrap();
+    let mut w = game_world();
+    w.resource_mut::<crate::Saves>().dir = dir.join("main");
+    w.spawn(crate::Me { ready: true, ..someone(40.5, 11.0, 8.5) });
+    let window = w.spawn((Window::default(), PrimaryWindow)).id();
+    w.init_resource::<Messages<WindowCloseRequested>>();
+    w.write_message(WindowCloseRequested { window });
+    // 說了要結束的那一幀跑完,遊戲就沒了
+    for _ in 0..5 {
+        if w.resource::<Messages<AppExit>>().is_empty() {
+            last.run(&mut w);
+        }
+    }
+    assert!(!w.resource::<Messages<AppExit>>().is_empty());
+    let saved = std::fs::read_to_string(dir.join("main").join("player.txt")).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(saved.starts_with("40.5 "), "關掉時沒有存:{saved:?}");
 }
 
 /// 真的按下對話卡片:收禮物、交東西,各一天一次

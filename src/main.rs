@@ -62,7 +62,7 @@ use daynight::{new_day, clock, sun_now};
 use walk::movement;
 use act::{interact, give_all, sleep, give_loot, tick_drops, farming, dist3};
 use hud::{hud, combat_ui};
-use savegame::{save_dir, use_data_dir, weather_from_text, world_from_text, world_seed, make_world, save_all, net_leave, autosave, drop_file, save_on_exit, swap_world};
+use savegame::{save_dir, use_data_dir, weather_from_text, world_from_text, world_seed, make_world, save_all, net_leave, autosave, drop_file, swap_world};
 use tutorial::{prog_ctx, tut_mark, tut_tick, tut_line, prog_tick};
 
 /// 預設的視距(區塊半徑),玩家可以在設定調(view::View)。8 = 周圍約 200 個區塊、半徑 128 格(再多載入一圈)。
@@ -497,7 +497,7 @@ fn play() -> AppExit {
         .insert_resource(ClearColor(Color::srgb(0.55, 0.7, 0.9)))
         .insert_resource(AutoSave(Timer::from_seconds(5.0, TimerMode::Repeating)))
         .insert_resource(Stage::first())
-        .add_plugins((sfx::plugin, view::plugin, bind::plugin))
+        .add_plugins((sfx::plugin, view::plugin, bind::plugin, savegame::plugin))
         .init_resource::<people::People>()
         .init_resource::<folk::Folks>()
         .init_resource::<folkview::Looks>()
@@ -556,7 +556,6 @@ fn play() -> AppExit {
         .add_systems(Update, (shrine::tick, shrine::land).chain().after(stream_chunks).before(movement))
         .add_systems(Update, (drop_file, savegame::warn_saves).before(ui::draw))
         .add_systems(Update, swap_world.after(title::tick).run_if(|s: Res<Saves>| s.new_world))
-        .add_systems(Last, save_on_exit)
         .add_systems(Update, screenshot_and_quit.after(interact).before(mobview::sync).run_if(|| std::env::var_os("VOXEL_SHOT").is_some()))
         .add_systems(Update, (demo::fake_use.before(interact).after(look), demo::fake_use_end.after(interact)).run_if(|| std::env::var_os("VOXEL_USE_AT").is_some()))
         .add_systems(Last, fps_log.run_if(|| std::env::var_os("VOXEL_FPS").is_some()))

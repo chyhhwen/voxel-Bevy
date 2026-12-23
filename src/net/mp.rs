@@ -2085,13 +2085,12 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
                 return;
             }
             // 任務用房主幫你存的那份(自己世界的剛剛存好了,回去時讀回來)。
-            // 第一次來:主線、見面禮照自己的帶進來,村民每天的任務從頭開始
+            // 第一次來:主線、見面禮照自己的帶進來,其他的從頭開始
             if let Some(t) = m["f"]["q"].as_str() {
                 *g.quests = crate::village::Quests::from_text(t);
                 net.q_sent = g.quests.to_text();
             } else {
-                g.quests.list.retain(|q| !q.id.starts_with('d'));
-                g.quests.day = Default::default();
+                g.quests.abroad();
                 net.q_sent = String::new();
             }
             arrive(net, g, inv, me, &m["f"], wipe);
