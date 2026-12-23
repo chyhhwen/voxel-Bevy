@@ -201,7 +201,11 @@ impl Inv {
     }
     /// 畫面上方的通知(最多四則)
     pub fn toast(&mut self, s: impl Into<String>) {
-        self.toasts.push((s.into(), 2.8));
+        self.toast_for(s, 2.8);
+    }
+    /// 留幾秒的通知(要讀一下的)
+    pub fn toast_for(&mut self, s: impl Into<String>, secs: f32) {
+        self.toasts.push((s.into(), secs));
         if self.toasts.len() > 4 {
             self.toasts.remove(0);
         }

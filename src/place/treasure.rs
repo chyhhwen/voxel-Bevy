@@ -246,11 +246,11 @@ pub fn tick(time: Res<Time>, mut inv: ResMut<Inv>, terrain: Res<crate::Terrain>,
     if *wait > 0.0 {
         return;
     }
-    *wait = 0.7;
+    *wait = 0.5;
     for [x, z] in marks(&inv, p) {
         if (x as f32 - p[0]).hypot(z as f32 - p[2]) < 24.0 {
             let y = terrain.0.height_g(x + OFF, z + OFF) as f32 + 1.1;
-            fx.puff(&mobs::Puff::new([x as f32 + 0.5, y, z as f32 + 0.5], 0xffd24a, 4, 0.7, 1.6));
+            fx.puff(&mobs::Puff::new([x as f32 + 0.5, y, z as f32 + 0.5], 0xffd24a, 6, 0.6, 2.2));
         }
     }
 }

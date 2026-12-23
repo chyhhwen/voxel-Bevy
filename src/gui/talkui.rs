@@ -90,7 +90,11 @@ fn talk_of(g: &Game, inv: &Inv, i: usize) -> (String, Vec<village::Card>) {
     if let Some(id) = i.checked_sub(DWELL0) {
         let seed = g.terrain.0.seed;
         let Some(q) = folk::who(seed, &g.story.homes, id) else { return default() };
-        let mood = folk::mood(g.folks.get(id).is_some_and(|d| d.sit), g.clock.tod);
+        let mood = match (g.clock.parade, folk::mood(g.folks.get(id).is_some_and(|d| d.sit), g.clock.tod)) {
+            (crate::parade::Parade::Now, _) => folk::Mood::Parade,
+            (crate::parade::Parade::Tonight, folk::Mood::Out) => folk::Mood::Omen,
+            (_, m) => m,
+        };
         return folk::talk(&g.quests, &q, id, seed, g.clock.day, g.folks.talks, mood, inv.creative, g.rpg.job.is_some(), &folk::found(&g.farm), &|it| inv.bag.count(it));
     }
     let (found, tk) = crate::people::now(&g.farm, &g.pets);
@@ -332,7 +336,8 @@ pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
                 btn(r, font, l.n, TalkHit::Level(k), k == g.story.level);
             }
             let l = &LEVELS[g.story.level];
-            text(r, font, format!("怪物最多 {} 隻,每 {} 秒來一隻", l.max, l.every), 13.0, theme::DIM);
+            let parade = if g.story.level == 0 { "沒有百鬼夜行".to_string() } else { format!("每 {} 天一次百鬼夜行", crate::parade::EVERY) };
+            text(r, font, format!("怪物最多 {} 隻,每 {} 秒來一隻\n{parade}", l.max, l.every), 13.0, theme::DIM);
         });
         c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
             let v = g.sfx.vol_step();

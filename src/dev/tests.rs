@@ -990,6 +990,7 @@ fn env<'a>(w: &'a World, day: bool, creative: bool, torch: &'a dyn Fn(i32, i32, 
         watchers: &[],
         sight: mobs::SIGHT,
         more: 1.0,
+        parade: false,
         level: &mobs::LEVELS[2],
         strikes: &[],
     }
@@ -6463,4 +6464,170 @@ fn fishing_sometimes_brings_up_a_treasure_map() {
     let (a, b) = (rate(0), rate(3));
     println!("藏寶圖:普通釣竿 {a:.3},最好的釣竿 {b:.3}");
     assert!((0.02..0.07).contains(&a) && (0.09..0.16).contains(&b));
+}
+
+// ---- 1.4.0:百鬼夜行 ----
+
+/// 第 7、14、21… 天的晚上到隔天清晨,其他天沒有;那天白天是「今晚」
+#[test]
+fn the_parade_comes_every_seventh_night() {
+    use crate::parade::{DAWN, DUSK, Parade, of};
+    for day in 1..=30u32 {
+        let (seventh, after) = (day % 7 == 0, day > 1 && (day - 1) % 7 == 0);
+        let is = |yes: bool, p: Parade| if yes { p } else { Parade::No };
+        assert_eq!(of(day, 0.5), is(seventh, Parade::Tonight), "第 {day} 天中午");
+        assert_eq!(of(day, DUSK + 0.01), is(seventh, Parade::Now), "第 {day} 天晚上");
+        assert_eq!(of(day, 0.99), is(seventh, Parade::Now), "第 {day} 天半夜");
+        assert_eq!(of(day, 0.1), is(after, Parade::Now), "第 {day} 天清晨");
+        assert_eq!(of(day, DAWN + 0.01), Parade::No, "第 {day} 天天亮");
+    }
+    // 跟怪物在地面上出來的時間對得起來
+    for (t, night) in [(DUSK - 0.003, false), (DUSK + 0.003, true), (DAWN - 0.003, true), (DAWN + 0.003, false)] {
+        assert_eq!(crate::sun_now(t).1 < 0.25, night, "{t}");
+    }
+    for p in [Parade::No, Parade::Tonight, Parade::Now] {
+        assert_eq!(Parade::from_u8(p as u8), p, "連線送的編號");
+    }
+}
+
+/// 地面上的怪物變多、各地的都來;黃泉的不上來;地底下和村子裡跟平常一樣;天一亮就散
+#[test]
+fn the_parade_brings_monsters_from_everywhere() {
+    let mut w = flat_world(3, 10);
+    let me0 = [8.5, 11.0, 8.5];
+    let far = |w: &World, k: usize| -> (usize, Vec<bool>) {
+        let e = Env { level: &mobs::LEVELS[k], more: crate::parade::MOBS, parade: true, ..env(w, false, false, &dark) };
+        let mut mm = Mobs::new(9);
+        let mut m = mobs::Herd::alone(&mut mm);
+        for _ in 0..800 {
+            m.spawn(&e, me0, false);
+        }
+        (m.list.len(), m.list.iter().map(|q| q.par).collect())
+    };
+    for (k, cap) in [(1, 14), (2, 24)] {
+        let (n, par) = far(&w, k);
+        assert_eq!(n, cap, "{}", mobs::LEVELS[k].n);
+        assert!(par.iter().all(|p| *p));
+    }
+    // 哪裡來的:自己地區(草原)和到處都有的最多,別的地區也有,黃泉的沒有
+    let count = |parade: bool, me: [f32; 3], under: bool, w: &World| {
+        let e = Env { parade, ..env(w, false, false, &dark) };
+        let mut mm = Mobs::new(4);
+        let mut m = mobs::Herd::alone(&mut mm);
+        let (mut n, mut par) = (std::collections::BTreeMap::new(), 0);
+        for _ in 0..4000 {
+            if m.spawn(&e, me, under) {
+                *n.entry(m.list[0].kind().reg).or_insert(0) += 1;
+                par += m.list[0].par as i32;
+                m.kill(0);
+            }
+        }
+        (n, par)
+    };
+    let (usual, p0) = count(false, me0, false, &w);
+    assert!(p0 == 0 && usual.keys().all(|r| *r <= 0), "平常只有草原的:{usual:?}");
+    let (all, _) = count(true, me0, false, &w);
+    println!("百鬼夜行來的(-1 到處都有的,0 草原 … 4 雪山):{all:?}");
+    assert!((-1..5).all(|r| all.get(&r).is_some_and(|n| *n > 100)) && !all.contains_key(&(mobs::YOMI)), "{all:?}");
+    assert!((1..5).map(|r| all[&r]).sum::<i32>() < all[&-1]);
+    // 地道裡:跟平常一樣
+    let mut cave = flat_world(3, 20);
+    for (x, z) in (-24..40).flat_map(|x| (-24..40).map(move |z| (x, z))) {
+        for y in 5..8 {
+            cave.set(x, y, z, AIR);
+        }
+    }
+    let (under, par) = count(true, [8.5, 5.0, 8.5], true, &cave);
+    assert!(!under.is_empty() && par == 0 && under.keys().all(|r| *r <= 0), "{under:?} {par}");
+    // 天亮(或關掉)就散了,平常的留著
+    let e = env(&w, false, false, &dark);
+    let mut mm = Mobs::new(4);
+    let mut m = mobs::Herd::alone(&mut mm);
+    for i in 0..10 {
+        let k = m.add(melee_kind(), [28.5 + (i % 5) as f32 * 2.0, 11.0, 28.5 + (i / 5) as f32 * 2.0]);
+        m.list[k].par = i < 8;
+    }
+    let (mut me, mut hp) = (Player::new(me0), Health::with_hp(9999, 9999));
+    let on = Env { parade: true, ..env(&w, false, false, &dark) };
+    let out = run(&mut m, &on, &mut me, &mut hp, 2.0);
+    assert!(m.list.iter().filter(|q| q.par).count() >= 8 && out.puffs.iter().any(|p| p.col == 0x7fb8ff && p.n == 1), "還在走:留著,頭上有鬼火");
+    run(&mut m, &e, &mut me, &mut hp, 30.0);
+    assert_eq!(m.list.iter().filter(|q| q.par).count(), 0, "散了");
+    assert!(m.list.len() >= 2);
+    // 村子裡一隻都沒有
+    w.safe = vec![[8.5, 8.5]];
+    assert_eq!(far(&w, 2).0, 0);
+}
+
+/// 打倒百鬼夜行來的:素材一定有、暗核多一顆、裝備兩倍而且是地城等級的
+#[test]
+fn the_parade_drops_better_things() {
+    let k = KINDS.iter().position(|k| k.mat != 0 && k.boss.is_none()).unwrap();
+    let tally = |par: bool| {
+        let mut mm = Mobs::new(4);
+        let mut m = mobs::Herd::alone(&mut mm);
+        let mut out = Out::default();
+        for _ in 0..4000 {
+            let i = m.add(k, [0.0; 3]);
+            m.list[i].par = par;
+            assert!(m.hurt(i, 9999, 1.0, 1.0, &mut out));
+        }
+        out
+    };
+    let (a, b) = (tally(false), tally(true));
+    println!("4000 隻:平常 暗核 {} 素材 {} 裝備 {},百鬼夜行 暗核 {} 素材 {} 裝備 {}", a.core, a.drops.len(), a.gear.len(), b.core, b.drops.len(), b.gear.len());
+    assert_eq!(b.drops.len(), 4000);
+    assert!((2200..2600).contains(&a.drops.len()));
+    assert!(b.core - a.core > 3700);
+    let r = b.gear.len() as f32 / a.gear.len() as f32;
+    assert!((1.7..2.4).contains(&r), "{r}");
+    assert!(a.gear.iter().all(|g| g.1 == crate::gear::Src::Drop) && b.gear.iter().all(|g| g.1 == crate::gear::Src::Dungeon));
+}
+
+/// 通知:白天說一次、快天黑再說一次、開始、散了;簡單難度、和平模式、創造模式不吵;睡覺就跳過
+#[test]
+fn the_parade_is_announced_and_can_be_slept_through() {
+    use crate::parade::Parade;
+    use bevy::ecs::system::RunSystemOnce;
+    let mut w = game_world();
+    w.resource_mut::<crate::Story>().level = 1;
+    let tick = w.register_system(crate::parade::tick);
+    let at = |w: &mut bevy::ecs::world::World, day: u32, tod: f32| {
+        {
+            let mut c = w.resource_mut::<crate::Clock>();
+            (c.day, c.tod) = (day, tod);
+        }
+        w.resource_mut::<crate::ui::Inv>().toasts.clear();
+        w.run_system(tick).unwrap();
+        let said: Vec<String> = w.resource::<crate::ui::Inv>().toasts.iter().map(|t| t.0.clone()).collect();
+        (w.resource::<crate::Clock>().parade, said.join("/"))
+    };
+    assert_eq!(at(&mut w, 6, 0.9), (Parade::No, String::new()));
+    let (p, s) = at(&mut w, 7, 0.4);
+    assert!(p == Parade::Tonight && s.contains("今天晚上是百鬼夜行") && s.contains("上床睡到天亮"), "{s}");
+    assert_eq!(at(&mut w, 7, 0.5), (Parade::Tonight, String::new()));
+    assert!(at(&mut w, 7, 0.72).1.contains("天快黑了"));
+    assert_eq!(at(&mut w, 7, 0.73).1, "");
+    assert_eq!(at(&mut w, 7, 0.78), (Parade::Now, "百鬼夜行開始了!".into()));
+    assert_eq!(at(&mut w, 8, 0.1), (Parade::Now, String::new()), "半夜過後還在");
+    assert_eq!(at(&mut w, 8, 0.23), (Parade::No, "天亮了,百鬼夜行散了".into()));
+    // 快天黑才進遊戲:只說一次
+    assert!(at(&mut w, 14, 0.72).1.contains("天快黑了"));
+    assert_eq!(at(&mut w, 14, 0.73).1, "");
+    // 睡覺:直接天亮
+    assert_eq!(at(&mut w, 14, 0.8).0, Parade::Now);
+    w.run_system_once(|mut g: crate::Game, mut inv: bevy::prelude::ResMut<crate::ui::Inv>| crate::sleep(&mut g, &mut inv)).unwrap();
+    let c = w.resource::<crate::Clock>();
+    assert!(c.day == 15 && c.tod == 0.25);
+    assert_eq!(at(&mut w, 15, 0.2501), (Parade::No, String::new()), "只有早安,不再說散了");
+    // 簡單、和平:沒有
+    w.resource_mut::<crate::Story>().level = 0;
+    assert_eq!(at(&mut w, 21, 0.8), (Parade::No, String::new()));
+    w.resource_mut::<crate::Story>().level = 2;
+    w.resource_mut::<crate::Story>().peace = true;
+    assert_eq!(at(&mut w, 21, 0.8), (Parade::No, String::new()));
+    w.resource_mut::<crate::Story>().peace = false;
+    // 創造模式:天空照樣,不提醒
+    w.resource_mut::<crate::ui::Inv>().creative = true;
+    assert_eq!(at(&mut w, 28, 0.8), (Parade::Now, String::new()));
 }

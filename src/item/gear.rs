@@ -114,7 +114,7 @@ pub fn sell(id: Id) -> u32 {
 }
 
 /// 從哪裡來的,決定稀有度的機率(% 普通 … 傳說)
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Src {
     Craft,
     Drop,

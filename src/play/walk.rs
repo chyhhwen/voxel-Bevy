@@ -170,7 +170,8 @@ pub(crate) fn movement(
         // 天氣:起霧怪物要 8 格內才發現你、下雨的晚上怪物多一半;閃電只在第一小步算一次
         let here = g.clock.weather;
         let sight = if here == weather::FOG { weather::FOG_SIGHT } else { mobs::SIGHT };
-        let more = if weather::wet(here) { weather::RAIN_MOBS } else { 1.0 };
+        let parade = g.clock.parade == parade::Parade::Now;
+        let more = if parade { parade::MOBS } else if weather::wet(here) { weather::RAIN_MOBS } else { 1.0 };
         let strikes: Vec<[f32; 3]> = precip.strikes.iter().map(|s| s.to_array()).collect();
         let Game { world, mobs, health, chunks, terrain, rpg, pets, story, net, mob_q, arrow_q, ally_q, player_q, .. } = &mut g;
         mobs.eyes = eyes;
@@ -198,7 +199,7 @@ pub(crate) fn movement(
             health.hurt(fell, None, body, creative);
             health.lava(world, body, h, creative);
             let strikes = if step == 0 { &strikes[..] } else { &[] };
-            let env = mobs::Env { world, dayf, sun_el, sun, torch: &torch_at, region: &region, creative, no_spawn: &no_spawn, others: &others, watchers: &watchers, sight, more, level, strikes };
+            let env = mobs::Env { world, dayf, sun_el, sun, torch: &torch_at, region: &region, creative, no_spawn: &no_spawn, others: &others, watchers: &watchers, sight, more, parade, level, strikes };
             herd.tick(&env, body, health, h, &mut out);
             rpg.tick(h, creative, health.dead);
             let lead = pets::Lead { x: body.pos[0], y: body.pos[1], z: body.pos[2], a, fly: creative, held: inv.held(), dead: health.dead };

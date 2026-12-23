@@ -481,6 +481,8 @@ pub struct Mob {
     pub called: bool,
     /// 回血累積的零頭(每秒回不到 1 點時先存著)
     pub rh: f32,
+    /// 百鬼夜行來的:頭上飄著鬼火、掉的東西比較好、天亮就散
+    pub par: bool,
 }
 
 impl Mob {
@@ -489,7 +491,7 @@ impl Mob {
     }
     pub fn new(id: u32, k: usize, x: f32, y: f32, z: f32) -> Mob {
         let hp = KINDS[k].hp;
-        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, called: false, rh: 0.0, pw: 1.0 }
+        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, called: false, rh: 0.0, pw: 1.0, par: false }
     }
     /// 打人一下多痛
     pub fn dmg(&self, base: i32) -> i32 {
@@ -743,6 +745,8 @@ pub struct Env<'a> {
     pub sight: f32,
     /// 晚上地面上的怪物多幾倍(平常 1,下雨 1.5)
     pub more: f32,
+    /// 百鬼夜行(more 已經算進去了):地面上別的地區的也會來,掉的東西比較好
+    pub parade: bool,
     /// 難度:最多幾隻、多久來一隻
     pub level: &'static Level,
     /// 這一步打下來的閃電(打到的地方)
@@ -793,8 +797,8 @@ pub fn struck(w: &World, p: [f32; 3], s: [f32; 3]) -> bool {
 pub struct Out {
     pub core: i32,
     pub drops: Vec<(Id, [f32; 3])>,
-    /// 掉一件裝備的位置(地區的套裝,main 看地區、擲稀有度)
-    pub gear: Vec<[f32; 3]>,
+    /// 掉一件裝備的位置和來源(地區的套裝,main 看地區、照來源擲稀有度)
+    pub gear: Vec<([f32; 3], crate::gear::Src)>,
     pub killed: Vec<usize>,
     /// 爆炸:位置和範圍(main 拿去炸方塊)
     pub booms: Vec<([f32; 3], f32)>,
@@ -1422,9 +1426,15 @@ impl<'a> Herd<'a> {
             // 0 以下是黃泉:地區的怪物不下來,換成地底專屬的
             let deep = under && y < 0;
             let reg = if deep { YOMI } else { (env.region)(x, z) as i8 };
+            let parade = env.parade && !under;
             let wt = |kd: &Kind| {
                 let here = kd.reg < 0 || (kd.reg == reg && (kd.pat != SHIKOME || y < SHIKOME_Y));
-                if here { kd.w } else { 0.0 }
+                match here {
+                    true => kd.w,
+                    // 百鬼夜行:別的地區的也來(黃泉的不會上來)
+                    false if parade && kd.reg != YOMI => kd.w * crate::parade::VISIT,
+                    false => 0.0,
+                }
             };
             let total: f32 = KINDS.iter().map(wt).sum();
             let mut roll = self.rnd() * total;
@@ -1440,6 +1450,7 @@ impl<'a> Herd<'a> {
                 k = 0;
             }
             let i = self.add(k, [x as f32 + 0.5, y as f32, z as f32 + 0.5]);
+            self.list[i].par = parade;
             // 地底下(地城、地道):離出生點越遠、越深(DEEPER 以下加一級),越硬、越痛
             let t = (crate::dungeon::tier(x as f32, z as f32) + (y < DEEPER) as u8).min(3);
             if under && t > 0 {
@@ -1480,13 +1491,16 @@ impl<'a> Herd<'a> {
             self.kill(i);
             return true;
         }
-        out.core += kd.core + extra as i32;
-        if kd.mat != 0 && drop {
+        // 百鬼夜行來的:多一顆暗核、素材一定掉、裝備比較常掉也比較好
+        let par = m.par;
+        out.core += kd.core + extra as i32 + par as i32;
+        if kd.mat != 0 && (drop || par) {
             out.drops.push((kd.mat, [m.x, m.y + 0.5, m.z]));
         }
         // 偶爾掉一件地區的套裝(通常比做的好)
-        if gear_roll < if kd.mat != 0 { 0.06 } else { 0.03 } {
-            out.gear.push([m.x, m.y + 0.5, m.z]);
+        let (often, src) = if par { (crate::parade::GEAR, crate::gear::Src::Dungeon) } else { (1.0, crate::gear::Src::Drop) };
+        if gear_roll < often * if kd.mat != 0 { 0.06 } else { 0.03 } {
+            out.gear.push(([m.x, m.y + 0.5, m.z], src));
         }
         out.killed.push(m.k);
         self.kill(i);
@@ -1781,6 +1795,18 @@ impl<'a> Herd<'a> {
             m.ck = (m.ck - h).max(0.0);
             m.at = (m.at - h).max(0.0);
             m.jc = (m.jc - h).max(0.0);
+            // 百鬼夜行來的:頭上飄一點鬼火;天亮(或關掉)就一隻一隻散了
+            if m.par {
+                let top = [m.x, m.y + kd.h() * kd.sy + 0.2, m.z];
+                if !env.parade && r0 < h * 0.25 {
+                    out.puffs.push(Puff::new(top, 0x7fb8ff, 12, 0.7, 1.8));
+                    self.kill(i);
+                    continue;
+                }
+                if (r0 * 7.0).fract() < h * 0.8 {
+                    out.puffs.push(Puff::new(top, 0x7fb8ff, 1, 0.3, 0.5));
+                }
+            }
             // 已經在村子裡的(村子剛蓋好、從洞裡跳出來):化成煙
             if kd.boss.is_none() && !m.called && safe(w, [m.x, m.y, m.z]) {
                 out.puffs.push(Puff::new([m.x, m.y + 1.0, m.z], 0xd8d2e8, 12, 0.7, 1.8));

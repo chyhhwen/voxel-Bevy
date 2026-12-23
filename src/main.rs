@@ -28,7 +28,7 @@ use mob::{folk, folkview, mobs, mobview, people, pets};
 use net::{mp, rtc};
 use place::{arena, build, dungeon, shrine, sites, treasure};
 use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
-use sky::{daynight, weather};
+use sky::{daynight, parade, weather};
 use storage::{crash, save, savegame, websave};
 use voxel::{block, chunks, edit, light, mesh, path, physics, terrain, ward, world};
 
@@ -225,6 +225,9 @@ pub struct Clock {
     pub sleep_fade: f32,
     /// 早上 6 點到了(或睡醒):寵物帶東西回來
     pub morning: bool,
+    /// 百鬼夜行(房主算,客人收到的)和天空有多紅 0–1
+    pub parade: parade::Parade,
+    pub haze: f32,
 }
 
 impl Clock {
@@ -258,6 +261,8 @@ impl Clock {
             wx_left: [3.0; 5],
             sleep_fade: 0.0,
             morning: false,
+            parade: parade::Parade::No,
+            haze: 0.0,
         }
     }
 }
@@ -535,6 +540,7 @@ fn play() -> AppExit {
         )
         .add_systems(Update, sites::tick.after(stream_chunks).before(simulate))
         .add_systems(Update, sites::zones.after(stream_chunks).before(movement).run_if(playing))
+        .add_systems(Update, parade::tick.after(clock).before(movement).run_if(playing))
         .add_systems(Update, treasure::tick.after(interact).before(ui::draw).run_if(playing))
         .add_systems(Update, (shrine::tick, shrine::land).chain().after(stream_chunks).before(movement))
         .add_systems(Update, drop_file.before(ui::draw))

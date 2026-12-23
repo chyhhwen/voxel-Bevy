@@ -1231,7 +1231,7 @@ fn host_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32) {
     net.env_t += dt;
     if net.env_t >= 1.0 {
         net.env_t = 0.0;
-        net.all(&json!({"t": "env", "tod": g.clock.tod, "day": g.clock.day, "wxr": g.clock.wx}), None, false);
+        net.all(&json!({"t": "env", "tod": g.clock.tod, "day": g.clock.day, "wxr": g.clock.wx, "par": g.clock.parade as u8}), None, false);
     }
     net.pets_t += dt;
     if net.pets_t >= 1.0 {
@@ -2089,6 +2089,7 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
         "env" => {
             g.clock.tod = num(&m["tod"]).rem_euclid(1.0);
             g.clock.day = int(&m["day"]).max(1) as u32;
+            g.clock.parade = crate::parade::Parade::from_u8(int(&m["par"]) as u8);
             set_weather(&mut g.clock, m);
         }
         "farm" => {

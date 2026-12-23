@@ -30,7 +30,7 @@ struct Voxel {
     leaf2: vec4<f32>, // 第二種樹葉顏色(春天開花、秋天紅葉),w 時間(秒)
     eye: vec4<f32>,   // 眼睛位置,w 1 = 眼睛在水裡
     cloud: vec4<f32>, // 雲被風吹走幾格、雲量 0..1、雲的亮度、一天的時間 0..1
-    wx: vec4<f32>,    // 天氣:x 陰天的程度 0..1
+    wx: vec4<f32>,    // 天氣:x 陰天的程度 0..1,z 百鬼夜行 0..1(紅月亮)
     mine: vec4<f32>,  // 正在挖的格子 xyz,w 裂痕那一層(沒在挖是 -1)
     lamps: array<vec4<f32>, LAMPS>, // 手上的燈:xyz 位置,w 照多遠(0 = 沒有)
 };
@@ -185,7 +185,7 @@ fn sky_color(rd: vec3<f32>) -> vec3<f32> {
         let q = vec2<f32>(dot(rd, sr), dot(rd, su)) / -dts;
         if (max(abs(q.x), abs(q.y)) < 0.06) {
             let mq = floor((q / 0.12 + 0.5) * 8.0);
-            c = vec3<f32>(0.92, 0.94, 0.98) * select(1.0, 0.78, hash2(mq) < 0.2);
+            c = mix(vec3<f32>(0.92, 0.94, 0.98), vec3<f32>(0.96, 0.3, 0.22), u.wx.z) * select(1.0, 0.78, hash2(mq) < 0.2);
         }
     }
     if (sun_el < 0.06 && rd.y > 0.03) {

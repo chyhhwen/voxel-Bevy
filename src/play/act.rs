@@ -611,12 +611,12 @@ pub(crate) fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::
         inv.notes.push(prog::Ev::Boss(reg));
         inv.toast(if yomi { format!("打倒了 {}!牠掉了冥府太刀", kd.n) } else { format!("打倒了 {}!牠掉了一件裝備", kd.n) });
     }
-    for p in out.gear {
+    for (p, src) in out.gear {
         let reg = g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;
         // 0 以下是黃泉:掉冥骨套裝
         let set = if p[1] < 0.0 { gear::YOMI_SET } else { 2 + reg.min(4) };
         let id = gear::id(set, (g.rnd() * 5.0) as usize % 5);
-        let gg = gear::roll(gear::Src::Drop, &mut || g.rnd());
+        let gg = gear::roll(src, &mut || g.rnd());
         g.drops.spawn(Slot { id, n: 1, g: gg }, p, [0.0, 3.4, 0.0], 0.4);
     }
 }

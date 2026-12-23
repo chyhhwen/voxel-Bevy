@@ -138,6 +138,10 @@ pub(crate) fn clock(
     let tint = Vec3::new(look.tint[0], look.tint[1], look.tint[2]) * 255.0 * (0.2 + 0.8 * dayf) * clock.dim();
     zen = zen.lerp(tint, look.tint[3] * 0.6);
     hor = hor.lerp(tint, look.tint[3]);
+    // 百鬼夜行:夜空暗紅、月亮是紅的
+    let red = clock.haze * (1.0 - dayf);
+    zen = zen.lerp(Vec3::new(36.0, 8.0, 30.0), red * 0.7);
+    hor = hor.lerp(Vec3::new(92.0, 24.0, 44.0), red * 0.7);
     zen += Vec3::splat(precip.flash * 120.0);
     hor += Vec3::splat(precip.flash * 140.0);
     // 雲:晴天三成左右的天空有雲,陰天整片;亮度跟著白天,陰天的雲是灰的
@@ -165,7 +169,7 @@ pub(crate) fn clock(
         leaf2: Vec3::from_array(lf2).extend(t % 3600.0),
         eye: eye.extend(if under { 1.0 } else { 0.0 }),
         cloud: Vec4::new(clock.cloud_t, cover, cbr, clock.tod),
-        wx: Vec4::new(ov, look.dark, 0.0, 0.0),
+        wx: Vec4::new(ov, look.dark, red, 0.0),
         mine: Vec4::ZERO,
         lamps: lamps.0,
     };

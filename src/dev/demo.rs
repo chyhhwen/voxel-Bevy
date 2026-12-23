@@ -3,7 +3,7 @@
 use crate::*;
 
 /// 測試用:設了環境變數 VOXEL_SHOT=<檔名> 就在第 N 秒截圖(VOXEL_SHOT_AT,預設 8)、再過 3 秒結束。
-/// VOXEL_LOOK=水平角,仰角 可以指定看哪裡,VOXEL_TOD 指定時間,VOXEL_WX 指定天氣。平常玩不會跑。
+/// VOXEL_LOOK=水平角,仰角 可以指定看哪裡,VOXEL_TOD 指定時間,VOXEL_DAY 指定第幾天,VOXEL_WX 指定天氣。平常玩不會跑。
 pub(crate) fn set_open_demo(inv: &mut Inv, cursor: &mut CursorOptions) {
     let chest = inv.chest;
     ui::set_open(inv, cursor, true);
@@ -1160,6 +1160,11 @@ pub(crate) fn screenshot_and_quit(
         && pin
     {
         g.clock.tod = tod;
+    }
+    if let Some(day) = std::env::var("VOXEL_DAY").ok().and_then(|s| s.parse::<u32>().ok())
+        && pin
+    {
+        g.clock.day = day.max(1);
     }
     // VOXEL_WX=0..5:指定天氣(晴、雨、雪、雷雨、霧、火山灰),五個地區都一樣,直接換好不用等過渡
     if let Some(wx) = std::env::var("VOXEL_WX").ok().and_then(|s| s.parse::<u8>().ok())

@@ -706,6 +706,26 @@ fn asleep(j: Job) -> &'static str {
         Job::Monk => "……夜裡的風聲,也是一種經文。早點休息吧。",
     }
 }
+/// 百鬼夜行那天的白天
+fn omen(j: Job) -> &'static str {
+    match j {
+        Job::Granny => "今晚是百鬼夜行,天黑前一定要回來。村子裡有燈,牠們進不來。",
+        Job::Carpenter => "今晚門要關好。外面妖怪排著隊走,可不是鬧著玩的。",
+        Job::Kid => "今晚妖怪會排隊走路!我好想看……可是大人說不可以。",
+        Job::Miko => "今晚是百鬼夜行。想出去打的話,先把吃的和武器備齊。",
+        Job::Monk => "每七天一次,百鬼夜行。不想碰上,睡一覺就過去了。",
+    }
+}
+/// 百鬼夜行的時候
+fn parade(j: Job) -> &'static str {
+    match j {
+        Job::Granny => "外面是百鬼夜行,今晚就待在村子裡吧。",
+        Job::Carpenter => "你聽,外面一堆腳步聲。天亮前我可不出去。",
+        Job::Kid => "我從窗戶看到好多妖怪!你打得贏嗎?",
+        Job::Miko => "今晚的妖怪身上帶著好東西,但是數量很多,別逞強。",
+        Job::Monk => "天一亮牠們就散了。撐不住的話,回村子裡來。",
+    }
+}
 fn thanks(j: Job) -> &'static str {
     match j {
         Job::Granny => "你真是個好孩子,謝謝你。",
@@ -743,6 +763,9 @@ pub enum Mood {
     Rain,
     Evening,
     Asleep,
+    /// 今晚、現在是百鬼夜行(talkui 看時鐘換的)
+    Omen,
+    Parade,
 }
 pub fn mood(sit: bool, tod: f32) -> Mood {
     match sit {
@@ -762,6 +785,8 @@ pub fn talk(q: &Quests, who: &Who, id: usize, seed: u32, day: u32, talks: u32, m
         Mood::Asleep => asleep(who.job),
         Mood::Rain => rainy(who.job),
         Mood::Evening => evening(who.job),
+        Mood::Omen => omen(who.job),
+        Mood::Parade => parade(who.job),
         // 每次說話換一句
         Mood::Out => l[(hash(day, id as u32) as usize / 16 + talks as usize) % l.len()],
     };

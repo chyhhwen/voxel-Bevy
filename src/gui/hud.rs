@@ -19,6 +19,12 @@ pub(crate) fn hud(
     let region = terrain::REGION_NAMES[terrain.0.region_at_world(wx, wz) as usize];
     // 站在村子裡(地面上):地區後面加村子的名字
     let village = mobs::safe_in(&world, p).map_or(String::new(), |k| format!(" · {}", sites::village_name(terrain.0.seed, k)));
+    // 不在村子裡:百鬼夜行
+    let omen = match clock.parade {
+        parade::Parade::Tonight if village.is_empty() => " · 今晚百鬼夜行",
+        parade::Parade::Now if village.is_empty() => " · 百鬼夜行",
+        _ => "",
+    };
     let mins = (clock.tod * 24.0 * 60.0) as u32;
     let help = if inv.open {
         String::new()
@@ -33,7 +39,7 @@ pub(crate) fn hud(
         "點一下畫面開始玩".to_string()
     };
     let info = format!(
-        "第 {} 天  {}  {:02}:{:02}  {}  金幣 {}\n{}{village}",
+        "第 {} 天  {}  {:02}:{:02}  {}  金幣 {}\n{}{village}{omen}",
         clock.day,
         SEASONS[clock.season()],
         mins / 60,
