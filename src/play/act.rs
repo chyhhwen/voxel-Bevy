@@ -127,12 +127,13 @@ pub(crate) fn interact(
     let b = o.as_ref().map_or(block::AIR, |o| g.world.get(o.block[0], o.block[1], o.block[2]));
     // 動物:餵、馴服、摸摸(比準心的方塊近才算)
     let block_d = o.as_ref().map_or(f32::INFINITY, |o| dist3(eye, o.block));
-    if let Some(i) = people::pick(&people::spots(&g.story, &g.npc_q), eye, look, block_d) {
+    let npc = people::pick(&people::spots(&g.story, &g.npc_q), eye, look, block_d);
+    if let Some(i) = npc.or_else(|| folk::pick(&g.folks, g.terrain.0.seed, &g.story.homes, eye, look, block_d).map(|i| folk::DWELL0 + i)) {
         if once {
-            inv.page = jobs::Page::Talk(i);
             inv.chest = None;
             ui::set_open(&mut inv, &mut cursor, true);
             inv.page = jobs::Page::Talk(i);
+            g.folks.talks += 1;
         }
         return;
     }
@@ -481,6 +482,7 @@ fn someone_in(g: &Game, me: &Me, c: [i32; 3]) -> bool {
         || g.ally_q.iter().any(|a| at([a.x, a.y, a.z], 0.3, 1.0))
         || g.pets.view().0.iter().any(|p| at([p.x, p.y, p.z], 0.3, 0.8))
         || people::spots(&g.story, &g.npc_q).iter().any(|s| at([s.x, s.y, s.z], 0.3, 1.8))
+        || g.folks.list.iter().any(|d| at(d.p, 0.3, 1.8))
 }
 
 /// 方塊的中心

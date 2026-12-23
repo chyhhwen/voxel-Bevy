@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use bevy::window::CursorOptions;
 
 use crate::bind::{self, Act};
+use crate::folk::{self, DWELL0};
 use crate::items::{Id, Slot};
 use crate::jobs::Page;
 use crate::mobs::LEVELS;
@@ -76,8 +77,22 @@ fn bar(p: &mut ChildSpawnerCommands, b: Bar, g: &Game) {
     });
 }
 
+/// 正在跟誰說話:五位村民,或村子裡的住戶
+fn name_of(g: &Game, i: usize) -> &'static str {
+    match i.checked_sub(DWELL0) {
+        Some(id) => folk::who(g.terrain.0.seed, &g.story.homes, id).map_or("", |q| q.n),
+        None => NPCS[i].n,
+    }
+}
+
 /// 跟村民說話要的:對話、卡片
 fn talk_of(g: &Game, inv: &Inv, i: usize) -> (String, Vec<village::Card>) {
+    if let Some(id) = i.checked_sub(DWELL0) {
+        let seed = g.terrain.0.seed;
+        let Some(q) = folk::who(seed, &g.story.homes, id) else { return default() };
+        let mood = folk::mood(g.folks.get(id).is_some_and(|d| d.sit), g.clock.tod);
+        return folk::talk(&g.quests, &q, id, seed, g.clock.day, g.folks.talks, mood, inv.creative, g.rpg.job.is_some(), &folk::found(&g.farm), &|it| inv.bag.count(it));
+    }
     let (found, tk) = crate::people::now(&g.farm, &g.pets);
     let w = Now { day: g.clock.day, found: &found, peace: g.story.peace, reg: g.prog.reg, tamed_kinds: tk };
     let count = |id: Id| inv.bag.count(id);
@@ -102,7 +117,7 @@ fn talk_of(g: &Game, inv: &Inv, i: usize) -> (String, Vec<village::Card>) {
 pub fn talk_panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, i: usize, font: &UiFont) {
     let (say, cards) = talk_of(g, inv, i);
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(10), width: px(640), ..default() }).with_children(|c| {
-        text(c, font, NPCS[i].n, 18.0, theme::GOLD);
+        text(c, font, name_of(g, i), 18.0, theme::GOLD);
         text(c, font, say, 15.0, theme::INK);
         for (k, cd) in cards.iter().enumerate() {
             // 賣的東西:一樣一行
@@ -127,7 +142,9 @@ pub fn talk_panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, i: usize, f
                 for s in &cd.steps {
                     text(b, font, s, 13.0, theme::INK);
                 }
-                text(b, font, format!("獎勵:{}", cd.reward), 13.0, theme::GOLD);
+                if !cd.reward.is_empty() {
+                    text(b, font, format!("獎勵:{}", cd.reward), 13.0, theme::GOLD);
+                }
                 b.spawn(Node { margin: UiRect::top(px(4)), ..default() }).with_children(|r| {
                     if cd.act == ' ' {
                         text(r, font, &cd.verb, 13.0, theme::DIM);
@@ -141,9 +158,44 @@ pub fn talk_panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, i: usize, f
     });
 }
 
+/// 住戶今天的事:收下他送的東西,或把他要的交給他。一天一次
+fn help_folk(g: &mut Game, inv: &mut Inv, id: usize, feet: [f32; 3]) {
+    let (seed, day) = (g.terrain.0.seed, g.clock.day);
+    let Some(q) = folk::who(seed, &g.story.homes, id) else { return };
+    let (it, n) = match folk::today(&g.quests, &q, id, seed, day, &folk::found(&g.farm)) {
+        Some(folk::Deal::Gift(it, n, _)) => {
+            inv.toast(format!("{}送你:{} ×{n}", q.n, crate::items::name(it)));
+            (it, n)
+        }
+        Some(folk::Deal::Want { id: it, n, coins, extra, .. }) if inv.bag.count(it) >= n => {
+            inv.bag.take(it, n as u16);
+            g.wallet.coins += coins;
+            let job = g.rpg.job.is_some();
+            if job {
+                g.rpg.gain_xp((coins >> 1) as i32);
+            }
+            inv.notes.push(Ev::Qd);
+            inv.toast(format!("幫了{}的忙\n獎勵:{}", q.n, village::reward_text((coins, coins >> 1, extra.0, extra.1), job)));
+            extra
+        }
+        _ => return,
+    };
+    g.quests.folk.insert(id as u32, day);
+    let left = inv.give(it, n, 0);
+    if left > 0 {
+        inv.show_hint("背包滿了,東西掉在腳邊", 2.0);
+        g.drops.at_feet(feet, Slot::new(it, left));
+    }
+}
+
 /// 跟村民 i 說話的按鈕:接受、交任務、放棄
 fn act(g: &mut Game, inv: &mut Inv, i: usize, k: usize, feet: [f32; 3]) {
     if inv.creative {
+        return;
+    }
+    if let Some(id) = i.checked_sub(DWELL0) {
+        help_folk(g, inv, id, feet);
+        inv.dirty = true;
         return;
     }
     let (_, cards) = talk_of(g, inv, i);

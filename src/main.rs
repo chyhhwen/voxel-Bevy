@@ -24,7 +24,7 @@ use audio::{sfx, sound};
 use dev::demo;
 use gui::{bind, bossbar, farmui, hud, minimap, netui, petui, talkui, theme, title, typein, ui, view};
 use item::{drops, dropview, gear, items, market, tools, wings};
-use mob::{mobs, mobview, people, pets};
+use mob::{folk, folkview, mobs, mobview, people, pets};
 use net::{mp, rtc};
 use place::{arena, build, dungeon, shrine, sites};
 use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
@@ -367,6 +367,8 @@ pub struct Game<'w, 's> {
     /// 地上的東西也是實體(drops::pile 借成一排)
     pub drop_q: Query<'w, 's, &'static mut drops::Drop>,
     pub npc_q: people::Folk<'w, 's>,
+    /// 村子裡的住戶(走來走去的那些)
+    pub folks: ResMut<'w, folk::Folks>,
     pub player_q: mp::PlayerQ<'w, 's>,
 }
 
@@ -466,6 +468,8 @@ fn main() {
         .insert_resource(Stage::first())
         .add_plugins((sfx::plugin, view::plugin, bind::plugin))
         .init_resource::<people::People>()
+        .init_resource::<folk::Folks>()
+        .init_resource::<folkview::Looks>()
         .init_resource::<netui::Buddies>()
         .init_resource::<bossbar::Seen>()
         .init_resource::<wings::Cam3>()
@@ -487,12 +491,12 @@ fn main() {
                 (stream_chunks, daynight::hand_lamps, clock).chain(),
                 (movement, interact, fish::tick, jobs::cast, combat_ui).chain().run_if(playing),
                 simulate,
-                (farming, tick_drops, mp::system, mobview::sync, dropview::sync).chain().run_if(playing),
+                (farming, tick_drops, folk::tick, mp::system, mobview::sync, dropview::sync).chain().run_if(playing),
                 (people::sync, start_meshing, finish_meshing, chunks::show_deep).chain(),
                 (ui::draw, ui::left_hand, hud, bossbar::update, dropview::place, mobview::place, mobview::dying).chain().run_if(playing),
                 mobview::sun_light,
                 petui::name_tags.run_if(playing),
-                people::draw,
+                (people::draw, folkview::draw).chain(),
                 (
                     wings::self_body,
                     wings::portrait,

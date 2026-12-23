@@ -5280,6 +5280,7 @@ fn ecs_panel_click_does_not_reach_the_world() {
     w.init_resource::<crate::prog::Prog>();
     w.init_resource::<crate::village::Quests>();
     w.init_resource::<crate::Tut>();
+    w.init_resource::<crate::folk::Folks>();
     w.init_resource::<crate::fish::Fishing>();
     w.insert_resource(crate::Saves { dir: std::env::temp_dir().join("voxel-unused"), ..Default::default() });
     w.insert_resource(crate::Story { level: crate::mobs::LEVEL0, prog_t: 1.0, ..Default::default() });
@@ -5934,4 +5935,336 @@ fn village_buildings_have_doors_furniture_and_full_chests() {
         assert_eq!(p.cells.iter().filter(|c| is_door(c.3) && door_along_z(c.3) == (r % 2 == 1)).count(), 2);
         assert!(!p.cells.iter().any(|c| is_chest(c.3) || c.3 == BED));
     }
+}
+
+// ---- 村子裡的住戶(folk.rs) ----
+
+/// 種子 seed 的出生點村子和裡面的每一棟
+fn village_of(seed: u32) -> (World, Vec<crate::build::Lot>) {
+    let g = terrain::Gen::new(seed);
+    let mut w = area(&g, 0, 0, crate::build::VILLAGE_R + 16);
+    let homes = crate::build::village(&mut w, seed);
+    (w, homes)
+}
+
+#[test]
+fn every_house_has_its_own_people() {
+    use crate::folk::{Job, who};
+    use crate::{build, folkview, people};
+    let mut names = std::collections::HashSet::new();
+    let mut looks = std::collections::HashSet::new();
+    for seed in [SEED, crate::SEED, 7, 99, 1234] {
+        let (w, homes) = village_of(seed);
+        let all: Vec<_> = (0..homes.len() * 2).filter_map(|id| Some((id, who(seed, &homes, id)?))).collect();
+        assert_eq!(all.len(), 6, "兩間民家各兩個人,神社、五重塔各一個");
+        assert_eq!(all.iter().filter(|q| q.1.job == Job::Kid).count(), 2);
+        // 兩個小孩一個男孩、一個女孩
+        assert_eq!(all.iter().map(|q| q.1.look).collect::<std::collections::HashSet<_>>().len(), 6);
+        assert_eq!(all.iter().map(|q| q.1.n).collect::<std::collections::HashSet<_>>().len(), 6, "同一個村子沒有同名的");
+        for (id, q) in &all {
+            names.insert(q.n);
+            looks.insert((q.look, q.col));
+            // 每個人的床和門真的在那裡
+            let lot = homes[id / 2];
+            let r = build::rooms(lot.k).unwrap();
+            let b = lot.at(r.beds[id % 2][0], r.beds[id % 2][1], r.beds[id % 2][2]);
+            assert_eq!(w.get(b[0], b[1], b[2]), BED, "{} 的被褥", q.n);
+            let d = lot.at(r.door[0], r.door[1], r.door[2]);
+            assert!(is_door(w.get(d[0], d[1], d[2])) && is_door(w.get(d[0], d[1] + 1, d[2])));
+        }
+        assert_eq!(who(seed, &homes, homes.len() * 2), None);
+        assert_eq!(who(seed, &[], 0), None, "以前的世界沒有記房子:沒有住戶");
+    }
+    assert!(names.len() > 14, "名字有變化:{names:?}");
+    // 每種樣子都做得出身體,每一塊都有顏色
+    for (look, col) in looks {
+        let mut all: Vec<[f32; 8]> = people::BODY.to_vec();
+        assert!(!folkview::parts(look).is_empty());
+        all.extend_from_slice(folkview::parts(look));
+        all.extend_from_slice(&people::EYES);
+        for g in 0..6 {
+            let m = people::bake(&all, look, col, g as f32).expect("六組都有");
+            let c = m.attribute(bevy::prelude::Mesh::ATTRIBUTE_COLOR).unwrap();
+            let bevy::mesh::VertexAttributeValues::Float32x4(c) = c else { panic!() };
+            assert!(c.iter().flatten().all(|v| v.is_finite() && (0.0..=2.0).contains(v)), "樣子 {look} 第 {g} 組");
+        }
+    }
+}
+
+/// 在真的村子裡過一天:白天出門、傍晚走回家、晚上睡在自己的床上、門都關好
+#[test]
+fn villagers_go_out_by_day_and_sleep_at_home() {
+    use crate::folk::{Folks, Town};
+    use crate::{build, folk};
+    for seed in [SEED, crate::SEED, 7, 99] {
+        let (mut w, homes) = village_of(seed);
+        let mut f = Folks::default();
+        let dry = |_: i32, _: i32| false;
+        // 有人在村子裡(飛在天上,不會讓他們停下來)
+        let people = [[0.5, 60.0, 0.5]];
+        let (dt, mut tod) = (0.1f32, 0.2f32);
+        let mut doors = Vec::new();
+        let (mut far, mut out) = (vec![0.0f32; homes.len() * 2], vec![0; homes.len() * 2]);
+        let mut last: Vec<[f32; 3]> = Vec::new();
+        let mut steps = 0;
+        while tod < 0.97 {
+            let t = Town { seed, homes: &homes, tod, wet: &dry, people: &people, eyes: &[], block: &[], talk: &[] };
+            f.tick(&mut w, &t, dt, &mut doors);
+            for (i, d) in f.list.iter().enumerate() {
+                let lot = homes[d.id / 2];
+                // 一步一步走,不會瞬間移動、不會卡進牆裡
+                if let Some(o) = last.get(i) {
+                    assert!((o[0] - d.p[0]).hypot(o[2] - d.p[2]) < 0.45, "種子 {seed}:住戶 {} 從 {o:?} 跳到 {:?}(一天的 {tod})", d.id, d.p);
+                    assert!((o[1] - d.p[1]).abs() < 1.7, "種子 {seed}:住戶 {} 從 {o:?} 到 {:?}", d.id, d.p);
+                }
+                let c = d.p.map(|v| v.floor() as i32);
+                if !d.sit {
+                    let head = w.get(c[0], (d.p[1] + 1.05).floor() as i32, c[2]);
+                    assert!(!solid(head) || is_door(head), "種子 {seed}:住戶 {} 在 {:?} 的 {} 裡面", d.id, d.p, name(head));
+                }
+                far[d.id] = far[d.id].max((d.p[0] - lot.x as f32).hypot(d.p[2] - lot.z as f32));
+                out[d.id] += (steps % 100 == 0 && (0.4..0.7).contains(&tod) && !d.sit) as i32;
+            }
+            last = f.list.iter().map(|d| d.p).collect();
+            tod += dt / 1440.0;
+            steps += 1;
+        }
+        assert_eq!(f.list.len(), 6);
+        for d in &f.list {
+            let lot = homes[d.id / 2];
+            let q = folk::who(seed, &homes, d.id).unwrap();
+            let b = build::rooms(lot.k).unwrap().beds[d.id % 2];
+            let b = lot.at(b[0], b[1], b[2]);
+            assert!(d.sit, "種子 {seed}:晚上 {} 還沒睡,在 {:?}(家在 {lot:?})", q.n, d.p);
+            assert_eq!([d.p[0].floor() as i32, d.p[2].floor() as i32], [b[0], b[2]], "{} 睡在自己的床上", q.n);
+            assert!(far[d.id] > 8.0 && out[d.id] > 30, "種子 {seed}:{} 白天幾乎沒出門(最遠 {},在外面 {} 次)", q.n, far[d.id], out[d.id]);
+        }
+        assert!(doors.len() >= 14, "四扇門早晚各開一次、關一次(同一家的會一起過):{}", doors.len());
+        // 門都關好了
+        for lot in &homes {
+            for c in build::builds()[lot.k].cells.iter().filter(|c| is_door(c.3)) {
+                let p = lot.at(c.0, c.1, c.2);
+                assert!(!door_open(w.get(p[0], p[1], p[2])), "種子 {seed}:{lot:?} 的門沒關");
+            }
+        }
+    }
+}
+
+/// 下雨就回家坐著;門裡面的人看得到、門會關;房子的門被封起來就待在外面,不會穿牆
+#[test]
+fn villagers_go_home_in_the_rain_and_respect_walls() {
+    use crate::folk::{Folks, Town};
+    use crate::{build, folk};
+    let seed = SEED;
+    let (mut w, homes) = village_of(seed);
+    let mut f = Folks::default();
+    let people = [[0.5, 60.0, 0.5]];
+    let run = |f: &mut Folks, w: &mut World, rain: bool, tod: f32, secs: f32, talk: &[usize], people: &[[f32; 3]]| {
+        let wet = move |_: i32, _: i32| rain;
+        for _ in 0..(secs * 10.0) as i32 {
+            f.tick(w, &Town { seed, homes: &homes, tod, wet: &wet, people, eyes: &[], block: &[], talk }, 0.1, &mut Vec::new());
+        }
+    };
+    run(&mut f, &mut w, false, 0.45, 120.0, &[], &people);
+    assert!(f.list.iter().filter(|d| !d.sit).count() >= 5, "晴天中午多半在外面");
+    // 正在說話的不會走開(想走也等你)
+    let id = f.list.iter().find(|d| !d.sit).unwrap().id;
+    let p0 = f.get(id).unwrap().p;
+    run(&mut f, &mut w, false, 0.45, 60.0, &[id], &people);
+    assert_eq!(f.get(id).unwrap().p, p0);
+    // 有人站在旁邊:停下來看著他,但不會停一輩子
+    let by = [[p0[0] + 1.5, p0[1], p0[2]]];
+    run(&mut f, &mut w, false, 0.45, 4.0, &[], &by);
+    let d = f.get(id).unwrap();
+    assert!(d.p == p0 && (d.a - std::f32::consts::FRAC_PI_2).abs() < 0.1, "面向 +x:{d:?}");
+    // 下雨:都回家坐著
+    run(&mut f, &mut w, true, 0.45, 150.0, &[], &people);
+    assert!(f.list.iter().all(|d| d.sit), "{:?}", f.list);
+    assert_eq!(folk::mood(true, 0.45), folk::Mood::Rain);
+    // 趁大家在家把一間民家的門換成牆:裡面的人出不來,也不會穿牆出來;其他人照樣出門
+    let h = homes.iter().position(|l| l.k == build::HOUSE).unwrap();
+    let c = homes[h].at(5, 1, 1);
+    for k in 0..2 {
+        w.set(c[0], c[1] + k, c[2], PLASTER);
+    }
+    run(&mut f, &mut w, false, 0.45, 120.0, &[], &people);
+    let (x0, x1, z0, z1) = build::plan_rect(homes[h].k, homes[h].x, homes[h].z, homes[h].r);
+    for d in &f.list {
+        let inside = d.p[0] > x0 as f32 && d.p[0] < (x1 + 1) as f32 && d.p[2] > z0 as f32 && d.p[2] < (z1 + 1) as f32;
+        assert_eq!(inside, d.id / 2 == h, "{d:?}");
+    }
+    // 走遠了收起來,走回來又在
+    run(&mut f, &mut w, false, 0.45, 1.0, &[], &[[300.0, 20.0, 0.0]]);
+    assert!(f.list.is_empty());
+    run(&mut f, &mut w, false, 0.9, 1.0, &[], &people);
+    assert_eq!(f.list.len(), 6);
+    assert!(f.list.iter().all(|d| d.sit), "晚上走進村子:都已經睡在家裡");
+}
+
+/// 每天的事:第一次見面一定有見面禮;之後送東西、拜託你、只聊天輪著來;一天一次;跟任務一起存
+#[test]
+fn villagers_give_and_ask_once_a_day() {
+    use crate::folk::{Deal, Job, Mood, deal, mark, talk, today, who};
+    use crate::items;
+    use crate::village::Quests;
+    let (_, homes) = village_of(SEED);
+    let found: Vec<usize> = (0..12).collect();
+    let none = |_: Id| 0u32;
+    let lots = |_: Id| 99u32;
+    let (mut gifts, mut wants, mut chats) = (0, 0, 0);
+    for id in 0..homes.len() * 2 {
+        let Some(q) = who(SEED, &homes, id) else { continue };
+        for f in [&found[..], &[]] {
+            assert!(matches!(deal(q.job, id, SEED, 3, true, f), Deal::Gift(..)), "見面禮");
+        }
+        for day in 1..200 {
+            match deal(q.job, id, SEED, day, false, &found) {
+                Deal::Chat => chats += 1,
+                Deal::Gift(it, n, why) => {
+                    gifts += 1;
+                    assert!(items::exists(it) && n > 0 && n <= items::max_stack(it) && !why.is_empty());
+                    // 送的東西不值錢:不會有人天天來領錢
+                    assert!(crate::market::sell_price(it, 0, 0) * n as u32 <= 60, "{} ×{n}", items::name(it));
+                    // 召喚用的卷軸只有第一次見面給
+                    assert_ne!(it, items::SCROLL);
+                }
+                Deal::Want { id: it, n, coins, extra, why } => {
+                    wants += 1;
+                    assert!(items::exists(it) && items::exists(extra.0) && extra.1 > 0 && !why.is_empty());
+                    assert!((1..=20).contains(&n) && (20..=300).contains(&coins), "{} ×{n} 給 {coins}", items::name(it));
+                    // 比拿去市集賣划算
+                    assert!(coins > crate::market::sell_price(it, 0, 0) * n, "{} ×{n} 只給 {coins}", items::name(it));
+                }
+            }
+        }
+    }
+    let all = (gifts + wants + chats) as f32;
+    assert!((0.18..0.32).contains(&(gifts as f32 / all)) && (0.4..0.6).contains(&(wants as f32 / all)), "{gifts} {wants} {chats}");
+    // 沒發現過作物的時候,婆婆不會要你沒看過的菜
+    assert!((1..400).all(|day| !matches!(deal(Job::Granny, 0, 5, day, false, &[]), Deal::Want { id, .. } if crate::farm::produce_crop(id).is_some())));
+
+    // 說話和記錄:收過、幫過之後當天就沒事了,隔天又有
+    let id = (0..homes.len() * 2).find(|&i| who(SEED, &homes, i).is_some_and(|q| q.job == Job::Carpenter)).unwrap();
+    let q = who(SEED, &homes, id).unwrap();
+    let mut mem = Quests::default();
+    let say = |mem: &Quests, day: u32, talks: u32, mood: Mood, cre: bool, count: &dyn Fn(Id) -> u32| talk(mem, &q, id, SEED, day, talks, mood, cre, false, &found, count);
+    let (hi, cards) = say(&mem, 1, 0, Mood::Out, false, &none);
+    assert!(hi.starts_with(&format!("初次見面,我是{}。", q.n)), "{hi}");
+    assert!(cards.len() == 1 && cards[0].act == 'g');
+    assert_eq!(mark(&mem, &q, id, SEED, 1, &found, &none), '!');
+    assert!(say(&mem, 1, 0, Mood::Out, true, &none).1.is_empty(), "創造模式只聊天");
+    mem.folk.insert(id as u32, 1);
+    assert!(say(&mem, 1, 0, Mood::Out, false, &none).1.is_empty() && today(&mem, &q, id, SEED, 1, &found).is_none());
+    assert_eq!(mark(&mem, &q, id, SEED, 1, &found, &lots), ' ');
+    // 找一天他要東西:不夠是「還差」,夠了可以交
+    let day = (2..60).find(|&d| matches!(today(&mem, &q, id, SEED, d, &found), Some(Deal::Want { .. }))).unwrap();
+    let card = say(&mem, day, 0, Mood::Out, false, &none).1.remove(0);
+    assert!(card.act == ' ' && card.verb.starts_with("還差"));
+    assert_eq!(mark(&mem, &q, id, SEED, day, &found, &none), '!');
+    assert_eq!(mark(&mem, &q, id, SEED, day, &found, &lots), '✓');
+    assert_eq!(say(&mem, day, 0, Mood::Out, false, &lots).1[0].act, 'i');
+    // 每次說話換一句;晚上、下雨說的不一樣
+    let l: std::collections::HashSet<String> = (0..6).map(|k| say(&mem, day, k, Mood::Out, true, &none).0).collect();
+    assert_eq!(l.len(), 6);
+    assert_ne!(say(&mem, day, 0, Mood::Asleep, true, &none).0, say(&mem, day, 0, Mood::Rain, true, &none).0);
+    // 跟任務一起存;以前的存檔沒有這幾行
+    mem.folk.insert(3, 12);
+    let back = Quests::from_text(&mem.to_text());
+    assert_eq!(back.folk, mem.folk);
+    assert!(Quests::from_text("ch 2\n").folk.is_empty());
+}
+
+/// 客人那邊:照房主傳來的位置滑過去,沒傳來的收起來;走路時腳會擺
+#[test]
+fn guests_see_the_hosts_villagers() {
+    use crate::folk::Folks;
+    let mut f = Folks::default();
+    f.follow(&[(4, [1.0, 11.0, 2.0], 0.5, false), (7, [5.0, 11.0, 5.0], 0.0, true)]);
+    assert!(f.list.len() == 2 && f.get(7).unwrap().sit && f.get(4).unwrap().p == [1.0, 11.0, 2.0]);
+    f.follow(&[(4, [3.0, 11.5, 2.0], 1.5, false)]);
+    assert!(f.get(7).is_none());
+    for _ in 0..60 {
+        f.glide(0.2, 1.0 / 60.0);
+        if f.get(4).unwrap().p[0] < 2.5 {
+            assert!(f.get(4).unwrap().amp > 0.0);
+        }
+    }
+    let d = f.get(4).unwrap();
+    assert!((d.p[0] - 3.0).abs() < 0.01 && (d.p[1] - 11.5).abs() < 0.01 && (d.a - 1.5).abs() < 0.01 && d.amp < 0.2 && d.ws > 5.0);
+    // 差很遠(剛載入、被移回家):直接過去
+    f.follow(&[(4, [30.0, 12.0, 2.0], 0.0, true)]);
+    f.glide(0.2, 1.0 / 60.0);
+    assert_eq!(f.get(4).unwrap().p, [30.0, 12.0, 2.0]);
+}
+
+/// 整份遊戲狀態(`Game` 用得到的都在):測按鈕、收成這種一次動很多東西的
+fn game_world() -> bevy::ecs::world::World {
+    let mut w = ecs_world();
+    w.init_resource::<crate::Saves>();
+    w.init_resource::<crate::drops::Drops>();
+    w.init_resource::<crate::Mining>();
+    w.insert_resource(crate::mobs::Mobs::new(1));
+    w.init_resource::<crate::gear::Worn>();
+    w.init_resource::<crate::Wallet>();
+    w.init_resource::<crate::Story>();
+    w.insert_resource(crate::prog::Prog::new());
+    w.init_resource::<crate::village::Quests>();
+    w.init_resource::<crate::Tut>();
+    w.init_resource::<crate::sfx::Sfx>();
+    w.init_resource::<crate::view::View>();
+    w.init_resource::<crate::folk::Folks>();
+    w.init_resource::<bevy::prelude::Messages<bevy::app::AppExit>>();
+    w
+}
+
+/// 真的按下對話卡片:收禮物、交東西,各一天一次
+#[test]
+fn talking_to_a_villager_hands_things_over() {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::{MessageWriter, ResMut};
+    use crate::folk::{DWELL0, Deal, today, who};
+    use crate::talkui::{TalkHit, press};
+    use crate::ui::Inv;
+    let (_, homes) = village_of(SEED);
+    let id = 0;
+    let q = who(SEED, &homes, id).unwrap();
+    let mut w = game_world();
+    w.resource_mut::<crate::Story>().homes = homes.clone();
+    let click = |w: &mut bevy::ecs::world::World| {
+        w.run_system_once(move |mut g: crate::Game, mut inv: ResMut<Inv>, mut exit: MessageWriter<bevy::app::AppExit>| {
+            (inv.open, inv.page) = (true, crate::jobs::Page::Talk(DWELL0 + id));
+            assert_eq!(inv.dweller(), Some(id));
+            press(TalkHit::Card(0), &mut inv, &mut g, [0.5, 11.0, 0.5], &mut Default::default(), &mut exit);
+        })
+        .unwrap();
+    };
+    let count = |w: &bevy::ecs::world::World, it: Id| w.resource::<Inv>().bag.count(it);
+    // 第一天:見面禮,按兩次只拿一次
+    let Some(Deal::Gift(it, n, _)) = today(w.resource::<crate::village::Quests>(), &q, id, SEED, 1, &[]) else { panic!("見面禮") };
+    let had = count(&w, it);
+    click(&mut w);
+    click(&mut w);
+    assert_eq!(count(&w, it), had + n as u32);
+    assert_eq!(w.resource::<crate::village::Quests>().folk.get(&0), Some(&1));
+    // 找一天他要東西:沒帶夠按了沒用;帶夠了交出去、拿到金幣和東西、日常任務算一次
+    let found = crate::folk::found(w.resource::<crate::farm::Farm>());
+    let (day, it, n, coins, extra) = (2..80)
+        .find_map(|d| match today(w.resource::<crate::village::Quests>(), &q, id, SEED, d, &found) {
+            Some(Deal::Want { id, n, coins, extra, .. }) => Some((d, id, n, coins, extra)),
+            _ => None,
+        })
+        .unwrap();
+    w.resource_mut::<crate::Clock>().day = day;
+    let have = count(&w, it);
+    w.resource_mut::<Inv>().bag.take(it, have as u16);
+    click(&mut w);
+    assert_eq!(w.resource::<crate::Wallet>().coins, 0);
+    w.resource_mut::<Inv>().bag.give(it, n as u16 + 1, 0);
+    let (had, notes) = (count(&w, extra.0), w.resource::<Inv>().notes.len());
+    click(&mut w);
+    click(&mut w);
+    assert_eq!((w.resource::<crate::Wallet>().coins, count(&w, it)), (coins, 1));
+    assert_eq!(count(&w, extra.0), had + extra.1 as u32 + if extra.0 == it { 1 } else { 0 });
+    assert_eq!(w.resource::<Inv>().notes.len(), notes + 1);
+    assert_eq!(w.resource::<crate::village::Quests>().folk.get(&0), Some(&day));
 }

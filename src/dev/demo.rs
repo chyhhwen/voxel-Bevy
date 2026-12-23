@@ -649,6 +649,29 @@ pub(crate) fn screenshot_and_quit(
             }
             return;
         }
+        // folk:VOXEL_FOLK=編號,要不要打開對話(0/1),從哪邊看(度,0 正面、180 背後),離幾格:跟著這個住戶看
+        if want.split(',').any(|x| x == "folk")
+            && let Ok(v) = std::env::var("VOXEL_FOLK")
+        {
+            let v: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            if let Some(d) = v.first().and_then(|&id| g.folks.get(id as usize)).cloned() {
+                let far = v.get(3).copied().unwrap_or(2.6);
+                let a = d.a + v.get(2).copied().unwrap_or(0.0).to_radians();
+                me.body.pos = [d.p[0] + a.sin() * far, d.p[1] + if d.sit { 0.6 } else { 0.1 }, d.p[2] + a.cos() * far];
+                (me.yaw, me.pitch) = (a, -0.18);
+                me.body.flying = true;
+                me.body.g = 0.0;
+                if !*posed {
+                    *posed = true;
+                    println!("住戶 {d:?}");
+                    if v.get(1).is_some_and(|&t| t > 0.0) {
+                        set_open_demo(&mut inv, &mut cursor);
+                        inv.page = jobs::Page::Talk(folk::DWELL0 + d.id);
+                    }
+                    return;
+                }
+            }
+        }
         // yomi:站在黃泉的祭壇旁邊,手上拿召喚石、背包有緋緋色金刀;yomiboss:從大廳邊看餓者髑髏,地上一半是還沒刺出來的骨刺;yomigate:站在坡道入口的鳥居前面
         if !*posed
             && let Some(gate) = want.split(',').find_map(|x| ["yomi", "yomigate", "yomiboss"].iter().position(|&k| k == x))

@@ -5,7 +5,7 @@ use crate::*;
 pub(crate) fn hud(
     (world, terrain, chunks, clock, mining, mob_q): (Res<crate::world::World>, Res<crate::Terrain>, Res<crate::Chunks>, Res<crate::Clock>, Res<crate::Mining>, Query<&crate::mobs::Mob>),
     (farm, pets, wallet, story, quests, tut): (Res<crate::farm::Farm>, crate::pets::PetsRef, Res<crate::Wallet>, Res<crate::Story>, Res<crate::village::Quests>, Res<crate::Tut>),
-    folk: people::Folk,
+    (npcs, folks): (people::Folk, Res<folk::Folks>),
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     me: Single<(&Me, &Transform)>,
     inv: Res<Inv>,
@@ -115,8 +115,10 @@ pub(crate) fn hud(
     let look = tf.forward().to_array();
     let eye = tf.translation.to_array();
     let block_d = physics::target(&world, eye, look, false).map_or(f32::INFINITY, |h| dist3(eye, h.block));
-    aim.0.0 = if let Some(i) = people::pick(&people::spots(&story, &folk), eye, look, block_d) {
+    aim.0.0 = if let Some(i) = people::pick(&people::spots(&story, &npcs), eye, look, block_d) {
         format!("{} · 右鍵說話", village::NPCS[i].n)
+    } else if let Some(q) = folk::pick(&folks, terrain.0.seed, &story.homes, eye, look, block_d).and_then(|i| folk::who(terrain.0.seed, &story.homes, i)) {
+        format!("{} · 右鍵說話", q.n)
     } else if let Some(i) = pets.view().pick(eye, look, block_d) {
         pets.view().tip(i, inv.held(), clock.day)
     } else if let Some(i) = mobs::under_aim(mob_list.iter().copied(), me.body.pos, look) {

@@ -92,6 +92,8 @@ pub struct Other {
     pub lv: i32,
     /// 樣子:翅膀和盔甲(wings::look)
     pub lk: u16,
+    /// 正在跟哪個住戶說話(房主讓他站著等)
+    pub talk: Option<usize>,
 }
 
 impl Other {
@@ -103,7 +105,7 @@ impl Other {
     }
 
     pub(crate) fn new(id: u32, name: &str, col: usize, p: [f32; 3]) -> Other {
-        Other { id, name: name.into(), col, p, a: 0.0, b: 0.0, to: p, ta: 0.0, tb: 0.0, amp: 0.0, t: 0.0, fly: false, dead: false, held: 0, left: 0, ht: 0.0, cr: false, j: -1, lv: 0, lk: 0 }
+        Other { id, name: name.into(), col, p, a: 0.0, b: 0.0, to: p, ta: 0.0, tb: 0.0, amp: 0.0, t: 0.0, fly: false, dead: false, held: 0, left: 0, ht: 0.0, cr: false, j: -1, lv: 0, lk: 0, talk: None }
     }
 }
 
@@ -1357,7 +1359,9 @@ fn entities(net: &Net, g: &Game, l: &Link, at: [f32; 3], me_row: &Value) -> Valu
     for q in net.players.iter().filter(|q| q.id != l.id) {
         pl.push(json!([q.id, r2(q.p[0]), r2(q.p[1]), r2(q.p[2]), r2(q.a), r2(q.b), q.fly as u8, q.dead as u8, q.held, (q.ht > 0.0) as u8, q.cr as u8, q.j, q.lv, q.lk, q.left]));
     }
-    json!({"t": "ent", "m": m, "p": p, "ar": ar, "pl": pl, "dr": dr, "al": al})
+    // 村子裡的住戶:[編號, x, y, z, 面向, 坐著]
+    let fo: Vec<Value> = g.folks.list.iter().filter(|d| near(d.p[0], d.p[2])).map(|d| json!([d.id, r2(d.p[0]), r2(d.p[1]), r2(d.p[2]), r2(d.a), d.sit as u8])).collect();
+    json!({"t": "ent", "m": m, "p": p, "ar": ar, "pl": pl, "dr": dr, "al": al, "fo": fo})
 }
 
 fn drop_link(net: &mut Net, id: u32, why: &str) {
@@ -1453,6 +1457,7 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             q.lv = int(&m["l"]) as i32;
             q.lk = int(&m["lk"]).clamp(0, u16::MAX as i64) as u16;
             q.left = int(&m["lh"]).clamp(0, u16::MAX as i64) as Id;
+            q.talk = usize::try_from(int(&m["tk"]) - 1).ok();
             if int(&m["hu"]) != 0 {
                 q.ht = 0.25;
             }
@@ -1843,7 +1848,8 @@ fn guest_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, 
         let p = me.body.pos;
         send(h, &json!({"t": "me", "x": r2(p[0]), "y": r2(p[1]), "z": r2(p[2]), "a": r2(me.yaw + std::f32::consts::PI), "b": r2(me.pitch),
                         "f": me.body.flying as u8, "d": g.health.dead as u8, "h": inv.held(), "cr": inv.creative as u8, "hu": (g.health.hurt_t > 0.0) as u8,
-                        "j": g.rpg.job.map_or(-1, |j| j as i64), "l": g.rpg.lv, "lk": crate::wings::look(&g.worn), "lh": inv.left(&g.worn)}), true);
+                        "j": g.rpg.job.map_or(-1, |j| j as i64), "l": g.rpg.lv, "lk": crate::wings::look(&g.worn), "lh": inv.left(&g.worn),
+                        "tk": inv.dweller().map_or(0, |i| i + 1)}), true);
     }
     // 自己打到的怪物(房主算血)
     for (id, d) in std::mem::take(&mut g.mobs.hits) {
@@ -2388,9 +2394,13 @@ fn ent(net: &mut Net, g: &mut Game, m: &Value) {
     }
     // 房主和其他客人叫出來的動物(自己叫的不動)
     let me_id = net.id;
-    let rows: Vec<AllyRow> = row(&m["al"]).iter().take(60).filter_map(|r| ally_row(r)).filter(|a| a.0 != me_id).collect();
-    put_allies(&mut herd, &mut net.ally_to, &rows, |o| o != me_id);
+    let allies: Vec<AllyRow> = row(&m["al"]).iter().take(60).filter_map(|r| ally_row(r)).filter(|a| a.0 != me_id).collect();
+    put_allies(&mut herd, &mut net.ally_to, &allies, |o| o != me_id);
     drop(herd);
+    // 村子裡的住戶
+    let folks: Vec<(usize, [f32; 3], f32, bool)> = row(&m["fo"]).iter().take(60).map(row).filter(|r| r.len() >= 6 && int(&r[0]) >= 0)
+        .map(|r| (int(&r[0]) as usize, [num(&r[1]), num(&r[2]), num(&r[3])], num(&r[4]), int(&r[5]) != 0)).collect();
+    g.folks.follow(&folks);
     // 動物
     seen.clear();
     net.pet_to.clear();
@@ -2539,6 +2549,7 @@ fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, f: &Value, wi
     g.drops.remote = true;
     g.fx.relay = true;
     // 村民、地城、Boss 的祭壇:房主世界的
+    g.folks.list.clear();
     g.story.clear_npcs();
     for s in row(&f["npc"]) {
         let s = row(s);
@@ -2662,6 +2673,7 @@ fn smooth(net: &mut Net, g: &mut Game, dt: f32) {
         p.t += dt * 1.2 + mv * 4.5;
         p.hit = (p.hit - dt).max(0.0);
     }
+    g.folks.glide(k, dt);
     for mut d in g.drop_q.iter_mut() {
         let Some(t) = net.drop_to.get(&d.id) else { continue };
         for i in 0..3 {

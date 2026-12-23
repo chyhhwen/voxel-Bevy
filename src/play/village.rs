@@ -230,6 +230,8 @@ pub struct Quests {
     pub rod: usize,
     /// 村長的見面禮(雛翼)拿過了
     pub gift: bool,
+    /// 村子裡的住戶(folk.rs):編號 → 哪天幫過忙(或收過東西)。沒有 = 還沒說過話
+    pub folk: std::collections::BTreeMap<u32, u32>,
 }
 
 /// 第一次跟村長說話:你的身世
@@ -379,6 +381,9 @@ impl Quests {
         if self.rod > 0 {
             s += &format!("rod {}\n", self.rod);
         }
+        for (id, day) in &self.folk {
+            s += &format!("folk {id} {day}\n");
+        }
         s
     }
     pub fn from_text(t: &str) -> Quests {
@@ -401,6 +406,12 @@ impl Quests {
             let v: Vec<&str> = line.split_whitespace().collect();
             if v.len() == 2 && v[0] == "rod" {
                 out.rod = v[1].parse().unwrap_or(0).min(ROD_UP.len());
+            }
+            if let ["folk", id, day] = v[..]
+                && let (Ok(id), Ok(day)) = (id.parse(), day.parse())
+            {
+                out.folk.insert(id, day);
+                continue;
             }
             if v.len() == 3
                 && let Some(d) = def(v[0])
@@ -556,7 +567,7 @@ pub struct Spot {
 }
 
 /// 這一欄站得住人的地方(空曠、天然的地上),沒有就是 None
-fn stand(w: &World, x: i32, z: i32) -> Option<i32> {
+pub(crate) fn stand(w: &World, x: i32, z: i32) -> Option<i32> {
     let mut y = CH - 1;
     while y > 0 && !solid(w.get(x, y, z)) {
         y -= 1;

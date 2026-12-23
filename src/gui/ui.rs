@@ -111,6 +111,14 @@ pub struct Press {
 }
 
 impl Inv {
+    /// 正在跟哪個住戶說話(folk.rs 的編號)
+    pub fn dweller(&self) -> Option<usize> {
+        match self.page {
+            Page::Talk(i) if self.open && self.chest.is_none() => i.checked_sub(crate::folk::DWELL0),
+            _ => None,
+        }
+    }
+
     pub fn new(bag: Bag, sel: usize) -> Self {
         Inv {
             bag,

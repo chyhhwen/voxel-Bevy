@@ -90,7 +90,8 @@ pub(crate) fn look_parts(look: u8) -> &'static [[f32; 8]] {
         2 => &HUNTER[..],
         3 => &RANCH[..],
         4 => &FISHER[..],
-        _ => &[],
+        // 5–10:村子裡的住戶
+        _ => crate::folkview::parts(look),
     }
 }
 
@@ -150,6 +151,9 @@ fn paint(c: usize, look: u8, shirt: usize, part: usize, p: Vec3, n: Vec3, a: Vec
     }
     if c >= 10 {
         return crate::wings::armor_paint(c - 10, p, n, a, b);
+    }
+    if crate::folkview::ours(look) && c != 6 {
+        return crate::folkview::paint(c, look, shirt, part, p, n, a, b);
     }
     let size = b - a;
     let f = (p - a) / size.max(Vec3::splat(1e-4));

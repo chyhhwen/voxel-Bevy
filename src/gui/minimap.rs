@@ -190,7 +190,7 @@ pub fn toggle(keys: Res<ButtonInput<KeyCode>>, inv: Res<Inv>, mut mini: ResMut<M
     }
 }
 
-pub fn draw(time: Res<Time>, world: Res<World>, clock: Res<crate::Clock>, mobs: Query<&crate::mobs::Mob>, farm: Res<crate::farm::Farm>, pets: crate::pets::PetsRef, story: Res<crate::Story>, folk: crate::people::Folk, prog: Res<crate::prog::Prog>, quests: Res<crate::village::Quests>, inv: Res<Inv>, me: Single<&Me>, mut mini: ResMut<Mini>, mut images: ResMut<Assets<Image>>) {
+pub fn draw(time: Res<Time>, world: Res<World>, clock: Res<crate::Clock>, mobs: Query<&crate::mobs::Mob>, farm: Res<crate::farm::Farm>, pets: crate::pets::PetsRef, (story, terrain): (Res<crate::Story>, Res<crate::Terrain>), (npcs, folks): (crate::people::Folk, Res<crate::folk::Folks>), prog: Res<crate::prog::Prog>, quests: Res<crate::village::Quests>, inv: Res<Inv>, me: Single<&Me>, mut mini: ResMut<Mini>, mut images: ResMut<Assets<Image>>) {
     let dt = time.delta_secs();
     let n = if mini.big { 128 } else { 64 };
     let p = me.body.pos;
@@ -292,14 +292,21 @@ pub fn draw(time: Res<Time>, world: Res<World>, clock: Res<crate::Clock>, mobs: 
     let (found, tk) = crate::people::now(&farm, &pets.st);
     let now = Now { day: clock.day, found: &found, peace: story.peace, reg: prog.reg, tamed_kinds: tk };
     let count = |id| inv.bag.count(id);
-    for (i, s) in crate::people::spots(&story, &folk).iter().enumerate().take(NPCS.len()) {
+    let ring = |m: char| match m {
+        '✓' => [95, 208, 104],
+        '!' => [255, 194, 58],
+        _ => [255, 255, 255],
+    };
+    // 村子裡的住戶:小一點的圓點
+    let seed = terrain.0.seed;
+    for d in &folks.list {
+        let Some(q) = crate::folk::who(seed, &story.homes, d.id) else { continue };
+        let m = if inv.creative { ' ' } else { crate::folk::mark(&quests, &q, d.id, seed, clock.day, &found, &count) };
+        disc(data, d.p[0], d.p[2], 1.5, [20, 18, 28], Some(ring(m)));
+    }
+    for (i, s) in crate::people::spots(&story, &npcs).iter().enumerate().take(NPCS.len()) {
         let m = if inv.creative { ' ' } else { quests.mark(i, &now, &count) };
-        let ring = match m {
-            '✓' => [95, 208, 104],
-            '!' => [255, 194, 58],
-            _ => [255, 255, 255],
-        };
-        disc(data, s.x, s.z, 3.5, [20, 18, 28], Some(ring));
+        disc(data, s.x, s.z, 3.5, [20, 18, 28], Some(ring(m)));
     }
     // 你:朝看的方向的箭頭(網頁版 a = 0 朝 +z)
     let a = me.yaw + std::f32::consts::PI;

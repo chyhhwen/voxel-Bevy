@@ -68,6 +68,14 @@ fn h(a: [i32; 3], b: [i32; 3]) -> f32 {
 
 /// 從 a 走到 b 的路(不含 a;最後一格是 b,走不到就是離 b 最近的那格)。None:a 站不住。at 見 `warded`
 pub fn find(w: &World, a: [i32; 3], b: [i32; 3], at: Option<[f32; 2]>) -> Option<Vec<[i32; 3]>> {
+    search(w, a, b, at, false)
+}
+/// 村民走的路:不管結界,不下水,盡量不踩田,一次只上下一格(去得了就回得來)
+pub fn find_dry(w: &World, a: [i32; 3], b: [i32; 3]) -> Option<Vec<[i32; 3]>> {
+    search(w, a, b, None, true)
+}
+
+fn search(w: &World, a: [i32; 3], b: [i32; 3], at: Option<[f32; 2]>, dry: bool) -> Option<Vec<[i32; 3]>> {
     if !stand(w, a[0], a[1], a[2]) {
         return None;
     }
@@ -108,7 +116,7 @@ pub fn find(w: &World, a: [i32; 3], b: [i32; 3], at: Option<[f32; 2]>) -> Option
                 }
             };
             let nc = [nx, ny, nz];
-            if warded(w, at, a, c, nc) {
+            if warded(w, at, a, c, nc) || dry && ny < c[1] - 1 {
                 continue;
             }
             let mut cost = if dx != 0 && dz != 0 { 1.414 } else { 1.0 };
@@ -116,7 +124,13 @@ pub fn find(w: &World, a: [i32; 3], b: [i32; 3], at: Option<[f32; 2]>) -> Option
                 cost += 1.0;
             }
             if w.get(nx, ny, nz) == WATER {
+                if dry {
+                    continue;
+                }
                 cost += 2.0;
+            }
+            if dry && is_farm(w.get(nx, ny - 1, nz)) {
+                cost += 8.0;
             }
             let ng = g + cost;
             if seen.get(&key(nc)).is_none_or(|e| ng < e.0) {
@@ -132,11 +146,11 @@ pub fn find(w: &World, a: [i32; 3], b: [i32; 3], at: Option<[f32; 2]>) -> Option
         c = seen[&key(c)].1;
     }
     out.reverse();
-    Some(simplify(w, a, out, at))
+    Some(simplify(w, a, out, at, dry))
 }
 
 /// 拿掉同一方向、同一層的中間格(怪物直直走過去),只留轉彎和上下的地方
-fn simplify(w: &World, a: [i32; 3], p: Vec<[i32; 3]>, at: Option<[f32; 2]>) -> Vec<[i32; 3]> {
+fn simplify(w: &World, a: [i32; 3], p: Vec<[i32; 3]>, at: Option<[f32; 2]>, dry: bool) -> Vec<[i32; 3]> {
     let mut out: Vec<[i32; 3]> = vec![];
     let mut from = a;
     for (i, &c) in p.iter().enumerate() {
@@ -147,12 +161,25 @@ fn simplify(w: &World, a: [i32; 3], p: Vec<[i32; 3]>, at: Option<[f32; 2]>) -> V
         }
         let nx = p[i + 1];
         // 下一格能從 from 直直走到(同一層、中間每格都站得住)就跳過 c
-        if !straight(w, from, nx) || warded(w, at, a, from, nx) {
+        if !straight(w, from, nx) || warded(w, at, a, from, nx) || dry && muddy(w, from, nx) {
             out.push(c);
             from = c;
         }
     }
     out
+}
+
+/// a 直直走到 b 會不會踩到水或田
+fn muddy(w: &World, a: [i32; 3], b: [i32; 3]) -> bool {
+    let (dx, dz) = ((b[0] - a[0]) as f32, (b[2] - a[2]) as f32);
+    let n = (dx.hypot(dz) * 3.0).ceil().max(1.0) as i32;
+    (0..=n).any(|i| {
+        let k = i as f32 / n as f32;
+        [(-0.3, -0.3), (-0.3, 0.3), (0.3, -0.3), (0.3, 0.3)].iter().any(|(ox, oz)| {
+            let (x, z) = ((a[0] as f32 + 0.5 + dx * k + ox).floor() as i32, (a[2] as f32 + 0.5 + dz * k + oz).floor() as i32);
+            w.get(x, a[1], z) == WATER || is_farm(w.get(x, a[1] - 1, z))
+        })
+    })
 }
 
 /// a 到 b 同一層,直線上每一格都站得住(身體寬 0.6,兩邊也看)

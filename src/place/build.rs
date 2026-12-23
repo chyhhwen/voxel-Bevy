@@ -471,6 +471,20 @@ fn furniture(k: usize) -> &'static [(i32, i32, i32, u8)] {
     }
 }
 
+/// 有人住的一棟,自己的座標:拉門的下半、每張被褥(一張睡一個人)
+pub struct Rooms {
+    pub door: [i32; 3],
+    pub beds: &'static [[i32; 3]],
+}
+pub fn rooms(k: usize) -> Option<Rooms> {
+    match k {
+        HOUSE => Some(Rooms { door: [5, 1, 1], beds: &[[2, 1, 4], [2, 1, 2]] }),
+        HALL => Some(Rooms { door: [3, 2, 12], beds: &[[3, 2, 15]] }),
+        TOWER => Some(Rooms { door: [5, 1, 3], beds: &[[4, 1, 6]] }),
+        _ => None,
+    }
+}
+
 /// 村子的箱子裡放什麼:民家是吃的和種子,神社是供品和結界釘,五重塔是卷軸。拿完就沒了
 pub fn pantry(k: usize, rnd: &mut dyn FnMut() -> f32) -> Vec<Slot> {
     let mut pick = |n: usize| ((rnd() * n as f32) as usize).min(n - 1);
