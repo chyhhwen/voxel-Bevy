@@ -2838,6 +2838,12 @@ fn ecs_beating_bosses_counts_rounds() {
     assert_eq!(beat(0, 1, false).1.next(0), 2);
     let (gear, r) = beat(0, 5, false);
     assert_eq!((gear, r.next(0), r.next(1)), (2, 5, 1), "第三輪起多一件;五輪打完一直是第五輪");
+    // 成就看的:打到最深的第幾輪、五輪都打完的有幾隻
+    let see = w.register_system(|g: crate::Game| {
+        let c = crate::tutorial::prog_ctx(&g);
+        (c.round, c.round_all)
+    });
+    assert_eq!(w.run_system(see).unwrap(), (5, 1));
 }
 
 #[test]
@@ -2937,6 +2943,18 @@ fn achievements_count_and_save() {
     let back = Prog::from_text(&p.to_text());
     assert_eq!(back, p);
     assert_eq!(back.got_n(), 4);
+    // 強化 Boss 和神話裝備:一步一步拿到;穿過神話重開也記得
+    let mut step = |round, round_all, gr| {
+        p.gr = gr;
+        let got: Vec<&str> = p.check(&Ctx { round, round_all, ..c }, 5).iter().map(|&k| ACH[k].id).collect();
+        got
+    };
+    assert_eq!(step(1, 0, 3), ["r1", "g2"]);
+    assert!(step(4, 0, 3).is_empty());
+    assert_eq!(step(5, 1, 4), ["r5", "g4"]);
+    assert_eq!(step(5, 5, 5), ["g5"]);
+    assert_eq!(step(5, 6, 5), ["r30"]);
+    assert_eq!(Prog::from_text(&p.to_text()), p);
 }
 
 #[test]

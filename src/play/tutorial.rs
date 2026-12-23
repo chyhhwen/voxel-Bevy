@@ -13,6 +13,8 @@ pub(crate) fn prog_ctx(g: &Game) -> prog::Ctx {
         lv: if g.rpg.job.is_some() { g.rpg.lv.max(0) as u32 } else { 0 },
         lv_max: rpg::LV_MAX as u32,
         facs: g.rpg.fac.iter().filter(|f| f.is_some()).count() as u32,
+        round: g.story.rounds.done.into_iter().max().unwrap_or(0) as u32,
+        round_all: g.story.rounds.done.iter().filter(|&&d| d >= arena::ROUNDS).count() as u32,
     }
 }
 

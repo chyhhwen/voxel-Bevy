@@ -2,6 +2,7 @@
 //! 有算數的事發生就記一筆(創造模式不算);每 2 秒也看一下世界和職業已經顯示的(發現的作物、圖鑑、
 //! 等級、派系、穿過最好的裝備)。照網頁版 note / progCheck / ACH 移過來。
 
+use crate::arena::{ROUNDS, YOMI};
 use crate::fish::FISH;
 use crate::mobs::KINDS;
 
@@ -67,6 +68,9 @@ pub struct Ctx {
     pub lv: u32,
     pub lv_max: u32,
     pub facs: u32,
+    /// 強化 Boss:打到最深的第幾輪、五輪都打完的有幾隻
+    pub round: u32,
+    pub round_all: u32,
 }
 
 pub struct Ach {
@@ -93,7 +97,7 @@ macro_rules! ach {
     };
 }
 
-pub const ACH: [Ach; 31] = [
+pub const ACH: [Ach; 35] = [
     ach!("out", "踏出草原", "走進草原以外的地區", |p, _| bits(p.reg & 30), |_| 1, 0),
     ach!("reg5", "五區走透透", "五個地區都去過", |p, _| bits(p.reg), |_| 5, 0),
     ach!("dun1", "地城探險", "走到一座地城最深處的寶箱房", |p, _| bits(p.dun), |_| 1, 0),
@@ -106,6 +110,9 @@ pub const ACH: [Ach; 31] = [
     ach!("b1", "王者之路", "打倒一隻 Boss", |p, _| bosses(p), |_| 1, 1),
     ach!("b5", "五王討伐", "五隻 Boss 都打倒過", |p, _| bosses(p), |_| 5, 1),
     ach!("yomi", "黃泉歸來", "打倒黃泉的餓者髑髏", |p, _| p.kk.get(17).copied().unwrap_or(0), |_| 1, 1),
+    ach!("r1", "再戰一場", "打倒一隻強化 Boss", |_, c| c.round, |_| 1, 1),
+    ach!("r5", "愈戰愈勇", "同一隻 Boss 的五輪強化都打完", |_, c| c.round, |_| ROUNDS as u32, 1),
+    ach!("r30", "百戰鬼神", "六隻 Boss 的五輪強化全部打完", |_, c| c.round_all, |_| YOMI as u32 + 1, 1),
     ach!("h1", "第一次收成", "收成一次作物", |p, _| p.harv, |_| 1, 2),
     ach!("h200", "大豐收", "收成 200 次", |p, _| p.harv, |_| 200, 2),
     ach!("c16", "培育家", "這個世界發現 16 種作物", |_, c| c.crops, |_| 16, 2),
@@ -121,6 +128,7 @@ pub const ACH: [Ach; 31] = [
     ach!("fac", "入門弟子", "選一個派系", |_, c| c.facs, |_| 1, 4),
     ach!("g2", "好裝備", "穿上稀有(藍)以上的裝備", |p, _| (p.gr >= 2) as u32, |_| 1, 4),
     ach!("g4", "傳說之力", "穿上傳說(橙)裝備", |p, _| (p.gr >= 4) as u32, |_| 1, 4),
+    ach!("g5", "神話降臨", "穿上神話(紅)裝備", |p, _| (p.gr >= 5) as u32, |_| 1, 4),
     ach!("s1k", "小有積蓄", "在市集賣到 1,000 金幣", |p, _| p.sold, |_| 1000, 5),
     ach!("s10k", "大富翁", "在市集賣到 10,000 金幣", |p, _| p.sold, |_| 10000, 5),
     ach!("bp", "建築師", "用藍圖蓋好一棟建築", |p, _| p.build, |_| 1, 5),
@@ -205,7 +213,7 @@ impl Prog {
             (p.kill, p.harv, p.cook, p.sold, p.tame, p.build, p.qd) = (u(0), u(2), u(3), u(4), u(5), u(6), u(7));
             p.reg = (v[1] & 0x1f) as u8;
             p.dun = (v[8] & 0x1f) as u8;
-            p.gr = v[9].clamp(-1, 4) as i32;
+            p.gr = v[9].clamp(-1, crate::gear::RARITY.len() as i64 - 1) as i32;
         }
         for (k, b) in nums(l.next()).into_iter().take(5).enumerate() {
             p.boss[k] = b.max(0) as u32;
