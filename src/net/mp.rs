@@ -173,6 +173,9 @@ pub struct Net {
     wipe_players: bool,
     /// 區塊上次傳出去(房主)/ 收到(客人)時的方塊(跟現在比就知道哪幾格改了)。房主只留有客人看得到的
     shadow: HashMap<ChunkPos, Vec<u8>>,
+    /// 房主:客人改過的格子。就算最後跟影子一樣也要再送一次:很多人同時改同一格,改來改去又回到原樣時,
+    /// 光比影子看不出來,那個客人就一直停在自己改的樣子
+    touched: HashSet<[i32; 3]>,
     tick: f32,
     env_t: f32,
     farm_t: f32,
@@ -540,6 +543,7 @@ impl Net {
             return;
         }
         self.shadow.clear();
+        self.touched.clear();
         self.chest_sent.clear();
         self.gh = Some(gen_hash(&g.terrain));
         self.role = Role::Host;
@@ -617,6 +621,7 @@ impl Net {
         self.players.clear();
         self.wipe_players = true;
         self.shadow.clear();
+        self.touched.clear();
         self.chest_sent.clear();
         self.fx_in.clear();
         self.role = Role::Alone;
@@ -958,9 +963,17 @@ fn me_row(g: &Game, inv: &Inv, me: &Me) -> Value {
            inv.held(), (g.health.hurt_t > 0.0) as u8, inv.creative as u8, g.rpg.job.map_or(-1, |j| j as i64), g.rpg.lv, crate::wings::look(&g.worn), inv.left(&g.worn)])
 }
 
-/// 跟上次傳出去的比:每塊改了的格子([x, y, z, 方塊, …]),順便更新影子
+/// 跟上次傳出去的比:每塊改了的格子([x, y, z, 方塊, …]),順便更新影子;客人改過的(touched)一定送
 fn scan(net: &mut Net, w: &World) -> Vec<(ChunkPos, Vec<i32>)> {
     let mut out = Vec::new();
+    for [x, y, z] in std::mem::take(&mut net.touched) {
+        let (cp, lx, lz) = crate::world::split(x, z);
+        let id = w.get(x, y, z);
+        // 跟影子不一樣的,下面本來就會送
+        if w.chunks.contains_key(&cp) && net.shadow.get(&cp).is_some_and(|sh| sh[Chunk::idx(lx, y, lz)] == id) {
+            out.push((cp, vec![x, y, z, id as i32]));
+        }
+    }
     for (cp, sh) in net.shadow.iter_mut() {
         let Some(c) = w.chunks.get(cp) else { continue };
         if c.blocks[..] == sh[..] {
@@ -977,6 +990,22 @@ fn scan(net: &mut Net, w: &World) -> Vec<(ChunkPos, Vec<i32>)> {
         out.push((*cp, e));
     }
     out
+}
+
+/// 房主:客人送來的格子,能改的留下來;每一格都記進 touched,下次 scan 把最後的樣子送回去。
+/// 祭壇不給挖,所以不留:客人收到的就是原本的方塊
+fn guest_edits(net: &mut Net, ars: &[crate::arena::Arena], e: &[Value]) -> Vec<Value> {
+    let mut keep = Vec::new();
+    for p in e.chunks(4).filter(|p| p.len() == 4) {
+        let c = [int(&p[0]) as i32, int(&p[1]) as i32, int(&p[2]) as i32];
+        if (Y0..CH).contains(&c[1]) && net.shadow.contains_key(&crate::world::split(c[0], c[2]).0) {
+            net.touched.insert(c);
+        }
+        if !crate::arena::locked(ars, c) {
+            keep.extend_from_slice(p);
+        }
+    }
+    keep
 }
 
 /// 別人改的格子放進世界([x, y, z, 方塊, …])。
@@ -1475,22 +1504,7 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
         }
         "ed" => {
             let Some(e) = m["e"].as_array() else { return };
-            // 客人挖祭壇:不收(影子記成客人那邊的樣子,下次 scan 就把原本的方塊送回去)
-            let ars = g.story.arenas.clone();
-            let mut keep: Vec<Value> = Vec::new();
-            for p in e.chunks(4).filter(|p| p.len() == 4) {
-                let c = [int(&p[0]) as i32, int(&p[1]) as i32, int(&p[2]) as i32];
-                if crate::arena::locked(&ars, c) {
-                    let (cp, lx, lz) = crate::world::split(c[0], c[2]);
-                    if let Some(sh) = net.shadow.get_mut(&cp)
-                        && (Y0..CH).contains(&c[1])
-                    {
-                        sh[Chunk::idx(lx, c[1], lz)] = int(&p[3]) as u8;
-                    }
-                } else {
-                    keep.extend_from_slice(p);
-                }
-            }
+            let keep = guest_edits(net, &g.story.arenas, e);
             apply_edits(net, &mut g.world, Some(&mut g.drops), &keep, m["g"].as_array().map(|v| &v[..]), true);
         }
         "hit" => {
@@ -2565,6 +2579,7 @@ fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, f: &Value, wi
     g.chunks.tasks.clear();
     g.chunks.pending.clear();
     net.shadow.clear();
+    net.touched.clear();
     net.part = None;
     net.gchest = None;
     g.farm.discovered = 0;
@@ -2729,6 +2744,35 @@ mod tests {
         assert_eq!(plain("👋 小明 加入了"), "小明 加入了");
         assert_eq!(plain("☀ 早安"), "早安");
         assert_eq!(plain("⚔ 房主打開了玩家互打"), "房主打開了玩家互打");
+    }
+
+    /// 很多人同時改同一格,改來改去又回到原樣:也要送一次最後的樣子,不然先改的那個客人一直看到自己改的
+    #[test]
+    fn edits_that_cancel_out_are_sent_back() {
+        let mut w = World::default();
+        w.chunks.insert((0, 0), Chunk::empty());
+        w.set(3, 20, 3, block::STONE);
+        let mut net = Net::default();
+        net.shadow.insert((0, 0), w.chunks[&(0, 0)].blocks.clone());
+        let altar = crate::arena::Arena { r: 0, a: [8, 20, 8] };
+        let guest = |net: &mut Net, w: &mut World, at: [i32; 3], b: u8| {
+            let keep = guest_edits(net, std::slice::from_ref(&altar), &[json!(at[0]), json!(at[1]), json!(at[2]), json!(b)]);
+            apply_edits(net, w, None, &keep, None, true);
+        };
+        // 甲放木板,乙馬上換回石頭
+        guest(&mut net, &mut w, [3, 20, 3], block::PLANK);
+        guest(&mut net, &mut w, [3, 20, 3], block::STONE);
+        assert_eq!(scan(&mut net, &w), [((0, 0), vec![3, 20, 3, block::STONE as i32])]);
+        assert!(scan(&mut net, &w).is_empty(), "送一次就好");
+        // 一般的改:送一次,不會送兩份
+        guest(&mut net, &mut w, [4, 20, 4], block::PLANK);
+        assert_eq!(scan(&mut net, &w), [((0, 0), vec![4, 20, 4, block::PLANK as i32])]);
+        // 挖祭壇:不收,把原本的送回去
+        guest(&mut net, &mut w, [8, 20, 8], block::PLANK);
+        assert_eq!((w.get(8, 20, 8), scan(&mut net, &w)), (block::AIR, vec![((0, 0), vec![8, 20, 8, block::AIR as i32])]));
+        // 沒人看得到的區塊不用記
+        guest(&mut net, &mut w, [999, 20, 999], block::PLANK);
+        assert!(net.touched.is_empty());
     }
 
     /// 召喚的東西:等房主回答時換了手上的格子,也照樣用掉一個
