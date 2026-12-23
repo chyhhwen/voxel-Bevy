@@ -26,7 +26,7 @@ use gui::{bind, bossbar, farmui, hud, minimap, netui, petui, talkui, theme, titl
 use item::{drops, dropview, gear, items, market, tools, wings};
 use mob::{folk, folkview, mobs, mobview, people, pets};
 use net::{mp, rtc};
-use place::{arena, build, dungeon, shrine, sites};
+use place::{arena, build, dungeon, shrine, sites, treasure};
 use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
 use sky::{daynight, weather};
 use storage::{crash, save, savegame, websave};
@@ -305,6 +305,8 @@ pub struct Story {
     pub homes: Vec<build::Lot>,
     /// 地城、場地、村子、祠的清單改了就加一(房主再送給客人)
     pub ver: u32,
+    /// 還沒有人開過的寶箱(第一次打開時一件一件看)
+    pub sealed: Vec<[i32; 3]>,
     /// 祠(大家共用的傳送清單)
     pub shrines: Vec<shrine::Shrine>,
     /// 要傳到哪一座祠、人移過去了沒(shrine::land)
@@ -533,6 +535,7 @@ fn play() -> AppExit {
         )
         .add_systems(Update, sites::tick.after(stream_chunks).before(simulate))
         .add_systems(Update, sites::zones.after(stream_chunks).before(movement).run_if(playing))
+        .add_systems(Update, treasure::tick.after(interact).before(ui::draw).run_if(playing))
         .add_systems(Update, (shrine::tick, shrine::land).chain().after(stream_chunks).before(movement))
         .add_systems(Update, drop_file.before(ui::draw))
         .add_systems(Update, swap_world.after(title::tick).run_if(|s: Res<Saves>| s.new_world))
@@ -709,6 +712,7 @@ fn setup(
     let arenas: Vec<arena::Arena> = arenas.into_iter().chain(arena::yomi(&terrain_gen0)).collect();
     let villages = sites0.villages.clone();
     let homes = save::load_text(&dir, "homes.txt").map(|t| build::lots_from(&t)).unwrap_or_default();
+    let sealed = save::load_text(&dir, "sealed.txt").map(|t| sites::cells_from(&t)).unwrap_or_default();
     let shrines = save::load_text(&dir, "shrines.txt").map(|t| shrine::from_text(&t)).unwrap_or_default();
     commands.insert_resource(sites0);
     let prog = save::load_text(dir.parent().unwrap_or(&dir), "achievements.txt").map_or_else(prog::Prog::new, |t| prog::Prog::from_text(&t));
@@ -771,7 +775,7 @@ fn setup(
     commands.insert_resource(pets);
     commands.insert_resource(worn);
     commands.insert_resource(Wallet { coins });
-    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, level, born_npcs: npcs, prog_t: 1.0, plan, villages, homes, shrines, ..default() });
+    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, level, born_npcs: npcs, prog_t: 1.0, plan, villages, homes, sealed, shrines, ..default() });
     commands.insert_resource(prog);
     commands.insert_resource(quests);
     commands.insert_resource(Tut { on: tut, ..default() });

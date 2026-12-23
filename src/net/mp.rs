@@ -1647,6 +1647,20 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
                 _ => {}
             }
         }
+        // 客人挖到寶藏了:在他挖的那格放一個裝滿的寶箱
+        "hoard" => {
+            let (Some(p), Some(qp), b) = (cell(&m["p"]), qp, int(&m["b"])) else { return };
+            let near = d2(qp, [p[0] as f32 + 0.5, p[1] as f32, p[2] as f32 + 0.5]) < 100.0;
+            if near && g.world.loaded(p[0], p[2]) && (Y0 + 1..CH).contains(&p[1]) && u8::try_from(b).is_ok_and(block::is_chest) && !crate::arena::locked(&g.story.arenas, p) {
+                crate::treasure::bury(g, p, b as u8);
+            }
+        }
+        // 客人第一次打開(或打破)一個寶箱
+        "unseal" => {
+            if let Some(p) = cell(&m["p"]) {
+                crate::treasure::unseal(g, p);
+            }
+        }
         // 客人射的箭、火球:房主這邊放一支只給人看的(打中什麼由客人那邊算)
         "arrow" => {
             let mut herd = g.herd();
@@ -2496,12 +2510,14 @@ fn ent(net: &mut Net, g: &mut Game, m: &Value) {
 fn lists(g: &Game) -> Value {
     let plan: Vec<Value> = g.story.plan.iter().map(|p| p.map_or(Value::Null, |[x, z]| json!([x, z]))).collect();
     json!({"dun": crate::dungeon::to_text(&g.story.dungeons), "alt": crate::arena::to_json(&g.story.arenas), "plan": plan,
-           "vil": crate::sites::villages_text(&g.story.villages), "hom": crate::build::lots_text(&g.story.homes), "shr": crate::shrine::to_text(&g.story.shrines)})
+           "vil": crate::sites::cells_text(&g.story.villages), "hom": crate::build::lots_text(&g.story.homes), "shr": crate::shrine::to_text(&g.story.shrines),
+           "sea": crate::sites::cells_text(&g.story.sealed)})
 }
 fn set_lists(g: &mut Game, f: &Value) {
     g.story.dungeons = crate::dungeon::from_text(f["dun"].as_str().unwrap_or(""));
     g.story.arenas = crate::arena::from_json(&f["alt"]);
-    g.story.villages = crate::sites::villages_from(f["vil"].as_str().unwrap_or(""));
+    g.story.villages = crate::sites::cells_from(f["vil"].as_str().unwrap_or(""));
+    g.story.sealed = crate::sites::cells_from(f["sea"].as_str().unwrap_or(""));
     g.story.homes = crate::build::lots_from(f["hom"].as_str().unwrap_or(""));
     g.story.shrines = crate::shrine::from_text(f["shr"].as_str().unwrap_or(""));
     let p = row(&f["plan"]);

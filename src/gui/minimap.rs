@@ -1,6 +1,6 @@
 //! 右上角的圓形小地圖(外面一圈黃銅羅盤,標 N E S W):你身邊 64 × 64 格(按 M 放大成 128 × 128),北邊朝上,一格 3 個像素。
 //! 地面顏色是那一格最上面方塊的材質平均色(草和葉子照季節、水越深越暗、耕地和作物看得出來),高的地方亮一點。
-//! 地面走一格只算新露出來的那一排,其他的每一幀輪流重算幾排(半秒一輪,看得到改過的地方);怪物(Boss 大一點、金色)、村民(❗ 黃、✓ 綠)、地城入口(紫)、你的寵物(白)、村子的安全區(淡黃虛線)和你
+//! 地面走一格只算新露出來的那一排,其他的每一幀輪流重算幾排(半秒一輪,看得到改過的地方);怪物(Boss 大一點、金色)、村民(❗ 黃、✓ 綠)、地城入口(紫)、看過的藏寶圖(紅叉叉,太遠就畫在羅盤上)、你的寵物(白)、村子的安全區(淡黃虛線)和你
 //! 每 0.1 秒畫上去。照網頁版 drawMini / mapColour / mapNpcs 移過來。
 
 use bevy::asset::RenderAssetUsages;
@@ -336,11 +336,33 @@ pub fn draw(time: Res<Time>, world: Res<World>, clock: Res<crate::Clock>, mobs: 
         }
     }
     compass(data, w);
+    // 看過的藏寶圖:紅色的叉叉,白邊。太遠就畫在羅盤那一圈上,指出方向
+    let c = w as f32 / 2.0;
+    for [x, z] in crate::treasure::marks(&inv, p) {
+        let (dx, dy) = ((x as f32 + 0.5 - p[0]) * PX as f32, (z as f32 + 0.5 - p[2]) * PX as f32);
+        let k = ((c - RING / 2.0) / dx.hypot(dy).max(0.1)).min(1.0);
+        let (cx, cy) = (c + dx * k, c + dy * k);
+        for white in [true, false] {
+            for i in -5i32..=5 {
+                for (a, b) in [(i, i), (i, -i)] {
+                    let r = if white { 2 } else { 1 };
+                    for oy in -r..=r {
+                        for ox in -r..=r {
+                            if (ox as i32).abs() + (oy as i32).abs() <= r {
+                                put(data, cx + (a + ox) as f32, cy + (b + oy) as f32, if white { [255, 250, 240] } else { [214, 30, 24] });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
+/// 羅盤那一圈多寬(像素)
+const RING: f32 = 18.0;
 /// 圓形外框:圓外透明,外面一圈黃銅羅盤(左上亮、右下暗,16 個刻度),四個方位字
 fn compass(data: &mut [u8], w: usize) {
-    const RING: f32 = 18.0;
     let c = w as f32 / 2.0;
     let r = c - RING;
     for y in 0..w {

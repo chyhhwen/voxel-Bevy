@@ -177,6 +177,9 @@ pub fn bait_of(id: Id) -> Option<usize> {
 const CAST_V: f32 = 14.0;
 /// 人離浮標超過這麼遠,線就收回來
 const LINE_MAX: f32 = 20.0;
+/// 收竿時線上還勾著一張藏寶圖的機會(普通釣竿;少見的魚多幾倍就跟著多幾倍,最多 MAP_MAX)
+const MAP_P: f32 = 0.04;
+const MAP_MAX: f32 = 0.12;
 /// 等幾秒會有魚(最短、最長);下雨時快一倍
 const WAIT: (f32, f32) = (8.0, 20.0);
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -348,6 +351,12 @@ pub fn tick(
                 let left = inv.give(FISH0 + k as Id, 1, 0);
                 if left > 0 {
                     drops.at_feet(me.body.pos, Slot::new(FISH0 + k as Id, left));
+                }
+                if clock.rnd() < (MAP_P * rare).min(MAP_MAX) {
+                    inv.toast("線上還勾著一張藏寶圖!");
+                    if inv.give(items::TREASURE_MAP, 1, 0) > 0 {
+                        drops.at_feet(me.body.pos, Slot::new(items::TREASURE_MAP, 1));
+                    }
                 }
             }
         }

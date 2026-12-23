@@ -2400,7 +2400,10 @@ fn dungeons_have_a_treasure_chest_and_get_harder_farther_out() {
             assert_eq!(g.region_at_world(d.t[0], d.t[2]) as usize, d.r);
             let c = w.chest_mut(d.t[0], d.t[1], d.t[2]).expect("寶箱");
             assert_eq!(c[0].id, crate::items::BOSS0 + d.r as crate::items::Id);
-            assert!(crate::gear::rarity(c[3].g) >= 1);
+            assert_eq!(c[3].id, items::TREASURE_MAP);
+            // 裝備好的排後面(第一次打開時一件一件看)
+            let rare: Vec<usize> = c[4..].iter().take_while(|s| !s.is_empty()).map(|s| crate::gear::rarity(s.g)).collect();
+            assert!(rare.len() >= 2 && rare[0] >= 1 && rare.is_sorted(), "{rare:?}");
             // 樓梯頂和寶箱房之間是通的:頂階上方是空的
             assert_eq!(w.get(d.e[0], d.e[1], d.e[2]), crate::block::AIR);
             assert_eq!(w.get(d.t[0] + 1, d.t[1], d.t[2]), crate::block::AIR);
@@ -5032,7 +5035,7 @@ fn ecs_site_drops_stale_loads() {
     w.insert_resource(crate::Story { level: crate::mobs::LEVEL0, prog_t: 1.0, ..Default::default() });
     w.spawn(someone(8.5, 11.0, 8.5));
     let i = Chunk::idx(3, 50, 4);
-    let out = Out { site: Site { kind: Kind::Dungeon, cell: (0, 0), x: 80, z: 80 }, made: Made::Dungeon(None), edits: vec![((5, 5), vec![(i as u32, PLANK)]), ((0, 0), vec![(i as u32, PLANK)])], fresh: Default::default(), chests: Vec::new(), ms: 0.0 };
+    let out = Out { site: Site { kind: Kind::Dungeon, cell: (0, 0), x: 80, z: 80 }, made: Made::Dungeon(Some(crate::dungeon::Dun { r: 0, e: [80, 20, 80], t: [90, 5, 80] })), edits: vec![((5, 5), vec![(i as u32, PLANK)]), ((0, 0), vec![(i as u32, PLANK)])], fresh: Default::default(), chests: Vec::new(), ms: 0.0 };
     w.insert_resource(Sites { job: Some(pool.spawn(async move { out })), ..Default::default() });
     w.resource_mut::<crate::Chunks>().loads.insert((5, 5), pool.spawn(async { Chunk::empty() }));
     let t0 = std::time::Instant::now();
@@ -5046,6 +5049,8 @@ fn ecs_site_drops_stale_loads() {
     save::flush();
     assert_eq!(save::decode(&std::fs::read(save::chunk_path(&dir, (0, 0))).unwrap()).unwrap().blocks[i], PLANK);
     assert!(std::fs::read_to_string(dir.join("sites.txt")).unwrap().contains("d 0 0"));
+    assert_eq!(w.resource::<crate::Story>().sealed, [[90, 5, 80]], "地城的寶箱還沒有人開過");
+    assert_eq!(std::fs::read_to_string(dir.join("sealed.txt")).unwrap(), "90 5 80\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -6267,4 +6272,195 @@ fn talking_to_a_villager_hands_things_over() {
     assert_eq!(count(&w, extra.0), had + extra.1 as u32 + if extra.0 == it { 1 } else { 0 });
     assert_eq!(w.resource::<Inv>().notes.len(), notes + 1);
     assert_eq!(w.resource::<crate::village::Quests>().folk.get(&0), Some(&day));
+}
+
+// ---- 尋寶(treasure.rs)----
+
+/// 藏寶圖指的地方:離你 90–220 格、乾的平地、沒有樹、不在村子和地城裡、沒人動過;地面那一格不算,往下第二格才挖得到
+#[test]
+fn treasure_maps_point_to_dry_untouched_ground() {
+    use crate::terrain::OFF;
+    use crate::treasure::{FAR, hide, hit, pack, spot, way};
+    // 位置記成一個數字,很遠的地方、負的都讀得回來
+    for at in [[5, -7], [-300, 812], [40_000, -70_000]] {
+        assert_eq!(spot(pack(at), [at[0] as f32 + 150.0, 20.0, at[1] as f32 - 199.0]), Some(at));
+    }
+    assert_eq!(spot(0, [0.0; 3]), None, "還沒看過");
+    let mut regions = [0; 5];
+    for seed in [crate::SEED, 7, 4242] {
+        let tg = terrain::Gen::new(seed);
+        let story = crate::Story { plan: crate::sites::arena_targets(&tg), ..Default::default() };
+        let mut w = World::default();
+        for k in 0..30 {
+            let a = k as f32;
+            let me = [a.sin() * 40.0 * a, 30.0, a.cos() * 40.0 * a];
+            let mut st = seed ^ (k + 1);
+            let mut rnd = || {
+                st = st.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (st >> 8) as f32 / 16_777_216.0
+            };
+            let at = hide(&w, &tg, &story, &|_| false, me, &mut rnd).expect("找得到地方");
+            let d = (at[0] as f32 - me[0]).hypot(at[1] as f32 - me[2]);
+            assert!((FAR.0 - 2.0..FAR.1 + 2.0).contains(&d), "{d}");
+            regions[tg.region_at_world(at[0], at[1]) as usize] += 1;
+            let (cp, lx, lz) = crate::world::split(at[0], at[1]);
+            let c = tg.generate(cp);
+            let h = tg.height_g(at[0] + OFF, at[1] + OFF);
+            assert!(solid(c.get(lx, h, lz)) && solid(c.get(lx, h - 1, lz)) && !is_liquid(c.get(lx, h + 1, lz)) && !solid(c.get(lx, h + 1, lz)));
+            for s in crate::sites::near(seed, &story.plan, at[0] as f32, at[1] as f32, 100.0) {
+                assert!((s.x as f32 - at[0] as f32).hypot(s.z as f32 - at[1] as f32) > s.reach() as f32, "{s:?} 蓋得到 {at:?}");
+            }
+            assert!((at[0] as f32).hypot(at[1] as f32) > crate::build::VILLAGE_R as f32, "起始村子裡");
+            let side = tg.height_g(at[0] + 1 + OFF, at[1] - 1 + OFF);
+            assert!(!hit(&tg, at, [at[0], h, at[1]]) && hit(&tg, at, [at[0], h - 1, at[1]]) && hit(&tg, at, [at[0] + 1, side - 1, at[1] - 1]) && !hit(&tg, at, [at[0] + 2, h - 3, at[1]]));
+            // 有人在那裡蓋了地板(載入的看現在的樣子,沒載入的看有沒有存檔):換一個地方
+            if k < 4 {
+                let mut c = c;
+                c.set(lx, h, lz, PLANK);
+                w.chunks.insert(cp, c);
+                assert_ne!(hide(&w, &tg, &story, &|_| false, me, &mut { let mut st = seed ^ (k + 1); move || { st = st.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (st >> 8) as f32 / 16_777_216.0 } }), Some(at));
+                w.chunks.clear();
+                assert_eq!(hide(&w, &tg, &story, &|_| true, me, &mut { let mut st = 9; move || { st = (st * 7 + 3) % 1000; st as f32 / 1000.0 } }), None);
+            }
+        }
+    }
+    println!("寶藏在各地區:{regions:?}");
+    assert!(regions.iter().filter(|&&n| n > 0).count() >= 4, "{regions:?}");
+    assert_eq!(way([10, -90], [10.5, 30.0, 10.5]), "寶藏在北邊約 100 格(小地圖上的紅色叉叉)");
+    assert_eq!(way([10, 10], [11.0, 30.0, 11.5]), "寶藏就在腳下,往下挖兩格");
+}
+
+/// 從看地圖到打開寶箱,用真的程式走一次:看了才決定在哪、挖第二格箱子出現、地圖用掉、金幣進口袋、只有第一次打開是一件一件看
+#[test]
+fn digging_up_a_treasure_and_opening_it() {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::ResMut;
+    use crate::terrain::OFF;
+    use crate::treasure;
+    use crate::ui::Inv;
+    let mut w = game_world();
+    let dir = temp_saves("treasure");
+    std::fs::create_dir_all(&dir).unwrap();
+    w.resource_mut::<crate::Saves>().dir = dir.clone();
+    let tg = w.resource::<crate::Terrain>().0.clone();
+    let (sel, home) = (2, [0.5, 30.0, 0.5]);
+    w.resource_mut::<Inv>().sel = sel;
+    w.resource_mut::<Inv>().bag.s[sel] = Slot::new(items::TREASURE_MAP, 1);
+    let look = |w: &mut bevy::ecs::world::World, at: [f32; 3]| w.run_system_once(move |mut g: crate::Game, mut inv: ResMut<Inv>| treasure::read(&mut g, &mut inv, at)).unwrap();
+    // 創造模式看不懂,地圖不變
+    w.resource_mut::<Inv>().creative = true;
+    w.resource_mut::<Inv>().cinv[sel] = items::TREASURE_MAP;
+    look(&mut w, home);
+    assert_eq!(w.resource::<Inv>().bag.s[sel].g, 0);
+    w.resource_mut::<Inv>().creative = false;
+    look(&mut w, home);
+    let g1 = w.resource::<Inv>().bag.s[sel].g;
+    look(&mut w, home);
+    assert!(g1 != 0 && w.resource::<Inv>().bag.s[sel].g == g1, "再看一次還是同一個地方");
+    assert_eq!(treasure::marks(w.resource::<Inv>(), home).count(), 1);
+    // 走過去(把那塊地生出來),拿鎬往腳下挖
+    let at = treasure::spot(g1, home).unwrap();
+    let (cp, ..) = crate::world::split(at[0], at[1]);
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            let cp = (cp.0 + dx, cp.1 + dz);
+            w.resource_mut::<World>().chunks.insert(cp, tg.generate(cp));
+        }
+    }
+    let h = tg.height_g(at[0] + OFF, at[1] + OFF);
+    w.resource_mut::<Inv>().bag.s[0] = Slot::new(114, 1);
+    w.resource_mut::<Inv>().sel = 0;
+    let dig = |w: &mut bevy::ecs::world::World| {
+        let me = someone(at[0] as f32 + 0.5, h as f32 + 1.0, at[1] as f32 + 0.5);
+        let eye = [me.body.pos[0], h as f32 + 2.6, me.body.pos[2]];
+        w.run_system_once_with(|bevy::prelude::In((me, eye)): bevy::prelude::In<(crate::Me, [f32; 3])>, mut g: crate::Game, mut inv: ResMut<Inv>| crate::act::mine(&mut g, &mut inv, &me, eye, [0.0, -1.0, 0.01], 9.0), (me, eye)).unwrap();
+    };
+    dig(&mut w);
+    assert!(w.resource::<World>().get(at[0], h, at[1]) == AIR && w.resource::<crate::Story>().sealed.is_empty(), "第一格只是地面");
+    dig(&mut w);
+    let c = [at[0], h - 1, at[1]];
+    assert!(is_chest(w.resource::<World>().get(c[0], c[1], c[2])), "第二格挖到寶箱");
+    assert_eq!(w.resource::<crate::Story>().sealed, [c]);
+    assert_eq!(w.resource::<Inv>().bag.count(items::TREASURE_MAP), 0);
+    assert!((60..=300).contains(&w.resource::<crate::Wallet>().coins));
+    let list: Vec<Slot> = w.resource_mut::<World>().chest_mut(c[0], c[1], c[2]).unwrap().iter().copied().filter(|s| !s.is_empty()).collect();
+    assert!(list.len() >= 3 && list.iter().any(|s| crate::gear::of(s.id).is_some()), "{list:?}");
+    assert!(list.is_sorted_by_key(treasure::rank), "好的在後面 {list:?}");
+    save::flush();
+    assert_eq!(save::load_text(&dir, "sealed.txt").map(|t| crate::sites::cells_from(&t)), Some(vec![c]));
+    // 打開一次就不是沒開過的了;清單也存了
+    let open = |w: &mut bevy::ecs::world::World| w.run_system_once(move |mut g: crate::Game| treasure::unseal(&mut g, c)).unwrap();
+    assert!(open(&mut w) && !open(&mut w));
+    save::flush();
+    assert_eq!(save::load_text(&dir, "sealed.txt").as_deref(), Some(""));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// 寶箱一件一件打開:普通 0.5 秒,每高一級多 0.5 秒,傳說 2.5 秒;空格不用等;點一下就全部打開;還沒送來的箱子等著
+#[test]
+fn treasure_chests_open_one_by_one() {
+    use crate::treasure::{Beat, Look, Reveal, rank};
+    let gear = |r: u32| Slot { id: crate::gear::id(3, 0), n: 1, g: r * crate::gear::G24 + 5 };
+    let mut s = [Slot::EMPTY; items::CHEST_SLOTS];
+    let mut r = Reveal::new();
+    for _ in 0..100 {
+        assert_eq!(r.tick(&s, 0.1), None, "空的:等著");
+    }
+    assert!(!r.done());
+    (s[0], s[1], s[3], s[4]) = (Slot::new(items::DARK_CORE, 6), gear(0), gear(2), gear(4));
+    assert_eq!((rank(&s[0]), rank(&s[3]), rank(&s[4])), (0, 2, 4));
+    assert_eq!((r.look(0, &s), r.look(1, &s), r.look(2, &s)), (Look::Shut(Some(0)), Look::Shut(None), Look::Open(0)));
+    let (mut opens, mut steps) = (Vec::new(), 0);
+    for i in 1..=200 {
+        match r.tick(&s, 0.05) {
+            Some(Beat::Open(n)) => opens.push((i * 5, n)),
+            Some(Beat::Step) => steps += 1,
+            None => {}
+        }
+        if r.done() {
+            break;
+        }
+    }
+    // 0.5 → 0.5 → 1.5 → 2.5 秒(百分之一秒)
+    assert_eq!(opens, [(50, 0), (100, 0), (250, 2), (500, 4)]);
+    assert_eq!(steps, 6);
+    assert!(r.done() && r.left(&s) == 0 && r.look(4, &s) == Look::Open(4));
+    let mut r = Reveal::new();
+    r.tick(&s, 0.6);
+    assert_eq!((r.left(&s), r.last), (3, Some(0)));
+    assert!(r.all().done());
+}
+
+/// 釣魚偶爾釣到藏寶圖:普通釣竿大約 25 條魚一張,最好的釣竿大約 8 條一張
+#[test]
+fn fishing_sometimes_brings_up_a_treasure_map() {
+    use crate::fish::{self, Fishing, Line};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+    let mut w = ecs_world();
+    w.insert_resource(pond(3));
+    w.init_resource::<Fishing>();
+    w.init_resource::<crate::drops::Drops>();
+    w.insert_resource(crate::sfx::Sfx::default());
+    let mut me = someone(1.0, 11.0, 7.5);
+    me.ready = true;
+    w.spawn((me, Transform::from_xyz(1.0, 12.5, 7.5).looking_to(Vec3::new(0.9, -0.436, 0.0), Vec3::Y)));
+    let mut rate = |rod: usize| {
+        let mut n = 0;
+        for _ in 0..1500 {
+            let mut inv = w.resource_mut::<crate::ui::Inv>();
+            inv.bag.s = [Slot::EMPTY; items::BAG];
+            inv.bag.s[0] = Slot::new(items::ROD + rod as Id, 1);
+            let mut line = Line::still([7.5, 10.875, 7.5], true);
+            line.rod = rod;
+            let mut f = w.resource_mut::<Fishing>();
+            (f.line, f.pull) = (Some(line), true);
+            w.run_system_once(fish::tick).unwrap();
+            n += w.resource::<crate::ui::Inv>().bag.count(items::TREASURE_MAP);
+        }
+        n as f32 / 1500.0
+    };
+    let (a, b) = (rate(0), rate(3));
+    println!("藏寶圖:普通釣竿 {a:.3},最好的釣竿 {b:.3}");
+    assert!((0.02..0.07).contains(&a) && (0.09..0.16).contains(&b));
 }

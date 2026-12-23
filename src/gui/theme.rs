@@ -284,6 +284,11 @@ pub fn wire(p: &mut ChildSpawnerCommands, a: Vec2, b: Vec2) {
     }
 }
 
+/// 第 n 級稀有度原本的亮色(深色底上用)
+pub fn vivid(n: usize) -> Color {
+    let [r, g, b] = crate::gear::RARITY[n.min(4)].c;
+    Color::srgb_u8(r, g, b)
+}
 /// 稀有度的顏色:原本的顏色調深一點,在白色面板上才看得清楚
 pub fn rarity(g: u32) -> Color {
     let c = crate::gear::RARITY[crate::gear::rarity(g)].c;

@@ -105,6 +105,52 @@ pub(crate) fn screenshot_and_quit(
                     inv.bag.give(id, n, 0);
                 }
             }
+            // VOXEL_BAG=822:1,120:1:<g>:背包從第一格起放這些(編號:數量:屬性)
+            for (i, s) in std::env::var("VOXEL_BAG").unwrap_or_default().split(',').enumerate().take(items::BAG) {
+                let v: Vec<u32> = s.split(':').filter_map(|x| x.trim().parse().ok()).collect();
+                if let [id, n, ..] = v[..]
+                    && items::exists(id as Id)
+                {
+                    inv.bag.s[i] = Slot { id: id as Id, n: n as u16, g: v.get(2).copied().unwrap_or(0) };
+                    inv.dirty = true;
+                }
+            }
+            // hoard:面前一個沒開過的寶箱,普通到傳說各一件,打開它
+            if want.split(',').any(|x| x == "hoard")
+                && let Some(c) = hit.as_ref().map(|h| h.prev)
+            {
+                treasure::bury(&mut g, c, block::CHEST0);
+                if let Some(ch) = g.world.chest_mut(c[0], c[1], c[2]) {
+                    *ch = [Slot::EMPTY; items::CHEST_SLOTS];
+                    let gear = |part, r: u32| Slot { id: gear::id(3, part), n: 1, g: r * gear::G24 + 7 };
+                    let l = [Slot::new(items::BOSS0 + 1, 1), Slot::new(items::MAT0 + 1, 10), Slot::new(items::DARK_CORE, 6), Slot::new(items::TREASURE_MAP, 1), gear(0, 1), gear(1, 2), gear(2, 3), gear(3, 4)];
+                    ch[..l.len()].copy_from_slice(&l);
+                }
+                inv.chest = Some(c);
+                set_open_demo(&mut inv, &mut cursor);
+                if treasure::unseal(&mut g, c) {
+                    inv.reveal = Some(treasure::Reveal::new());
+                }
+            }
+            // dig:旁邊一格埋著寶藏,地圖看過了;先把附近整平,站在旁邊挖掉兩格,箱子出現,往下看著它(接著可以用 VOXEL_USE_AT 打開)
+            if want.split(',').any(|x| x == "dig") {
+                let p = me.body.pos;
+                let at = [p[0].floor() as i32, p[2].floor() as i32 - 1];
+                let h = g.terrain.0.height_g(at[0] + terrain::OFF, at[1] + terrain::OFF);
+                for (dx, dz) in (-3..=3).flat_map(|z| (-3..=3).map(move |x| (x, z))) {
+                    for y in h - 3..h + 6 {
+                        g.world.set(at[0] + dx, y, at[1] + dz, if y > h { block::AIR } else { block::DIRT });
+                    }
+                }
+                me.body.pos = [at[0] as f32 + 0.5, h as f32 + 1.0, at[1] as f32 + 1.5];
+                (me.body.flying, me.body.g) = (false, 0.0);
+                (me.yaw, me.pitch) = (0.0, -1.2);
+                inv.bag.s[0] = Slot { id: items::TREASURE_MAP, n: 1, g: treasure::pack(at) };
+                for y in [h, h - 1] {
+                    g.world.set(at[0], y, at[1], block::AIR);
+                    treasure::dug(&mut g, &mut inv, p, look, [at[0], y, at[1]]);
+                }
+            }
             if want.contains("drops") {
                 let p = tf.translation + tf.forward() * 3.0;
                 for (i, id) in [block::DIRT as Id, block::STONE as Id, items::COAL_ITEM, block::TORCH as Id, items::IRON_INGOT].iter().enumerate() {
@@ -1065,7 +1111,8 @@ pub(crate) fn screenshot_and_quit(
         vt.set_relative_speed(k);
     }
     // 視角和時間只在擺場景前固定,之後交給玩家(實際按鍵測試要能轉頭、快轉)
-    let pin = t <= demo_at + 0.5;
+    let hold = if want.split(',').any(|x| x == "dig") { 0.0 } else { 0.5 }; // dig:挖好之後自己看著箱子
+    let pin = t <= demo_at + hold;
     if pin && let Ok(s) = std::env::var("VOXEL_LOOK") {
         let v: Vec<f32> = s.split(',').filter_map(|x| x.parse().ok()).collect();
         if v.len() == 2 {

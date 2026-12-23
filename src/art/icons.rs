@@ -834,6 +834,30 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
             }),
         );
     }
+    // 藏寶圖:邊緣破破的舊紙,虛線走到紅色的叉叉
+    m.insert(
+        items::TREASURE_MAP,
+        sprite(|s| {
+            for y in 2..14 {
+                for x in 1..15 {
+                    let torn = matches!((x, y), (1, 2) | (2, 2) | (14, 2) | (1, 7) | (14, 9) | (1, 13) | (13, 13) | (14, 13) | (7, 13));
+                    if !torn {
+                        let edge = x == 1 || x == 14 || y == 2 || y == 13;
+                        s.set(x as f32, y as f32, if edge { [186.0, 150.0, 92.0] } else { [234.0, 216.0, 168.0] });
+                    }
+                }
+            }
+            for (x, y) in [(3, 11), (4, 10), (6, 10), (7, 9), (8, 7)] {
+                s.set(x as f32, y as f32, [120.0, 82.0, 44.0]);
+            }
+            for (x, y) in [(3, 5), (4, 4), (5, 5), (4, 5)] {
+                s.set(x as f32, y as f32, [92.0, 140.0, 84.0]);
+            }
+            for (x, y) in [(9, 4), (10, 5), (11, 6), (12, 7), (12, 4), (11, 5), (10, 6), (9, 7)] {
+                s.set(x as f32, y as f32, [206.0, 44.0, 36.0]);
+            }
+        }),
+    );
     farm_icons(&mut m);
     pet_icons(&mut m);
     stage7_icons(&mut m);

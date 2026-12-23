@@ -217,6 +217,10 @@ pub(crate) fn interact(
         inv.chest = Some(o.block);
         inv.swing = 0.18;
         ui::set_open(&mut inv, &mut cursor, true);
+        // 沒有人開過的寶箱:一件一件打開
+        if treasure::unseal(&mut g, o.block) {
+            inv.reveal = Some(treasure::Reveal::new());
+        }
         return;
     }
     // 熟的作物:右鍵收成,就地重種
@@ -272,6 +276,13 @@ pub(crate) fn interact(
                 }
                 _ => inv.show_hint(why, 1.8),
             }
+        }
+        return;
+    }
+    // 藏寶圖:說寶藏往哪走
+    if held == items::TREASURE_MAP {
+        if once {
+            treasure::read(&mut g, &mut inv, me.body.pos);
         }
         return;
     }
@@ -632,6 +643,7 @@ pub(crate) fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f
         if inv.ccd <= 0.0 {
             if let Some(s) = block::is_chest(b).then(|| g.world.take_chest(c[0], c[1], c[2])).flatten() {
                 g.drops.spill(c, &s);
+                treasure::unseal(g, c);
             }
             if edit::break_block(&mut g.world, c) != block::AIR {
                 edit::fell_bamboo(&mut g.world, c);
@@ -683,6 +695,7 @@ pub(crate) fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f
     tut_mark(g, inv, 2);
     if let Some(s) = spilled {
         g.drops.spill(c, &s);
+        treasure::unseal(g, c);
     }
     let id = items::drop_of(got);
     // 砍斷一節竹子或挖掉底下的地面,上面的竹子整段跟著倒:每一節在原本的位置掉一個
@@ -705,6 +718,7 @@ pub(crate) fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f
         give_all(g, inv, me.body.pos, &[(e as Id, 1)]);
         inv.toast(msg);
     }
+    treasure::dug(g, inv, me.body.pos, look, c);
 }
 
 pub(crate) fn break_plant(g: &mut Game, inv: &mut Inv, me: &Me, c: [i32; 3]) {

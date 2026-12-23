@@ -321,7 +321,7 @@ pub struct Sites {
 impl Sites {
     pub fn load(dir: &Path) -> Sites {
         let done = save::load_text(dir, "sites.txt").map(|t| t.lines().skip(1).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default();
-        let villages = save::load_text(dir, "villages.txt").map(|t| villages_from(&t)).unwrap_or_default();
+        let villages = save::load_text(dir, "villages.txt").map(|t| cells_from(&t)).unwrap_or_default();
         Sites { done, villages, job: None, wait: 0.0, idle: false }
     }
     fn save(&self, dir: &Path) {
@@ -329,14 +329,15 @@ impl Sites {
         keys.sort();
         let t = std::iter::once("sites1".to_string()).chain(keys.into_iter().cloned()).collect::<Vec<_>>().join("\n") + "\n";
         save::text_later(dir, "sites.txt", t);
-        save::text_later(dir, "villages.txt", villages_text(&self.villages));
+        save::text_later(dir, "villages.txt", cells_text(&self.villages));
     }
 }
 
-pub fn villages_text(l: &[[i32; 3]]) -> String {
+/// 一行一個位置「x y z」(村子、還沒開過的寶箱)
+pub fn cells_text(l: &[[i32; 3]]) -> String {
     l.iter().map(|v| format!("{} {} {}\n", v[0], v[1], v[2])).collect()
 }
-pub fn villages_from(t: &str) -> Vec<[i32; 3]> {
+pub fn cells_from(t: &str) -> Vec<[i32; 3]> {
     t.lines()
         .filter_map(|l| {
             let v: Vec<i32> = l.split_whitespace().filter_map(|x| x.parse().ok()).collect();
@@ -483,6 +484,8 @@ pub fn put(sites: &mut Sites, world: &mut World, story: &mut crate::Story, dir: 
             if let Some(d) = d {
                 story.dungeons.push(*d);
                 save::text_later(dir, "dungeons.txt", dungeon::to_text(&story.dungeons));
+                story.sealed.push(d.t);
+                save::text_later(dir, "sealed.txt", cells_text(&story.sealed));
             }
             format!("地城 {d:?}")
         }

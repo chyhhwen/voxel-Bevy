@@ -37,6 +37,8 @@ pub const STAFF: Id = 800;
 pub const BOOK0: Id = 810;
 pub const SCROLL: Id = 820;
 pub const SCROLL2: Id = 821;
+/// 藏寶圖(treasure.rs):g 記著寶藏在哪,0 = 還沒看過
+pub const TREASURE_MAP: Id = 822;
 /// Boss 召喚石(860 + 區域):在那一區的祭壇旁邊右鍵叫出牠的 Boss(arena.rs)
 pub const BOSS0: Id = 860;
 /// 前五個照地區,最後一個在黃泉
@@ -228,6 +230,7 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     }
     it.insert(SCROLL, m("修練卷軸", 16, 0));
     it.insert(SCROLL2, m("高級修練卷軸", 16, 0));
+    it.insert(TREASURE_MAP, m("藏寶圖", 1, 40));
     // 種田(第 5 段):種子、收成的作物、料理。賣價在市集(第 7 段)算
     for (i, c) in farm::CROPS.iter().enumerate() {
         it.insert(farm::SEED0 + i as Id, m(&format!("{}種子", c.n), 0, 0));
@@ -336,7 +339,7 @@ pub fn drop_of(b: u8) -> Id {
 pub struct Slot {
     pub id: Id,
     pub n: u16,
-    /// 裝備自己的屬性(第 3 段才用到),其他東西都是 0
+    /// 裝備自己的屬性、藏寶圖指的地方(treasure::pack),其他東西都是 0
     pub g: u32,
 }
 impl Slot {
@@ -832,6 +835,7 @@ fn how0(id: Id) -> String {
         STAFF => "陰陽師的錫杖:近戰每下 3 點傷害",
         SCROLL => "右鍵讀:經驗 +40",
         SCROLL2 => "右鍵讀:經驗 +200",
+        TREASURE_MAP => "右鍵看寶藏在哪個方向、多遠,小地圖上也會有紅色叉叉。走到那裡往下挖兩格,會挖出寶箱。地城的寶箱裡有,釣魚偶爾也釣得到",
         _ => "",
     };
     if let Some(t) = fish::rod_of(id) {

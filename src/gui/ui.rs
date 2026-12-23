@@ -15,6 +15,8 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use crate::bind::Act;
 use crate::items::{self, Area, Bag, CHEST_SLOTS, HOT, Id, RECIPES, Slot};
 use crate::jobs::{self, JobHit, Page};
+use crate::sound::Snd;
+use crate::treasure::{self, Beat, Look, Reveal};
 use crate::{Game, Me, gear, theme};
 
 /// 每個物品的小圖(貼圖),和它是不是 32×32 的立體方塊
@@ -44,6 +46,8 @@ pub struct Inv {
     pub open: bool,
     /// 打開的箱子在哪一格
     pub chest: Option<[i32; 3]>,
+    /// 這個寶箱第一次有人打開:正在一件一件看(treasure.rs)
+    pub reveal: Option<Reveal>,
     /// 上次「全部放進箱子」是哪個箱子、背包每格原本放什麼:「全部拿出來」照這個放回去(不存檔)
     home: Option<([i32; 3], [Slot; items::BAG])>,
     /// 說明欄在講背包第幾格
@@ -53,6 +57,8 @@ pub struct Inv {
     pub dirty: bool,
     hint: String,
     hint_t: f32,
+    /// 現在那行字是一直指路的那種(guide),別的提示可以蓋過去
+    guiding: bool,
     pub(crate) toasts: Vec<(String, f32)>,
     /// 換手上的東西時,快捷欄上面顯示名字和用途
     held_t: f32,
@@ -125,12 +131,14 @@ impl Inv {
             sel: sel.min(HOT - 1),
             open: false,
             chest: None,
+            reveal: None,
             home: None,
             info: None,
             press: None,
             dirty: true,
             hint: String::new(),
             hint_t: 0.0,
+            guiding: false,
             toasts: Vec::new(),
             held_t: 0.0,
             held_id: 0,
@@ -183,6 +191,13 @@ impl Inv {
     pub fn show_hint(&mut self, s: impl Into<String>, t: f32) {
         self.hint = s.into();
         self.hint_t = t;
+        self.guiding = false;
+    }
+    /// 一直顯示的指路(每一幀都要叫):有別的提示時先讓它
+    pub fn guide(&mut self, s: String) {
+        if self.guiding || self.hint_t <= 0.0 {
+            (self.hint, self.hint_t, self.guiding) = (s, 0.2, true);
+        }
     }
     /// 畫面上方的通知(最多四則)
     pub fn toast(&mut self, s: impl Into<String>) {
@@ -453,7 +468,7 @@ pub fn icon(icons: &Icons, id: Id) -> ImageNode {
 }
 
 /// 一格:小圖、數量(面板裡的,白底灰框;快捷欄那排金框,手上的金色粗框,點開的藍框)
-fn slot_node(p: &mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, s: Slot, hit: Hit, gold: bool, on: bool, pick: bool, src: bool) {
+fn slot_node<'a>(p: &'a mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, s: Slot, hit: Hit, gold: bool, on: bool, pick: bool, src: bool) -> EntityCommands<'a> {
     let edge = if on {
         theme::ACCENT
     } else if pick {
@@ -463,21 +478,8 @@ fn slot_node(p: &mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, s: Slot
     } else {
         theme::EDGE
     };
-    p.spawn((
-        Node {
-            width: px(46),
-            height: px(46),
-            border: UiRect::all(px(2)),
-            border_radius: BorderRadius::all(px(6)),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            ..default()
-        },
-        BackgroundColor(if on { Color::srgba(1.0, 0.85, 0.45, 0.25) } else { theme::WELL }),
-        BorderColor::all(edge),
-        hit,
-    ))
-    .with_children(|c| {
+    let mut e = p.spawn((slot_box(), BackgroundColor(if on { Color::srgba(1.0, 0.85, 0.45, 0.25) } else { theme::WELL }), BorderColor::all(edge), hit));
+    e.with_children(|c| {
         if !s.is_empty() {
             let mut im = icon(icons, s.id);
             if src {
@@ -495,6 +497,39 @@ fn slot_node(p: &mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, s: Slot
             }
         }
     });
+    e
+}
+fn slot_box() -> Node {
+    Node {
+        width: px(46),
+        height: px(46),
+        border: UiRect::all(px(2)),
+        border_radius: BorderRadius::all(px(6)),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..default()
+    }
+}
+
+/// 寶箱第 k 格:還沒打開的是木頭色的問號,正在開的那格框的顏色一級一級往上跳;打開的照稀有度框起來
+fn hoard_node(p: &mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, r: &Reveal, s: &[Slot], k: usize, src: bool) {
+    match r.look(k, s) {
+        Look::Open(n) => {
+            let mut e = slot_node(p, icons, font, s[k], Hit::Slot(Area::Chest, k), false, false, false, src);
+            if n > 0 {
+                e.insert(BorderColor::all(rank_color(n)));
+            }
+        }
+        Look::Shut(now) => {
+            let edge = now.map_or(Color::srgb(0.36, 0.26, 0.17), |n| theme::vivid(n));
+            p.spawn((slot_box(), BackgroundColor(Color::srgb(0.47, 0.34, 0.22)), BorderColor::all(edge), Hit::Slot(Area::Chest, k))).with_children(|c| {
+                c.spawn((Text::new("?"), font.tf(20.0), TextColor(if now.is_some() { theme::vivid(now.unwrap_or(0)) } else { Color::srgba(1.0, 0.93, 0.8, 0.55) })));
+            });
+        }
+    }
+}
+fn rank_color(n: usize) -> Color {
+    theme::rarity(n as u32 * gear::G24)
 }
 
 fn button(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, b: Btn, on: bool) {
@@ -939,6 +974,7 @@ fn draw_panel(
         .with_children(|p| {
             let (job_title, pets_title) = (format!("職業({})", Act::Job.name()), format!("寵物({})· 點名字可以改名", Act::Pets.name()));
             let title = match (inv.chest.is_some(), inv.page) {
+                (true, _) if inv.reveal.is_some() => "寶箱",
                 (true, _) => "箱子",
                 (false, Page::Bag) if inv.creative => "創造模式 · 全部物品",
                 (false, Page::Bag) => "背包",
@@ -995,12 +1031,27 @@ fn draw_panel(
                     p.spawn(Node { column_gap: px(24), ..default() }).with_children(|cols| {
                         cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(8), ..default() }).with_children(|c| {
                             let used = ch.iter().filter(|q| !q.is_empty()).count();
-                            heading(c, font, &format!("箱子  放了 {used} / {CHEST_SLOTS} 格"));
+                            let left = inv.reveal.map_or(0, |r| r.left(ch));
+                            heading(c, font, &if left > 0 { format!("寶箱  還有 {left} 件沒打開") } else { format!("箱子  放了 {used} / {CHEST_SLOTS} 格") });
                             grid(c, |g| {
                                 for (k, &q) in ch.iter().enumerate() {
-                                    slot_node(g, icons, font, q, Hit::Slot(Area::Chest, k), false, false, false, src == Some((Area::Chest, k)));
+                                    let src = src == Some((Area::Chest, k));
+                                    match &inv.reveal {
+                                        Some(r) => hoard_node(g, icons, font, r, ch, k, src),
+                                        None => {
+                                            slot_node(g, icons, font, q, Hit::Slot(Area::Chest, k), false, false, false, src);
+                                        }
+                                    }
                                 }
                             });
+                            if let Some(r) = &inv.reveal {
+                                // 剛打開的是什麼
+                                let (s, n) = r.last.map(|k| ch[k]).filter(|s| !s.is_empty()).map_or((" ".to_string(), 0), |s| {
+                                    let n = if s.n > 1 { format!(" ×{}", s.n) } else { String::new() };
+                                    (format!("{}{n}", gear::slot_name(s.id, s.g)), treasure::rank(&s))
+                                });
+                                c.spawn((Text::new(s), font.tf(17.0), TextColor(rank_color(n))));
+                            }
                             c.spawn(Node { column_gap: px(8), ..default() }).with_children(|b| {
                                 button(b, font, "全部拿出來", Btn::TakeAll, true);
                                 button(b, font, "全部放進箱子", Btn::PutAll, true);
@@ -1016,7 +1067,8 @@ fn draw_panel(
                             });
                         });
                     });
-                    p.spawn((Text::new("點一下:整組搬到另一邊 · 拖曳:放到想要的格子 · 拖到面板外面:丟出去"), font.tf(13.0), TextColor(theme::DIM)));
+                    let tip = if inv.reveal.is_some_and(|r| r.left(ch) > 0) { "一件一件打開中 · 點一下就全部打開" } else { "點一下:整組搬到另一邊 · 拖曳:放到想要的格子 · 拖到面板外面:丟出去" };
+                    p.spawn((Text::new(tip), font.tf(13.0), TextColor(theme::DIM)));
                 }
                 None => {
                     // 左邊:自己和穿在身上的、說明;右邊:背包(點一下旁邊彈出選單)。合成在「合成」分頁
@@ -1254,6 +1306,7 @@ pub fn keys(
 pub fn set_open(inv: &mut Inv, cursor: &mut CursorOptions, open: bool) {
     inv.open = open;
     inv.press = None;
+    inv.reveal = None;
     if !open {
         inv.chest = None;
         inv.page = Page::Bag;
@@ -1339,6 +1392,14 @@ pub fn panel_mouse(
     }
     let down_l = mouse.just_pressed(MouseButton::Left);
     let down_r = mouse.just_pressed(MouseButton::Right);
+    // 寶箱打開到一半:點一下就全部打開,這一下不搬東西(按「全部拿出來」照樣拿)
+    if (down_l || down_r) && inv.reveal.is_some_and(|r| !r.done()) {
+        inv.reveal = inv.reveal.map(Reveal::all);
+        inv.dirty = true;
+        if !matches!(hit, Some(Hit::Btn(_))) {
+            return;
+        }
+    }
     // 點到選單以外的地方:彈出的選單收起來(再點同一格不會又打開)
     let mut was_menu = None;
     if (down_l || down_r) && !matches!(hit, Some(Hit::Btn(_))) {
@@ -1604,6 +1665,24 @@ pub fn draw(
             inv.show_hint(if gone { "箱子被打破了" } else { "離箱子太遠了" }, 1.5);
             set_open(&mut inv, &mut cursor, false);
         }
+    }
+
+    // 寶箱一件一件打開:越稀有等越久,聲音也不一樣
+    if let (Some(mut r), Some(c)) = (inv.reveal, inv.chest)
+        && let Some(s) = g.world.chest_mut(c[0], c[1], c[2]).map(|s| *s)
+    {
+        let done = r.done();
+        if let Some(b) = r.tick(&s, dt) {
+            inv.dirty = true;
+            g.sfx.play(match b {
+                Beat::Step => Snd::Click,
+                Beat::Open(4) => Snd::LevelUp,
+                Beat::Open(3) => Snd::Chime,
+                Beat::Open(_) => Snd::Pickup,
+            });
+        }
+        inv.dirty |= r.done() != done;
+        inv.reveal = Some(r);
     }
 
     // 寵物頁開著:每秒重畫一次(孵蛋的 %、寶寶長大)

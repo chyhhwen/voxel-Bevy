@@ -6,7 +6,7 @@
 
 use crate::block::*;
 use crate::gear::{self, Src};
-use crate::items::{BOSS0, DARK_CORE, Id, MAT0, Slot};
+use crate::items::{BOSS0, DARK_CORE, Id, MAT0, Slot, TREASURE_MAP};
 use crate::physics::{DX, DZ};
 use crate::terrain::{Gen, OFF, REGION_NAMES, WATER_LVL};
 use crate::world::{CH, World};
@@ -303,14 +303,17 @@ fn dig(w: &mut World, r: usize, p: Plan, ex: i32, ez: i32, d: usize, tier: u8, r
             let g = (0..=tier).map(|_| gear::roll(Src::Dungeon, &mut *rnd)).max().unwrap_or(0);
             *k = (((rnd() * 5.0) as usize).min(4), g);
         }
+        // 打開時一件一件看:好的留到最後
+        rolls.sort_by_key(|k| gear::rarity(k.1));
         if let Some(c) = w.chest_mut(tx, ty, tz) {
             c[0] = Slot::new(BOSS0 + r as Id, 1);
             c[1] = Slot::new(MAT0 + r as Id, 10 + 5 * tier as u16);
             c[2] = Slot::new(DARK_CORE, 6 + 3 * tier as u16);
+            c[3] = Slot::new(TREASURE_MAP, 1);
             for (k, &(part, g)) in rolls.iter().enumerate() {
                 let mut s = Slot::new(gear::id(set, part), 1);
                 s.g = g;
-                c[3 + k] = s;
+                c[4 + k] = s;
             }
         }
         w.chest_changed(tx, ty, tz);
