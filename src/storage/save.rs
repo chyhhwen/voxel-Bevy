@@ -11,7 +11,7 @@
 
 use std::borrow::Cow;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use std::collections::{HashMap, VecDeque};
@@ -196,8 +196,10 @@ type Job = (PathBuf, Arc<Data>);
 struct Queue {
     /// 等著寫的,照排進來的順序。正在寫的那個留在最前面,寫完才拿掉(這樣才讀得到)
     jobs: VecDeque<Job>,
-    /// 寫不進去的(硬碟滿了、檔案被別的程式佔住):下次有東西要存時再試
+    /// 寫不進去的(硬碟滿了、檔案被別的程式佔住):下次有東西要存、或 5 秒後再試
     failed: Vec<Job>,
+    /// 現在寫不進去的原因(給玩家看);全部寫進去了就是 None
+    trouble: Option<String>,
 }
 
 static QUEUE: LazyLock<Mutex<Queue>> = LazyLock::new(Mutex::default);
@@ -209,13 +211,54 @@ fn queue() -> MutexGuard<'static, Queue> {
 }
 
 /// 先寫暫存檔再改名,存到一半當掉也不會留下壞掉的檔。
-fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// sync:改名前等資料真的進硬碟;不等的話,斷電後可能只剩一個改好名字的空檔
+fn write(path: &Path, bytes: &[u8], sync: bool) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("tmp");
-    fs::write(&tmp, bytes)?;
-    fs::rename(tmp, path)
+    let res = fs::File::create(&tmp).and_then(|mut f| {
+        f.write_all(bytes)?;
+        if sync { f.sync_data() } else { Ok(()) }
+    });
+    let res = res.and_then(|()| fs::rename(&tmp, path));
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp); // 硬碟滿了別再留半個檔佔位子
+    }
+    res
+}
+
+/// 為什麼寫不進去,說給玩家聽
+fn why(e: &io::Error) -> String {
+    match e.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "硬碟滿了".into(),
+        io::ErrorKind::PermissionDenied => "存檔的資料夾不能寫,或檔案被別的程式佔住了".into(),
+        _ => e.to_string(),
+    }
+}
+/// 現在存不進去的原因(都存進去了是 None)
+pub fn trouble() -> Option<String> {
+    queue().trouble.clone()
+}
+
+/// 讀不出來的檔(只有檔名),還沒告訴玩家的
+static BAD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+pub fn take_bad() -> Vec<String> {
+    std::mem::take(&mut *BAD.lock().unwrap_or_else(|e| e.into_inner()))
+}
+/// 記下這個檔壞了,等一下告訴玩家
+pub fn note_bad(path: &Path) {
+    bevy::log::error!("存檔壞掉了:{}", path.display());
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    BAD.lock().unwrap_or_else(|e| e.into_inner()).push(name);
+}
+/// 讀不出來的檔改名成 .bad 留著,不然下次存檔就把它蓋掉了
+fn set_aside(path: &Path, bytes: &[u8]) {
+    // 讀完到現在已經有新的寫進來就別動
+    if fs::read(path).is_ok_and(|b| b == bytes) {
+        note_bad(path);
+        let _ = fs::rename(path, path.with_extension("bad"));
+    }
 }
 
 /// 交給背景寫,馬上回來。順序就是寫的順序
@@ -237,27 +280,42 @@ fn writer() {
         let (path, data) = loop {
             match q.jobs.front() {
                 Some(j) => break j.clone(),
-                None => q = CHANGED.wait(q).unwrap_or_else(|e| e.into_inner()),
+                None if q.failed.is_empty() => q = CHANGED.wait(q).unwrap_or_else(|e| e.into_inner()),
+                // 有寫不進去的:每 5 秒自己再試一次(停在主畫面時沒有新的東西要存)
+                None => {
+                    let (mut g, t) = CHANGED.wait_timeout(q, Duration::from_secs(5)).unwrap_or_else(|e| e.into_inner());
+                    if t.timed_out() {
+                        let again = std::mem::take(&mut g.failed);
+                        g.jobs.extend(again);
+                    }
+                    q = g;
+                }
             }
         };
         drop(q);
         let bytes = data.bytes();
+        // 每 5 秒存一次,大部分的檔都沒變:跟硬碟上一樣就不用再寫
+        let same = fs::read(&path).is_ok_and(|b| b == *bytes);
         // 防毒、OneDrive 偶爾會佔住檔案一下子,多試幾次
-        let mut res = write(&path, &bytes);
+        let mut res = if same { Ok(()) } else { write(&path, &bytes, true) };
         for _ in 0..4 {
             if res.is_ok() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(40));
-            res = write(&path, &bytes);
+            res = write(&path, &bytes, true);
         }
         let q = &mut *queue();
         q.jobs.pop_front();
         if let Err(e) = res {
             bevy::log::error!("存檔失敗 {}: {e}", path.display());
+            q.trouble = Some(why(&e));
             if !q.jobs.iter().any(|j| j.0 == path) {
                 q.failed.push((path, data.clone()));
             }
+        }
+        if q.jobs.is_empty() && q.failed.is_empty() {
+            q.trouble = None;
         }
         CHANGED.notify_all();
     }
@@ -277,16 +335,25 @@ fn waiting(path: &Path) -> Option<Arc<Data>> {
     q.jobs.iter().rev().chain(&q.failed).find(|j| j.0 == path).map(|j| j.1.clone())
 }
 
-/// 讀檔:先看清單,沒有才讀硬碟
+/// 讀檔:先看清單,沒有才讀硬碟。檔案在卻打不開(防毒、OneDrive 佔住一下子)就多試幾次,不要當成沒存過
 fn read(path: &Path) -> Option<Vec<u8>> {
-    match waiting(path) {
-        Some(d) => Some(d.bytes().into_owned()),
-        None => fs::read(path).ok(),
+    if let Some(d) = waiting(path) {
+        return Some(d.bytes().into_owned());
     }
+    for _ in 0..5 {
+        match fs::read(path) {
+            Ok(b) => return Some(b),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+            Err(_) => std::thread::sleep(Duration::from_millis(40)),
+        }
+    }
+    note_bad(path);
+    let _ = fs::rename(path, path.with_extension("bad"));
+    None
 }
 
 pub fn save_chunk(dir: &Path, cp: ChunkPos, c: &Chunk) -> io::Result<()> {
-    write(&chunk_path(dir, cp), &encode(c))
+    write(&chunk_path(dir, cp), &encode(c), false)
 }
 
 /// 遊戲中存一個區塊:交給背景寫
@@ -301,7 +368,13 @@ pub fn has_chunk(dir: &Path, cp: ChunkPos) -> bool {
 }
 
 pub fn load_chunk(dir: &Path, cp: ChunkPos) -> Option<Chunk> {
-    decode(&read(&chunk_path(dir, cp))?)
+    let path = chunk_path(dir, cp);
+    let bytes = read(&path)?;
+    let c = decode(&bytes);
+    if c.is_none() {
+        set_aside(&path, &bytes);
+    }
+    c
 }
 
 /// 遊戲裡都用這個:讀存檔(加深以前存的,0 以下照種子補上),沒存過就生成
@@ -382,7 +455,7 @@ pub fn load_pets(dir: &Path) -> Option<String> {
 
 /// 一個系統一個文字檔(職業、種田、寵物、裝備、金幣、成就……)
 pub fn save_text(dir: &Path, name: &str, text: &str) -> io::Result<()> {
-    write(&dir.join(name), text.as_bytes())
+    write(&dir.join(name), text.as_bytes(), true)
 }
 
 /// 遊戲中存一個文字檔:交給背景寫
@@ -391,5 +464,12 @@ pub fn text_later(dir: &Path, name: &str, text: String) {
 }
 
 pub fn load_text(dir: &Path, name: &str) -> Option<String> {
-    String::from_utf8(read(&dir.join(name))?).ok()
+    let path = dir.join(name);
+    let bytes = read(&path)?;
+    // 斷電常把整個檔變成 0;我們寫的文字檔裡不會有 0
+    if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
+        set_aside(&path, &bytes);
+        return None;
+    }
+    String::from_utf8(bytes).ok()
 }

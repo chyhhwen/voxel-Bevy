@@ -230,9 +230,11 @@ pub fn build_near(w: &mut World, tg: &Gen, seed: u32, x: i32, z: i32) -> Option<
     let mut rnd = xorshift(seed ^ 0x9e37_79b9 ^ (x as u32).wrapping_mul(0x27d4_eb2f) ^ (z as u32).wrapping_mul(0x1656_67b1));
     let tier = tier(x as f32, z as f32);
     let lim = (x - REACH, z - REACH, x + REACH, z + REACH);
-    for _ in 0..3000 {
-        let ex = x + (rnd() * 48.0) as i32 - 24;
-        let ez = z + (rnd() * 48.0) as i32 - 24;
+    for n in 0..6000 {
+        // 剛好在兩個地區的交界、或水邊的話,附近 24 格常常一個能挖的都沒有:放大到 72 格再找(整座還是在 lim 裡)
+        let half = if n < 3000 { 24 } else { 72 };
+        let ex = x + (rnd() * (half * 2) as f32) as i32 - half;
+        let ez = z + (rnd() * (half * 2) as f32) as i32 - half;
         let (r, t) = tg.region_info(ex + OFF, ez + OFF);
         if t < 0.6 {
             continue;

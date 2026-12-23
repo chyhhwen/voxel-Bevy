@@ -4956,12 +4956,103 @@ fn failed_saves_are_kept_and_retried() {
     save::text_later(&dir, "coins.txt", "7".into());
     save::flush();
     assert_eq!(save::load_text(&dir, "coins.txt").unwrap(), "7");
+    assert!(save::trouble().is_some(), "存不進去要讓玩家知道");
     std::fs::remove_file(&dir).unwrap();
     save::text_later(&dir, "eq.txt", "新的".into());
     save::flush();
+    assert_eq!(save::trouble(), None, "都存進去了");
     assert_eq!(std::fs::read_to_string(dir.join("coins.txt")).unwrap(), "7");
     assert_eq!(std::fs::read_to_string(dir.join("eq.txt")).unwrap(), "新的");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 壞掉的存檔:改名成 .bad 留著、會告訴玩家;好的、本來就沒有的不會亂報
+#[test]
+fn broken_saves_are_kept_and_reported() {
+    let dir = temp_saves("broken");
+    let mut c = crate::world::Chunk::empty();
+    c.set(3, 40, 3, STONE);
+    for cp in [(900, 1), (900, 2)] {
+        save::save_chunk(&dir, cp, &c).unwrap();
+    }
+    save::save_text(&dir, "broken-a.txt", "好的").unwrap();
+    std::fs::write(dir.join("c_900_1.bin"), b"half").unwrap();
+    std::fs::write(dir.join("broken-b.txt"), [0u8; 40]).unwrap();
+    std::fs::write(dir.join("broken-c.txt"), [0xff, 0xfe, 0x41]).unwrap();
+    assert!(save::load_chunk(&dir, (900, 1)).is_none());
+    assert!(save::load_chunk(&dir, (900, 2)).is_some_and(|c| c.get(3, 40, 3) == STONE));
+    assert!(save::load_chunk(&dir, (900, 3)).is_none(), "沒存過");
+    assert_eq!(save::load_text(&dir, "broken-a.txt").unwrap(), "好的");
+    assert_eq!((save::load_text(&dir, "broken-b.txt"), save::load_text(&dir, "broken-c.txt")), (None, None));
+    assert_eq!(std::fs::read(dir.join("c_900_1.bad")).unwrap(), b"half", "原本的留著");
+    assert!(!dir.join("c_900_1.bin").exists() && dir.join("broken-b.bad").exists() && dir.join("broken-c.bad").exists());
+    let mut bad = save::take_bad();
+    bad.retain(|f| f.starts_with("c_900_") || f.starts_with("broken-"));
+    assert_eq!(bad, ["c_900_1.bin", "broken-b.txt", "broken-c.txt"]);
+    let msg = crate::savegame::bad_msg(&bad);
+    assert!(msg.contains("1 塊地、broken-b.txt、broken-c.txt"), "{msg}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 同一份存檔只能開一個:第二個進不去,第一個關了就可以
+#[test]
+fn one_game_per_save() {
+    use crate::savegame::lock_saves;
+    use std::time::Duration;
+    let dir = temp_saves("lock");
+    let first = lock_saves(&dir, Duration::ZERO).unwrap();
+    assert!(first.is_some());
+    assert!(lock_saves(&dir, Duration::from_millis(120)).is_err());
+    // 自己重開時前一個還沒關完:等它
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        drop(first);
+    });
+    assert!(lock_saves(&dir, Duration::from_secs(10)).unwrap().is_some());
+    t.join().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 背包和箱子之間拖:裝備拖到同一種裝備上就交換(附的能力不一樣),可以疊的照樣疊
+#[test]
+fn dragging_gear_onto_the_same_gear_swaps() {
+    use crate::items::{Area, Bag, Id, Slot, chest_drag, max_stack};
+    let gear = crate::gear::id(3, 0);
+    let mut bag = Bag::default();
+    let mut chest = [Slot::EMPTY; crate::items::CHEST_SLOTS];
+    let (a, b) = (Slot { id: gear, n: 1, g: 7 }, Slot { id: gear, n: 1, g: 4 * crate::gear::G24 + 7 });
+    (bag.s[0], chest[0]) = (a, b);
+    chest_drag(&mut bag, &mut chest, Area::Bag, 0, Area::Chest, 0);
+    assert!(bag.s[0].g == b.g && chest[0].g == a.g);
+    chest_drag(&mut bag, &mut chest, Area::Chest, 0, Area::Bag, 0);
+    assert!(bag.s[0].g == a.g && chest[0].g == b.g);
+    let (rock, m) = (STONE as Id, max_stack(STONE as Id));
+    (bag.s[1], chest[1]) = (Slot { id: rock, n: 5, ..Slot::EMPTY }, Slot { id: rock, n: m - 2, ..Slot::EMPTY });
+    chest_drag(&mut bag, &mut chest, Area::Bag, 1, Area::Chest, 1);
+    assert_eq!((bag.s[1].n, chest[1].n), (3, m));
+}
+
+/// 規劃好的地城真的挖得出來,就算剛好在兩個地區的交界或水邊
+/// (這些都是以前附近找不到地方、整座沒蓋出來的)
+#[test]
+fn dungeons_fit_at_region_edges_and_shores() {
+    use crate::dungeon;
+    let hard = [(2436629626, -169, -158), (2286551923, -153, -161), (3070740844, -179, -155), (641620766, 177, -178)];
+    std::thread::scope(|t| {
+        for (seed, x, z) in hard {
+            t.spawn(move || {
+                let g = terrain::Gen::new(seed);
+                let mut w = World::default();
+                let r = dungeon::REACH + 3;
+                for cz in (z - r).div_euclid(CW)..=(z + r).div_euclid(CW) {
+                    for cx in (x - r).div_euclid(CW)..=(x + r).div_euclid(CW) {
+                        w.chunks.insert((cx, cz), g.generate((cx, cz)));
+                    }
+                }
+                assert!(dungeon::build_near(&mut w, &g, seed, x, z).is_some(), "{seed} ({x}, {z})");
+            });
+        }
+    });
 }
 
 /// 載入:背景讀,比看得到的多一圈;看得到的每一塊只畫一次,走過去也只畫新看到的。改過的卸下再載入還在
@@ -5625,6 +5716,17 @@ fn every_world_keeps_its_own_map() {
     save::save_text(&was, "player.txt", "0").unwrap();
     assert_eq!((seed_of(&was, None), seed_of(&was, Some(9))), (crate::SEED, crate::SEED));
     assert!(!was.join("seed.txt").exists());
+    // 編號壞了:用另外那份,順便補好;1.4.0 開的世界只有一份,開一次就補上
+    let hurt = top.join("hurt");
+    save::save_text(&hurt, "seed.txt", "77\n").unwrap();
+    assert_eq!(seed_of(&hurt, None), 77);
+    for broken in ["", "\0\0\0", "7x"] {
+        for f in ["seed.txt", "seed-copy.txt"] {
+            std::fs::write(hurt.join(f), broken).unwrap();
+            assert_eq!(seed_of(&hurt, None), 77, "{f} {broken:?}");
+            assert_eq!(std::fs::read_to_string(hurt.join(f)).unwrap().trim(), "77");
+        }
+    }
 }
 
 /// 量隨機地圖(平常不跑):每張有沒有黃泉、五座 Boss 場地、村子、水,東西離出生點多遠。

@@ -596,6 +596,17 @@ impl Net {
         v
     }
 
+    /// 關遊戲前:跟大家說再見,等話送出去(最多 1 秒)
+    pub fn hang_up(&mut self) {
+        if self.host() {
+            for l in &self.links {
+                send(l, &json!({"t": "bye", "why": "bye"}), false);
+            }
+        }
+        self.pending = None;
+        rtc::hang_up(self.links.drain(..).map(|l| l.peer).collect());
+    }
+
     /// 關房間:跟大家說再見
     pub fn close_room(&mut self) {
         for l in &self.links {
@@ -2258,11 +2269,10 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
                 inv.show_hint(&plain(s), 2.0);
             }
             // 我們的召喚石成功了:拿掉一個
-            if let Some(ok) = m["ok"].as_i64()
+            if let Some(ok) = m["ok"].as_i64().and_then(|v| Id::try_from(v).ok())
                 && !inv.creative
-                && inv.held() as i64 == ok
             {
-                inv.take_held();
+                spend(inv, ok);
             }
         }
         "xp" => {
@@ -2274,6 +2284,15 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
             }
         }
         _ => {}
+    }
+}
+
+/// 拿掉一個用掉的東西:手上的先拿;等房主回答時換了手上的格子,就從背包裡拿
+fn spend(inv: &mut Inv, id: Id) {
+    if inv.held() == id {
+        inv.take_held();
+    } else if inv.bag.take(id, 1) {
+        inv.dirty = true;
     }
 }
 
@@ -2710,6 +2729,20 @@ mod tests {
         assert_eq!(plain("👋 小明 加入了"), "小明 加入了");
         assert_eq!(plain("☀ 早安"), "早安");
         assert_eq!(plain("⚔ 房主打開了玩家互打"), "房主打開了玩家互打");
+    }
+
+    /// 召喚的東西:等房主回答時換了手上的格子,也照樣用掉一個
+    #[test]
+    fn summon_is_spent_even_after_switching() {
+        let mut inv = Inv::new(items::Bag::default(), 0);
+        inv.bag.s[0] = Slot::new(items::BOSS0, 2);
+        spend(&mut inv, items::BOSS0);
+        assert_eq!(inv.bag.count(items::BOSS0), 1, "拿在手上");
+        inv.sel = 5;
+        spend(&mut inv, items::BOSS0);
+        assert_eq!(inv.bag.count(items::BOSS0), 0, "換到別格了");
+        spend(&mut inv, items::BOSS0);
+        assert_eq!(inv.bag.count(items::BOSS0), 0, "沒有了也沒事");
     }
 
     /// 一塊拆成幾段再湊回來:一樣;少了開頭、多了資料都算壞掉

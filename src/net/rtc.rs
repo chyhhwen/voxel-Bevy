@@ -22,6 +22,8 @@ pub const CAND_T: [&str; 4] = ["host", "srflx", "prflx", "relay"];
 pub const SETUP: [&str; 3] = ["actpass", "active", "passive"];
 /// 網頁版的 STUN 伺服器(拿到自己在外面看到的位址)。
 const STUN: [&str; 2] = ["stun.l.google.com:19302", "stun1.l.google.com:19302"];
+/// 關掉時最多花多久把排著的話送完、再花多久讓「關了」送出去
+const BYE: [Duration; 2] = [Duration::from_millis(600), Duration::from_millis(900)];
 /// 對方沒在 SDP 說可以收多大,str0m 就照 64 KB 算:比這大的訊息送不出去。
 pub const MAX_MSG: usize = 64 * 1024;
 
@@ -209,6 +211,16 @@ pub struct Peer {
     ev: Mutex<mpsc::Receiver<Ev>>,
     code: Arc<Mutex<Option<Result<String, String>>>>,
     buffered: Arc<AtomicUsize>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+/// 關遊戲前把連線都關掉,等「再見」送出去(最多 1 秒):行程一結束,還沒送的就沒了
+pub fn hang_up(peers: Vec<Peer>) {
+    for p in &peers { let _ = p.cmd.send(Cmd::Close); }
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(1) && peers.iter().any(|p| !p.thread.is_finished()) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 impl Peer {
@@ -224,7 +236,7 @@ impl Peer {
         let code = Arc::new(Mutex::new(None));
         let buffered = Arc::new(AtomicUsize::new(0));
         let (c2, b2, name) = (code.clone(), buffered.clone(), name.to_string());
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("rtc".into())
             .spawn(move || {
                 if let Err(e) = run(remote, name, crx, &etx, &c2, &b2) {
@@ -234,7 +246,7 @@ impl Peer {
                 }
             })
             .expect("thread");
-        Peer { cmd: ctx, ev: Mutex::new(erx), code, buffered }
+        Peer { cmd: ctx, ev: Mutex::new(erx), code, buffered, thread }
     }
 
     /// 自己這邊的互傳碼:None = 還在找位址。
@@ -346,6 +358,9 @@ fn run(
     let mut u: Option<Chan> = None;
     let mut open = false;
     let mut started_at: Option<Instant> = None;
+    // 遊戲那邊說要關了(什麼時候說的);排著的話送完才真的關,不然對方要等 20 秒才發現
+    let mut bye: Option<Instant> = None;
+    let mut closing = false;
     let mut buf = vec![0u8; 2000];
     loop {
         // 遊戲那邊說的話
@@ -364,8 +379,12 @@ fn run(
                     }
                 }
                 Ok(Cmd::Close) | Err(mpsc::TryRecvError::Disconnected) => {
-                    rtc.disconnect();
-                    return Ok(());
+                    if !open {
+                        rtc.disconnect();
+                        return Ok(());
+                    }
+                    bye.get_or_insert_with(Instant::now);
+                    break;
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
             }
@@ -441,7 +460,15 @@ fn run(
         let queued: usize = r.iter().flat_map(|c| c.queue.iter()).map(|(_, d)| d.len()).sum();
         let inflight = r.as_ref().and_then(|c| rtc.channel(c.id).map(|mut ch| ch.buffered_amount())).unwrap_or(0);
         buffered.store(queued + inflight, Ordering::Relaxed);
-        if !rtc.is_alive() { return Err("連線結束了".into()); }
+        if let Some(t) = bye {
+            if !rtc.is_alive() || t.elapsed() > BYE[1] { return Ok(()); }
+            if !closing && (queued + inflight == 0 || t.elapsed() > BYE[0]) {
+                closing = true;
+                let _ = rtc.close();
+                continue;
+            }
+        }
+        if !rtc.is_alive() { return Err("對方離開了".into()); }
 
         let now = Instant::now();
         let wait = timeout.saturating_duration_since(now).clamp(Duration::from_millis(1), Duration::from_millis(10));
@@ -496,5 +523,55 @@ mod tests {
         broken.replace_range(10..11, if &c[10..11] == "A" { "B" } else { "A" });
         assert!(unpack(&broken).is_err());
         assert!(unpack("hello").is_err());
+    }
+
+    fn code_of(p: &Peer) -> Desc {
+        loop {
+            match p.code() {
+                Some(c) => return unpack(&c.unwrap()).unwrap(),
+                None => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+    }
+    /// 在這台電腦上真的連起來的兩邊
+    fn pair() -> (Peer, Peer) {
+        let a = Peer::offer("甲");
+        let b = Peer::answer(code_of(&a), "乙");
+        a.accept(code_of(&b));
+        for p in [&a, &b] {
+            let t = Instant::now();
+            while !p.poll().iter().any(|e| matches!(e, Ev::Open)) {
+                assert!(t.elapsed() < Duration::from_secs(20), "連不起來");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        (a, b)
+    }
+
+    /// 一邊離開(正常關、關遊戲):最後說的話都送到,另一邊馬上知道,不用等 20 秒
+    #[test]
+    fn leaving_is_noticed_at_once() {
+        // 最後一次:還有一大堆排著(正在送世界),送不完也要馬上讓對方知道
+        for (quit, len) in [(false, 100), (true, 100), (true, 50_000)] {
+            let (a, b) = pair();
+            for _ in 0..20 { a.send(&"滿".repeat(len), false); }
+            a.send("再見", false);
+            let t = Instant::now();
+            if quit { hang_up(vec![a]) } else { drop(a) }
+            assert!(t.elapsed() < Duration::from_millis(1500), "關的這邊自己不能卡住");
+            let (mut texts, mut last) = (0, String::new());
+            'wait: loop {
+                for e in b.poll() {
+                    match e {
+                        Ev::Text(s) => (texts, last) = (texts + 1, s),
+                        Ev::Closed(_) => break 'wait,
+                        _ => {}
+                    }
+                }
+                assert!(t.elapsed() < Duration::from_secs(3), "3 秒了還不知道對方離開");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if len < 1000 { assert_eq!((texts, last.as_str()), (21, "再見")); }
+        }
     }
 }

@@ -461,6 +461,12 @@ fn play() -> AppExit {
     if let Err(e) = use_data_dir() {
         let _ = START_MSG.set(e);
     }
+    // 自己重開的(離開朋友的世界、換世界):等前一個收拾完
+    let again = ["VOXEL_NET_MSG", "VOXEL_IMPORTED"].iter().any(|k| std::env::var_os(k).is_some());
+    let Ok(_lock) = savegame::lock_saves(std::path::Path::new("saves"), std::time::Duration::from_secs(if again { 15 } else { 3 })) else {
+        crash::tell("VOXEL 已經開著了。\n\n同一份存檔一次只能開一個,不然兩邊會互相蓋掉。請先關掉原本那個。");
+        return AppExit::Success;
+    };
     if let Some(path) = std::env::args_os().nth(1) {
         let msg = websave::read_file(std::path::Path::new(&path))
             .and_then(|im| websave::install(&im, &save_dir()).map_err(|e| format!("換世界失敗:{e}")))
@@ -543,7 +549,7 @@ fn play() -> AppExit {
         .add_systems(Update, parade::tick.after(clock).before(movement).run_if(playing))
         .add_systems(Update, treasure::tick.after(interact).before(ui::draw).run_if(playing))
         .add_systems(Update, (shrine::tick, shrine::land).chain().after(stream_chunks).before(movement))
-        .add_systems(Update, drop_file.before(ui::draw))
+        .add_systems(Update, (drop_file, savegame::warn_saves).before(ui::draw))
         .add_systems(Update, swap_world.after(title::tick).run_if(|s: Res<Saves>| s.new_world))
         .add_systems(Last, save_on_exit)
         .add_systems(Update, screenshot_and_quit.after(interact).before(mobview::sync).run_if(|| std::env::var_os("VOXEL_SHOT").is_some()))

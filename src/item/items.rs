@@ -702,11 +702,9 @@ pub fn chest_drag(bag: &mut Bag, chest: &mut [Slot], src: Area, k: usize, dst: A
             if a.is_empty() {
                 return;
             }
-            if b.is_empty() || b.id == a.id {
+            // 一樣的東西疊滿了(裝備一格一件,永遠是滿的)就交換,跟在背包裡拖一樣
+            if b.is_empty() || (b.id == a.id && b.n < max_stack(a.id)) {
                 let n = a.n.min(max_stack(a.id) - if b.is_empty() { 0 } else { b.n });
-                if n == 0 {
-                    return;
-                }
                 to[j] = Slot { id: a.id, n: if b.is_empty() { n } else { b.n + n }, g: a.g };
                 from[k].n -= n;
                 if from[k].n == 0 {

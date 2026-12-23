@@ -172,6 +172,11 @@ fn explain(log: &str, file: &str) -> (String, bool) {
     )
 }
 
+/// 遊戲開不了時跳出來說一句(已經有一個在跑)
+pub fn tell(text: &str) {
+    message(text, false);
+}
+
 /// 系統的訊息視窗;ask:有「是 / 否」兩個按鈕,按「是」回傳 true
 #[cfg(windows)]
 fn message(text: &str, ask: bool) -> bool {

@@ -45,6 +45,52 @@ pub(crate) fn use_data_dir() -> Result<(), String> {
         .map_err(|e| format!("存檔的資料夾打不開,這次玩的不會存下來:{e}"))
 }
 
+/// 同一份存檔同時只能有一個遊戲在跑,不然兩邊互相蓋掉。鎖住 saves/lock,遊戲結束(當掉也算)時系統自己放開。
+/// 已經有一個在跑:等 wait 這麼久還沒關就回 Err。這裡不能鎖的話(資料夾不能寫)照樣讓人玩
+pub(crate) fn lock_saves(top: &std::path::Path, wait: std::time::Duration) -> Result<Option<std::fs::File>, ()> {
+    let _ = std::fs::create_dir_all(top);
+    let Ok(f) = std::fs::File::options().create(true).truncate(false).write(true).open(top.join("lock")) else { return Ok(None) };
+    let t = std::time::Instant::now();
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(Some(f)),
+            Err(std::fs::TryLockError::Error(_)) => return Ok(None),
+            Err(std::fs::TryLockError::WouldBlock) if t.elapsed() >= wait => return Err(()),
+            Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    }
+}
+
+/// 有檔壞掉時跟玩家說的話(files:檔名)
+pub(crate) fn bad_msg(files: &[String]) -> String {
+    let (land, other): (Vec<&String>, Vec<&String>) = files.iter().partition(|f| f.starts_with("c_"));
+    let mut what: Vec<String> = Vec::new();
+    if !land.is_empty() {
+        what.push(format!("{} 塊地", land.len()));
+    }
+    what.extend(other.into_iter().cloned());
+    format!("存檔有地方壞了:{}。那裡變回原本的樣子,壞掉的檔留在 saves 裡(結尾是 .bad)", what.join("、"))
+}
+
+/// 存檔出狀況就告訴玩家:有檔壞了、存不進去(一直存不進去就每 30 秒再說一次)、又存得進去了
+pub(crate) fn warn_saves(time: Res<Time<Real>>, mut inv: ResMut<Inv>, mut again: Local<Option<f32>>) {
+    let bad = save::take_bad();
+    if !bad.is_empty() {
+        inv.toast_for(bad_msg(&bad), 12.0);
+    }
+    match (save::trouble(), *again) {
+        (Some(why), t) if t.is_none_or(|t| time.elapsed_secs() >= t) => {
+            inv.toast_for(format!("存不進去:{why}。修好之前,關掉遊戲就會少掉後來玩的"), 8.0);
+            *again = Some(time.elapsed_secs() + 30.0);
+        }
+        (None, Some(_)) => {
+            inv.toast("好了,又存得進去了");
+            *again = None;
+        }
+        _ => {}
+    }
+}
+
 /// 這個世界是哪一張地圖。新世界抽一張,馬上記在 seed.txt;資料夾裡有東西卻沒有這個檔,就是 1.4.0 以前開的
 /// (或網頁版搬來的),地圖照舊。拍照、示範、連線測試要每次都一樣,也用原本那張;VOXEL_SEED=編號:新世界指定一張
 pub(crate) fn world_seed(dir: &std::path::Path) -> u32 {
@@ -54,10 +100,19 @@ pub(crate) fn world_seed(dir: &std::path::Path) -> u32 {
 }
 
 pub(crate) fn seed_of(dir: &std::path::Path, ask: Option<u32>) -> u32 {
-    if let Some(s) = save::load_text(dir, "seed.txt").and_then(|t| t.trim().parse().ok()) {
+    // 編號壞了整張地圖就換掉了,所以存兩份:一份壞了用另一份,順便補好
+    let files = ["seed.txt", "seed-copy.txt"];
+    let had = files.map(|f| std::fs::read_to_string(dir.join(f)).ok().and_then(|t| t.trim().parse::<u32>().ok()));
+    if let Some(s) = had[0].or(had[1]) {
+        for (f, _) in files.iter().zip(had).filter(|(_, h)| *h != Some(s)) {
+            let _ = save::save_text(dir, f, &format!("{s}\n"));
+        }
         return s;
     }
     if std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some()) {
+        if dir.join(files[0]).exists() {
+            save::note_bad(&dir.join(files[0]));
+        }
         return SEED;
     }
     let s = ask.unwrap_or_else(|| {
@@ -68,8 +123,11 @@ pub(crate) fn seed_of(dir: &std::path::Path, ask: Option<u32>) -> u32 {
         s
     });
     // 記不下來就用原本那張:下次開會當成以前的世界,地圖才接得上
-    match save::save_text(dir, "seed.txt", &format!("{s}\n")) {
-        Ok(()) => s,
+    match save::save_text(dir, files[0], &format!("{s}\n")) {
+        Ok(()) => {
+            let _ = save::save_text(dir, files[1], &format!("{s}\n"));
+            s
+        }
         Err(e) => {
             error!("地圖編號存檔失敗: {e}");
             SEED
@@ -348,5 +406,6 @@ pub(crate) fn save_on_exit(mut exit: MessageReader<AppExit>, mut g: Game, stage:
     {
         save_all(&mut g, p, &inv);
     }
+    g.net.hang_up();
     save::flush();
 }
