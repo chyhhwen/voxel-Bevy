@@ -1,6 +1,7 @@
 //! 主畫面和載入。開遊戲先看到自己的世界(鏡頭在你頭上慢慢轉),背景同時把附近的區塊讀好、畫好、該蓋的地方蓋好。
 //! 按「進入遊戲」(或 Enter)就開始玩;還沒好就先看進度,好了自己進去。
 //! 進去之前時間不走、沒有怪物、不存檔,遊戲的介面都藏著。
+//! 「開新世界」按兩下才算:現在的世界整個資料夾改名留著,重開遊戲,抽一張新地圖(savegame::swap_world)。
 
 use crate::*;
 
@@ -14,7 +15,7 @@ pub enum Stage {
 }
 
 impl Stage {
-    /// 開遊戲時從哪開始:截圖和連線測試直接進去;離開朋友的世界、換世界會重開遊戲,人本來就在玩,不用再按一次。
+    /// 開遊戲時從哪開始:截圖和連線測試直接進去;離開朋友的世界、換世界、開新世界會重開遊戲,不用再按一次「進入遊戲」。
     /// VOXEL_DEMO=title 或 loading:拍這兩個畫面
     pub fn first() -> Stage {
         let has = |k: &str| std::env::var_os(k).is_some();
@@ -55,8 +56,12 @@ pub struct Root;
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum Btn {
     Enter,
+    New,
     Quit,
 }
+/// 「開新世界」按鈕上的字(按了第一下會換)
+#[derive(Component)]
+pub struct NewLabel;
 /// 按鈕那一排(載入中收起來)
 #[derive(Component)]
 pub struct Buttons;
@@ -75,6 +80,8 @@ pub struct Memo {
     /// 先藏起來的遊戲介面,和它原本的樣子
     hidden: Vec<(Entity, Visibility)>,
     press: Option<Btn>,
+    /// 「開新世界」按了第一下:還剩幾秒可以按第二下
+    pub sure: f32,
     /// 載入了幾成(只往前,不倒退)
     done: f32,
     /// 世界露出來多少(0 = 底色全蓋住)
@@ -85,6 +92,8 @@ pub struct Memo {
 }
 
 const NIGHT: Color = Color::srgb(0.05, 0.06, 0.11);
+const NEW: &str = "開新世界";
+const NEW_SURE: &str = "再按一次:開新世界";
 
 fn spawn(commands: &mut Commands, font: &UiFont) {
     let shade = |a: f32| Color::srgba(0.03, 0.04, 0.09, a);
@@ -121,7 +130,7 @@ fn spawn(commands: &mut Commands, font: &UiFont) {
                 r.spawn(line());
             });
             p.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(12), ..default() }, Buttons)).with_children(|c| {
-                for (b, label) in [(Btn::Enter, "進入遊戲"), (Btn::Quit, "離開遊戲")] {
+                for (b, label) in [(Btn::Enter, "進入遊戲"), (Btn::New, NEW), (Btn::Quit, "離開遊戲")] {
                     c.spawn((
                         Node {
                             width: px(280),
@@ -132,12 +141,15 @@ fn spawn(commands: &mut Commands, font: &UiFont) {
                             align_items: AlignItems::Center,
                             ..default()
                         },
-                        BackgroundColor(face(b, false)),
+                        BackgroundColor(face(b, false, false)),
                         BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.35)),
                         b,
                     ))
                     .with_children(|t| {
-                        t.spawn((Text::new(label), font.tf(20.0), TextColor(if b == Btn::Enter { theme::ON_ACCENT } else { theme::INK })));
+                        let mut t = t.spawn((Text::new(label), font.tf(20.0), TextColor(if b == Btn::Enter { theme::ON_ACCENT } else { theme::INK })));
+                        if b == Btn::New {
+                            t.insert(NewLabel);
+                        }
                     });
                 }
             });
@@ -150,13 +162,14 @@ fn spawn(commands: &mut Commands, font: &UiFont) {
         });
 }
 
-/// 按鈕的底色:滑鼠指著時亮一點
-fn face(b: Btn, over: bool) -> Color {
+/// 按鈕的底色:滑鼠指著時亮一點。sure:「開新世界」等第二下
+fn face(b: Btn, over: bool, sure: bool) -> Color {
     match (b, over) {
         (Btn::Enter, false) => theme::ACCENT,
         (Btn::Enter, true) => Color::srgb(1.0, 0.76, 0.28),
-        (Btn::Quit, false) => Color::srgba(0.97, 0.97, 0.98, 0.82),
-        (Btn::Quit, true) => Color::WHITE,
+        (Btn::New, _) if sure => Color::srgb(1.0, 0.72, 0.66),
+        (_, false) => Color::srgba(0.97, 0.97, 0.98, 0.82),
+        (_, true) => Color::WHITE,
     }
 }
 
@@ -174,7 +187,7 @@ pub fn tick(
     time: Res<Time<Real>>,
     mut stage: ResMut<Stage>,
     (world, chunks, sites, inv, font): (Res<World>, Res<Chunks>, Res<sites::Sites>, Res<Inv>, Res<UiFont>),
-    (mut clock, mut sfx, mut exit): (ResMut<Clock>, ResMut<sfx::Sfx>, MessageWriter<AppExit>),
+    (mut clock, mut sfx, mut saves, mut exit): (ResMut<Clock>, ResMut<sfx::Sfx>, ResMut<Saves>, MessageWriter<AppExit>),
     (mouse, mut keys): (Res<ButtonInput<MouseButton>>, ResMut<ButtonInput<KeyCode>>),
     win: Single<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
     me: Single<(&Me, &mut Transform)>,
@@ -184,6 +197,7 @@ pub fn tick(
     mut btns: Query<(&Btn, &ComputedNode, &UiGlobalTransform, &mut BackgroundColor)>,
     mut boxes: Query<(&mut Node, Option<&Bar>, Has<Buttons>), Or<(With<Bar>, With<Buttons>)>>,
     mut note: Query<&mut Text, With<Bar>>,
+    mut label: Query<&mut Text, (With<NewLabel>, Without<Bar>)>,
 ) {
     let st = &mut *st;
     if !st.on {
@@ -213,14 +227,17 @@ pub fn tick(
         if on {
             over = Some(*b);
         }
-        bg.set_if_neq(BackgroundColor(face(*b, on)));
+        bg.set_if_neq(BackgroundColor(face(*b, on, st.sure > 0.0)));
     }
     if mouse.just_pressed(MouseButton::Left) {
         st.press = over;
     }
     let mut hit = None;
+    st.sure = (st.sure - dt).max(0.0);
+    let sure = st.sure > 0.0;
     if mouse.just_released(MouseButton::Left) {
         hit = st.press.take().filter(|b| over == Some(*b));
+        st.sure = 0.0; // 按了別的地方就算了
     }
     // 這一下 Enter 用掉了,別讓後面的系統又當成打開聊天
     if *stage == Stage::Title && (keys.clear_just_pressed(KeyCode::Enter) || keys.clear_just_pressed(KeyCode::NumpadEnter)) {
@@ -231,10 +248,28 @@ pub fn tick(
             sfx.play(sound::Snd::Click);
             *stage = Stage::Loading;
         }
+        Some(Btn::New) => {
+            sfx.play(sound::Snd::Click);
+            if sure {
+                saves.new_world = true;
+            } else {
+                st.sure = 10.0;
+            }
+        }
         Some(Btn::Quit) => {
             exit.write(AppExit::Success);
         }
         None => {}
+    }
+    // 測試用:VOXEL_NEW=1 當作世界載入好就按了兩下「開新世界」
+    if ready && *stage == Stage::Title && std::env::var_os("VOXEL_NEW").is_some() {
+        saves.new_world = !saves.frozen;
+    }
+    let want = if st.sure > 0.0 { NEW_SURE } else { NEW };
+    for mut t in &mut label {
+        if t.0 != want {
+            t.0 = want.into();
+        }
     }
 
     // ---- 好了:進遊戲 ----
@@ -272,7 +307,13 @@ pub fn tick(
             n.display = d;
         }
     }
-    let s = if ready { "準備好了,按 Enter 也能進去".to_string() } else { format!("正在載入世界… {:.0}%", (st.done * 100.0).floor()) };
+    let s = match inv.toasts.last() {
+        _ if st.sure > 0.0 => "會換一張新地圖,背包、等級、寵物從頭開始。現在的世界會留在 saves 資料夾,成就、魚圖鑑和設定不變".to_string(),
+        // 開新世界失敗了(通知要進遊戲才看得到)
+        Some(t) if *stage == Stage::Title => t.0.clone(),
+        _ if ready => "準備好了,按 Enter 也能進去".to_string(),
+        _ => format!("正在載入世界… {:.0}%", (st.done * 100.0).floor()),
+    };
     for mut t in &mut note {
         if t.0 != s {
             t.0 = s.clone();

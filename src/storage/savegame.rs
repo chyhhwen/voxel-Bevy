@@ -45,6 +45,38 @@ pub(crate) fn use_data_dir() -> Result<(), String> {
         .map_err(|e| format!("存檔的資料夾打不開,這次玩的不會存下來:{e}"))
 }
 
+/// 這個世界是哪一張地圖。新世界抽一張,馬上記在 seed.txt;資料夾裡有東西卻沒有這個檔,就是 1.4.0 以前開的
+/// (或網頁版搬來的),地圖照舊。拍照、示範、連線測試要每次都一樣,也用原本那張;VOXEL_SEED=編號:新世界指定一張
+pub(crate) fn world_seed(dir: &std::path::Path) -> u32 {
+    let ask = std::env::var("VOXEL_SEED").ok().and_then(|v| v.trim().parse().ok());
+    let same = ["VOXEL_SHOT", "VOXEL_DEMO", "VOXEL_NET_TEST"].iter().any(|k| std::env::var_os(k).is_some());
+    seed_of(dir, ask.or(same.then_some(SEED)))
+}
+
+pub(crate) fn seed_of(dir: &std::path::Path, ask: Option<u32>) -> u32 {
+    if let Some(s) = save::load_text(dir, "seed.txt").and_then(|t| t.trim().parse().ok()) {
+        return s;
+    }
+    if std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some()) {
+        return SEED;
+    }
+    let s = ask.unwrap_or_else(|| {
+        use std::hash::{BuildHasher, Hasher};
+        let t0 = std::time::Instant::now();
+        let s = sites::pick(std::hash::RandomState::new().build_hasher().finish() as u32);
+        info!("新世界:抽到地圖 {s},{:.0} ms", t0.elapsed().as_secs_f32() * 1000.0);
+        s
+    });
+    // 記不下來就用原本那張:下次開會當成以前的世界,地圖才接得上
+    match save::save_text(dir, "seed.txt", &format!("{s}\n")) {
+        Ok(()) => s,
+        Err(e) => {
+            error!("地圖編號存檔失敗: {e}");
+            SEED
+        }
+    }
+}
+
 /// world.txt:打倒過的 Boss、蓋過的藍圖、和平模式、難度
 pub(crate) fn world_text(g: &Game) -> String {
     format!("w7\n{}\n{}\n{}\n{}\n", g.story.boss_beaten, g.story.built.map(|b| b.to_string()).join(" "), g.story.peace as u8, g.story.level)
@@ -181,6 +213,51 @@ pub(crate) fn net_leave(g: &mut Game, inv: &Inv, why: &str, exit: &mut MessageWr
     let again = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).env("VOXEL_NET_MSG", why).env_remove("VOXEL_DROP").env_remove("VOXEL_NET_TEST").spawn());
     if let Err(e) = again {
         error!("回到自己的世界要重開遊戲,但重開失敗,請自己再開一次: {e}");
+    }
+    exit.write(AppExit::Success);
+}
+
+/// 把世界的資料夾改名留著,回傳新的名字(本來就沒有:None)。背景可能正在讀裡面的檔案,Windows 這時不給改,所以多試幾次
+pub(crate) fn put_away(dir: &std::path::Path) -> std::io::Result<Option<PathBuf>> {
+    if !dir.exists() {
+        return Ok(None);
+    }
+    let old = websave::free_backup(dir.parent().unwrap_or(dir));
+    let mut res = std::fs::rename(dir, &old);
+    for _ in 0..40 {
+        if res.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        res = std::fs::rename(dir, &old);
+    }
+    res.map(|()| Some(old))
+}
+
+/// 主畫面按了「開新世界」:現在的世界整個資料夾改名留著,重開遊戲,沒有存檔就會抽一張新地圖。
+/// 成就、魚圖鑑、設定放在上一層,不會動到
+pub(crate) fn swap_world(mut saves: ResMut<Saves>, mut chunks: ResMut<Chunks>, mut sites: ResMut<sites::Sites>, mut exit: MessageWriter<AppExit>, mut inv: ResMut<Inv>) {
+    saves.new_world = false;
+    // 背景別再讀、再蓋,等排著的都寫完
+    saves.frozen = true;
+    chunks.loads.clear();
+    sites.job = None;
+    save::flush();
+    let old = match put_away(&saves.dir) {
+        Ok(old) => old,
+        Err(e) => {
+            error!("開新世界:資料夾改名失敗: {e}");
+            saves.frozen = false;
+            inv.toast(format!("開新世界失敗,還在原本的世界:{e}"));
+            return;
+        }
+    };
+    let name = old.as_ref().and_then(|b| b.file_name()).map(|n| n.to_string_lossy().into_owned());
+    let msg = name.map_or("新的世界開好了".to_string(), |n| format!("新的世界開好了,地圖跟以前不一樣。原本的世界留在 saves/{n}"));
+    info!("{msg}");
+    let again = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).env("VOXEL_NET_MSG", &msg).env_remove("VOXEL_IMPORTED").env_remove("VOXEL_DROP").env_remove("VOXEL_NEW").spawn());
+    if let Err(e) = again {
+        error!("新世界準備好了,但重開遊戲失敗,請自己再開一次: {e}");
     }
     exit.write(AppExit::Success);
 }

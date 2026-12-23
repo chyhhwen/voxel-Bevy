@@ -62,7 +62,7 @@ use daynight::{new_day, clock, sun_now};
 use walk::movement;
 use act::{interact, give_all, sleep, give_loot, tick_drops, farming, dist3};
 use hud::{hud, combat_ui};
-use savegame::{save_dir, use_data_dir, weather_from_text, world_from_text, make_world, save_all, net_leave, autosave, drop_file, save_on_exit};
+use savegame::{save_dir, use_data_dir, weather_from_text, world_from_text, world_seed, make_world, save_all, net_leave, autosave, drop_file, save_on_exit, swap_world};
 use tutorial::{prog_ctx, tut_mark, tut_tick, tut_line, prog_tick};
 
 /// 視距(區塊半徑)。8 = 周圍約 200 個區塊、半徑 128 格(再多載入一圈)。網頁版整個世界是 256 × 256。
@@ -71,6 +71,7 @@ pub(crate) const VIEW: i32 = 8;
 const LOAD_TASKS: usize = 16;
 /// 同時在背景畫幾個區塊
 const MESH_TASKS: usize = 12;
+/// 1.4.0 以前每個世界都是這張地圖:以前開的世界、網頁版搬來的、拍照和測試照舊用它。新世界的地圖是抽的(savegame::world_seed)
 pub(crate) const SEED: u32 = 20_261_216;
 const MOUSE_SENS: f32 = 0.0025;
 use farm::{DAYS_PER_SEASON, SEASONS};
@@ -191,7 +192,7 @@ impl Chunks {
 }
 
 /// 存檔:資料夾、什麼時候存、匯入的網頁版存檔
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub struct Saves {
     pub dir: PathBuf,
     /// 下一格就存檔(睡醒)
@@ -200,6 +201,8 @@ pub struct Saves {
     pub import: Option<Box<websave::Import>>,
     /// 按了「換成這個世界」:下一次存檔時換
     pub import_go: bool,
+    /// 主畫面按了「開新世界」:savegame::swap_world 換
+    pub new_world: bool,
     /// 已經換掉了、正在重開:不再寫任何存檔
     pub frozen: bool,
 }
@@ -273,7 +276,7 @@ pub struct Wallet {
 }
 
 /// 這個世界的故事:Boss、蓋過的房子、地城、村民站的地方
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub struct Story {
     /// 打倒過哪些地區的 Boss(一個位元一個地區)
     pub boss_beaten: u8,
@@ -330,7 +333,8 @@ pub struct Says(pub Vec<String>);
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct Game<'w, 's> {
     pub world: ResMut<'w, World>,
-    pub terrain: Res<'w, Terrain>,
+    /// 進朋友的世界時換成房主那張地圖(mp)
+    pub terrain: ResMut<'w, Terrain>,
     pub chunks: ResMut<'w, Chunks>,
     pub saves: ResMut<'w, Saves>,
     pub clock: ResMut<'w, Clock>,
@@ -507,6 +511,7 @@ fn main() {
         .add_systems(Update, sites::tick.after(stream_chunks).before(simulate))
         .add_systems(Update, (shrine::tick, shrine::land).chain().after(stream_chunks).before(movement))
         .add_systems(Update, drop_file.before(ui::draw))
+        .add_systems(Update, swap_world.after(title::tick).run_if(|s: Res<Saves>| s.new_world))
         .add_systems(Last, save_on_exit)
         .add_systems(Update, screenshot_and_quit.after(interact).before(mobview::sync).run_if(|| std::env::var_os("VOXEL_SHOT").is_some()))
         .add_systems(Last, fps_log.run_if(|| std::env::var_os("VOXEL_FPS").is_some()))
@@ -666,7 +671,8 @@ fn setup(
     let blend = materials.add(VoxelMaterial { u: buf.clone(), tex, blend: true });
     commands.insert_resource(VoxelParams { u, buf });
     let saved = save::load_player(&dir);
-    let terrain_gen0 = Arc::new(terrain::Gen::new(SEED));
+    let seed = world_seed(&dir);
+    let terrain_gen0 = Arc::new(terrain::Gen::new(seed));
     let (dungeons, npcs, arenas) = make_world(&dir, &terrain_gen0, saved.is_none());
     let sites0 = sites::Sites::load(&dir);
     // 以前開的世界在出生點附近已經有的 Boss 場地不再另外蓋
@@ -691,7 +697,7 @@ fn setup(
     let bag = save::load_bag(&dir).unwrap_or_else(items::Bag::new_kit);
     let rpg = save::load_rpg(&dir).map(|t| rpg::Rpg::from_text(&t)).unwrap_or_default();
     let farm = save::load_farm(&dir).map(|t| farm::Farm::from_text(&t)).unwrap_or_default();
-    let mut pets = save::load_pets(&dir).map_or_else(|| pets::Pets::new(SEED ^ 0x9e75), |t| pets::Pets::from_text(&t, SEED ^ 0x9e75));
+    let mut pets = save::load_pets(&dir).map_or_else(|| pets::Pets::new(seed ^ 0x9e75), |t| pets::Pets::from_text(&t, seed ^ 0x9e75));
     let (cre_on, cinv, cleft) = save::load_text(&dir, "creative.txt").map_or((false, creative::CINV0, 0), |t| creative::from_text(&t));
     let worn = save::load_text(&dir, "eq.txt").map(|t| gear::Worn::from_text(&t)).unwrap_or_default();
     let mut rpg = rpg;
@@ -714,7 +720,7 @@ fn setup(
         solid: solid.clone(),
         blend,
     });
-    commands.insert_resource(Saves { dir, save_now: false, import: None, import_go: false, frozen: false });
+    commands.insert_resource(Saves { dir, ..default() });
     commands.insert_resource({
         let mut c = Clock::new(day, tod, weather);
         if let Some((wx, left)) = wx_saved {
@@ -731,7 +737,7 @@ fn setup(
         d
     });
     commands.insert_resource(Mining::default());
-    commands.insert_resource(mobs::Mobs::new(SEED ^ 0x5eed));
+    commands.insert_resource(mobs::Mobs::new(seed ^ 0x5eed));
     commands.insert_resource(mobs::Health::with_hp(saved.map_or(rpg.max_hp(), |v| v[9] as i32), rpg.max_hp()));
     commands.insert_resource(rpg);
     commands.insert_resource(fx::Fx::default());
@@ -739,7 +745,7 @@ fn setup(
     commands.insert_resource(pets);
     commands.insert_resource(worn);
     commands.insert_resource(Wallet { coins });
-    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, level, born_npcs: npcs, wipe_npcs: false, prog_t: 1.0, plan, villages, ver: 0, shrines, warp: None });
+    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, level, born_npcs: npcs, prog_t: 1.0, plan, villages, shrines, ..default() });
     commands.insert_resource(prog);
     commands.insert_resource(quests);
     commands.insert_resource(Tut { on: tut, ..default() });

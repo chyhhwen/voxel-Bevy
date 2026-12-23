@@ -3149,7 +3149,7 @@ fn ecs_villagers_and_players_are_entities() {
     use crate::village::Spot;
     let mut w = bevy::ecs::world::World::new();
     let sp = |x: f32| Spot { x, y: 10.0, z: 2.0, a: 0.0 };
-    w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), arenas: Vec::new(), peace: false, level: crate::mobs::LEVEL0, born_npcs: (0..4).map(|i| sp(i as f32)).collect(), wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: vec![], ver: 0, shrines: Vec::new(), warp: None });
+    w.insert_resource(crate::Story { born_npcs: (0..4).map(|i| sp(i as f32)).collect(), ..Default::default() });
     w.insert_resource(crate::people::People::default());
     let n = |w: &mut bevy::ecs::world::World| w.query::<&Person>().iter(w).count();
     w.run_system_once(|st: bevy::prelude::Res<crate::Story>, q: Folk| assert_eq!(crate::people::spots(&st, &q).len(), 4, "還沒變成實體也看得到")).unwrap();
@@ -4235,7 +4235,7 @@ fn wing_ceiling_and_glide() {
 fn no_flying_over_arenas() {
     use crate::wings::no_fly;
     let a = crate::arena::Arena { r: 0, a: [100, 40, 100] };
-    let s = crate::Story { boss_beaten: 0, built: [0; 5], dungeons: vec![], arenas: vec![a], peace: false, level: crate::mobs::LEVEL0, born_npcs: vec![], wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: vec![], ver: 0, shrines: Vec::new(), warp: None };
+    let s = crate::Story { arenas: vec![a], ..Default::default() };
     assert!(no_fly(&s, [100.5, 45.0, 100.5]));
     assert!(no_fly(&s, [100.5, 200.0, 105.0]), "多高都算");
     assert!(no_fly(&s, [111.5, 45.0, 100.5]), "圍牆外 1 格也算");
@@ -4473,8 +4473,8 @@ fn far_villages_dungeons_and_altars_build_the_same_every_time() {
     let d = *list.iter().find(|s| s.kind == Kind::Dungeon).unwrap();
     let a = sites::Site { kind: Kind::Arena(1), cell: (0, 0), x: plan[1].unwrap()[0], z: plan[1].unwrap()[1] };
     for s in [v, d, a] {
-        let o = sites::make(s, &g, SEED, dir);
-        let again = sites::make(s, &g, SEED, dir);
+        let o = sites::make(s, &g, dir);
+        let again = sites::make(s, &g, dir);
         println!("{} {:?} {:.0} ms,改了 {} 個區塊", s.key(), o.made, o.ms, o.edits.len());
         assert_eq!(o.edits, again.edits, "同一個種子要蓋得一樣");
         // 背景做好的整塊,跟「照種子生一塊、再把改到的放上去」一樣
@@ -4845,7 +4845,7 @@ fn ecs_streaming_draws_each_chunk_once() {
     let dir = temp_saves("stream");
     let mut w = ecs_world();
     w.insert_resource(World::default());
-    w.insert_resource(crate::Saves { dir: dir.clone(), save_now: false, import: None, import_go: false, frozen: false });
+    w.insert_resource(crate::Saves { dir: dir.clone(), ..Default::default() });
     w.insert_resource(Assets::<Mesh>::default());
     let me = w.spawn(someone(8.5, 40.0, 8.5)).id();
     let sites = crate::sites::Sites { idle: true, ..Default::default() };
@@ -4897,8 +4897,8 @@ fn ecs_site_drops_stale_loads() {
     let pool = bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
     let dir = temp_saves("site");
     let mut w = ecs_world();
-    w.insert_resource(crate::Saves { dir: dir.clone(), save_now: false, import: None, import_go: false, frozen: false });
-    w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), arenas: Vec::new(), peace: false, level: crate::mobs::LEVEL0, born_npcs: Vec::new(), wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: Vec::new(), ver: 0, shrines: Vec::new(), warp: None });
+    w.insert_resource(crate::Saves { dir: dir.clone(), ..Default::default() });
+    w.insert_resource(crate::Story { level: crate::mobs::LEVEL0, prog_t: 1.0, ..Default::default() });
     w.spawn(someone(8.5, 11.0, 8.5));
     let i = Chunk::idx(3, 50, 4);
     let out = Out { site: Site { kind: Kind::Dungeon, cell: (0, 0), x: 80, z: 80 }, made: Made::Dungeon(None), edits: vec![((5, 5), vec![(i as u32, PLANK)]), ((0, 0), vec![(i as u32, PLANK)])], fresh: Default::default(), chests: Vec::new(), ms: 0.0 };
@@ -5116,6 +5116,7 @@ fn title_world() -> (bevy::ecs::world::World, bevy::ecs::entity::Entity) {
     w.insert_resource(crate::World::default());
     w.insert_resource(Time::<Real>::default());
     w.insert_resource(crate::sites::Sites::default());
+    w.init_resource::<crate::Saves>();
     w.insert_resource(crate::ui::UiFont(Handle::default()));
     w.insert_resource(crate::sfx::Sfx::default());
     w.insert_resource(crate::view::View::default());
@@ -5149,8 +5150,8 @@ fn ecs_panel_click_does_not_reach_the_world() {
     w.init_resource::<crate::village::Quests>();
     w.init_resource::<crate::Tut>();
     w.init_resource::<crate::fish::Fishing>();
-    w.insert_resource(crate::Saves { dir: std::env::temp_dir().join("voxel-unused"), save_now: false, import: None, import_go: false, frozen: false });
-    w.insert_resource(crate::Story { boss_beaten: 0, built: [0; 5], dungeons: Vec::new(), arenas: Vec::new(), peace: false, level: crate::mobs::LEVEL0, born_npcs: Vec::new(), wipe_npcs: false, prog_t: 1.0, plan: [None; 5], villages: Vec::new(), ver: 0, shrines: Vec::new(), warp: None });
+    w.insert_resource(crate::Saves { dir: std::env::temp_dir().join("voxel-unused"), ..Default::default() });
+    w.insert_resource(crate::Story { level: crate::mobs::LEVEL0, prog_t: 1.0, ..Default::default() });
     let mut land = flat_world(1, 10);
     let (a, b) = ([8, 12, 6], [400, 11, 400]);
     land.set(a[0], a[1], a[2], SHRINE);
@@ -5408,9 +5409,9 @@ fn ecs_title_buttons_take_a_whole_click() {
     let tick = w.register_system(title::tick);
     w.run_system(tick).unwrap();
     // 測試裡沒有排版:大小和位置自己給
-    let at = |b: Btn| Vec2::new(640.0, if b == Btn::Enter { 400.0 } else { 464.0 });
+    let at = |b: Btn| Vec2::new(640.0, [400.0, 464.0, 528.0][b as usize]);
     let btns: Vec<(Entity, Btn)> = w.query::<(Entity, &Btn)>().iter(&w).map(|(e, b)| (e, *b)).collect();
-    assert_eq!(btns.len(), 2);
+    assert_eq!(btns.len(), 3);
     for (e, b) in btns {
         w.entity_mut(e).insert((ComputedNode { size: Vec2::new(280.0, 52.0), ..default() }, UiGlobalTransform::from_translation(at(b))));
     }
@@ -5433,14 +5434,63 @@ fn ecs_title_buttons_take_a_whole_click() {
     for (a, b) in [(go, quit), (quit, go), (sky, go), (go, sky), (sky, quit), (quit, sky), (sky, sky)] {
         assert_eq!(drag(&mut w, a, b), (Stage::Title, false), "{a} → {b}");
     }
+    // 「開新世界」要按兩下;中間按了別的地方就重來。只是記下來,真的換由 savegame::swap_world 做
+    let new = at(Btn::New);
+    let label = |w: &mut bevy::ecs::world::World| w.query_filtered::<&Text, With<title::NewLabel>>().iter(w).next().unwrap().0.clone();
+    assert_eq!(label(&mut w), "開新世界");
+    for (p, asked) in [(new, false), (sky, false), (new, false), (new, true)] {
+        assert_eq!(drag(&mut w, p, p), (Stage::Title, false));
+        assert_eq!(w.resource::<crate::Saves>().new_world, asked, "{p}");
+        assert_eq!(label(&mut w).starts_with("再按一次"), p == new && !asked);
+    }
+    w.resource_mut::<crate::Saves>().new_world = false;
     assert_eq!(drag(&mut w, go, go), (Stage::Loading, false), "進入遊戲");
     assert_eq!(drag(&mut w, quit, quit), (Stage::Loading, false), "載入中");
+    drag(&mut w, new, new);
+    drag(&mut w, new, new);
+    assert!(!w.resource::<crate::Saves>().new_world, "載入中");
     *w.resource_mut::<Stage>() = Stage::Title;
     assert_eq!(drag(&mut w, quit, quit), (Stage::Title, true), "離開遊戲");
 }
 
+/// 每個世界自己的地圖:新世界抽一張、記下來、再開還是那張;以前開的(沒有 seed.txt)照舊用原本那張
+#[test]
+fn every_world_keeps_its_own_map() {
+    use crate::savegame::{put_away, seed_of};
+    let top = temp_saves("seed");
+    let dir = top.join("main");
+    // 新世界:兩次抽到的不一樣(一樣的機會是四十億分之一),都是適合的
+    let a = seed_of(&dir, None);
+    assert_eq!(save::load_text(&dir, "seed.txt").unwrap().trim(), a.to_string());
+    assert_eq!((seed_of(&dir, None), seed_of(&dir, Some(5))), (a, a), "再開一次還是同一張");
+    let old = put_away(&dir).unwrap().unwrap();
+    assert_eq!(old, top.join("main-old-1"));
+    assert!(!dir.exists());
+    let b = seed_of(&dir, None);
+    assert_ne!(a, b);
+    for s in [a, b] {
+        assert!(s != crate::SEED && crate::sites::good(&terrain::Gen::new(s)), "{s}");
+    }
+    assert_eq!(seed_of(&old, None), a, "換回去還是原來那張");
+    // 背景正開著裡面的檔案:等它關了再改名
+    let hold = std::fs::File::open(dir.join("seed.txt")).unwrap();
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        drop(hold);
+    });
+    assert_eq!(put_away(&dir).unwrap().unwrap(), top.join("main-old-2"));
+    t.join().unwrap();
+    assert!(put_away(&dir).unwrap().is_none(), "本來就沒有");
+    // 指定的;以前開的世界
+    assert_eq!((seed_of(&dir, Some(77)), seed_of(&dir, None)), (77, 77));
+    let was = top.join("was");
+    save::save_text(&was, "player.txt", "0").unwrap();
+    assert_eq!((seed_of(&was, None), seed_of(&was, Some(9))), (crate::SEED, crate::SEED));
+    assert!(!was.join("seed.txt").exists());
+}
+
 /// 量隨機地圖(平常不跑):每張有沒有黃泉、五座 Boss 場地、村子、水,東西離出生點多遠。
-/// VOXEL_MAPS=幾張、VOXEL_MAPS_ARENA=其中幾張連 Boss 場地都真的蓋蓋看
+/// VOXEL_MAPS=幾張、VOXEL_MAPS_ARENA=其中幾張連 Boss 場地都真的蓋蓋看、VOXEL_MAPS_GOOD=1 只印適合開新世界的
 #[test]
 #[ignore]
 fn survey_random_maps() {
@@ -5493,6 +5543,10 @@ fn survey_random_maps() {
                         }
                     }
                     v.push(("洞口", hole));
+                    let t = std::time::Instant::now();
+                    let ok = sites::good(&terrain::Gen::new(seed));
+                    v.push(("ms 適不適合", t.elapsed().as_secs_f32() * 1e3));
+                    v.push(("適合開新世界", ok as u8 as f32));
                     let mut near_r = [f32::NAN; 5];
                     for z in (-800..=800).step_by(16) {
                         for x in (-800..=800).step_by(16) {
@@ -5555,7 +5609,10 @@ fn survey_random_maps() {
             });
         }
     });
-    let all = all.into_inner().unwrap();
+    let mut all = all.into_inner().unwrap();
+    if std::env::var_os("VOXEL_MAPS_GOOD").is_some() {
+        all.retain(|a| a.1.iter().any(|x| x.0 == "適合開新世界" && x.1 > 0.0));
+    }
     let names: Vec<&str> = all.iter().max_by_key(|a| a.1.len()).unwrap().1.iter().map(|x| x.0).collect();
     println!("{} 張地圖:名字 | 沒有 | 最小 | 10% | 中間 | 90% | 最大 | 原本那張", all.len());
     for n in names {

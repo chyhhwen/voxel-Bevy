@@ -511,13 +511,7 @@ pub fn install(im: &Import, dir: &Path) -> std::io::Result<Option<PathBuf>> {
     for (name, text) in &im.files {
         crate::save::save_text(&tmp, name, text)?;
     }
-    let old = if dir.exists() {
-        let b = free_backup(&top);
-        std::fs::rename(dir, &b)?;
-        Some(b)
-    } else {
-        None
-    };
+    let old = crate::savegame::put_away(dir)?;
     if let Err(e) = std::fs::rename(&tmp, dir) {
         // 換不過去就把原本的搬回來,不要留一個沒有 main 的 saves
         if let Some(b) = &old {

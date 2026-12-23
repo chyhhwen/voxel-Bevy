@@ -7,7 +7,7 @@
 //! 以前開的世界出生點附近原本就有的地城和場地留著:場地不再另外蓋,出生點 OLD_KEEP 格內不再多挖地城。
 
 use crate::block::*;
-use crate::terrain::{Gen, PATCH};
+use crate::terrain::{Gen, OFF, PATCH, WATER_LVL};
 use crate::world::{CH, CW, Chunk, ChunkPos, World};
 use crate::{arena, build, dungeon, save};
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
@@ -99,6 +99,33 @@ pub fn arena_targets(tg: &Gen) -> [Option<[i32; 2]>; 5] {
     out
 }
 
+/// 這張地圖適合開新世界嗎:五座 Boss 石台都有地方,村子旁邊釣得到魚,洞口、黃泉的鳥居、地城、別的村子都走得到。
+/// 大約一半的地圖過關(tests 的 survey_random_maps 量得到)
+pub fn good(tg: &Gen) -> bool {
+    let from0 = |x: i32, z: i32| (x as f32).hypot(z as f32);
+    let targets = arena_targets(tg);
+    let sites = near(tg.seed, &targets, 0.0, 0.0, 420.0);
+    let deep = |x: i32, z: i32| tg.height_g(x + OFF, z + OFF) <= WATER_LVL - 2;
+    let r = 13;
+    targets.iter().all(Option::is_some)
+        && sites.iter().any(|s| s.kind == Kind::Village)
+        && sites.iter().any(|s| s.kind == Kind::Dungeon && from0(s.x, s.z) <= 330.0)
+        && (-20..=20).any(|b| (-20..=20).any(|a| deep(a * 2, b * 2)))
+        && tg.yomi().is_some_and(|y| from0(y.door()[0], y.door()[1]) <= 260.0)
+        && (-r..=r).any(|b| (-r..=r).any(|a| from0(a * CW + 8, b * CW + 8) <= 200.0 && tg.hole((a, b)).is_some()))
+}
+
+/// 新世界抽一張地圖:從 s 開始一張一張試,第一張適合的就是它(一張大約 25 毫秒)
+pub fn pick(mut s: u32) -> u32 {
+    for _ in 0..40 {
+        if good(&Gen::new(s)) {
+            return s;
+        }
+        s = s.wrapping_mul(0x9e37_79b9).wrapping_add(0x7f4a_7c15);
+    }
+    crate::SEED
+}
+
 /// 格子 (i, j) 裡的村子和地城(靠近 Boss 場地的不算)
 pub fn in_cell(seed: u32, targets: &[Option<[i32; 2]>; 5], i: i32, j: i32) -> Vec<Site> {
     let mut out = Vec::new();
@@ -171,8 +198,9 @@ pub struct Out {
 }
 
 /// 在暫用的世界裡蓋一個地方(背景執行緒用)。dir:存檔資料夾(改過的區塊照存檔)
-pub fn make(site: Site, tg: &Gen, seed: u32, dir: &Path) -> Out {
+pub fn make(site: Site, tg: &Gen, dir: &Path) -> Out {
     let t0 = std::time::Instant::now();
+    let seed = tg.seed;
     let mut w = World::default();
     let rr = site.reach() + 3;
     let (c0, c1) = ((site.x - rr).div_euclid(CW), (site.x + rr).div_euclid(CW));
@@ -329,12 +357,12 @@ pub fn tick(
     who.extend(net.players.iter().map(|o| o.p));
     let old = story.dungeons.iter().any(|d| d.e[0].abs() < dungeon::HALF && d.e[2].abs() < dungeon::HALF);
     let keep = if old { OLD_KEEP } else { 0.0 };
-    let site = next(&sites.done, crate::SEED, &story.plan, &who, keep);
+    let site = next(&sites.done, terrain.0.seed, &story.plan, &who, keep);
     sites.idle = site.is_none();
     let Some(site) = site else { return };
     let tg: Arc<Gen> = terrain.0.clone();
     let dir: PathBuf = saves.dir.clone();
-    sites.job = Some(AsyncComputeTaskPool::get().spawn(async move { make(site, &tg, crate::SEED, &dir) }));
+    sites.job = Some(AsyncComputeTaskPool::get().spawn(async move { make(site, &tg, &dir) }));
 }
 
 /// 把背景蓋好的放進世界:載入的區塊直接改(會重畫),沒載入的照存檔(或種子)讀出來、改好、存檔

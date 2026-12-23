@@ -1,6 +1,7 @@
 //! 連線(第 9 段):只連電腦版。一起玩的世界跟一個人玩一樣大。
 //!
 //! 房主的電腦跑整個世界(怪物、動物、作物、箱子、地上的東西、時間)。
+//! 每個世界的地圖不一樣,客人進來時先換成房主的地圖編號(種子)。
 //! 每個客人身邊視距內的區塊由房主送去:沒改過的只說「照種子自己生」,改過的送整塊(箱子裡的東西不送,打開才問)。
 //! 之後每 0.1 秒把改過的方塊和附近會動的東西傳給看得到的客人;客人只送自己做的事
 //! (位置、改的方塊、打到哪隻怪、箱子裡動了什麼、丟出去 / 撿起來的東西、點了哪隻動物),其他的都照房主傳來的畫。
@@ -19,7 +20,7 @@ use crate::world::{CH, CW, Chunk, ChunkPos, World, Y0};
 use crate::{Game, Me};
 
 /// 連線的版本:不一樣就不讓連(訊息的意思可能變了)
-pub const VER: i64 = 23;
+pub const VER: i64 = 24;
 /// 一個房間最多幾個人(連房主)
 pub const MAX: usize = 8;
 /// 一則方塊變更最多幾格(訊息要小於 64 KB)
@@ -1420,7 +1421,7 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             // 這個客人上次在這個世界的任務(沒來過:null)
             f["q"] = guest_quests(net, &g.saves.dir).get(&name).cloned().map_or(Value::Null, Value::String);
             send(&net.links[k], &json!({"t": "wel", "id": id, "col": col, "name": name, "host": net.name, "pvp": net.pvp, "players": roster,
-                                        "x": wx, "y": wy, "z": wz, "gh": gh, "f": f}), false);
+                                        "x": wx, "y": wy, "z": wz, "seed": g.terrain.0.seed, "gh": gh, "f": f}), false);
             net.players.push(Other::new(id, &name, col, s));
             net.links[k].ready = true;
             net.all(&json!({"t": "join", "id": id, "n": name, "c": col, "x": wx, "y": wy, "z": wz}), Some(id), false);
@@ -2012,6 +2013,12 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
             }
             net.spawn = pt(m).unwrap_or_default();
             net.code = None;
+            // 換成房主那張地圖。離開時會重開遊戲,自己的地圖就回來了
+            if let Some(s) = m["seed"].as_u64()
+                && s as u32 != g.terrain.0.seed
+            {
+                g.terrain.0 = std::sync::Arc::new(crate::terrain::Gen::new(s as u32));
+            }
             if m["gh"].as_u64() != Some(gen_hash(&g.terrain) as u64) {
                 if let Some(h) = net.links.first() {
                     send(h, &json!({"t": "bye"}), false);
