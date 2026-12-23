@@ -112,10 +112,10 @@ impl Other {
 /// 一起玩的守則,寫在連線頁上(商店規定玩家看得到彼此打的字就要有)。完整的在 msix/RULES.md,兩邊要一起改
 pub const RULES: &str = "一起玩請守規矩:不要罵人、騷擾別人,不要傳色情、暴力、違法的內容,也不要說出自己或別人的個人資料。遇到了先按「檢舉」告訴開發者,再離開房間。";
 /// 按「檢舉」打開的網頁
-const REPORT_URL: &str = "https://github.com/chyhhwen/voxel-Bevy/issues/new";
+pub(crate) const REPORT_URL: &str = "https://github.com/chyhhwen/voxel-Bevy/issues/new";
 
 /// 用瀏覽器打開網址
-fn open_url(url: &str) {
+pub(crate) fn open_url(url: &str) {
     let app = if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {

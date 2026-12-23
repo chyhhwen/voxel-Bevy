@@ -29,7 +29,7 @@ use net::{mp, rtc};
 use place::{arena, build, dungeon, shrine, sites};
 use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
 use sky::{daynight, weather};
-use storage::{save, savegame, websave};
+use storage::{crash, save, savegame, websave};
 use voxel::{block, chunks, edit, light, mesh, path, physics, terrain, ward, world};
 
 use std::collections::{HashMap, HashSet};
@@ -439,6 +439,18 @@ struct RespawnButton;
 static START_MSG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 fn main() {
+    // 當機時另外開的那一份:只負責跳出說明
+    if crash::helper() {
+        return;
+    }
+    crash::watch();
+    if !matches!(std::panic::catch_unwind(play), Ok(AppExit::Success)) {
+        std::process::exit(101);
+    }
+    crash::fine();
+}
+
+fn play() -> AppExit {
     if let Err(e) = use_data_dir() {
         let _ = START_MSG.set(e);
     }
@@ -455,6 +467,7 @@ fn main() {
         let _ = START_MSG.set(websave::done_msg(Some(&b).filter(|b| !b.as_os_str().is_empty()).map(|b| b.as_path())));
     }
     App::new()
+        .insert_resource(crash::gpu_errors())
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window { title: "VOXEL 櫻與妖怪".into(), ..default() }),
@@ -481,6 +494,8 @@ fn main() {
         .init_resource::<fish::Fishing>()
         .add_systems(PreUpdate, wings::cam_restore)
         .add_systems(PostUpdate, wings::cam_apply.before(bevy::transform::TransformSystems::Propagate))
+        .add_systems(Startup, crash::note_gpu)
+        .add_systems(Update, crash::rehearse.run_if(|| std::env::var_os("VOXEL_CRASH").is_some()))
         .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup, fish::setup, weather::setup))
         .add_systems(
             Update,
@@ -525,7 +540,7 @@ fn main() {
         .add_systems(Update, screenshot_and_quit.after(interact).before(mobview::sync).run_if(|| std::env::var_os("VOXEL_SHOT").is_some()))
         .add_systems(Update, (demo::fake_use.before(interact).after(look), demo::fake_use_end.after(interact)).run_if(|| std::env::var_os("VOXEL_USE_AT").is_some()))
         .add_systems(Last, fps_log.run_if(|| std::env::var_os("VOXEL_FPS").is_some()))
-        .run();
+        .run()
 }
 
 /// 查卡頓用:設了 VOXEL_FPS 就每秒在主控台印一行幀數、平均和最慢一幀,
