@@ -441,6 +441,31 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
     ] {
         m.insert(item, shape_icon(tex, id));
     }
+    // 拉門:木框、紙格子、木頭腰板、門把
+    m.insert(
+        DOOR0 as Id,
+        sprite(|s| {
+            for y in 0..16 {
+                for x in 4..12 {
+                    let c = if x == 4 || x == 11 || y == 0 || y == 15 {
+                        [118.0, 86.0, 54.0]
+                    } else if y == 9 {
+                        [146.0, 110.0, 70.0]
+                    } else if y > 9 {
+                        if x == 7 { [112.0, 78.0, 46.0] } else { [170.0, 126.0, 80.0] }
+                    } else if x == 7 || y == 3 || y == 6 {
+                        [158.0, 122.0, 80.0]
+                    } else {
+                        [246.0, 242.0, 229.0]
+                    };
+                    s.set(x as f32, y as f32, c);
+                }
+            }
+            for y in 7..9 {
+                s.set(10.0, y as f32, [52.0, 40.0, 32.0]);
+            }
+        }),
+    );
     // 結界釘:釘頭、朱紅繩、往下變尖
     m.insert(
         NAIL as Id,

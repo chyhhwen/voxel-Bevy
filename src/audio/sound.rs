@@ -26,6 +26,7 @@ snds! {
     BreakSoft = "挖泥土", 0.45;
     BreakGlass = "打破玻璃", 0.45;
     Place = "放方塊", 0.45;
+    Door = "拉門", 0.35;
     StepSoft = "走路-草地泥土", 0.16;
     StepHard = "走路-石頭木頭", 0.16;
     Splash = "掉進水裡", 0.4;
@@ -72,7 +73,7 @@ pub fn variants(s: Snd) -> u32 {
     use Snd::*;
     match s {
         StepSoft | StepHard | Talk | Drip => 5,
-        BreakStone | BreakWood | BreakSoft | Place | MobHurt | Hurt | Swing | ArrowHit | Eat => 3,
+        BreakStone | BreakWood | BreakSoft | Place | Door | MobHurt | Hurt | Swing | ArrowHit | Eat => 3,
         _ => 1,
     }
 }
@@ -148,6 +149,13 @@ pub fn score(s: Snd, v: u32) -> Vec<Hit> {
         // 玻璃:最高音區很快往下撒
         BreakGlass => (0..6).map(|i| h(i as f32 * 0.035, C7 + [7, 4, 2, 0, -3, -5][i], 0.55 - i as f32 * 0.05, 0.08)).collect(),
         Place => vec![h(0.0, C3 + r.pick(&[0, 2, 4]), 0.55, 0.06)],
+        // 拉門:門片滑過去的一串輕輕的音,最後「喀」一聲靠到邊
+        Door => {
+            let b = C3 + 5 + r.pick(&[0, 2]);
+            let mut v: Vec<Hit> = (0..5).map(|i| h(i as f32 * 0.04, b + [0, 2, 0, 2, 4][i], 0.24, 0.04)).collect();
+            v.extend([h(0.23, C3 - 5, 0.6, 0.07), h(0.23, C3 + 2, 0.4, 0.05)]);
+            v
+        }
         // 走路:每一步一個很輕的五聲音,草地在低音、石頭在中音
         StepSoft => vec![h(0.0, p(r, C3 - 12), 0.22, 0.09)],
         StepHard => vec![h(0.0, p(r, C4 - 12), 0.25, 0.05)],

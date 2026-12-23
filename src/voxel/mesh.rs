@@ -488,7 +488,45 @@ fn shaped(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
     }
 }
 
+/// 拉門:薄薄一片立在格子中間。材質的橫向從靠牆那邊(0)量到門把那邊(1):開著時門片縮進牆裡,露出來的就是有門把的那一截
+fn door(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
+    let p = cx.p;
+    let near = |dx: i32, dy: i32, dz: i32| p.get(x + dx, y + dy, z + dz);
+    let (lo, hi) = door_box(b, &near);
+    let (flip, shut) = (door_flip(b, &near), !door_open(b));
+    let run = if door_along_z(b) { 2 } else { 0 };
+    let flags = flags_for(p, b, x, y, z);
+    let lay = layer(b, 1);
+    for d in 0..6 {
+        let s = STEP[d];
+        let nb = near(s[0], s[1], s[2]);
+        let axis = face_axis(d);
+        // 上下兩半中間、貼著牆和地板的邊看不到
+        if (axis == 1 || (axis == run && shut)) && (opaque_cube(nb) || is_door(nb)) {
+            continue;
+        }
+        let n = NORMALS[d];
+        let vs = box_face(d, lo, hi).map(|q| {
+            let far = if flip { 1.0 - q[run] } else { q[run] };
+            let u = if shut { far } else { far + 1.0 - DOOR_REST };
+            let v = 1.0 - q[1];
+            // 薄薄的邊:取材質最外圈的木框
+            let rim = 0.5 / 16.0;
+            let uv = match axis {
+                1 => [u, if d == 2 { rim } else { 1.0 - rim }],
+                a if a == run => [rim, v],
+                _ => [u, v],
+            };
+            V { p: q, uv }
+        });
+        cx.face(false, [x, y, z], &vs, n, lay, flags, [x, y, z], Some(1.0), 0.0);
+    }
+}
+
 fn model(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
+    if is_door(b) {
+        return door(cx, b, x, y, z);
+    }
     let flags = flags_for(cx.p, b, x, y, z);
     let chest = is_chest(b).then(|| b - CHEST0);
     for (bi, bx) in model_boxes(b).iter().enumerate() {

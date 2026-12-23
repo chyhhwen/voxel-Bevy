@@ -12,7 +12,7 @@ use crate::theme;
 
 
 /// 一定買得到的東西 [編號, 價錢](藍圖接在後面,種子看發現了哪些)
-const SHOP: [(Id, u32); 18] = [
+const SHOP: [(Id, u32); 19] = [
     (150, 20),
     (152, 150),
     (160, 30),
@@ -29,6 +29,7 @@ const SHOP: [(Id, u32); 18] = [
     (block::ROOF as Id, 3),
     (block::PLASTER as Id, 2),
     (block::SHOJI as Id, 4),
+    (block::DOOR0 as Id, 14),
     (block::TATAMI as Id, 4),
     (block::LANTERN as Id, 12),
 ];

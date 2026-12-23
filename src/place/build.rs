@@ -3,6 +3,8 @@
 //! (y = 0 是地面上第一層,y = −1 是地面本身)。斜坡跟著整棟轉。
 
 use crate::block::*;
+use crate::farm::{DISH0, SEED0};
+use crate::items::{self, Id, Slot};
 use crate::physics::{PH, PW, RayHit};
 use crate::world::{CH, World};
 use std::collections::{HashMap, HashSet};
@@ -38,6 +40,11 @@ fn bring(put: &mut Put, x0: i32, z0: i32, x1: i32, z1: i32, y: i32, b: u8) {
         put(x0, y, z, b);
         put(x1, y, z, b);
     }
+}
+/// 正面(沿著 x 的牆)上的一扇拉門,關著;(x, y, z) 是下半
+fn door(put: &mut Put, x: i32, y: i32, z: i32) {
+    put(x, y, z, door_id(false, false, false));
+    put(x, y + 1, z, door_id(false, false, true));
 }
 /// 從屋簷往內第 e 格的高度
 fn pitch(list: &[f32], e: i32) -> f32 {
@@ -129,8 +136,7 @@ fn house(put: &mut Put) {
     for (x, z) in [(3, 1), (7, 1), (1, 3), (9, 3), (3, 5), (7, 5)] {
         put(x, 2, z, SHOJI);
     }
-    put(5, 1, 1, AIR);
-    put(5, 2, 1, AIR);
+    door(put, 5, 1, 1);
     put(5, 3, 1, TIMBER);
     put(5, 0, 0, SLAB_WOOD);
     bring(put, 1, 1, 9, 5, 4, TIMBER);
@@ -154,12 +160,18 @@ fn shrine(put: &mut Put) {
     for (x, z) in [(2, 12), (4, 12), (6, 12), (8, 12), (2, 14), (8, 14), (2, 16), (5, 16), (8, 16)] {
         bfill(put, x, 2, z, x, 4, z, LACQUER);
     }
-    for x in [3, 5, 7] {
-        bfill(put, x, 2, 12, x, 3, 12, SHOJI);
+    // 正面中間是紙窗,前面放賽錢箱;左右各一扇拉門,門前的簷廊低半格當階梯
+    bfill(put, 5, 2, 12, 5, 3, 12, SHOJI);
+    for x in [3, 7] {
+        door(put, x, 2, 12);
+        put(x, 1, 11, SLAB_WOOD);
     }
     bring(put, 2, 12, 8, 16, 5, LACQUER);
     put(5, 2, 11, CEDAR);
     put(5, 4, 11, LANTERN);
+    // 殿裡的神桌和燈
+    put(5, 2, 15, CEDAR);
+    put(5, 3, 15, LANTERN);
     let h = |_x: i32, z: i32| pitch(&[0.5, 0.5, 1.0, 1.0], (z - 10).min(19 - z));
     roof_over(put, 1, 10, 10, 19, 6, &h, ROOF, None);
     for z in 12..=16 {
@@ -185,8 +197,10 @@ fn pagoda(put: &mut Put) {
             bfill(put, x, y, z, x, y + 1, z, LACQUER);
         }
         if k == 0 {
-            put(5, y, 3, AIR);
-            put(5, y + 1, 3, AIR);
+            door(put, 5, y, 3);
+            // 塔裡的供桌和燈
+            put(5, y, 6, CEDAR);
+            put(5, y + 1, 6, LANTERN);
         } else {
             for (x, z) in [(4, 3), (6, 3), (3, 4), (3, 6), (7, 4), (7, 6), (4, 7), (6, 7)] {
                 put(x, y + 1, z, SHOJI);
@@ -237,8 +251,17 @@ pub fn builds() -> &'static [Build] {
     })
 }
 
-fn turn_slope(b: u8, r: u8) -> u8 {
-    if is_slope(b) { slope_id(slope_fam(b), slope_kind(b), (slope_dir(b) + r) & 3) } else { b }
+/// 整棟轉 r 次,有方向的方塊(斜坡、箱子、門)跟著轉
+fn turn_block(b: u8, r: u8) -> u8 {
+    if is_slope(b) {
+        slope_id(slope_fam(b), slope_kind(b), (slope_dir(b) + r) & 3)
+    } else if is_chest(b) {
+        CHEST0 + ((b - CHEST0 + r) & 3)
+    } else if is_door(b) {
+        door_id(door_along_z(b) != (r & 1 == 1), door_open(b), door_upper(b))
+    } else {
+        b
+    }
 }
 
 /// 第 k 棟,正面中間在 (ax, az),自己的 x 軸轉到方向 r:把它的 (x, z) 換成世界座標
@@ -282,7 +305,7 @@ pub fn build_plan(k: usize, ax: i32, ay: i32, az: i32, r: u8) -> Plan {
         .iter()
         .map(|&(x, y, z, id)| {
             let (wx, wz) = at(x, z);
-            (wx, ay + y, wz, turn_slope(id, r))
+            (wx, ay + y, wz, turn_block(id, r))
         })
         .collect();
     let (x0, x1, z0, z1) = plan_rect(k, ax, az, r);
@@ -402,16 +425,107 @@ pub fn blueprint_plan(w: &World, o: Option<&RayHit>, k: usize, face: u8, me: [f3
     (Some(p), why)
 }
 
+/// builds() 裡有人住的三種
+pub const HOUSE: usize = 2;
+pub const HALL: usize = 3;
+pub const TOWER: usize = 4;
+
+/// 村子裡蓋好的一棟:第幾種(builds 的編號)、正面中間 (x, z)、地面上第一層 y、轉了幾次
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lot {
+    pub k: usize,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub r: u8,
+}
+impl Lot {
+    /// 這一棟自己的座標 (x, y, z) 在世界的哪一格
+    pub fn at(&self, x: i32, y: i32, z: i32) -> [i32; 3] {
+        let (wx, wz) = plan_at(self.k, self.x, self.z, self.r)(x, z);
+        [wx, self.y + y, wz]
+    }
+}
+
+/// homes.txt:一行一棟「種類 x y z 轉幾次」
+pub fn lots_text(l: &[Lot]) -> String {
+    l.iter().map(|b| format!("{} {} {} {} {}\n", b.k, b.x, b.y, b.z, b.r)).collect()
+}
+pub fn lots_from(t: &str) -> Vec<Lot> {
+    t.lines()
+        .filter_map(|l| {
+            let v: Vec<i32> = l.split_whitespace().map_while(|x| x.parse().ok()).collect();
+            let &[k, x, y, z, r] = v.as_slice() else { return None };
+            ((0..builds().len() as i32).contains(&k) && (0..4).contains(&r)).then_some(Lot { k: k as usize, x, y, z, r: r as u8 })
+        })
+        .collect()
+}
+
+/// 村子裡的房子才有的家具(玩家用藍圖蓋的沒有):被褥、矮桌、箱子。箱子朝哪邊用自己的座標
+fn furniture(k: usize) -> &'static [(i32, i32, i32, u8)] {
+    match k {
+        HOUSE => &[(2, 1, 4, BED), (2, 1, 2, BED), (8, 1, 2, SLAB_WOOD), (8, 1, 4, CHEST0 + 3)],
+        HALL => &[(3, 2, 15, BED), (7, 2, 15, CHEST0 + 3)],
+        TOWER => &[(4, 1, 6, BED), (6, 1, 6, CHEST0 + 3)],
+        _ => &[],
+    }
+}
+
+/// 村子的箱子裡放什麼:民家是吃的和種子,神社是供品和結界釘,五重塔是卷軸。拿完就沒了
+pub fn pantry(k: usize, rnd: &mut dyn FnMut() -> f32) -> Vec<Slot> {
+    let mut pick = |n: usize| ((rnd() * n as f32) as usize).min(n - 1);
+    let dish = |j: usize| DISH0 + j as Id;
+    let mut out = Vec::new();
+    match k {
+        HOUSE => {
+            // 麵包、烤馬鈴薯、白飯、胡蘿蔔湯、飯糰、煎蛋、熱牛奶、烤鯽魚:兩樣
+            let food = [0, 1, 2, 5, 7, 25, 28, 33];
+            let a = pick(food.len());
+            let b = (a + 1 + pick(food.len() - 1)) % food.len();
+            out.extend([a, b].map(|i| Slot::new(dish(food[i]), 1 + pick(3) as u16)));
+            // 市集買得到的八種種子:三種
+            let s = pick(8);
+            out.extend([0, 1 + pick(3), 4 + pick(4)].map(|d| Slot::new(SEED0 + ((s + d) % 8) as Id, 3 + pick(4) as u16)));
+            let extra = [(TORCH as Id, 4), (items::STICK, 6), (items::BAIT0, 3), (PLANK as Id, 8), (items::COAL_ITEM, 3)];
+            let (id, n) = extra[pick(extra.len())];
+            out.push(Slot::new(id, n));
+        }
+        HALL => out.extend([Slot::new(dish(7), 2), Slot::new(NAIL as Id, 2 + pick(2) as u16), Slot::new(LANTERN as Id, 1)]),
+        TOWER => out.extend([Slot::new(items::SCROLL, 1), Slot::new(dish(2), 2), Slot::new(items::IRON_INGOT, 1 + pick(3) as u16)]),
+        _ => {}
+    }
+    out
+}
+
+/// 擺家具、把箱子裝滿。seed:地圖的種子(同一張地圖每次都一樣)
+fn furnish(w: &mut World, lot: &Lot, seed: u32) {
+    let mut h = seed ^ (lot.x as u32).wrapping_mul(0x8da6_b343) ^ (lot.z as u32).wrapping_mul(0xd816_3841);
+    let mut rnd = || {
+        h = h.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (h >> 8) as f32 / 16_777_216.0
+    };
+    for &(x, y, z, b) in furniture(lot.k) {
+        let [x, y, z] = lot.at(x, y, z);
+        w.set(x, y, z, turn_block(b, lot.r));
+        if let Some(c) = w.chest_mut(x, y, z) {
+            for (s, q) in c.iter_mut().zip(pantry(lot.k, &mut rnd)) {
+                *s = q;
+            }
+            w.chest_changed(x, y, z);
+        }
+    }
+}
+
 /// 新世界:出生點 (0, 0) 周圍一圈蓋神社、五重塔、兩間民家、一座庭園,各自找最平的地方、正面朝中間,
 /// 蓋之前先把地整平。要的區塊都載入了才蓋(見 VILLAGE_R)
 pub const VILLAGE_R: i32 = 76;
-pub fn village(w: &mut World) -> usize {
-    village_at(w, 0, 0, &[3, 4, 2, 2, 1], GRASS)
+pub fn village(w: &mut World, seed: u32) -> Vec<Lot> {
+    village_at(w, 0, 0, &[HALL, TOWER, HOUSE, HOUSE, 1], GRASS, seed)
 }
 
 /// 在 (ox, oz) 周圍蓋一個村子:kinds 是要蓋哪幾棟(照 builds() 的編號,先列的先挑地方),
-/// top 是整平的地面鋪什麼。w 要有 (ox, oz) 周圍 VILLAGE_R 格的區塊
-pub fn village_at(w: &mut World, ox: i32, oz: i32, kinds: &[usize], top: u8) -> usize {
+/// top 是整平的地面鋪什麼,seed 決定箱子裡放什麼。w 要有 (ox, oz) 周圍 VILLAGE_R 格的區塊。回傳蓋好的每一棟
+pub fn village_at(w: &mut World, ox: i32, oz: i32, kinds: &[usize], top: u8, seed: u32) -> Vec<Lot> {
     // 每一欄的地面高度(樹和雜草看穿)和那格是不是水,先算好整片
     let s = 2 * VILLAGE_R + 1;
     let mut gh = vec![(0i32, false); (s * s) as usize];
@@ -426,7 +540,7 @@ pub fn village_at(w: &mut World, ox: i32, oz: i32, kinds: &[usize], top: u8) -> 
     }
     let ground = |x: i32, z: i32| gh[((z + VILLAGE_R) * s + x + VILLAGE_R) as usize];
     let mut taken: Vec<(i32, i32, i32, i32)> = Vec::new();
-    let mut n = 0;
+    let mut lots = Vec::new();
     for &k in kinds {
         let b = &builds()[k];
         let mut best: Option<(f32, (i32, i32, i32, i32), i32, i32, i32, u8)> = None;
@@ -480,7 +594,7 @@ pub fn village_at(w: &mut World, ox: i32, oz: i32, kinds: &[usize], top: u8) -> 
                 if l + b.h >= CH - 2 {
                     continue;
                 }
-                let mut cost = water as f32 * 25.0 + (dist - 36.0).abs() * 0.6 + if k == 4 { (l - 26).max(0) as f32 * 30.0 } else { 0.0 };
+                let mut cost = water as f32 * 25.0 + (dist - 36.0).abs() * 0.6 + if k == TOWER { (l - 26).max(0) as f32 * 30.0 } else { 0.0 };
                 for (y, &h) in hist.iter().enumerate() {
                     cost += (h * (y as i32 - l).abs()) as f32;
                 }
@@ -491,13 +605,15 @@ pub fn village_at(w: &mut World, ox: i32, oz: i32, kinds: &[usize], top: u8) -> 
         }
         let Some((_, p, l, ax, az, r)) = best else { continue };
         level_site(w, (p.0 + ox, p.1 + ox, p.2 + oz, p.3 + oz), l, top);
-        for (x, y, z, id) in build_plan(k, ax + ox, l + 1, az + oz, r).cells {
+        let lot = Lot { k, x: ax + ox, y: l + 1, z: az + oz, r };
+        for (x, y, z, id) in build_plan(k, lot.x, lot.y, lot.z, r).cells {
             w.set(x, y, z, id);
         }
+        furnish(w, &lot, seed);
         taken.push(p);
-        n += 1;
+        lots.push(lot);
     }
-    n
+    lots
 }
 
 /// 建築下面和周圍兩格整平到高度 l,最外圈往外斜下去

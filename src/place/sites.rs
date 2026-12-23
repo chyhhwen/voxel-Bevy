@@ -178,10 +178,10 @@ fn village_kinds(seed: u32, cell: (i32, i32)) -> Vec<usize> {
     k
 }
 
-/// 蓋好的結果:記下什麼(村子 x, y, z 和棟數 · 地城 · 場地;None = 找不到地方)
+/// 蓋好的結果:記下什麼(村子 x, y, z 和蓋了哪幾棟 · 地城 · 場地;None = 找不到地方)
 #[derive(Clone, Debug)]
 pub enum Made {
-    Village([i32; 3], usize),
+    Village([i32; 3], Vec<build::Lot>),
     Dungeon(Option<dungeon::Dun>),
     Arena(Option<arena::Arena>),
 }
@@ -206,6 +206,8 @@ pub fn make(site: Site, tg: &Gen, dir: &Path) -> Out {
     let (c0, c1) = ((site.x - rr).div_euclid(CW), (site.x + rr).div_euclid(CW));
     let (d0, d1) = ((site.z - rr).div_euclid(CW), (site.z + rr).div_euclid(CW));
     let mut before: HashMap<ChunkPos, Vec<u8>> = HashMap::new();
+    // 本來就有的箱子(以前的人放的):內容不歸我們管
+    let mut mine: HashSet<(ChunkPos, u16)> = HashSet::new();
     let mut unsaved: HashSet<ChunkPos> = HashSet::new();
     for cz in d0..=d1 {
         for cx in c0..=c1 {
@@ -214,6 +216,7 @@ pub fn make(site: Site, tg: &Gen, dir: &Path) -> Out {
             }
             let c = save::load(dir, tg, (cx, cz));
             before.insert((cx, cz), c.blocks.clone());
+            mine.extend(c.chests.keys().map(|&i| ((cx, cz), i)));
             w.chunks.insert((cx, cz), c);
         }
     }
@@ -226,12 +229,12 @@ pub fn make(site: Site, tg: &Gen, dir: &Path) -> Out {
                 4 => SNOWB,
                 _ => GRASS,
             };
-            let n = build::village_at(&mut w, site.x, site.z, &village_kinds(seed, site.cell), top);
+            let lots = build::village_at(&mut w, site.x, site.z, &village_kinds(seed, site.cell), top, seed);
             let mut y = CH - 1;
             while y > 0 && !solid(w.get(site.x, y, site.z)) {
                 y -= 1;
             }
-            Made::Village([site.x, y + 1, site.z], n)
+            Made::Village([site.x, y + 1, site.z], lots)
         }
         Kind::Dungeon => Made::Dungeon(dungeon::build_near(&mut w, tg, seed, site.x, site.z)),
         Kind::Arena(r) => Made::Arena(arena::build_at(&mut w, tg, seed, r as usize, site.x, site.z)),
@@ -240,7 +243,7 @@ pub fn make(site: Site, tg: &Gen, dir: &Path) -> Out {
     let mut chests = Vec::new();
     let mut fresh = HashMap::new();
     for (cp, c) in std::mem::take(&mut w.chunks) {
-        for (i, s) in &c.chests {
+        for (i, s) in c.chests.iter().filter(|(i, _)| !mine.contains(&(cp, **i))) {
             let (lx, y, lz) = Chunk::cell(*i as usize);
             chests.push(([cp.0 * CW + lx, y, cp.1 * CW + lz], s.clone()));
         }
@@ -421,11 +424,13 @@ pub fn put(sites: &mut Sites, world: &mut World, story: &mut crate::Story, dir: 
     }
     sites.done.insert(out.site.key());
     let what = match &out.made {
-        Made::Village(v, n) => {
-            if *n > 0 {
+        Made::Village(v, lots) => {
+            if !lots.is_empty() {
                 sites.villages.push(*v);
+                story.homes.extend(lots);
+                save::text_later(dir, "homes.txt", build::lots_text(&story.homes));
             }
-            format!("村子 {n} 棟 {v:?}")
+            format!("村子 {} 棟 {v:?}", lots.len())
         }
         Made::Dungeon(d) => {
             if let Some(d) = d {

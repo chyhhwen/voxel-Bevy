@@ -2360,8 +2360,8 @@ fn village_goes_up_around_spawn() {
             w.chunks.insert((cx, cz), g.generate((cx, cz)));
         }
     }
-    let n = crate::build::village(&mut w);
-    assert_eq!(n, 5);
+    let lots = crate::build::village(&mut w, SEED);
+    assert_eq!(lots.len(), 5);
     let mut count = std::collections::HashMap::new();
     for cz in -r..=r {
         for cx in -r..=r {
@@ -2656,6 +2656,7 @@ fn creative_catalog_lists_every_item() {
         is_farm(b) || matches!(b, WATER | LAVA | TALL | SLAB_ROOF_T | SLAB_WOOD_T)
             || (is_slope(b) && id != items::STEEP && id != items::GENTLE)
             || (is_chest(b) && b != CHEST0)
+            || (is_door(b) && b != DOOR0)
     };
     let name = |v: Vec<Id>| v.into_iter().map(|id| format!("{id} {}", items::name(id))).collect::<Vec<_>>();
     let missing: Vec<Id> = items::all().into_iter().filter(|id| !hidden(*id) && !list.contains(id)).collect();
@@ -4489,7 +4490,11 @@ fn far_villages_dungeons_and_altars_build_the_same_every_time() {
             assert_eq!(f.chests.len(), n, "{} {cp:?} 的箱子", s.key());
         }
         match o.made {
-            sites::Made::Village(_, n) => assert!(n >= 3),
+            sites::Made::Village(_, ref lots) => {
+                assert!(lots.len() >= 3);
+                // 神社和兩間民家各一個箱子(有時再加五重塔)
+                assert!(o.chests.len() >= 3, "{} 個箱子", o.chests.len());
+            }
             sites::Made::Dungeon(Some(dd)) => {
                 assert_eq!(o.chests.len(), 1);
                 assert_eq!(o.chests[0].0, dd.t);
@@ -5571,7 +5576,7 @@ fn survey_random_maps() {
                     }
                     v.push(("釣得到魚的水", pond));
                     let t = std::time::Instant::now();
-                    v.push(("村子幾棟", build::village(&mut w) as f32));
+                    v.push(("村子幾棟", build::village(&mut w, seed).len() as f32));
                     let sp = village::place(&w, Vec::new());
                     v.push(("ms 蓋村子", t.elapsed().as_secs_f32() * 1e3));
                     v.push(("村民幾個", sp.len() as f32));
@@ -5623,5 +5628,182 @@ fn survey_random_maps() {
         let at = |q: f32| v.get(((v.len().max(1) - 1) as f32 * q) as usize).copied().unwrap_or(f32::NAN);
         let old = all.iter().find(|a| a.0 == crate::SEED).and_then(|a| a.1.iter().find(|x| x.0 == n)).map_or(f32::NAN, |x| x.1);
         println!("{n} | {none} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {old:.0}", at(0.0), at(0.1), at(0.5), at(0.9), at(1.0));
+    }
+}
+
+// ---- 拉門(1.4.0)----
+
+/// 從 eye 往 d 的方向看(d 不用是單位向量)
+fn aim(w: &World, eye: [f32; 3], d: [f32; 3]) -> Option<physics::RayHit> {
+    let l = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+    physics::target(w, eye, d.map(|v| v / l), false)
+}
+
+/// 平地上(腳在 11)一道沿著 x 的木板牆,中間留 n 格寬、兩格高的洞(從 x = 0 開始)
+fn wall_with_hole(n: i32) -> World {
+    let mut w = flat_world(1, 10);
+    for x in -3..=n + 2 {
+        for y in 11..=13 {
+            if !((0..n).contains(&x) && y < 13) {
+                w.set(x, y, 0, PLANK);
+            }
+        }
+    }
+    w
+}
+
+#[test]
+fn a_door_opens_closes_and_breaks_as_one_piece() {
+    use crate::items;
+    let mut w = wall_with_hole(1);
+    let me = Player::new([0.5, 11.0, 3.5]);
+    let eye = [0.5, 12.5, 3.5];
+    let look = [0.0, 0.0, -1.0];
+    // 對著洞口的地板放:上下兩格一起,門片順著牆
+    let o = aim(&w, eye, [0.0, -1.5, -3.0]).unwrap();
+    assert_eq!(o.prev, [0, 11, 0]);
+    assert!(edit::place(&mut w, &me, &o, DOOR0, look));
+    assert_eq!([w.get(0, 11, 0), w.get(0, 12, 0)], [door_id(false, false, false), door_id(false, false, true)]);
+    assert!(!edit::place(&mut w, &me, &o, DOOR0, look), "已經有門了");
+    // 關著:擋人、擋視線(打在中間薄薄的門片上),光照樣過
+    for y in [11, 12] {
+        let b = w.get(0, y, 0);
+        assert!(solid(b) && pass(b) == 1 && sky_pass(b) && draw(b) == Draw::Model && name(b) == "拉門");
+    }
+    let o = aim(&w, eye, [0.0, 0.0, -1.0]).unwrap();
+    assert_eq!((o.block, o.n), ([0, 12, 0], [0.0, 0.0, 1.0]));
+    assert!((o.p[2] - 9.0 / 16.0).abs() < 1e-4, "{:?}", o.p);
+    // 畫出來是上下兩半的正反面:貼著牆和地板的邊不用畫
+    let mut bare = wall_with_hole(1);
+    let hole = quads(&bare, (0, 0)).0;
+    assert_eq!(quads(&w, (0, 0)).0, hole + 4);
+    // 點上半也是整扇開;開著擋不住人,從中間看得過去,靠牆那一截還點得到
+    w.set(0, 11, -2, CHEST0 + 1);
+    let c = edit::door_foot(&w, [0, 12, 0]).unwrap();
+    assert_eq!(c, [0, 11, 0]);
+    assert!(edit::set_door(&mut w, [0, 12, 0], true) && !edit::set_door(&mut w, c, true));
+    assert!([11, 12].iter().all(|&y| door_open(w.get(0, y, 0)) && !solid(w.get(0, y, 0))));
+    assert_eq!(aim(&w, eye, [0.0, -1.0, -4.5]).unwrap().block, [0, 11, -2], "看得到門後面的箱子");
+    assert_eq!(aim(&w, [0.15, 12.5, 3.5], [0.0, 0.0, -1.0]).unwrap().block, [0, 12, 0]);
+    w.set(0, 11, -2, AIR);
+    let mut p = Player::new([0.5, 11.0, 2.5]);
+    p.on_ground = true;
+    for _ in 0..100 {
+        physics::step(&w, &mut p, 0.02, 0.0, 0.0, -1.0, 4.3, 0.0);
+    }
+    assert!(p.pos[2] < -1.5, "走得過去:{:?}", p.pos);
+    // 有人站在門口的時候不能關;走開一點就可以
+    assert!(edit::in_doorway(c, [0.5, 11.0, 0.9], physics::PW, physics::PH));
+    assert!(!edit::in_doorway(c, [0.5, 11.0, 1.4], physics::PW, physics::PH));
+    assert!(!edit::in_doorway(c, [0.5, 13.0, 0.5], physics::PW, physics::PH), "站在門框上面不算");
+    assert!(edit::set_door(&mut w, c, false));
+    let mut p = Player::new([0.5, 11.0, 2.5]);
+    p.on_ground = true;
+    for _ in 0..100 {
+        physics::step(&w, &mut p, 0.02, 0.0, 0.0, -1.0, 4.3, 0.0);
+    }
+    assert!((p.pos[2] - 1.3).abs() < 0.01, "關著走不過去:{:?}", p.pos);
+    // 挖掉一半,另一半一起不見,只給一扇門
+    assert_eq!(items::drop_of(edit::break_block(&mut w, [0, 12, 0])), DOOR0 as Id);
+    assert_eq!([w.get(0, 11, 0), w.get(0, 12, 0)], [AIR, AIR]);
+    // 點到洞的上半(旁邊的門框)也落到地上;洞只有一格高、人站在洞裡就放不了
+    let side = |y: i32| physics::RayHit { block: [-1, y, 0], prev: [0, y, 0], n: [1.0, 0.0, 0.0], p: [0.0, y as f32 + 0.5, 0.5] };
+    assert!(edit::place(&mut bare, &me, &side(12), DOOR0, look));
+    assert_eq!(edit::door_foot(&bare, [0, 12, 0]), Some([0, 11, 0]));
+    edit::break_block(&mut bare, [0, 11, 0]);
+    assert!(!edit::place(&mut bare, &Player::new([0.5, 11.0, 0.5]), &side(11), DOOR0, look), "人站在洞裡");
+    bare.set(0, 12, 0, PLANK);
+    assert!(!edit::place(&mut bare, &me, &side(11), DOOR0, look), "只有一格高");
+    // 每一種樣子都有材質、名字,挖下來都是同一種東西;有做法和圖示
+    let tex = crate::textures::make();
+    for b in DOOR0..DOOR_END {
+        let l = crate::textures::layer(b, 1);
+        assert!(l < crate::textures::LAYERS && tex[l * 1024 + 3] == 255);
+        assert_eq!(items::drop_of(b), DOOR0 as Id);
+    }
+    assert!(items::RECIPES.iter().any(|r| r.out.0 == DOOR0 as Id) && items::placeable(DOOR0 as Id));
+    assert!(crate::icons::make(&tex).contains_key(&(DOOR0 as Id)));
+}
+
+#[test]
+fn doors_follow_the_wall_and_double_doors_part() {
+    let look = [0.0, 0.0, -1.0];
+    let far = Player::new([0.5, 11.0, 6.5]);
+    let on = |x: i32, z: i32| physics::RayHit { block: [x, 10, z], prev: [x, 11, z], n: [0.0, 1.0, 0.0], p: [x as f32 + 0.5, 11.0, z as f32 + 0.5] };
+    // 兩格寬的洞放兩扇:開著的時候各往自己的牆縮,中間讓開
+    let mut w = wall_with_hole(2);
+    for x in [0, 1] {
+        assert!(edit::place(&mut w, &far, &on(x, 0), DOOR0, look));
+        edit::set_door(&mut w, [x, 11, 0], true);
+    }
+    for y in [11, 12] {
+        let (a, b) = (physics::door_at(&w, [0, y, 0]), physics::door_at(&w, [1, y, 0]));
+        assert_eq!((a.0[0], a.1[0]), (0.0, DOOR_REST));
+        assert_eq!((b.0[0], b.1[0]), (1.0 - DOOR_REST, 1.0));
+    }
+    // 沿著 z 的牆:門片也沿著 z,不管你從哪裡看;空地上就正對著你
+    let mut w = flat_world(1, 10);
+    for z in [-1, 1] {
+        for y in 11..=12 {
+            w.set(0, y, z, PLANK);
+        }
+    }
+    assert!(edit::place(&mut w, &far, &on(0, 0), DOOR0, look));
+    assert!(door_along_z(w.get(0, 11, 0)) && door_along_z(w.get(0, 12, 0)));
+    assert!(edit::place(&mut w, &far, &on(5, 5), DOOR0, look));
+    assert!(!door_along_z(w.get(5, 11, 5)));
+    assert!(edit::place(&mut w, &far, &on(-5, 5), DOOR0, [1.0, 0.0, 0.0]));
+    assert!(door_along_z(w.get(-5, 11, 5)));
+}
+
+#[test]
+fn village_buildings_have_doors_furniture_and_full_chests() {
+    use crate::{build, farm, items, path};
+    for seed in [SEED, crate::SEED, 7] {
+        let g = terrain::Gen::new(seed);
+        let mut w = area(&g, 0, 0, build::VILLAGE_R + 16);
+        let lots = build::village(&mut w, seed);
+        assert_eq!(build::lots_from(&build::lots_text(&lots)), lots);
+        let mut chests = 0;
+        for lot in &lots {
+            let doors: Vec<[i32; 3]> = build::builds()[lot.k].cells.iter().filter(|c| is_door(c.3) && !door_upper(c.3)).map(|c| [c.0, c.1, c.2]).collect();
+            assert_eq!(doors.len(), match lot.k { build::HOUSE | build::TOWER => 1, build::HALL => 2, _ => 0 });
+            for d in doors {
+                // 關著進不去,打開就走得到屋裡
+                let c = lot.at(d[0], d[1], d[2]);
+                assert_eq!(door_id(door_along_z(w.get(c[0], c[1], c[2])), false, false), w.get(c[0], c[1], c[2]), "{lot:?} 的門關著");
+                let mid = |c: [i32; 3]| [c[0] as f32 + 0.5, c[1] as f32 + 1.0, c[2] as f32 + 0.5];
+                let out = path::cell_of(&w, mid(lot.at(d[0], d[1], d[2] - 3))).unwrap_or_else(|| panic!("種子 {seed}:{lot:?} 門前站不住"));
+                let inside = lot.at(d[0], d[1], d[2] + 1);
+                assert!(path::stand(&w, inside[0], inside[1], inside[2]));
+                assert_ne!(path::find(&w, out, inside, None).unwrap().last(), Some(&inside));
+                edit::set_door(&mut w, c, true);
+                assert_eq!(path::find(&w, out, inside, None).unwrap().last(), Some(&inside), "種子 {seed}:{lot:?} 走不進去");
+                edit::set_door(&mut w, c, false);
+            }
+            // 箱子:一棟一個,裡面有東西;民家是兩樣吃的、三種種子
+            let (x0, x1, z0, z1) = build::plan_rect(lot.k, lot.x, lot.z, lot.r);
+            for y in lot.y..lot.y + 4 {
+                for z in z0..=z1 {
+                    for x in x0..=x1 {
+                        let Some(s) = w.chest_mut(x, y, z) else { continue };
+                        chests += 1;
+                        let have: Vec<Id> = s.iter().filter(|q| !q.is_empty()).map(|q| q.id).collect();
+                        assert!(have.len() >= 3 && have.iter().all(|&id| items::exists(id)), "{have:?}");
+                        if lot.k == build::HOUSE {
+                            assert_eq!(have.iter().filter(|&&id| farm::dish_of(id).is_some()).count(), 2);
+                            assert_eq!(have.iter().filter(|&&id| farm::seed_crop(id).is_some()).count(), 3);
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(chests, 4, "神社、五重塔、兩間民家");
+    }
+    // 玩家用藍圖蓋的:有門,沒有箱子和被褥;轉 90 度門片也跟著轉
+    for r in 0..4 {
+        let p = build::build_plan(build::HOUSE, 0, 11, 0, r);
+        assert_eq!(p.cells.iter().filter(|c| is_door(c.3) && door_along_z(c.3) == (r % 2 == 1)).count(), 2);
+        assert!(!p.cells.iter().any(|c| is_chest(c.3) || c.3 == BED));
     }
 }

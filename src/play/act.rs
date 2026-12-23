@@ -53,18 +53,20 @@ pub(crate) fn interact(
     let look = tf.forward().to_array();
     let held = inv.held();
     if let Some(hit) = physics::target(&g.world, eye, look, false) {
-        let [x, y, z] = hit.block;
-        let b = g.world.get(x, y, z);
-        let (lo, hi) = match block::shape(b) {
-            2 => (0.0, 0.5),
-            3 => (0.5, 1.0),
-            _ => (0.0, 1.0),
+        let b = g.world.get(hit.block[0], hit.block[1], hit.block[2]);
+        // 框住看著的方塊:半磚框一半,拉門框整片門(上下兩格)
+        let (c, lo, hi) = match (edit::door_foot(&g.world, hit.block), block::shape(b)) {
+            (Some(c), _) => {
+                let (lo, hi) = physics::door_at(&g.world, hit.block);
+                (c, lo, [hi[0], hi[1] + 1.0, hi[2]])
+            }
+            (_, 2) => (hit.block, [0.0; 3], [1.0, 0.5, 1.0]),
+            (_, 3) => (hit.block, [0.0, 0.5, 0.0], [1.0; 3]),
+            _ => (hit.block, [0.0; 3], [1.0; 3]),
         };
-        gizmos.cube(
-            Transform::from_xyz(x as f32 + 0.5, y as f32 + (lo + hi) / 2.0, z as f32 + 0.5)
-                .with_scale(Vec3::new(1.004, hi - lo + 0.004, 1.004)),
-            Color::srgba(0.0, 0.0, 0.0, 0.7),
-        );
+        let (lo, hi) = (Vec3::from_array(lo), Vec3::from_array(hi));
+        let at = Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32) + (lo + hi) / 2.0;
+        gizmos.cube(Transform::from_translation(at).with_scale(hi - lo + 0.004), Color::srgba(0.0, 0.0, 0.0, 0.7));
     }
     // 拿著藍圖:畫出整棟的範圍,蓋得下是綠的
     if let Some(k) = items::bp_index(held) {
@@ -177,6 +179,22 @@ pub(crate) fn interact(
                 g.net.to_host(&serde_json::json!({"t": "sleep"}));
             } else {
                 sleep(&mut g, &mut inv);
+            }
+        }
+        return;
+    }
+    // 拉門:打開、關上(有人站在門口就關不起來)
+    if let Some(o) = &o
+        && let Some(c) = edit::door_foot(&g.world, o.block)
+    {
+        if once {
+            let open = !block::door_open(b);
+            if !open && someone_in(&g, me, c) {
+                inv.show_hint("門口有人,關不起來", 1.5);
+            } else {
+                edit::set_door(&mut g.world, c, open);
+                g.sfx.at(sound::Snd::Door, mid([c[0], c[1] + 1, c[2]]));
+                inv.swing = 0.18;
             }
         }
         return;
@@ -452,6 +470,17 @@ pub(crate) fn interact(
         inv.swing = 0.18;
         tut_mark(&mut g, &mut inv, 3);
     }
+}
+
+/// 門口(門的下半在 c)有沒有人、怪物或動物
+fn someone_in(g: &Game, me: &Me, c: [i32; 3]) -> bool {
+    let at = |p: [f32; 3], r: f32, h: f32| edit::in_doorway(c, p, r, h);
+    at(me.body.pos, physics::PW, physics::PH)
+        || g.player_q.iter().any(|(_, o)| !o.dead && at(o.p, physics::PW, physics::PH))
+        || g.mob_q.iter().any(|m| at([m.x, m.y, m.z], 0.3, 1.6))
+        || g.ally_q.iter().any(|a| at([a.x, a.y, a.z], 0.3, 1.0))
+        || g.pets.view().0.iter().any(|p| at([p.x, p.y, p.z], 0.3, 0.8))
+        || people::spots(&g.story, &g.npc_q).iter().any(|s| at([s.x, s.y, s.z], 0.3, 1.8))
 }
 
 /// 方塊的中心

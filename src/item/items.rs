@@ -177,6 +177,9 @@ static IT: LazyLock<HashMap<Id, Info>> = LazyLock::new(|| {
     for d in 0..4 {
         put(CHEST0 + d, b("箱子", 1.4, Some(Axe), 0, CHEST0 as Id, 8));
     }
+    for d in DOOR0..DOOR_END {
+        put(d, b("拉門", 0.8, Some(Axe), 0, DOOR0 as Id, 4));
+    }
 
     it.insert(BOW, Info { bow: true, ..m("弓", 1, 0) });
     it.insert(ARROW, m("箭", 0, 0));
@@ -536,6 +539,7 @@ pub static RECIPES: LazyLock<Vec<Recipe>> = LazyLock::new(|| {
         r(&[(IRON_INGOT, 2), (DIAMOND_ITEM, 1)], (SPRINK2 as Id, 1)),
         r(&[(plank, 3), (wheat, 3)], (BED as Id, 1)),
         r(&[(plank, 8)], (CHEST0 as Id, 1)),
+        r(&[(plank, 6)], (DOOR0 as Id, 1)),
         r(&[(DARK_CORE, 1)], (FERT, 4)),
         r(&[(wheat, 4)], (FERT, 2)),
         r(&[(dirt, 2), (COAL_ITEM, 1)], (roof, 4)),
@@ -906,7 +910,8 @@ fn how0(id: Id) -> String {
         _ if id == STEEP => "45° 屋頂斜坡,朝你面對的方向往上斜;對著斜面右鍵往上接,轉角會自動接成屋簷的角",
         _ if id == GENTLE => "日式屋頂常見的緩坡(兩格升一格),上下兩段自動接好;對著斜面右鍵往上接,轉角自動接好",
         SLAB_ROOF | SLAB_WOOD => "半格高:點方塊頂面放下半格,點側面上半部放上半格;兩片疊起來變成一整塊",
-        SHOJI => "半透明的紙門窗,光透得過:晚上屋裡點燈,從外面看得到",
+        SHOJI => "半透明的紙門窗,固定不會開(要能進出的用拉門)。光透得過:晚上屋裡點燈,從外面看得到",
+        _ if is_door(b) => "放在兩格高的洞口,右鍵打開、關上。關著的時候怪物進不來;並排放兩扇會往兩邊開",
         LANTERN => return format!("拿在手上照亮附近(按 {} 換到左手);右鍵放下,會發光", crate::bind::Act::Lamp.name()),
         TOURO => "右鍵放下,會發光",
         SHRINE => "放在地上。對祠右鍵,挑另一座祠傳送過去,每次 10 點魔力;大家共用同一份清單,最多 16 座",

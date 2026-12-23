@@ -351,6 +351,32 @@ pub fn shape_ray(b: u8, c: [i32; 3], o: [f32; 3], d: [f32; 3], t0: f32, t1: f32,
     best
 }
 
+/// 射線打格子 c 裡的一個盒子(拉門的門片):從門旁邊的空隙看得過去
+fn box_ray(lo: [f32; 3], hi: [f32; 3], c: [i32; 3], o: [f32; 3], d: [f32; 3]) -> Option<(f32, [f32; 3])> {
+    let (mut a, mut z, mut n) = (0.0f32, f32::INFINITY, [0.0; 3]);
+    for i in 0..3 {
+        let (l, h) = (c[i] as f32 + lo[i] - o[i], c[i] as f32 + hi[i] - o[i]);
+        if d[i].abs() < 1e-12 {
+            if l > 0.0 || h < 0.0 {
+                return None;
+            }
+            continue;
+        }
+        let (t0, t1) = if d[i] > 0.0 { (l / d[i], h / d[i]) } else { (h / d[i], l / d[i]) };
+        if t0 > a {
+            a = t0;
+            n = [0.0; 3];
+            n[i] = -d[i].signum();
+        }
+        z = z.min(t1);
+    }
+    (a <= z).then_some((a, n))
+}
+/// 門片在世界裡佔的範圍(格子內的座標)
+pub fn door_at(w: &World, [x, y, z]: [i32; 3]) -> ([f32; 3], [f32; 3]) {
+    door_box(w.get(x, y, z), &|dx, dy, dz| w.get(x + dx, y + dy, z + dz))
+}
+
 /// 從眼睛 o 朝 d(單位向量)看過去,最遠 7 格。水和岩漿看穿,除非 want_liquid
 pub fn target(w: &World, o: [f32; 3], d: [f32; 3], want_liquid: bool) -> Option<RayHit> {
     let mut g = [cell(o[0]), cell(o[1]), cell(o[2])];
@@ -370,6 +396,9 @@ pub fn target(w: &World, o: [f32; 3], d: [f32; 3], want_liquid: bool) -> Option<
         if b != AIR && (!is_liquid(b) || want_liquid) {
             let hit = if shape(b) != 0 {
                 shape_ray(b, g, o, d, t, tm[0].min(tm[1]).min(tm[2]), n)
+            } else if is_door(b) {
+                let (lo, hi) = door_at(w, g);
+                box_ray(lo, hi, g, o, d)
             } else {
                 Some((t, n))
             };

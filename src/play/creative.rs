@@ -20,7 +20,7 @@ pub fn catalog() -> Vec<(&'static str, Vec<Id>)> {
         ("建築", {
             let mut v = b(&[ROOF]);
             v.extend([STEEP, GENTLE]);
-            v.extend(b(&[SLAB_ROOF, PLASTER, TIMBER, CEDAR, SHOJI, TATAMI, LACQUER, PAVING, GRAVEL, SLAB_WOOD, LANTERN, TOURO]));
+            v.extend(b(&[SLAB_ROOF, PLASTER, TIMBER, CEDAR, SHOJI, DOOR0, TATAMI, LACQUER, PAVING, GRAVEL, SLAB_WOOD, LANTERN, TOURO]));
             v
         }),
         ("藍圖", (0..BP_LIST.len()).map(|k| BP0 + k as Id).collect()),

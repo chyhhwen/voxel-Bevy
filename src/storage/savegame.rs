@@ -118,7 +118,12 @@ pub(crate) fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) 
             w.chunks.insert((cx, cz), c);
         }
     }
-    let n = if fresh && dun.is_none() { build::village(&mut w) } else { 0 };
+    let lots = if fresh && dun.is_none() { build::village(&mut w, tg.seed) } else { Vec::new() };
+    if !lots.is_empty()
+        && let Err(e) = save::save_text(dir, "homes.txt", &build::lots_text(&lots))
+    {
+        error!("房子存檔失敗: {e}");
+    }
     let list = dun.unwrap_or_default();
     let spots = village::place(&w, npcs);
     if let Err(e) = save::save_text(dir, "npcs.txt", &village::spots_text(&spots)) {
@@ -140,7 +145,7 @@ pub(crate) fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) 
     if let Err(e) = save::save_text(dir, "arenas.txt", &arena::to_text(&ars)) {
         error!("Boss 場地存檔失敗: {e}");
     }
-    info!("第一次開這個世界:村子 {n} 棟、地城 {} 座、Boss 場地 {} 座,存了 {saved} 個區塊,{:.0} ms", list.len(), ars.len(), t0.elapsed().as_secs_f32() * 1000.0);
+    info!("第一次開這個世界:村子 {} 棟、地城 {} 座、Boss 場地 {} 座,存了 {saved} 個區塊,{:.0} ms", lots.len(), list.len(), ars.len(), t0.elapsed().as_secs_f32() * 1000.0);
     for d in &list {
         info!("地城 {} 入口 {:?} 寶箱 {:?}", terrain::REGION_NAMES[d.r], d.e, d.t);
     }

@@ -61,8 +61,11 @@ pub const SHRINE: u8 = 88;
 pub const NAIL: u8 = 89;
 /// 緋緋色金礦:只在 −32 以下,要翠玉鎬才挖得動
 pub const HIHI: u8 = 90;
+/// 拉門:上下兩格高,右鍵開關(edit::toggle_door)。91–98 是同一種門的樣子,見 `door_id`
+pub const DOOR0: u8 = 91;
+pub const DOOR_END: u8 = 99;
 /// 最後一個方塊編號(之後到作物之前的編號都當空氣)
-pub const LAST: u8 = HIHI;
+pub const LAST: u8 = DOOR_END - 1;
 /// 作物格:128 + 作物*4 + 階段(第 5 段才會用到)
 pub const CROP0: u8 = 128;
 
@@ -109,16 +112,58 @@ pub fn glows(b: u8) -> bool {
 pub fn is_chest(b: u8) -> bool {
     (CHEST0..CHEST0 + 4).contains(&b)
 }
+
+/// 拉門的編號:along_z 門片沿著 z 走(不然沿著 x)· open 開著 · upper 上半
+pub const fn door_id(along_z: bool, open: bool, upper: bool) -> u8 {
+    DOOR0 + along_z as u8 * 4 + open as u8 * 2 + upper as u8
+}
+pub fn is_door(b: u8) -> bool {
+    (DOOR0..DOOR_END).contains(&b)
+}
+pub fn door_open(b: u8) -> bool {
+    is_door(b) && (b - DOOR0) & 2 != 0
+}
+pub fn door_upper(b: u8) -> bool {
+    is_door(b) && (b - DOOR0) & 1 != 0
+}
+pub fn door_along_z(b: u8) -> bool {
+    is_door(b) && (b - DOOR0) & 4 != 0
+}
+/// 門片的厚度(格子中間這一段)、開著時露在外面的寬度
+const DOOR_T: [f32; 2] = [7.0 / 16.0, 9.0 / 16.0];
+pub const DOOR_REST: f32 = 5.0 / 16.0;
+/// 門往哪邊縮:false 座標小的那邊(預設)、true 大的那邊。那邊要有牆;並排兩扇就各往外縮,中間讓開。
+/// near(dx, dy, dz):旁邊的方塊。上下兩半都看下半旁邊的,才會縮進同一邊
+pub fn door_flip(b: u8, near: &dyn Fn(i32, i32, i32) -> u8) -> bool {
+    let dy = -(door_upper(b) as i32);
+    let side = |s: i32| if door_along_z(b) { near(0, dy, s) } else { near(s, dy, 0) };
+    let (lo, hi) = (side(-1), side(1));
+    let wall = |n: u8| solid(n) && !is_door(n);
+    let mate = |n: u8| is_door(n) && door_along_z(n) == door_along_z(b);
+    !wall(lo) && (wall(hi) || (mate(lo) && !mate(hi)))
+}
+/// 門片在格子裡佔的範圍(低角、高角):關著是薄薄一整片,開著只剩旁邊一截
+pub fn door_box(b: u8, near: &dyn Fn(i32, i32, i32) -> u8) -> ([f32; 3], [f32; 3]) {
+    let (a, c) = if !door_open(b) {
+        (0.0, 1.0)
+    } else if door_flip(b, near) {
+        (1.0 - DOOR_REST, 1.0)
+    } else {
+        (0.0, DOOR_REST)
+    };
+    let [t0, t1] = DOOR_T;
+    if door_along_z(b) { ([t0, 0.0, a], [t1, 1.0, c]) } else { ([a, 0.0, t0], [c, 1.0, t1]) }
+}
 pub fn is_liquid(b: u8) -> bool {
     b == WATER || b == LAVA
 }
 
-/// 擋住身體的方塊(網頁版的 SOLID)。作物、火把、結界釘、水、雜草、芒草、床、蛋、燈籠、灑水器、岩漿不擋。
+/// 擋住身體的方塊(網頁版的 SOLID)。作物、火把、結界釘、水、雜草、芒草、床、蛋、燈籠、灑水器、岩漿、開著的門不擋。
 pub fn solid(b: u8) -> bool {
     if b == AIR || b >= CROP0 {
         return false;
     }
-    !matches!(b, TORCH | WATER | TALL | SUSUKI | SPRINK | SPRINK2 | BED | 22..=24 | LANTERN | LAVA | NAIL)
+    !matches!(b, TORCH | WATER | TALL | SUSUKI | SPRINK | SPRINK2 | BED | 22..=24 | LANTERN | LAVA | NAIL) && !door_open(b)
 }
 
 /// 方塊只佔一部分:1 斜坡、2 下半磚、3 上半磚、0 整格(或沒有)
@@ -136,7 +181,7 @@ pub fn pass(b: u8) -> u8 {
     match shape(b) {
         3 => 3,
         1 | 2 => 2,
-        _ if !solid(b) || b == GLASS || b == SHOJI || b == TOURO || b == SHRINE => 1,
+        _ if !solid(b) || b == GLASS || b == SHOJI || b == TOURO || b == SHRINE || is_door(b) => 1,
         _ => 0,
     }
 }
@@ -182,7 +227,7 @@ pub enum Draw {
     Liquid,
     /// 半磚、斜坡
     Shape,
-    /// 小模型(火把、燈籠、箱子、床、蛋、灑水器)
+    /// 小模型(火把、燈籠、箱子、床、蛋、灑水器、拉門)
     Model,
     /// 交叉的兩片(雜草、作物)
     Cross,
@@ -197,7 +242,7 @@ pub fn draw(b: u8) -> Draw {
         TALL | SUSUKI => Draw::Cross,
         _ if b >= CROP0 => Draw::Cross,
         TORCH | NAIL | LANTERN | TOURO | SHRINE | BED | SPRINK | SPRINK2 | 22..=24 => Draw::Model,
-        _ if is_chest(b) => Draw::Model,
+        _ if is_chest(b) || is_door(b) => Draw::Model,
         _ if shape(b) != 0 => Draw::Shape,
         _ if b > LAST => Draw::None,
         _ => Draw::Cube,
@@ -263,6 +308,7 @@ pub fn name(b: u8) -> &'static str {
         SUGI => "杉葉",
         SHRINE => "祠",
         NAIL => "結界釘",
+        _ if is_door(b) => "拉門",
         _ => "空氣",
     }
 }

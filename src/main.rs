@@ -299,6 +299,8 @@ pub struct Story {
     pub plan: [Option<[i32; 2]>; 5],
     /// 蓋好的村子(出生點的不算)
     pub villages: Vec<[i32; 3]>,
+    /// 村子裡蓋好的每一棟(出生點的也算;以前的版本蓋的沒有記)
+    pub homes: Vec<build::Lot>,
     /// 地城、場地、村子、祠的清單改了就加一(房主再送給客人)
     pub ver: u32,
     /// 祠(大家共用的傳送清單)
@@ -514,6 +516,7 @@ fn main() {
         .add_systems(Update, swap_world.after(title::tick).run_if(|s: Res<Saves>| s.new_world))
         .add_systems(Last, save_on_exit)
         .add_systems(Update, screenshot_and_quit.after(interact).before(mobview::sync).run_if(|| std::env::var_os("VOXEL_SHOT").is_some()))
+        .add_systems(Update, (demo::fake_use.before(interact).after(look), demo::fake_use_end.after(interact)).run_if(|| std::env::var_os("VOXEL_USE_AT").is_some()))
         .add_systems(Last, fps_log.run_if(|| std::env::var_os("VOXEL_FPS").is_some()))
         .run();
 }
@@ -683,6 +686,7 @@ fn setup(
     // 黃泉的祭壇照種子算,不在存檔裡
     let arenas: Vec<arena::Arena> = arenas.into_iter().chain(arena::yomi(&terrain_gen0)).collect();
     let villages = sites0.villages.clone();
+    let homes = save::load_text(&dir, "homes.txt").map(|t| build::lots_from(&t)).unwrap_or_default();
     let shrines = save::load_text(&dir, "shrines.txt").map(|t| shrine::from_text(&t)).unwrap_or_default();
     commands.insert_resource(sites0);
     let prog = save::load_text(dir.parent().unwrap_or(&dir), "achievements.txt").map_or_else(prog::Prog::new, |t| prog::Prog::from_text(&t));
@@ -745,7 +749,7 @@ fn setup(
     commands.insert_resource(pets);
     commands.insert_resource(worn);
     commands.insert_resource(Wallet { coins });
-    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, level, born_npcs: npcs, prog_t: 1.0, plan, villages, shrines, ..default() });
+    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, level, born_npcs: npcs, prog_t: 1.0, plan, villages, homes, shrines, ..default() });
     commands.insert_resource(prog);
     commands.insert_resource(quests);
     commands.insert_resource(Tut { on: tut, ..default() });

@@ -1,10 +1,10 @@
 //! 16×16 像素材質,照網頁版 makeTextures / pxTextures 一筆一筆搬過來(同樣的亂數種子,同樣的圖)。
-//! 265 層(262、263 是祠,264 是結界釘):第 L 層在 data[L*1024 ..],每格 RGBA。哪個方塊哪一面用哪一層見 `layer()`。
+//! 268 層(262、263 是祠,264 是結界釘,265 是緋緋色金礦,266、267 是拉門):第 L 層在 data[L*1024 ..],每格 RGBA。哪個方塊哪一面用哪一層見 `layer()`。
 
 use crate::block::*;
 
 pub const TEX: usize = 16;
-pub const LAYERS: usize = 266;
+pub const LAYERS: usize = 268;
 /// 竹子(上下、側)、杉葉:256 層之後新加的
 pub const BAMBOO_L: usize = 256;
 /// 杉葉:258 上、260 側、261 下(259 是竹子下面)
@@ -15,6 +15,8 @@ pub const SHRINE_L: usize = 262;
 pub const NAIL_L: usize = 264;
 /// 緋緋色金礦(每一面都一樣)
 pub const HIHI_L: usize = 265;
+/// 拉門:下半、上半(每一面都一樣)
+pub const DOOR_L: usize = 266;
 pub const CRACK0: usize = 96;
 pub const TALL_L: usize = 240;
 pub const EGG_L: usize = 241;
@@ -81,6 +83,9 @@ pub fn layer(b: u8, f: usize) -> usize {
     }
     if b == HIHI {
         return HIHI_L;
+    }
+    if is_door(b) {
+        return DOOR_L + door_upper(b) as usize;
     }
     if b >= CROP0 {
         return PLANT0 + (b - CROP0) as usize;
@@ -655,6 +660,21 @@ fn make_japan(t: &mut Tex) {
             } else {
                 [246., 242., 229., 205.]
             }
+        });
+    }
+    // 拉門:上面跟紙拉門一樣的格子(紙不透明),下面是木頭腰板;靠近開口那邊(右)有一個凹下去的門把
+    {
+        let mut r = Rng::new(310);
+        let (frame, bar, paper) = ([118., 86., 54., 255.], [146., 110., 70., 255.], [246., 242., 229., 255.]);
+        t.paint(DOOR_L + 1, |x, y| if x == 0 || x == 15 || y == 0 { frame } else if x == 5 || x == 10 || y == 4 || y == 8 || y == 12 { bar } else { paper });
+        t.paint(DOOR_L, |x, y| match (x, y) {
+            (0 | 15, _) | (_, 14 | 15) => frame,
+            (12..=13, 2..=5) => if x == 12 && y == 2 { rgb(120., 98., 70.) } else { rgb(52., 40., 32.) },
+            (_, 6..=7) => bar,
+            (5 | 10, 0..=5) | (_, 0) => bar,
+            (_, 0..=5) => paper,
+            _ if x % 4 == 3 => rgb(112., 78., 46.),
+            _ => jit(&mut r, rgb(166., 122., 76.), 0.06),
         });
     }
     {

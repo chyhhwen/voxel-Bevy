@@ -10,6 +10,26 @@ pub(crate) fn set_open_demo(inv: &mut Inv, cursor: &mut CursorOptions) {
     inv.chest = chest;
 }
 
+/// VOXEL_USE_AT=6,8:在這幾秒各按一下右鍵(對著準心用手上的東西)。只騙過 interact 那一步,不會真的抓住你的滑鼠
+pub(crate) fn fake_use(time: Res<Time<Real>>, mut mouse: ResMut<ButtonInput<MouseButton>>, mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>, mut done: Local<usize>) {
+    let list: Vec<f32> = std::env::var("VOXEL_USE_AT").unwrap_or_default().split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let Some(&at) = list.get(*done) else { return };
+    let t = time.elapsed_secs();
+    if t < at - 0.3 {
+        return;
+    }
+    // 先「抓住」幾格,再按下去(面板剛關掉就按著的不算)
+    cursor.bypass_change_detection().grab_mode = CursorGrabMode::Locked;
+    if t >= at {
+        mouse.press(MouseButton::Right);
+        *done += 1;
+    }
+}
+pub(crate) fn fake_use_end(mut mouse: ResMut<ButtonInput<MouseButton>>, mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>) {
+    mouse.release(MouseButton::Right);
+    cursor.bypass_change_detection().grab_mode = CursorGrabMode::None;
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn screenshot_and_quit(
     time: Res<Time<Real>>, // 真實時間:Esc 選單暫停時也照樣拍照、結束
@@ -602,6 +622,32 @@ pub(crate) fn screenshot_and_quit(
                 let look = tf.forward().to_array();
                 jobs::cast_now(&mut g, &mut inv, &mut me, look, i.min(1));
             }
+        }
+        // lot:飄在村子的一棟房子旁邊或裡面。VOXEL_LOT=第幾棟,x,y,z,往 x 看,往 z 看,仰角,門開不開(都是那棟自己的座標;門開 1 就把那一棟的門都打開)
+        if !*posed
+            && want.split(',').any(|x| x == "lot")
+            && let Ok(v) = std::env::var("VOXEL_LOT")
+        {
+            let v: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            if let (&[n, x, y, z, dx, dz, pitch, open], Some(lot)) = (v.as_slice(), v.first().and_then(|&n| g.story.homes.get(n as usize)).copied()) {
+                let at = |x: i32, z: i32| lot.at(x, 0, z);
+                let (o, ex, ez) = (at(0, 0), at(1, 0), at(0, 1));
+                let turn = |x: f32, z: f32| [(ex[0] - o[0]) as f32 * x + (ez[0] - o[0]) as f32 * z, (ex[2] - o[2]) as f32 * x + (ez[2] - o[2]) as f32 * z];
+                let (p, d) = (turn(x, z), turn(dx, dz));
+                me.body.pos = [o[0] as f32 + 0.5 + p[0], lot.y as f32 + y, o[2] as f32 + 0.5 + p[1]];
+                (me.yaw, me.pitch) = ((-d[0]).atan2(-d[1]), pitch);
+                me.body.flying = true;
+                me.body.g = 0.0;
+                if (-1..=1).all(|k| (-1..=1).all(|j| g.world.loaded(o[0] + k * 16, o[2] + j * 16))) {
+                    *posed = true;
+                    let doors: Vec<[i32; 3]> = build::builds()[lot.k].cells.iter().filter(|c| block::is_door(c.3)).map(|c| lot.at(c.0, c.1, c.2)).collect();
+                    for c in doors.iter().filter(|_| open > 0.0) {
+                        edit::set_door(&mut g.world, *c, true);
+                    }
+                    println!("第 {n} 棟 {lot:?},站在 {:?},門 {doors:?}", me.body.pos);
+                }
+            }
+            return;
         }
         // yomi:站在黃泉的祭壇旁邊,手上拿召喚石、背包有緋緋色金刀;yomiboss:從大廳邊看餓者髑髏,地上一半是還沒刺出來的骨刺;yomigate:站在坡道入口的鳥居前面
         if !*posed

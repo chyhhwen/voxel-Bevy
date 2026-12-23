@@ -35,10 +35,45 @@ pub fn break_block(w: &mut World, [x, y, z]: [i32; 3]) -> u8 {
         return AIR; // 最底層挖不掉
     }
     w.set(x, y, z, AIR);
+    // 門的另一半一起拿掉
+    if let Some(o) = other_half(b, y)
+        && is_door(w.get(x, o, z))
+        && door_upper(w.get(x, o, z)) != door_upper(b)
+    {
+        w.set(x, o, z, AIR);
+    }
     for k in 0..4 {
         reshape(w, x + DX[k], y, z + DZ[k], Some(((k + 2) & 3) as u8));
     }
     b
+}
+
+/// 門的另一半在哪一層(不是門就 None)
+fn other_half(b: u8, y: i32) -> Option<i32> {
+    is_door(b).then(|| if door_upper(b) { y - 1 } else { y + 1 })
+}
+
+/// 門的下半在哪(點到哪一半都一樣);不是門就 None
+pub fn door_foot(w: &World, [x, y, z]: [i32; 3]) -> Option<[i32; 3]> {
+    let b = w.get(x, y, z);
+    is_door(b).then(|| [x, if door_upper(b) { y - 1 } else { y }, z])
+}
+/// 把門打開或關上(兩半一起);回傳有沒有動。關上之前要自己確定門口沒有人
+pub fn set_door(w: &mut World, c: [i32; 3], open: bool) -> bool {
+    let Some([x, y, z]) = door_foot(w, c) else { return false };
+    let mut moved = false;
+    for yy in [y, y + 1] {
+        let b = w.get(x, yy, z);
+        if is_door(b) && door_open(b) != open {
+            moved |= w.set(x, yy, z, door_id(door_along_z(b), open, door_upper(b)));
+        }
+    }
+    moved
+}
+/// 這個身體(腳底中心 p、半寬 r、高 h)有沒有站在門口(門的下半在 c):有的話門關不起來
+pub fn in_doorway([x, y, z]: [i32; 3], p: [f32; 3], r: f32, h: f32) -> bool {
+    let (xf, yf, zf) = (x as f32, y as f32, z as f32);
+    p[0] + r > xf && p[0] - r < xf + 1.0 && p[2] + r > zf && p[2] - r < zf + 1.0 && p[1] + h > yf && p[1] < yf + 2.0
 }
 
 /// 挖掉一格(一節竹子,或竹子底下的地面)之後,上面連著的竹子整段斷掉;回傳斷掉的格子(由下往上,不含挖的那一格)
@@ -65,9 +100,38 @@ pub fn place(w: &mut World, p: &Player, o: &RayHit, sel: u8, look: [f32; 3]) -> 
     if is_slope(sel) {
         return place_slope(w, p, o, slope_fam(sel) != 0, look);
     }
+    if is_door(sel) {
+        return place_door(w, p, o, look);
+    }
     let [x, y, z] = o.prev;
     let b = if is_chest(sel) { CHEST0 + ((facing_dir(look) + 2) & 3) } else { sel };
     put_block(w, p, x, y, z, b)
+}
+
+/// 拉門:上下兩格都要空。點到門洞的上面那格也會落到地上;門片順著兩邊的牆(或旁邊那扇門),看不出來就正對著你
+fn place_door(w: &mut World, p: &Player, o: &RayHit, look: [f32; 3]) -> bool {
+    let [x, mut y, z] = o.prev;
+    let free = |y: i32| {
+        let b = w.get(x, y, z);
+        (Y0..CH).contains(&y) && (b == AIR || is_liquid(b) || b == TALL)
+    };
+    if free(y - 1) && (!free(y - 2) || !free(y + 1)) {
+        y -= 1;
+    }
+    if !w.loaded(x, z) || !free(y) || !free(y + 1) {
+        return false;
+    }
+    let holds = |dx: i32, dz: i32| {
+        let b = w.get(x + dx, y, z + dz);
+        let ok = if is_door(b) { door_along_z(b) == (dz != 0) } else { solid(b) };
+        ok as i32
+    };
+    let (ax, az) = (holds(-1, 0) + holds(1, 0), holds(0, -1) + holds(0, 1));
+    let along_z = if ax != az { az > ax } else { facing_dir(look) & 1 == 0 };
+    if (0..2).any(|k| touches_player(p, DOOR0, x, y + k, z)) {
+        return false;
+    }
+    w.set(x, y, z, door_id(along_z, false, false)) && w.set(x, y + 1, z, door_id(along_z, false, true))
 }
 
 /// 半磚放在指到的那一半(方塊頂面 → 下半磚,側面上半 → 上半磚);
