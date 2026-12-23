@@ -340,7 +340,7 @@ pub fn name_tags(
         // 血條上面一點(血條在模型頂上 0.18 格)
         let top = Vec3::new(m.x, m.y + (kd.h() + 0.18) * kd.sy + 0.3, m.z);
         let (r, c) = if kd.boss.is_some() { (BOSS_TAG_R, BOSS_TAG) } else { (MOB_TAG_R, MOB_TAG) };
-        want.push((kd.n.to_string(), top, r, c));
+        want.push((m.name(), top, r, c));
     }
     for (s, top, r, c) in want {
         let d = top.distance(eye);

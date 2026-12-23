@@ -1034,8 +1034,9 @@ pub(crate) fn screenshot_and_quit(
         if want.split(',').any(|x| x == "boss" || x == "roar") && g.herd().boss_near(me.body.pos, 48.0).is_none() {
             let p = me.body.pos;
             let a = me.yaw + std::f32::consts::PI;
-            // VOXEL_BOSS_I=0..4:換成第幾個地區的 Boss(拍對照圖用)
-            let k = mobs::Mobs::boss_kind(std::env::var("VOXEL_BOSS_I").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+            // VOXEL_BOSS_I=0..4:換成第幾個地區的 Boss(拍對照圖用);VOXEL_BOSS_ROUND=1..5:強化的第幾輪
+            let num = |k| std::env::var(k).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+            let (k, round) = (mobs::Mobs::boss_kind(num("VOXEL_BOSS_I")), num("VOXEL_BOSS_ROUND") as u8);
             let Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut g;
             let mut mobs = mobs::herd(mobs, mob_q, arrow_q, ally_q);
             let d = 8.0;
@@ -1047,6 +1048,7 @@ pub(crate) fn screenshot_and_quit(
             }
             mobs.add(k, [x, y as f32 + 1.0, z]);
             if let Some(m) = mobs.list.last_mut() {
+                m.strengthen(round);
                 m.hp = m.mx / 2;
                 if !want.split(',').any(|x| x == "roar") {
                     m.ck = 99.0;

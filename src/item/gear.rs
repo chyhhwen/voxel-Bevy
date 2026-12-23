@@ -61,12 +61,14 @@ pub struct Rarity {
     pub n: &'static str,
     pub c: [u8; 3],
 }
-pub static RARITY: [Rarity; 5] = [
+pub static RARITY: [Rarity; 6] = [
     Rarity { n: "普通", c: [0xc9, 0xcc, 0xd2] },
     Rarity { n: "優良", c: [0x5f, 0xd0, 0x68] },
     Rarity { n: "稀有", c: [0x4a, 0x9c, 0xff] },
     Rarity { n: "史詩", c: [0xb3, 0x6b, 0xff] },
     Rarity { n: "傳說", c: [0xff, 0xa8, 0x34] },
+    // 只有強化 Boss 會掉
+    Rarity { n: "神話", c: [0xff, 0x4d, 0x5e] },
 ];
 
 pub struct Set {
@@ -113,25 +115,31 @@ pub fn sell(id: Id) -> u32 {
     (20.0 * SETS[s].t * if p == 1 { 1.5 } else { 1.0 }).round() as u32
 }
 
-/// 從哪裡來的,決定稀有度的機率(% 普通 … 傳說)
+/// 從哪裡來的,決定稀有度的機率(% 普通 … 神話)
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Src {
     Craft,
     Drop,
     Boss,
     Dungeon,
+    /// 強化 Boss 的第幾輪
+    Strong(u8),
 }
 /// 新的一件:照來源擲稀有度,再給它自己的種子。r 是 0..1 的亂數
 pub fn roll(src: Src, r: &mut dyn FnMut() -> f32) -> u32 {
-    let w: [f32; 5] = match src {
-        Src::Craft => [70.0, 25.0, 5.0, 0.0, 0.0],
-        Src::Dungeon => [0.0, 30.0, 45.0, 20.0, 5.0],
-        Src::Drop => [25.0, 40.0, 25.0, 10.0, 0.0],
-        Src::Boss => [0.0, 0.0, 0.0, 60.0, 40.0],
+    let w: [f32; RARITY.len()] = match src {
+        Src::Craft => [70.0, 25.0, 5.0, 0.0, 0.0, 0.0],
+        Src::Dungeon => [0.0, 30.0, 45.0, 20.0, 5.0, 0.0],
+        Src::Drop => [25.0, 40.0, 25.0, 10.0, 0.0, 0.0],
+        Src::Boss => [0.0, 0.0, 0.0, 60.0, 40.0, 0.0],
+        Src::Strong(n) => {
+            let top = [15.0, 30.0, 50.0, 75.0, 100.0][n.clamp(1, 5) as usize - 1];
+            [0.0, 0.0, 0.0, 0.0, 100.0 - top, top]
+        }
     };
     let mut x = r() * 100.0;
     let mut k = 0;
-    while k < 4 && x >= w[k] {
+    while k + 1 < w.len() && x >= w[k] {
         x -= w[k];
         k += 1;
     }
@@ -139,7 +147,7 @@ pub fn roll(src: Src, r: &mut dyn FnMut() -> f32) -> u32 {
 }
 /// 存檔或別處來的 g,檢查過
 pub fn clean(id: Id, g: u32) -> u32 {
-    if of(id).is_some() && g > 0 && g < 5 * G24 && g % G24 != 0 { g } else { 0 }
+    if of(id).is_some() && g > 0 && g < RARITY.len() as u32 * G24 && g % G24 != 0 { g } else { 0 }
 }
 pub fn rarity(g: u32) -> usize {
     (g / G24) as usize

@@ -315,6 +315,8 @@ pub struct Story {
     pub sealed: Vec<[i32; 3]>,
     /// 祠(大家共用的傳送清單)
     pub shrines: Vec<shrine::Shrine>,
+    /// 強化 Boss 打到第幾輪
+    pub rounds: arena::Rounds,
     /// 要傳到哪一座祠、人移過去了沒(shrine::land)
     pub warp: Option<([i32; 3], bool)>,
 }
@@ -738,7 +740,9 @@ fn setup(
         Some(t) => Some(t.trim().parse::<u8>().unwrap_or(0) & 63),
         None => Some(0),
     };
-    let (boss_beaten, built, peace, level) = save::load_text(&dir, "world.txt").map_or((0, [0; 5], false, mobs::LEVEL0), |t| world_from_text(&t));
+    let (boss_beaten, built, peace, level, mut rounds) = save::load_text(&dir, "world.txt").map_or((0, [0; 5], false, mobs::LEVEL0, arena::Rounds::default()), |t| world_from_text(&t));
+    // 以前重開遊戲會忘記打倒過黃泉的 Boss:主線最後一章做完了也算
+    rounds.open |= quests.ch >= village::MAIN as u32;
     let dir_for_drops = dir.clone();
     let bag = save::load_bag(&dir).unwrap_or_else(items::Bag::new_kit);
     let rpg = save::load_rpg(&dir).map(|t| rpg::Rpg::from_text(&t)).unwrap_or_default();
@@ -791,7 +795,7 @@ fn setup(
     commands.insert_resource(pets);
     commands.insert_resource(worn);
     commands.insert_resource(Wallet { coins });
-    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, level, born_npcs: npcs, prog_t: 1.0, plan, villages, homes, sealed, shrines, ..default() });
+    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, level, born_npcs: npcs, prog_t: 1.0, plan, villages, homes, sealed, shrines, rounds, ..default() });
     commands.insert_resource(prog);
     commands.insert_resource(quests);
     commands.insert_resource(Tut { on: tut, ..default() });

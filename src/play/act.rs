@@ -311,9 +311,9 @@ pub(crate) fn interact(
             };
             // 創造模式:哪一區都叫得出來
             let here = if inv.creative || r == arena::YOMI { r } else { g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize };
-            let peace = g.story.peace;
+            let (peace, round) = (g.story.peace, g.story.rounds.next(r));
             let Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut g;
-            match mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_boss(world, r, here, peace, p, me.yaw + std::f32::consts::PI, home) {
+            match mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_boss(world, r, round, here, peace, p, me.yaw + std::f32::consts::PI, home) {
                 Ok(s) => {
                     inv.take_held();
                     inv.toast(s);
@@ -584,9 +584,9 @@ pub(crate) fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::
     for s in &out.say {
         inv.toast(s.clone());
     }
-    // 打倒 Boss:一件地區套裝(史詩或傳說)、區域素材、暗核
-    for &(k, p) in &out.boss_down {
-        let kd = &mobs::KINDS[k];
+    // 打倒 Boss:一件地區套裝(史詩或傳說)、區域素材、暗核。強化的掉傳說或神話,第 3 輪起多一件,素材也多
+    for m in &out.boss_down {
+        let (kd, p, n) = (m.kind(), [m.x, m.y, m.z], m.round);
         let reg = kd.reg.max(0) as usize;
         let at = |g: &mut Game, s: Slot| {
             let v = [(g.rnd() - 0.5) * 4.0, 4.5, (g.rnd() - 0.5) * 4.0];
@@ -594,22 +594,41 @@ pub(crate) fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::
         };
         // 黃泉的 Boss 掉兩件,加一把冥府太刀
         let yomi = reg == arena::YOMI;
-        for _ in 0..1 + yomi as usize {
+        let src = if n > 0 { gear::Src::Strong(n) } else { gear::Src::Boss };
+        let pieces = 1 + yomi as usize + (n >= 3) as usize;
+        for _ in 0..pieces {
             let id = gear::id(2 + reg, (g.rnd() * 5.0) as usize % 5);
-            let gg = gear::roll(gear::Src::Boss, &mut || g.rnd());
+            let gg = gear::roll(src, &mut || g.rnd());
             at(g, Slot { id, n: 1, g: gg });
         }
         if yomi {
             at(g, Slot::new(items::YOMI_SWORD, 1));
         }
-        at(g, Slot::new(items::MAT0 + reg as Id, 4));
-        at(g, Slot::new(items::DARK_CORE, kd.core as u16));
+        at(g, Slot::new(items::MAT0 + reg as Id, 4 + 2 * n as u16));
+        at(g, Slot::new(items::DARK_CORE, kd.core as u16 + 2 * n as u16));
         if let Some(b) = kd.boss {
             g.fx.puff(&mobs::Puff::new([p[0], p[1] + 1.5, p[2]], b.fx, 24, 1.6, 3.0));
         }
-        g.story.boss_beaten |= 1 << reg;
         inv.notes.push(prog::Ev::Boss(reg));
-        inv.toast(if yomi { format!("打倒了 {}!牠掉了冥府太刀", kd.n) } else { format!("打倒了 {}!牠掉了一件裝備", kd.n) });
+        let what = match (yomi, pieces) {
+            (true, _) => format!("冥府太刀和 {pieces} 件裝備"),
+            (_, 1) => "一件裝備".into(),
+            _ => format!("{pieces} 件裝備"),
+        };
+        inv.toast(format!("打倒了 {}!牠掉了{what}", m.name()));
+        // 創造模式打倒的不算
+        if !inv.creative {
+            g.story.boss_beaten |= 1 << reg;
+            let r = &mut g.story.rounds;
+            if n > r.done[reg] {
+                r.done[reg] = n;
+                inv.toast(if n < arena::ROUNDS { format!("再叫一次會是強化 {}", n + 1) } else { format!("{}的五輪強化都打完了!", kd.n) });
+            }
+            if yomi && !r.open {
+                r.open = true;
+                inv.toast("強化 Boss 開放了:再叫任何一隻 Boss 都會更強,會掉神話裝備。設定裡可以關掉");
+            }
+        }
     }
     for (p, src) in out.gear {
         let reg = g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize;

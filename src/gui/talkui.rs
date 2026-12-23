@@ -4,9 +4,10 @@ use bevy::app::AppExit;
 use bevy::prelude::*;
 use bevy::window::CursorOptions;
 
+use crate::arena::ROUNDS;
 use crate::bind::{self, Act};
 use crate::folk::{self, DWELL0};
-use crate::items::{Id, Slot};
+use crate::items::{BOSS_N, Id, Slot};
 use crate::jobs::Page;
 use crate::mobs::LEVELS;
 use crate::prog::{ACH, CATS, Ev};
@@ -23,6 +24,8 @@ pub enum TalkHit {
     Card(usize),
     Bye,
     Peace,
+    /// 強化 Boss 開 / 關
+    Strong,
     /// 難度換成第幾級(mobs::LEVELS)
     Level(usize),
     /// 音量調小 / 調大一格
@@ -331,6 +334,14 @@ pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
             btn(r, font, if g.story.peace { "和平模式:開" } else { "和平模式:關" }, TalkHit::Peace, g.story.peace);
             text(r, font, "開著時不會生怪物,也叫不出 Boss", 13.0, theme::DIM);
         });
+        let rounds = g.story.rounds;
+        if rounds.open && !g.net.guest() {
+            c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+                btn(r, font, if rounds.off { "強化 Boss:關" } else { "強化 Boss:開" }, TalkHit::Strong, !rounds.off);
+                let list: Vec<String> = BOSS_N.iter().zip(rounds.done).map(|(n, d)| format!("{n} {d}")).collect();
+                text(r, font, format!("叫出來的 Boss 一輪比一輪強,最多 {ROUNDS} 輪。打過第幾輪:\n{}", list.join(" · ")), 13.0, theme::DIM);
+            });
+        }
         c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
             label(r, font, "難度");
             for (k, l) in LEVELS.iter().enumerate() {
@@ -425,6 +436,7 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
                 inv.toast("和平模式關掉了");
             }
         }
+        TalkHit::Strong => g.story.rounds.off = !g.story.rounds.off,
         TalkHit::Level(_) if g.net.guest() => inv.toast("這是房主的世界,難度由房主決定"),
         TalkHit::Level(k) => {
             g.story.level = k;

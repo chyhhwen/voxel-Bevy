@@ -1309,7 +1309,11 @@ fn difficulty_sets_how_many_monsters_come() {
 #[test]
 fn difficulty_is_kept_in_the_world_file() {
     use crate::savegame::world_from_text;
-    assert_eq!(world_from_text("w7\n3\n1 2 3 4 5\n1\n2\n"), (3, [1, 2, 3, 4, 5], true, 2));
+    assert_eq!(world_from_text("w7\n3\n1 2 3 4 5\n1\n2\n"), (3, [1, 2, 3, 4, 5], true, 2, Default::default()));
+    // 強化 Boss:打倒過黃泉的(第 6 個位元)重開也記得;每一隻打過第幾輪、有沒有關掉
+    let r = world_from_text("w7\n63\n0 0 0 0 0\n0\n1\n1 5 0 2 99 x 1\n");
+    assert_eq!((r.0, r.4), (63, crate::arena::Rounds { open: true, off: true, done: [5, 0, 2, 5, 0, 1] }));
+    assert_eq!(crate::arena::Rounds { open: true, ..crate::arena::Rounds::from_text(&r.4.to_text()) }, r.4);
     for t in ["w7\n0\n0 0 0 0 0\n0\n", "w7\n0\n0 0 0 0 0\n0\n9\n", "w7\n0\n0 0 0 0 0\n0\nx\n", "", "w6\n1\n"] {
         assert_eq!(world_from_text(t).3, mobs::LEVEL0, "{t:?}");
     }
@@ -2731,17 +2735,109 @@ fn boss_needs_its_region_and_drops_when_beaten() {
     let mut mm = crate::mobs::Mobs::new(7);
     let mut m = mobs::Herd::alone(&mut mm);
     let p = [0.5, 21.0, 0.5];
-    assert!(m.spawn_boss(&w, 0, 1, false, p, 0.0, None).is_err(), "在別的地區叫不出來");
-    assert!(m.spawn_boss(&w, 0, 0, true, p, 0.0, None).is_err(), "和平模式叫不出來");
-    assert!(m.spawn_boss(&w, 0, 0, false, p, 0.0, None).is_ok());
+    assert!(m.spawn_boss(&w, 0, 0, 1, false, p, 0.0, None).is_err(), "在別的地區叫不出來");
+    assert!(m.spawn_boss(&w, 0, 0, 0, true, p, 0.0, None).is_err(), "和平模式叫不出來");
+    assert!(m.spawn_boss(&w, 0, 0, 0, false, p, 0.0, None).is_ok());
     assert!(m.boss_near(p, 48.0).is_some());
     let mut out = crate::mobs::Out::default();
     let i = m.list.iter().position(|q| q.kind().boss.is_some()).unwrap();
     let k = m.list[i].k;
     assert!(m.hurt(i, 99_999, 0.0, 1.0, &mut out));
     assert_eq!(out.boss_down.len(), 1);
-    assert_eq!(out.boss_down[0].0, k);
+    assert_eq!(out.boss_down[0].k, k);
     assert!(m.boss_near(p, 48.0).is_none());
+}
+
+/// 強化 Boss:打倒過黃泉才有,一輪比一輪血多、打得痛,最多五輪;設定關掉就叫出原本的
+#[test]
+fn boss_rounds_get_stronger() {
+    use crate::arena::{ROUNDS, Rounds, YOMI};
+    use crate::gear::{RARITY, Src, clean, rarity, roll};
+    let mut r = Rounds::default();
+    assert_eq!(r.next(0), 0, "還沒打倒黃泉");
+    r.open = true;
+    r.done = [0, 2, 5, 0, 0, 4];
+    assert_eq!([0, 1, 2, YOMI].map(|k| r.next(k)), [1, 3, 5, 5]);
+    r.off = true;
+    assert_eq!(r.next(1), 0);
+    let w = flat_world(2, 20);
+    let mut mm = crate::mobs::Mobs::new(7);
+    let mut m = mobs::Herd::alone(&mut mm);
+    for reg in 0..=YOMI {
+        let mut last = (0, 0);
+        for n in 0..=ROUNDS {
+            let s = m.spawn_boss(&w, reg, n, reg, false, [0.5, 21.0, 0.5], 0.0, None).unwrap();
+            let i = m.list.iter().position(|q| q.kind().boss.is_some()).unwrap();
+            let b = &m.list[i];
+            let kd = b.kind();
+            let (hp, bite) = (b.mx, b.dmg(kd.dmg));
+            assert_eq!(b.hp, b.mx);
+            assert!(hp > last.0 && bite > last.1, "{s}");
+            last = (hp, bite);
+            if n == 0 {
+                assert_eq!((hp, bite, s), (kd.hp, kd.dmg, format!("{} 出現了!", kd.n)));
+            } else {
+                assert_eq!(s, format!("{} 強化 {n} 出現了!", kd.n));
+                // 滿級、史詩到神話的裝備:砍幾刀才倒、被咬幾下會倒(見 strengthen)
+                let k = (n - 1) as f32 / (ROUNDS - 1) as f32;
+                let (hit, body, def) = (53.0 + 11.0 * k, 50.0 + 16.0 * k, 0.57 + 0.03 * k);
+                let (cuts, bites) = (hp as f32 / hit, body / (bite as f32 * (1.0 - def)).round());
+                assert!(cuts > 40.0 && cuts < 135.0 && bites > 4.0, "{s} {cuts} {bites}");
+            }
+            let mut out = crate::mobs::Out::default();
+            assert!(m.hurt(i, 99_999, 0.0, 1.0, &mut out));
+            assert_eq!((out.boss_down[0].round, m.boss_near([0.5, 21.0, 0.5], 48.0).is_none()), (n, true));
+        }
+    }
+    // 掉的裝備:強化的只有傳說和神話,第五輪一定是神話;一般 Boss 掉不到神話
+    let mut seed = 5u32;
+    let mut rnd = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / 16_777_216.0
+    };
+    let mut share = |src| {
+        let mut n = [0; RARITY.len()];
+        for _ in 0..4000 {
+            let g = roll(src, &mut rnd);
+            assert_eq!(clean(crate::gear::id(2, 0), g), g, "存檔讀回來一樣");
+            n[rarity(g)] += 1;
+        }
+        n.map(|v| v / 40)
+    };
+    assert_eq!(share(Src::Boss)[5], 0);
+    let top: Vec<i32> = (1..=ROUNDS).map(|n| share(Src::Strong(n))).map(|s| {
+        assert_eq!(s[..4], [0; 4]);
+        s[5]
+    }).collect();
+    assert!(top.windows(2).all(|w| w[0] < w[1]) && top[0] > 10 && top[4] == 100, "{top:?}");
+}
+
+/// 打倒強化 Boss:記下打過第幾輪、東西比較多;打倒黃泉就開放;創造模式打倒的不算
+#[test]
+fn ecs_beating_bosses_counts_rounds() {
+    use crate::arena::YOMI;
+    use bevy::prelude::*;
+    let mut w = game_world();
+    let run = w.register_system(|h: In<(usize, u8, bool)>, mut inv: ResMut<crate::ui::Inv>, mut g: crate::Game| {
+        let (reg, n, creative) = *h;
+        let mut m = crate::mobs::Mob::new(1, crate::mobs::Mobs::boss_kind(reg), 8.5, 11.0, 8.5);
+        m.strengthen(n);
+        inv.creative = creative;
+        let before = g.drops.born.len();
+        crate::act::give_loot(&mut g, &mut inv, [8.5, 11.0, 8.5], crate::mobs::Out { boss_down: vec![m], ..Default::default() });
+        let got: Vec<crate::items::Slot> = g.drops.born[before..].iter().map(|d| d.s).collect();
+        (got.iter().filter(|s| crate::gear::of(s.id).is_some()).count(), g.story.rounds)
+    });
+    let mut beat = |reg, n, cre| w.run_system_with(run, (reg, n, cre)).unwrap();
+    let (gear, r) = beat(0, 0, false);
+    assert_eq!((gear, r.open, r.next(0)), (1, false, 0));
+    assert!(!beat(YOMI, 0, true).1.open, "創造模式不算");
+    let (gear, r) = beat(YOMI, 0, false);
+    assert_eq!((gear, r.open, r.next(0), r.next(YOMI)), (2, true, 1, 1), "開放了");
+    assert_eq!(beat(0, 1, true).1.next(0), 1, "創造模式不算");
+    assert_eq!(beat(0, 1, false).1.next(0), 2);
+    let (gear, r) = beat(0, 5, false);
+    assert_eq!((gear, r.next(0), r.next(1)), (2, 5, 1), "第三輪起多一件;五輪打完一直是第五輪");
 }
 
 #[test]
@@ -5799,20 +5895,12 @@ fn ecs_atlas_flags_pan_zoom_and_files() {
     use crate::ui::Inv;
     use bevy::input::mouse::AccumulatedMouseScroll;
     use bevy::prelude::*;
-    let (mut w, win) = title_world();
-    w.init_resource::<crate::gear::Worn>();
+    let mut w = game_world();
+    let win = w.spawn((Window { focused: true, ..default() }, bevy::window::PrimaryWindow)).id();
+    w.spawn((someone(8.5, 11.0, 8.5), Transform::default()));
+    w.init_resource::<ButtonInput<MouseButton>>();
     w.init_resource::<AccumulatedMouseScroll>();
-    w.init_resource::<crate::drops::Drops>();
-    w.init_resource::<crate::Mining>();
-    w.init_resource::<crate::mobs::Mobs>();
-    w.init_resource::<crate::Wallet>();
-    w.init_resource::<crate::prog::Prog>();
-    w.init_resource::<crate::village::Quests>();
-    w.init_resource::<crate::Tut>();
-    w.init_resource::<crate::folk::Folks>();
-    w.init_resource::<crate::Story>();
     w.init_resource::<Assets<Image>>();
-    w.insert_resource(flat_world(1, 10));
     let dir = temp_saves("atlas");
     std::fs::create_dir_all(&dir).unwrap();
     w.insert_resource(crate::Saves { dir: dir.clone(), ..Default::default() });

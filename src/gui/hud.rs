@@ -128,7 +128,7 @@ pub(crate) fn hud(
         pets.view().tip(i, inv.held(), clock.day)
     } else if let Some(i) = mobs::under_aim(mob_list.iter().copied(), me.body.pos, look) {
         let m = mob_list[i];
-        format!("{}  {} / {}", m.kind().n, m.hp.max(0), m.mx)
+        format!("{}  {} / {}", m.name(), m.hp.max(0), m.mx)
     } else if let Some(k) = items::bp_index(inv.held()) {
         // 拿著藍圖:蓋得下嗎
         let o = physics::target(&world, eye, look, false);

@@ -20,6 +20,34 @@ pub const HEAL: f32 = 0.03;
 /// 黃泉的 Boss 和祭壇的編號(接在五個地區後面)
 pub const YOMI: usize = 5;
 
+/// 強化 Boss 最多幾輪
+pub const ROUNDS: u8 = 5;
+/// 強化 Boss:打倒過黃泉的餓者髑髏之後,每一隻都可以再挑戰,一輪比一輪強、掉的裝備更好
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Rounds {
+    /// 可以打了沒(打倒過黃泉的 Boss)
+    pub open: bool,
+    /// 在設定裡關掉了:叫出來的是原本的
+    pub off: bool,
+    /// 每一隻打過了第幾輪(五個地區,最後是黃泉)
+    pub done: [u8; YOMI + 1],
+}
+impl Rounds {
+    /// 現在叫第 r 隻會是第幾輪(0 = 原本的)。五輪都打過了就一直是第五輪
+    pub fn next(&self, r: usize) -> u8 {
+        if self.open && !self.off { (self.done[r] + 1).min(ROUNDS) } else { 0 }
+    }
+    /// 存檔的一行:關掉了沒,每一隻打過第幾輪
+    pub fn to_text(self) -> String {
+        format!("{} {}", self.off as u8, self.done.map(|d| d.to_string()).join(" "))
+    }
+    pub fn from_text(t: &str) -> Rounds {
+        let v: Vec<u8> = t.split_whitespace().map(|v| v.parse().unwrap_or(0)).collect();
+        let at = |k: usize| v.get(k).copied().unwrap_or(0);
+        Rounds { open: false, off: at(0) == 1, done: std::array::from_fn(|k| at(k + 1).min(ROUNDS)) }
+    }
+}
+
 /// 這座祭壇在哪一區
 pub fn place(r: usize) -> &'static str {
     REGION_NAMES.get(r).copied().unwrap_or("黃泉")

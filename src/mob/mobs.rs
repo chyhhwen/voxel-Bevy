@@ -483,6 +483,8 @@ pub struct Mob {
     pub rh: f32,
     /// 百鬼夜行來的:頭上飄著鬼火、掉的東西比較好、天亮就散
     pub par: bool,
+    /// 強化 Boss 的第幾輪(0 = 原本的)
+    pub round: u8,
 }
 
 impl Mob {
@@ -491,11 +493,28 @@ impl Mob {
     }
     pub fn new(id: u32, k: usize, x: f32, y: f32, z: f32) -> Mob {
         let hp = KINDS[k].hp;
-        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, called: false, rh: 0.0, pw: 1.0, par: false }
+        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, called: false, rh: 0.0, pw: 1.0, par: false, round: 0 }
+    }
+    /// 名字(強化 Boss 加上第幾輪)
+    pub fn name(&self) -> String {
+        if self.round > 0 { format!("{} 強化 {}", self.kind().n, self.round) } else { self.kind().n.to_string() }
     }
     /// 打人一下多痛
     pub fn dmg(&self, base: i32) -> i32 {
-        (base as f32 * self.pw).round() as i32
+        let more = if self.round > 0 { 4 } else { 0 };
+        ((base + more) as f32 * self.pw).round() as i32
+    }
+    /// 變成強化 Boss 的第 n 輪。數字照滿級、史詩到神話的裝備算(一刀 53 到 64 點、血 50 到 66):
+    /// 第 1 輪砍 40 到 50 刀,第 5 輪 100 到 130 刀;被打中一下少一到兩成半的血
+    pub fn strengthen(&mut self, n: u8) {
+        if n == 0 {
+            return;
+        }
+        let k = n as f32;
+        self.round = n;
+        self.mx = ((600 + self.kind().hp / 2) as f32 * (1.5 + 1.5 * k)).round() as i32;
+        self.hp = self.mx;
+        self.pw = 1.2 + 0.3 * k;
     }
 }
 
@@ -806,7 +825,7 @@ pub struct Out {
     pub rings: Vec<(&'static str, [f32; 3])>,
     pub puffs: Vec<Puff>,
     /// 打倒的 Boss:哪一種、在哪(main 給裝備和素材)
-    pub boss_down: Vec<(usize, [f32; 3])>,
+    pub boss_down: Vec<Mob>,
     /// 大通知(Boss 發怒了……)
     pub say: Vec<String>,
     /// 一起玩的人被打到:第幾個(Env.others 的順序)、幾點、從哪裡打來
@@ -1486,7 +1505,7 @@ impl<'a> Herd<'a> {
             return false;
         }
         if kd.boss.is_some() {
-            out.boss_down.push((m.k, [m.x, m.y, m.z]));
+            out.boss_down.push(m.clone());
             out.killed.push(m.k);
             self.kill(i);
             return true;
@@ -1795,6 +1814,11 @@ impl<'a> Herd<'a> {
             m.ck = (m.ck - h).max(0.0);
             m.at = (m.at - h).max(0.0);
             m.jc = (m.jc - h).max(0.0);
+            // 強化 Boss:身邊冒紅色的火星,輪數越高越多
+            if m.round > 0 && (r0 * 7.0).fract() < h * m.round as f32 {
+                let a = r0 * 97.0;
+                out.puffs.push(Puff::new([m.x + a.sin() * kd.sx, m.y + (r0 * 31.0).fract() * kd.h() * kd.sy, m.z + a.cos() * kd.sx], 0xff4d5e, 2, 0.4, 1.2));
+            }
             // 百鬼夜行來的:頭上飄一點鬼火;天亮(或關掉)就一隻一隻散了
             if m.par {
                 let top = [m.x, m.y + kd.h() * kd.sy + 0.2, m.z];
@@ -2456,7 +2480,7 @@ fn alt_sk(reg: i8) -> u8 {
 /// Boss 自己的動作:剩一半血發怒;砸地的跳起和落下;時間到就出招(tg:有人可以打)
 fn boss_tick(m: &mut Mob, kd: &Kind, b: Boss, tg: bool, h: f32, out: &mut Out) -> Option<BossDo> {
     // 第二階段用的招式數值(原本沒有的那招給一組)
-    let b2 = Boss { sd: if b.sd > 0 { b.sd } else { 4 + kd.reg as i32 }, ad: if b.ad > 0 { b.ad } else { 5 }, an: if b.an > 0 { b.an } else { 5 }, ..b };
+    let b2 = Boss { sd: m.dmg(if b.sd > 0 { b.sd } else { 4 + kd.reg as i32 }), ad: m.dmg(if b.ad > 0 { b.ad } else { 5 }), an: if b.an > 0 { b.an } else { 5 }, ..b };
     if m.sl == 2 && !m.gr {
         m.sl = 1;
     }
@@ -2469,7 +2493,7 @@ fn boss_tick(m: &mut Mob, kd: &Kind, b: Boss, tg: bool, h: f32, out: &mut Out) -
         m.rr = 1.4;
         m.mv = 0;
         m.sc = 1.0;
-        out.say.push(format!("{} 怒吼一聲,變快了,還會用新的招!", kd.n));
+        out.say.push(format!("{} 怒吼一聲,變快了,還會用新的招!", m.name()));
         return Some(BossDo::Roar);
     }
     if m.rr > 0.0 {
@@ -2522,7 +2546,7 @@ impl Herd<'_> {
             return format!("{n}只在{}叫得出來(這裡是{})", crate::arena::place(r), crate::arena::place(here));
         }
         if let Some(b) = self.boss_now() {
-            return format!("{}還在,先打倒牠", b.kind().n);
+            return format!("{} 還在,先打倒牠", b.name());
         }
         String::new()
     }
@@ -2531,8 +2555,9 @@ impl Herd<'_> {
     pub fn boss_near(&self, p: [f32; 3], r: f32) -> Option<&Mob> {
         boss_near(self.list.iter().map(|m| &**m), p, r)
     }
-    /// home:在祭壇叫的,Boss 待在這座石台上(石台中心)
-    pub fn spawn_boss(&mut self, w: &World, r: usize, here: usize, peace: bool, p: [f32; 3], a: f32, home: Option<[f32; 3]>) -> Result<String, String> {
+    /// home:在祭壇叫的,Boss 待在這座石台上(石台中心);round:強化的第幾輪(0 = 原本的)
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_boss(&mut self, w: &World, r: usize, round: u8, here: usize, peace: bool, p: [f32; 3], a: f32, home: Option<[f32; 3]>) -> Result<String, String> {
         let why = self.boss_why_not(r, here, peace);
         if !why.is_empty() {
             return Err(why);
@@ -2547,7 +2572,8 @@ impl Herd<'_> {
         let m: &mut Mob = &mut self.list[i];
         m.ck = 1.5;
         m.home = home;
-        Ok(format!("{} 出現了!", KINDS[k].n))
+        m.strengthen(round);
+        Ok(format!("{} 出現了!", m.name()))
     }
     /// 用召喚符在 p 前面幾格叫出第 k 種一般怪物(a:面向)。Err:為什麼不行
     pub fn spawn_called(&mut self, w: &World, k: usize, peace: bool, p: [f32; 3], a: f32) -> Result<String, String> {

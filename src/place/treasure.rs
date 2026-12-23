@@ -116,7 +116,7 @@ pub fn coins(tier: u8, r: f32) -> u32 {
     60 + 40 * tier as u32 + (r * 80.0) as u32
 }
 
-/// 多稀有(0 普通 … 4 傳說):裝備照它自己的,其他東西大概分一下。決定要等多久、框什麼顏色
+/// 多稀有(0 普通 … 4 傳說、神話):裝備照它自己的,其他東西大概分一下。決定要等多久、框什麼顏色
 pub fn rank(s: &Slot) -> usize {
     if gear::of(s.id).is_some() {
         return gear::rarity(s.g).min(4);

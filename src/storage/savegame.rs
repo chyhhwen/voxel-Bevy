@@ -161,17 +161,17 @@ pub(crate) fn seed_of(dir: &std::path::Path, ask: Option<u32>) -> u32 {
     }
 }
 
-/// world.txt:打倒過的 Boss、蓋過的藍圖、和平模式、難度
+/// world.txt:打倒過的 Boss、蓋過的藍圖、和平模式、難度、強化 Boss
 pub(crate) fn world_text(g: &Game) -> String {
-    format!("w7\n{}\n{}\n{}\n{}\n", g.story.boss_beaten, g.story.built.map(|b| b.to_string()).join(" "), g.story.peace as u8, g.story.level)
+    format!("w7\n{}\n{}\n{}\n{}\n{}\n", g.story.boss_beaten, g.story.built.map(|b| b.to_string()).join(" "), g.story.peace as u8, g.story.level, g.story.rounds.to_text())
 }
 
-pub(crate) fn world_from_text(t: &str) -> (u8, [u16; 5], bool, usize) {
+pub(crate) fn world_from_text(t: &str) -> (u8, [u16; 5], bool, usize, arena::Rounds) {
     let mut l = t.lines();
     if l.next() != Some("w7") {
-        return (0, [0; 5], false, mobs::LEVEL0);
+        return (0, [0; 5], false, mobs::LEVEL0, arena::Rounds::default());
     }
-    let bb = l.next().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(0) & 31;
+    let bb = l.next().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(0) & 63;
     let mut built = [0u16; 5];
     for (k, v) in l.next().unwrap_or("").split_whitespace().take(5).enumerate() {
         built[k] = v.parse().unwrap_or(0);
@@ -179,7 +179,8 @@ pub(crate) fn world_from_text(t: &str) -> (u8, [u16; 5], bool, usize) {
     let peace = l.next().is_some_and(|v| v.trim() == "1");
     // 以前的存檔沒有這一行:普通
     let level = l.next().and_then(|v| v.trim().parse().ok()).filter(|&k| k < mobs::LEVELS.len()).unwrap_or(mobs::LEVEL0);
-    (bb, built, peace, level)
+    let rounds = arena::Rounds { open: bb >> arena::YOMI & 1 != 0, ..arena::Rounds::from_text(l.next().unwrap_or("")) };
+    (bb, built, peace, level, rounds)
 }
 
 /// 世界第一次開:在出生點蓋起始村子(只有新世界)、放村民(以前的世界少了誰就補誰)。地城和 Boss 場地走近了才蓋(sites.rs);

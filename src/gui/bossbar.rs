@@ -146,9 +146,9 @@ pub fn update(
     }
     let Some(m) = boss else { return };
     let (f, deep) = look(m.hp, m.mx);
-    let n = m.kind().n;
+    let n = m.name();
     if name.0 != n {
-        name.0 = n.to_string();
+        name.0 = n;
     }
     let s = format!("{} / {}", m.hp.max(0), m.mx);
     if num.0 != s {
