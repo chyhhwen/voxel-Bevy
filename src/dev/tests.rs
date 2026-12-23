@@ -5554,7 +5554,7 @@ fn ecs_panel_click_does_not_reach_the_world() {
     let (mut me, mut tf) = q.single_mut(&mut w).unwrap();
     me.ready = true;
     *tf = Transform::from_xyz(8.5, 12.5, 8.5);
-    w.spawn((ComputedNode { size: Vec2::new(80.0, 30.0), ..default() }, UiGlobalTransform::from_translation(Vec2::new(300.0, 100.0)), Hit::Talk(crate::talkui::TalkHit::Warp(1))));
+    w.spawn((ComputedNode { size: Vec2::new(80.0, 30.0), ..default() }, UiGlobalTransform::from_translation(Vec2::new(300.0, 100.0)), Hit::Talk(crate::talkui::TalkHit::Warp(b))));
     w.get_mut::<Window>(win).unwrap().set_physical_cursor_position(Some(bevy::math::DVec2::new(300.0, 100.0)));
     {
         let mut inv = w.resource_mut::<Inv>();
@@ -5794,7 +5794,7 @@ fn map_marks_names_and_limits() {
 /// 大地圖:點哪裡旗子就插在哪裡、拖著看、滾輪對著滑鼠放大;看過的地方記得住;自己的世界和朋友的分開存
 #[test]
 fn ecs_atlas_flags_pan_zoom_and_files() {
-    use crate::atlas::{self, Atlas, MapHit, MapNode};
+    use crate::atlas::{self, Atlas, MapHit, MapNode, Pick};
     use crate::petui::Named;
     use crate::ui::Inv;
     use bevy::input::mouse::AccumulatedMouseScroll;
@@ -5853,7 +5853,7 @@ fn ecs_atlas_flags_pan_zoom_and_files() {
     drag(&mut w, [300.0, 300.0], [300.0, 300.0]);
     assert_eq!((w.resource::<Atlas>().sel, w.resource::<Inv>().rename.is_none(), marks(&w).len()), (None, true, 1));
     drag(&mut w, [588.0, 346.0], [588.0, 346.0]);
-    assert_eq!((w.resource::<Atlas>().sel, marks(&w).len()), (Some(0), 1));
+    assert_eq!((w.resource::<Atlas>().sel, marks(&w).len()), (Some(Pick::Flag(0)), 1));
     drag(&mut w, [300.0, 300.0], [300.0, 300.0]);
     // 拖 100 點 = 50 格,放開不算點;再點正中間插在拖過去的地方
     drag(&mut w, [500.0, 400.0], [400.0, 400.0]);
@@ -5866,6 +5866,24 @@ fn ecs_atlas_flags_pan_zoom_and_files() {
     drag(&mut w, [500.0, 400.0], [990.0, 400.0]);
     drag(&mut w, [20.0, 20.0], [20.0, 20.0]);
     assert_eq!(marks(&w).len(), 1);
+    // 點祠:選起來,不會插旗子;傳過去要魔力、剛被打不行、不在了會說
+    let (torii, gone) = ([-40, 11, 8], [900, 11, 900]);
+    w.resource_mut::<crate::Story>().shrines = vec![crate::shrine::Shrine { p: torii, n: "森林之祠".into() }];
+    w.run_system(open).unwrap();
+    drag(&mut w, [406.0, 402.0], [406.0, 402.0]);
+    assert_eq!((w.resource::<Atlas>().sel, marks(&w).len()), (Some(Pick::Shrine(torii)), 1));
+    let warp = w.register_system(|p: In<[i32; 3]>, mut inv: ResMut<Inv>, mut g: crate::Game, mut c: Local<bevy::window::CursorOptions>| crate::shrine::go(*p, &mut inv, &mut g, &mut c));
+    let mut try_go = |p, calm, mp| {
+        w.resource_mut::<crate::mobs::Health>().calm = calm;
+        w.resource_mut::<crate::rpg::Rpg>().mp = mp;
+        w.run_system_with(warp, p).unwrap();
+        (w.resource::<crate::Story>().warp.map(|x| x.0), w.resource::<crate::rpg::Rpg>().mp, w.resource::<Inv>().open)
+    };
+    assert_eq!(try_go(torii, 2.0, 30.0), (None, 30.0, true), "剛被打");
+    assert_eq!(try_go(torii, 9.0, 9.0), (None, 9.0, true), "魔力不夠");
+    assert_eq!(try_go(gone, 9.0, 30.0), (None, 30.0, true), "被拆掉了");
+    assert_eq!(try_go(torii, 9.0, 30.0), (Some(torii), 20.0, false), "傳了,地圖關掉");
+    w.run_system(open).unwrap();
     // 滾輪:滑鼠指著的地方不動
     w.run_system_with(hit, MapHit::Home).unwrap();
     for dy in [-1.0, -1.0, 1.0] {

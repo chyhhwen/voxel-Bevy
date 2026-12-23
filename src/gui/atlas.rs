@@ -1,4 +1,4 @@
-//! 大地圖(按 M):看過的地方都記得,拖著看、滾輪放大縮小,點一下插旗子(marks.rs)。
+//! 大地圖(按 M):看過的地方都記得,拖著看、滾輪放大縮小,點一下插旗子(marks.rs),點祠傳過去(shrine.rs)。
 //! 看過的區塊一塊記 8 × 8 個顏色(2 格一個),就是最後看到的樣子;沒看過的地方是暗的。
 //! 自己的世界存在 map.txt、marks.txt;朋友的世界存在 map-種子.txt、marks-種子.txt,下次再去還在。
 
@@ -15,6 +15,8 @@ use crate::jobs::Page;
 use crate::marks::{self, COLS, MAX, Mark};
 use crate::minimap::{Canvas, Mini, colour, image};
 use crate::petui::{Named, finish_rename, start_rename};
+use crate::shrine::{self, Shrine};
+use crate::talkui::TalkHit;
 use crate::typein::{TypeSpot, shown};
 use crate::ui::{Hit, Inv, UiFont};
 use crate::world::{CW, ChunkPos, World, split};
@@ -30,6 +32,13 @@ const ZOOM: [f32; 5] = [0.5, 1.0, 2.0, 4.0, 8.0];
 const DARK: [u8; 3] = [34, 38, 50];
 const LINE: [u8; 3] = [44, 49, 63];
 
+/// 地圖上點得到的東西:第幾支旗子、哪一座祠
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Pick {
+    Flag(usize),
+    Shrine([i32; 3]),
+}
+
 /// 顏色用 5、6、5 位元存
 type Tile = [u16; N * N];
 
@@ -44,14 +53,16 @@ pub struct Atlas {
     /// 等著記的區塊:載入的那些輪流記,全部記完再從頭
     queue: Vec<ChunkPos>,
     img: Handle<Image>,
+    /// 上次畫的時候地圖有幾個像素
+    size: Vec2,
     /// 畫面中間是世界的哪裡、ZOOM 的第幾個、多久沒畫了
     at: Vec2,
     zoom: usize,
     t: f32,
     /// 按住地圖:上一格滑鼠在哪、有沒有拖動過
     hold: Option<(Vec2, bool)>,
-    /// 點了哪一支旗子
-    pub sel: Option<usize>,
+    /// 點了什麼
+    pub sel: Option<Pick>,
 }
 
 fn pack(c: [u8; 3]) -> u16 {
@@ -121,20 +132,35 @@ impl Atlas {
     fn dot_at(&self, x: f32, z: f32, size: Vec2) -> Vec2 {
         (Vec2::new(x, z) - self.at) / self.scale() + size / 2.0
     }
-    /// 點到哪一支旗子(後面插的在上面)
-    fn flag_at(&self, p: Vec2, size: Vec2) -> Option<usize> {
-        self.marks.iter().rposition(|m| {
-            let d = p - self.dot_at(m.x as f32 + 0.5, m.z as f32 + 0.5, size);
+    /// 名字寫在哪裡(在它的右邊;畫面外的不寫)
+    fn name_at(&self, k: Pick) -> (Val, Val, Visibility) {
+        let mid = |x: i32, z: i32| self.dot_at(x as f32 + 0.5, z as f32 + 0.5, self.size);
+        let at = match k {
+            Pick::Flag(k) => self.marks.get(k).map(|m| mid(m.x, m.z)),
+            Pick::Shrine(p) => Some(mid(p[0], p[2]) + Vec2::new(-4.0, 5.0)),
+        };
+        match at.filter(|q| q.cmpge(Vec2::ZERO).all() && q.cmple(self.size).all()) {
+            Some(q) => (px((q.x + 12.0) * DOT), px((q.y - 12.0) * DOT), Visibility::Inherited),
+            None => (Val::Auto, Val::Auto, Visibility::Hidden),
+        }
+    }
+    /// 點到什麼:旗子在祠上面,後面插的在上面
+    fn pick(&self, p: Vec2, size: Vec2, shrines: &[Shrine]) -> Option<Pick> {
+        let off = |x: i32, z: i32| p - self.dot_at(x as f32 + 0.5, z as f32 + 0.5, size);
+        let flag = self.marks.iter().rposition(|m| {
+            let d = off(m.x, m.z);
             (-2.0..11.0).contains(&d.x) && (-13.0..3.0).contains(&d.y)
-        })
+        });
+        let shrine = || shrines.iter().rfind(|s| off(s.p[0], s.p[2]).abs().max_element() <= 6.0);
+        flag.map(Pick::Flag).or_else(|| shrine().map(|s| Pick::Shrine(s.p)))
     }
 }
 
-/// 地圖那一塊(圖貼在上面),和旗子旁邊的名字(第幾支)
+/// 地圖那一塊(圖貼在上面),和旗子、祠旁邊的名字
 #[derive(Component)]
 pub struct MapNode;
 #[derive(Component)]
-pub struct FlagName(usize);
+pub struct MapName(Pick);
 
 /// 地圖有幾個像素
 fn dots(node: &ComputedNode) -> Vec2 {
@@ -211,13 +237,13 @@ pub fn mouse(mouse: Res<ButtonInput<MouseButton>>, scroll: Res<AccumulatedMouseS
     }
 }
 
-/// 點了地圖上的 q:旗子就選它;選著別的就放開;不然插一支新的,接著打名字
+/// 點了地圖上的 q:旗子、祠就選它;選著別的就放開;不然插一支新的,接著打名字
 fn click(q: Vec2, size: Vec2, inv: &mut Inv, g: &mut Game, window: &mut Window) {
     finish_rename(inv, &mut g.pets.pen(), &mut g.atlas, window, true);
     inv.dirty = true;
     let a = &mut *g.atlas;
     a.t = 0.0;
-    let (hit, old) = (a.flag_at(q, size), a.sel.take());
+    let (hit, old) = (a.pick(q, size, &g.story.shrines), a.sel.take());
     if hit.is_some() || old.is_some() {
         a.sel = hit;
         return;
@@ -229,7 +255,7 @@ fn click(q: Vec2, size: Vec2, inv: &mut Inv, g: &mut Game, window: &mut Window) 
     }
     a.changed = true;
     let k = a.marks.len() - 1;
-    a.sel = Some(k);
+    a.sel = Some(Pick::Flag(k));
     start_rename(inv, Named::Mark(k), String::new(), window);
 }
 
@@ -240,7 +266,7 @@ pub fn rename(a: &mut Atlas, k: usize, s: &str) {
 }
 
 /// 把地圖和上面的記號畫出來:動了馬上畫,不然每 0.1 秒一次
-pub fn draw(time: Res<Time>, inv: Res<Inv>, story: Res<crate::Story>, me: Single<&Me>, map: Query<&ComputedNode, With<MapNode>>, mut names: Query<(&FlagName, &mut Node, &mut Visibility)>, mut atlas: ResMut<Atlas>, mut images: ResMut<Assets<Image>>) {
+pub fn draw(time: Res<Time>, inv: Res<Inv>, story: Res<crate::Story>, me: Single<&Me>, map: Query<&ComputedNode, With<MapNode>>, mut names: Query<(&MapName, &mut Node, &mut Visibility)>, mut atlas: ResMut<Atlas>, mut images: ResMut<Assets<Image>>) {
     let a = &mut *atlas;
     a.t -= time.delta_secs();
     let Ok(node) = map.single() else { return };
@@ -249,6 +275,7 @@ pub fn draw(time: Res<Time>, inv: Res<Inv>, story: Res<crate::Story>, me: Single
     }
     a.t = 0.1;
     let size = dots(node);
+    a.size = size;
     let (w, h) = (size.x as usize, size.y as usize);
     let Some(mut img) = images.get_mut(&a.img) else { return };
     if (img.width() as usize, img.height() as usize) != (w, h) {
@@ -266,8 +293,9 @@ pub fn draw(time: Res<Time>, inv: Res<Inv>, story: Res<crate::Story>, me: Single
     for d in story.dungeons.iter().filter(|d| a.seen(d.e[0], d.e[2])) {
         cv.dungeon(mid(d.e[0], d.e[2]));
     }
-    for s in story.shrines.iter().filter(|s| a.seen(s.p[0], s.p[2])) {
-        cv.shrine(mid(s.p[0], s.p[2]));
+    // 祠沒看過也畫:清單本來就大家共用
+    for s in &story.shrines {
+        cv.shrine(mid(s.p[0], s.p[2]), a.sel == Some(Pick::Shrine(s.p)));
     }
     for r in story.arenas.iter().filter(|r| a.seen(r.a[0], r.a[2])) {
         cv.arena(mid(r.a[0], r.a[2]));
@@ -276,15 +304,11 @@ pub fn draw(time: Res<Time>, inv: Res<Inv>, story: Res<crate::Story>, me: Single
         cv.cross(mid(x, z).clamp(Vec2::splat(9.0), size - 9.0));
     }
     for (k, m) in a.marks.iter().enumerate() {
-        cv.flag(mid(m.x, m.z), COLS[m.c], a.sel == Some(k));
+        cv.flag(mid(m.x, m.z), COLS[m.c], a.sel == Some(Pick::Flag(k)));
     }
     cv.arrow(dot(p[0], p[2]), me.yaw);
     for (n, mut node, mut vis) in &mut names {
-        let at = a.marks.get(n.0).map(|m| mid(m.x, m.z)).filter(|q| q.cmpge(Vec2::ZERO).all() && q.cmple(size).all());
-        *vis = if at.is_some() { Visibility::Inherited } else { Visibility::Hidden };
-        if let Some(q) = at {
-            (node.left, node.top) = (px((q.x + 12.0) * DOT), px((q.y - 12.0) * DOT));
-        }
+        (node.left, node.top, *vis) = a.name_at(n.0);
     }
 }
 
@@ -331,8 +355,8 @@ pub fn press(h: MapHit, inv: &mut Inv, g: &mut Game, me: &Me, window: &mut Windo
     a.t = 0.0;
     match (h, a.sel) {
         (MapHit::Home, _) => a.at = Vec2::new(me.body.pos[0], me.body.pos[2]),
-        (MapHit::Rename, Some(k)) if k < a.marks.len() => start_rename(inv, Named::Mark(k), a.marks[k].n.clone(), window),
-        (MapHit::Del, Some(k)) if k < a.marks.len() => {
+        (MapHit::Rename, Some(Pick::Flag(k))) if k < a.marks.len() => start_rename(inv, Named::Mark(k), a.marks[k].n.clone(), window),
+        (MapHit::Del, Some(Pick::Flag(k))) if k < a.marks.len() => {
             a.marks.remove(k);
             (a.sel, a.changed) = (None, true);
         }
@@ -344,24 +368,38 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, me: [f32; 3], fo
     let text = |c: &mut ChildSpawnerCommands, s: String, size: f32, col: Color| {
         c.spawn((Text::new(s), font.tf(size), TextColor(col)));
     };
-    let btn = |c: &mut ChildSpawnerCommands, s: &str, h: MapHit| {
-        c.spawn((Node { padding: UiRect::axes(px(12), px(5)), border_radius: BorderRadius::all(px(5)), flex_shrink: 0.0, ..default() }, BackgroundColor(theme::BTN), Hit::Map(h)))
+    let btn = |c: &mut ChildSpawnerCommands, s: &str, bg: Color, h: Hit| {
+        c.spawn((Node { padding: UiRect::axes(px(12), px(5)), border_radius: BorderRadius::all(px(5)), flex_shrink: 0.0, ..default() }, BackgroundColor(bg), h))
             .with_children(|b| text(b, s.into(), 14.0, theme::INK));
     };
     let a = &g.atlas;
     p.spawn((Node { width: vw(78), height: vh(74), overflow: Overflow::clip(), ..default() }, ImageNode::new(a.img.clone()).with_mode(NodeImageMode::Stretch), MapNode)).with_children(|c| {
-        for (k, m) in a.marks.iter().enumerate() {
+        let flags = a.marks.iter().enumerate().map(|(k, m)| (Pick::Flag(k), &m.n));
+        for (k, n) in g.story.shrines.iter().map(|s| (Pick::Shrine(s.p), &s.n)).chain(flags) {
+            let (left, top, vis) = a.name_at(k);
             c.spawn((
-                Node { position_type: PositionType::Absolute, padding: UiRect::axes(px(5), px(1)), border_radius: BorderRadius::all(px(4)), ..default() },
+                Node { position_type: PositionType::Absolute, left, top, padding: UiRect::axes(px(5), px(1)), border_radius: BorderRadius::all(px(4)), ..default() },
                 BackgroundColor(Color::srgba(0.05, 0.05, 0.08, 0.6)),
-                Visibility::Hidden,
-                FlagName(k),
+                vis,
+                MapName(k),
             ))
-            .with_children(|n| text(n, m.n.clone(), 13.0, Color::WHITE));
+            .with_children(|c| text(c, n.clone(), 13.0, Color::WHITE));
         }
     });
     p.spawn(Node { width: vw(78), height: px(30), align_items: AlignItems::Center, column_gap: px(12), ..default() }).with_children(|r| {
-        if let Some((k, m)) = a.sel.and_then(|k| Some((k, a.marks.get(k)?))) {
+        let far = |x: i32, z: i32| {
+            let (dx, dz) = (x as f32 - me[0], z as f32 - me[2]);
+            format!("往{}約 {} 格", crate::arena::dir8(dx, dz), dx.hypot(dz).round() as i32)
+        };
+        if let Some(Pick::Shrine(p)) = a.sel
+            && let Some(s) = g.story.shrines.iter().find(|s| s.p == p)
+        {
+            text(r, s.n.clone(), 16.0, theme::INK);
+            text(r, format!("{} · {} 點魔力,被打之後 {} 秒內不行", far(p[0], p[2]), shrine::COST as i32, shrine::CALM as i32), 13.0, theme::DIM);
+            btn(r, "傳過去", theme::ACCENT, Hit::Talk(TalkHit::Warp(p)));
+        } else if let Some(Pick::Flag(k)) = a.sel
+            && let Some(m) = a.marks.get(k)
+        {
             let [cr, cg, cb] = COLS[m.c];
             r.spawn((Node { width: px(14), height: px(14), border_radius: BorderRadius::all(px(3)), ..default() }, BackgroundColor(Color::srgb_u8(cr, cg, cb))));
             let edit = inv.rename.as_ref().filter(|r| r.0 == Named::Mark(k));
@@ -375,15 +413,13 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, me: [f32; 3], fo
             if edit.is_some() {
                 name.insert(TypeSpot);
             }
-            let (dx, dz) = (m.x as f32 - me[0], m.z as f32 - me[2]);
-            let far = dx.hypot(dz).round() as i32;
-            let tip = if edit.is_some() { "打名字,Enter 存".into() } else { format!("往{}約 {far} 格 · 點名字可以改", crate::arena::dir8(dx, dz)) };
+            let tip = if edit.is_some() { "打名字,Enter 存".into() } else { format!("{} · 點名字可以改", far(m.x, m.z)) };
             text(r, tip, 13.0, theme::DIM);
-            btn(r, "刪掉這支旗子", MapHit::Del);
+            btn(r, "刪掉這支旗子", theme::BTN, Hit::Map(MapHit::Del));
         } else {
-            text(r, format!("點一下插旗子 · 點旗子改名、刪掉 · 拖著看別的地方 · 滾輪放大縮小 · 旗子 {} / {MAX}", a.marks.len()), 13.0, theme::DIM);
+            text(r, format!("點一下插旗子 · 點旗子改名、刪掉 · 點祠傳過去 · 拖著看別的地方 · 滾輪放大縮小 · 旗子 {} / {MAX}", a.marks.len()), 13.0, theme::DIM);
         }
         r.spawn(Node { flex_grow: 1.0, ..default() });
-        btn(r, "回到我這裡", MapHit::Home);
+        btn(r, "回到我這裡", theme::BTN, Hit::Map(MapHit::Home));
     });
 }

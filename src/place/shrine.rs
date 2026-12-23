@@ -1,4 +1,4 @@
-//! 祠:放在地上,對它右鍵列出所有的祠,挑一座傳過去。
+//! 祠:放在地上,對它右鍵列出所有的祠,挑一座傳過去;在大地圖上點祠也可以(atlas.rs)。
 //! 清單大家共用(連線時房主記、送給客人),存在 shrines.txt。名字自動取:那一區的名字加「之祠」,重複了加號碼。
 
 use bevy::prelude::*;
@@ -131,7 +131,7 @@ pub fn panel(p: &mut ChildSpawnerCommands, at: [i32; 3], g: &Game, font: &UiFont
         let here = list.iter().find(|s| s.p == at).map_or("祠".to_string(), |s| s.n.clone());
         text(c, here, 18.0, theme::GOLD);
         text(c, format!("選一座祠傳過去:每次 {} 點魔力,被打之後 {} 秒內不行。最多 {} 座,現在 {} 座。", COST as i32, CALM as i32, MAX, list.len()), 13.0, theme::DIM);
-        for (k, s) in list.iter().enumerate() {
+        for s in list {
             c.spawn((
                 Node { align_items: AlignItems::Center, column_gap: px(10), padding: UiRect::axes(px(10), px(6)), border_radius: BorderRadius::all(px(6)), ..default() },
                 BackgroundColor(theme::BTN_OFF),
@@ -146,7 +146,7 @@ pub fn panel(p: &mut ChildSpawnerCommands, at: [i32; 3], g: &Game, font: &UiFont
                     r.spawn((
                         Node { padding: UiRect::axes(px(12), px(5)), border_radius: BorderRadius::all(px(5)), flex_shrink: 0.0, ..default() },
                         BackgroundColor(theme::ACCENT),
-                        Hit::Talk(TalkHit::Warp(k)),
+                        Hit::Talk(TalkHit::Warp(s.p)),
                     ))
                     .with_children(|b| text(b, "傳過去".into(), 14.0, theme::INK));
                 }
@@ -170,12 +170,14 @@ pub fn why_not(calm: f32, mp: f32, creative: bool) -> Option<String> {
 }
 
 /// 按了「傳過去」:檢查魔力、剛被打,扣魔力,關掉面板(真的移動在 land)
-pub fn go(k: usize, inv: &mut Inv, g: &mut Game, cursor: &mut CursorOptions) {
-    let Page::Shrine(at) = inv.page else { return };
-    let Some(s) = g.story.shrines.get(k).cloned() else { return };
-    if s.p == at || g.health.dead {
+pub fn go(p: [i32; 3], inv: &mut Inv, g: &mut Game, cursor: &mut CursorOptions) {
+    if inv.page == Page::Shrine(p) || g.health.dead {
         return;
     }
+    let Some(s) = g.story.shrines.iter().find(|s| s.p == p).cloned() else {
+        inv.show_hint("那座祠已經不在了", 2.0);
+        return;
+    };
     // 那一格看得到但已經不是祠了(被拆了,清單還沒更新)
     if g.world.loaded(s.p[0], s.p[2]) && g.world.get(s.p[0], s.p[1], s.p[2]) != SHRINE {
         inv.show_hint(format!("{}已經不在了", s.n), 2.0);

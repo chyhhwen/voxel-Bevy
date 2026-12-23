@@ -276,15 +276,16 @@ impl Canvas<'_> {
             }
         }
     }
-    /// 祠:朱紅的小鳥居,白邊
-    pub fn shrine(&mut self, at: Vec2) {
-        for white in [true, false] {
+    /// 祠:朱紅的小鳥居,白邊;on:選著的,金邊
+    pub fn shrine(&mut self, at: Vec2, on: bool) {
+        let edge = if on { [255, 215, 60] } else { [255, 250, 240] };
+        for back in [true, false] {
             for (j, row) in TORII.iter().enumerate() {
                 for (i, _) in row.iter().enumerate().filter(|x| *x.1 == b'#') {
                     let (x, y) = (at.x + i as f32 - 4.0, at.y + j as f32 - 4.0);
-                    if white {
+                    if back {
                         for (ox, oy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
-                            self.put(x + ox, y + oy, [255, 250, 240]);
+                            self.put(x + ox, y + oy, edge);
                         }
                     } else {
                         self.put(x, y, [214, 60, 36]);

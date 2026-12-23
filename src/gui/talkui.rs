@@ -41,8 +41,8 @@ pub enum TalkHit {
     /// 換成拖進來的網頁版世界 / 不換
     Import,
     NoImport,
-    /// 祠的清單:傳到第幾座
-    Warp(usize),
+    /// 祠的清單、大地圖:傳到哪一座
+    Warp([i32; 3]),
 }
 
 pub fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size: f32, c: Color) {
@@ -317,7 +317,7 @@ fn help() -> String {
         "移動 {} · 跳 {jump} · 跑 {run} · 看 滑鼠\n\
 挖 左鍵 · 放、用、說話 右鍵(或 {use_})· 選格子 1–6 或滾輪 · 丟 {toss} · 左手提燈 {lamp}\n\
 背包 {bag} 或 Tab · 職業頁 {job} · 寵物 {pets} · 技能 {s1} {s2} · 創造模式 {cre} · 飛行 {fly}(要戴翅膀)\n\
-小地圖放大 {map} · 時間快轉 {time} · 選單(設定、成就、連線)或關閉面板 Esc",
+大地圖 {map} · 時間快轉 {time} · 選單(設定、成就、連線)或關閉面板 Esc",
         bind::walk_names()
     )
 }
@@ -453,6 +453,6 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
         }
         TalkHit::Import => g.saves.import_go = g.saves.import.is_some(),
         TalkHit::NoImport => g.saves.import = None,
-        TalkHit::Warp(k) => crate::shrine::go(k, inv, g, cursor),
+        TalkHit::Warp(p) => crate::shrine::go(p, inv, g, cursor),
     }
 }
