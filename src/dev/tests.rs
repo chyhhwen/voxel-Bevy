@@ -4974,9 +4974,13 @@ fn failed_saves_are_kept_and_retried() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// save::take_bad 是整個程式共用的一份清單:會讀它的測試不能同時跑
+static BAD_LIST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// 壞掉的存檔:改名成 .bad 留著、會告訴玩家;好的、本來就沒有的不會亂報
 #[test]
 fn broken_saves_are_kept_and_reported() {
+    let _one = BAD_LIST.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_saves("broken");
     let mut c = crate::world::Chunk::empty();
     c.set(3, 40, 3, STONE);
@@ -4995,10 +4999,67 @@ fn broken_saves_are_kept_and_reported() {
     assert_eq!(std::fs::read(dir.join("c_900_1.bad")).unwrap(), b"half", "原本的留著");
     assert!(!dir.join("c_900_1.bin").exists() && dir.join("broken-b.bad").exists() && dir.join("broken-c.bad").exists());
     let mut bad = save::take_bad();
-    bad.retain(|f| f.starts_with("c_900_") || f.starts_with("broken-"));
-    assert_eq!(bad, ["c_900_1.bin", "broken-b.txt", "broken-c.txt"]);
-    let msg = crate::savegame::bad_msg(&bad);
-    assert!(msg.contains("1 塊地、broken-b.txt、broken-c.txt"), "{msg}");
+    bad.retain(|f| f.0.starts_with("c_900_") || f.0.starts_with("broken-"));
+    assert_eq!(bad, ["c_900_1.bin", "broken-b.txt", "broken-c.txt"].map(|f| (f.to_string(), None)));
+    assert_eq!(crate::savegame::bad_msg(&bad), ["存檔壞了一部分,沒有備份,變回原本的樣子:1 塊地、broken-b.txt、broken-c.txt"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 每天一份備份:只留最近 3 份,之後改了存檔不會動到備份;壞掉的檔從最新的好備份補回來
+#[test]
+fn daily_backups_repair_broken_files() {
+    let _one = BAD_LIST.lock().unwrap_or_else(|e| e.into_inner());
+    use crate::savegame::{bad_msg, seed_of};
+    let dir = temp_saves("backup");
+    let day = |d: u32| format!("2026-12-{d:02}");
+    let has = || {
+        let mut v: Vec<_> = std::fs::read_dir(dir.join("backup")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        v.sort();
+        v
+    };
+    save::backup(&dir, &day(1)).unwrap();
+    assert!(!dir.exists(), "還沒有世界:不用備份");
+    let chunk = |b: u8| {
+        let mut c = crate::world::Chunk::empty();
+        c.set(3, 40, 3, b);
+        c
+    };
+    let at = |d: Option<u32>| {
+        let from = d.map_or(dir.clone(), |d| dir.join("backup").join(day(d)));
+        save::load_chunk(&from, (901, 1)).map(|c| c.get(3, 40, 3))
+    };
+    std::fs::create_dir_all(dir.join("backup").join("我自己放的")).unwrap();
+    save::save_text(&dir, "seed.txt", "77\n").unwrap();
+    // 第 1–4 天:每天開遊戲(備份前一天玩到的),再把那塊改掉
+    for (d, b) in [(1, STONE), (2, DIRT), (3, PLANK), (4, SAND)] {
+        save::save_text(&dir, "backup-bag.txt", &format!("第 {d} 天")).unwrap();
+        save::save_chunk(&dir, (901, 1), &chunk(b)).unwrap();
+        save::backup(&dir, &day(d)).unwrap();
+        save::save_chunk(&dir, (901, 1), &chunk(GRASS)).unwrap();
+        save::backup(&dir, &day(d)).unwrap();
+        assert_eq!((at(Some(d)), at(None)), (Some(b), Some(GRASS)), "同一天只做一次,之後改的不會動到備份");
+    }
+    assert_eq!(has(), [day(2), day(3), day(4), "我自己放的".into()], "留 3 份,別的資料夾不碰");
+    // 在原地被改壞(不是寫新檔再改名):備份不能跟著壞
+    let two = |f: &str| std::fs::read(dir.join("backup").join(f).join("seed.txt")).unwrap();
+    std::fs::write(dir.join("seed.txt"), "壞").unwrap();
+    assert_eq!((two(&day(3)), two(&day(4))), (b"77\n".to_vec(), b"77\n".to_vec()));
+    // 今天的備份也是壞的:用前一天的;沒備份過的那塊救不回來
+    std::fs::remove_file(dir.join("backup").join(day(4)).join("c_901_1.bin")).unwrap();
+    for f in ["c_901_1.bin", "c_901_2.bin", "backup-bag.txt", "seed.txt", "seed-copy.txt", "backup/2026-12-04/c_901_1.bin"] {
+        std::fs::write(dir.join(f), [0u8; 30]).unwrap();
+    }
+    assert_eq!(at(None), Some(PLANK));
+    assert!(save::load_chunk(&dir, (901, 2)).is_none());
+    assert_eq!(save::load_text(&dir, "backup-bag.txt").unwrap(), "第 4 天");
+    assert_eq!(seed_of(&dir, None), 77, "地圖編號兩份都壞也救得回來");
+    let mut bad = save::take_bad();
+    bad.retain(|f| f.0.starts_with("c_901_") || f.0.starts_with("backup-"));
+    assert_eq!(bad, [("c_901_1.bin".into(), Some(day(3))), ("c_901_2.bin".into(), None), ("backup-bag.txt".into(), Some(day(4)))]);
+    assert_eq!(bad_msg(&bad), ["存檔壞了一部分,用 2026-12-03 的備份補回來了:1 塊地、backup-bag.txt", "存檔壞了一部分,沒有備份,變回原本的樣子:1 塊地"]);
+    // 補回去了:再讀一次是好的,不會再報
+    assert_eq!(at(None), Some(PLANK));
+    assert!(!save::take_bad().iter().any(|f| f.0.starts_with("c_901_")));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -468,6 +468,7 @@ fn play() -> AppExit {
         crash::tell("VOXEL 已經開著了。\n\n同一份存檔一次只能開一個,不然兩邊會互相蓋掉。請先關掉原本那個。");
         return AppExit::Success;
     };
+    savegame::daily_backup(std::path::Path::new("saves"));
     if let Some(path) = std::env::args_os().nth(1) {
         let msg = websave::read_file(std::path::Path::new(&path))
             .and_then(|im| websave::install(&im, &save_dir()).map_err(|e| format!("換世界失敗:{e}")))

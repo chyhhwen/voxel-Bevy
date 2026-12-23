@@ -115,7 +115,7 @@ fn report(secs: u64, gpu: &str, faults: &[String]) -> String {
 }
 
 /// 1970 年起的秒數 → 年-月-日 時:分:秒
-fn date(secs: u64) -> String {
+pub fn date(secs: u64) -> String {
     let (mut d, t) = ((secs / 86400) as i64, secs % 86400);
     // 從 0000-03-01 算起,閏日就在一年的最後一天
     d += 719_468;

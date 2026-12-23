@@ -241,24 +241,108 @@ pub fn trouble() -> Option<String> {
     queue().trouble.clone()
 }
 
-/// 讀不出來的檔(只有檔名),還沒告訴玩家的
-static BAD: Mutex<Vec<String>> = Mutex::new(Vec::new());
-pub fn take_bad() -> Vec<String> {
+/// 讀不出來的檔(檔名, 用哪一天的備份補回來;沒得補是 None),還沒告訴玩家的
+static BAD: Mutex<Vec<(String, Option<String>)>> = Mutex::new(Vec::new());
+pub fn take_bad() -> Vec<(String, Option<String>)> {
     std::mem::take(&mut *BAD.lock().unwrap_or_else(|e| e.into_inner()))
 }
 /// 記下這個檔壞了,等一下告訴玩家
-pub fn note_bad(path: &Path) {
-    bevy::log::error!("存檔壞掉了:{}", path.display());
+pub fn note_bad(path: &Path, day: Option<String>) {
+    bevy::log::error!("存檔壞掉了:{},備份:{day:?}", path.display());
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    BAD.lock().unwrap_or_else(|e| e.into_inner()).push(name);
+    BAD.lock().unwrap_or_else(|e| e.into_inner()).push((name, day));
 }
-/// 讀不出來的檔改名成 .bad 留著,不然下次存檔就把它蓋掉了
-fn set_aside(path: &Path, bytes: &[u8]) {
-    // 讀完到現在已經有新的寫進來就別動
-    if fs::read(path).is_ok_and(|b| b == bytes) {
-        note_bad(path);
-        let _ = fs::rename(path, path.with_extension("bad"));
+
+// ---- 備份:每天第一次開遊戲,把資料夾裡的檔留一份在 backup/日期/ ----
+
+/// 留最近幾份
+const KEEP: usize = 3;
+const BACKUP: &str = "backup";
+
+/// 有哪幾天的備份,新的在前面
+fn backups(dir: &Path) -> Vec<String> {
+    let day = |n: &str| n.len() == 10 && n.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() });
+    let mut v: Vec<String> = fs::read_dir(dir.join(BACKUP)).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| day(n)).collect();
+    v.sort_unstable_by(|a, b| b.cmp(a));
+    v
+}
+
+/// 開遊戲、還沒讀寫存檔之前呼叫。day:今天(2026-12-23),已經有今天的就不做。
+/// 從前一份備份到現在沒變的檔,跟前一份備份共用(硬連結),不用再複製、不多佔空間;變了的才複製。
+/// 不能直接連到存檔本身:那個檔在原地壞掉的話,備份會跟著壞
+pub fn backup(dir: &Path, day: &str) -> io::Result<()> {
+    let old = backups(dir);
+    if !dir.exists() || old.iter().any(|d| d == day) {
+        return Ok(());
     }
+    // 先放 tmp 再改名,做到一半當掉不會留下缺檔的備份
+    let (top, tmp) = (dir.join(BACKUP), dir.join(BACKUP).join("tmp"));
+    if tmp.exists() {
+        fs::remove_dir_all(&tmp)?;
+    }
+    let mut any = false;
+    for e in fs::read_dir(dir)? {
+        let (from, name) = (e?.path(), |p: &Path| p.file_name().map(|n| tmp.join(n)));
+        let (Some(to), Some(ext)) = (name(&from), from.extension().and_then(|x| x.to_str())) else { continue };
+        if !matches!(ext, "bin" | "txt") || !from.is_file() {
+            continue;
+        }
+        if !any {
+            fs::create_dir_all(&tmp)?;
+            any = true;
+        }
+        let is = |p: &Path| fs::metadata(p).and_then(|m| Ok((m.len(), m.modified()?)));
+        let now = is(&from)?;
+        let last = old.first().and_then(|d| Some(top.join(d).join(from.file_name()?)));
+        if last.is_some_and(|l| is(&l).is_ok_and(|m| m == now) && fs::hard_link(&l, &to).is_ok()) {
+            continue;
+        }
+        fs::copy(&from, &to)?;
+        // 時間跟原檔一樣,下次才比得出來有沒有變
+        let _ = fs::File::options().write(true).open(&to).and_then(|f| f.set_modified(now.1));
+    }
+    if any {
+        fs::rename(&tmp, top.join(day))?;
+        for d in backups(dir).iter().skip(KEEP) {
+            fs::remove_dir_all(top.join(d))?;
+        }
+    }
+    Ok(())
+}
+
+/// 從最新的備份往回找,第一份讀得懂的:(內容, 哪一天)
+pub fn from_backup<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> Option<(T, String)> {
+    let (dir, name) = (path.parent()?, path.file_name()?);
+    backups(dir).into_iter().find_map(|d| {
+        let bytes = fs::read(dir.join(BACKUP).join(&d).join(name)).ok()?;
+        let v = parse(&bytes)?;
+        // 補回去:這塊之後沒再改就不會再存,下次開還是要有
+        if let Err(e) = write(path, &bytes, true) {
+            bevy::log::error!("備份補不回去 {}: {e}", path.display());
+        }
+        Some((v, d))
+    })
+}
+
+/// 讀一個檔並看懂它。看不懂就改名成 .bad 留著,用備份補回來
+fn load_with<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
+    match read(path) {
+        Ok(None) => return None,
+        Ok(Some(bytes)) => {
+            if let Some(v) = parse(&bytes) {
+                return Some(v);
+            }
+            // 讀完到現在已經有新的寫進來:用新的
+            if fs::read(path).is_ok_and(|b| b != bytes) {
+                return parse(&fs::read(path).ok()?);
+            }
+        }
+        Err(_) => {}
+    }
+    let _ = fs::rename(path, path.with_extension("bad"));
+    let (v, day) = from_backup(path, parse).unzip();
+    note_bad(path, day);
+    v
 }
 
 /// 交給背景寫,馬上回來。順序就是寫的順序
@@ -336,20 +420,20 @@ fn waiting(path: &Path) -> Option<Arc<Data>> {
 }
 
 /// 讀檔:先看清單,沒有才讀硬碟。檔案在卻打不開(防毒、OneDrive 佔住一下子)就多試幾次,不要當成沒存過
-fn read(path: &Path) -> Option<Vec<u8>> {
+fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
     if let Some(d) = waiting(path) {
-        return Some(d.bytes().into_owned());
+        return Ok(Some(d.bytes().into_owned()));
     }
-    for _ in 0..5 {
+    let mut tries = 0;
+    loop {
         match fs::read(path) {
-            Ok(b) => return Some(b),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+            Ok(b) => return Ok(Some(b)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if tries == 4 => return Err(e),
             Err(_) => std::thread::sleep(Duration::from_millis(40)),
         }
+        tries += 1;
     }
-    note_bad(path);
-    let _ = fs::rename(path, path.with_extension("bad"));
-    None
 }
 
 pub fn save_chunk(dir: &Path, cp: ChunkPos, c: &Chunk) -> io::Result<()> {
@@ -368,13 +452,7 @@ pub fn has_chunk(dir: &Path, cp: ChunkPos) -> bool {
 }
 
 pub fn load_chunk(dir: &Path, cp: ChunkPos) -> Option<Chunk> {
-    let path = chunk_path(dir, cp);
-    let bytes = read(&path)?;
-    let c = decode(&bytes);
-    if c.is_none() {
-        set_aside(&path, &bytes);
-    }
-    c
+    load_with(&chunk_path(dir, cp), decode)
 }
 
 /// 遊戲裡都用這個:讀存檔(加深以前存的,0 以下照種子補上),沒存過就生成
@@ -464,12 +542,6 @@ pub fn text_later(dir: &Path, name: &str, text: String) {
 }
 
 pub fn load_text(dir: &Path, name: &str) -> Option<String> {
-    let path = dir.join(name);
-    let bytes = read(&path)?;
     // 斷電常把整個檔變成 0;我們寫的文字檔裡不會有 0
-    if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
-        set_aside(&path, &bytes);
-        return None;
-    }
-    String::from_utf8(bytes).ok()
+    load_with(&dir.join(name), |b| std::str::from_utf8(b).ok().filter(|t| !t.contains('\0')).map(str::to_string))
 }

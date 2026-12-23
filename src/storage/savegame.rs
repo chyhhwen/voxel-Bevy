@@ -61,22 +61,43 @@ pub(crate) fn lock_saves(top: &std::path::Path, wait: std::time::Duration) -> Re
     }
 }
 
-/// 有檔壞掉時跟玩家說的話(files:檔名)
-pub(crate) fn bad_msg(files: &[String]) -> String {
-    let (land, other): (Vec<&String>, Vec<&String>) = files.iter().partition(|f| f.starts_with("c_"));
-    let mut what: Vec<String> = Vec::new();
-    if !land.is_empty() {
-        what.push(format!("{} 塊地", land.len()));
+/// 每天第一次開遊戲留一份備份:這個世界的放在它自己的資料夾裡(換世界時跟著走),成就、設定的放在 saves/backup。
+/// 日期照台北時間。做不成就算了,不要擋著不讓人玩
+pub(crate) fn daily_backup(top: &std::path::Path) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let day = &crate::crash::date(now + 8 * 3600)[..10];
+    for dir in [top.to_path_buf(), top.join("main")] {
+        if let Err(e) = save::backup(&dir, day) {
+            eprintln!("備份失敗 {}: {e}", dir.display()); // 這時候紀錄(log)還沒開始
+        }
     }
-    what.extend(other.into_iter().cloned());
-    format!("存檔有地方壞了:{}。那裡變回原本的樣子,壞掉的檔留在 saves 裡(結尾是 .bad)", what.join("、"))
+}
+
+/// 有檔壞掉時跟玩家說的話,補回來的、救不回來的各一句(files:檔名、用哪天的備份補回來)
+pub(crate) fn bad_msg(files: &[(String, Option<String>)]) -> Vec<String> {
+    let list = |fixed: bool| {
+        let (land, other): (Vec<&str>, Vec<&str>) = files.iter().filter(|f| f.1.is_some() == fixed).map(|f| f.0.as_str()).partition(|f| f.starts_with("c_"));
+        let land = (!land.is_empty()).then(|| format!("{} 塊地", land.len()));
+        land.into_iter().chain(other.into_iter().map(String::from)).collect::<Vec<_>>().join("、")
+    };
+    let day = files.iter().filter_map(|f| f.1.as_ref()).min();
+    let fixed = day.map(|d| format!("存檔壞了一部分,用 {d} 的備份補回來了:{}", list(true)));
+    let lost = list(false);
+    let lost = (!lost.is_empty()).then(|| format!("存檔壞了一部分,沒有備份,變回原本的樣子:{lost}"));
+    fixed.into_iter().chain(lost).collect()
 }
 
 /// 存檔出狀況就告訴玩家:有檔壞了、存不進去(一直存不進去就每 30 秒再說一次)、又存得進去了
-pub(crate) fn warn_saves(time: Res<Time<Real>>, mut inv: ResMut<Inv>, mut again: Local<Option<f32>>) {
-    let bad = save::take_bad();
-    if !bad.is_empty() {
-        inv.toast_for(bad_msg(&bad), 12.0);
+pub(crate) fn warn_saves(time: Res<Time<Real>>, mut inv: ResMut<Inv>, mut again: Local<Option<f32>>, mut bad: Local<(Vec<(String, Option<String>)>, f32)>) {
+    // 區塊一塊一塊讀進來:等 2 秒沒有新的再一起說
+    let more = save::take_bad();
+    if !more.is_empty() {
+        bad.0.extend(more);
+        bad.1 = time.elapsed_secs() + 2.0;
+    } else if !bad.0.is_empty() && time.elapsed_secs() >= bad.1 {
+        for s in bad_msg(&std::mem::take(&mut bad.0)) {
+            inv.toast_for(s, 12.0);
+        }
     }
     match (save::trouble(), *again) {
         (Some(why), t) if t.is_none_or(|t| time.elapsed_secs() >= t) => {
@@ -111,7 +132,12 @@ pub(crate) fn seed_of(dir: &std::path::Path, ask: Option<u32>) -> u32 {
     }
     if std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some()) {
         if dir.join(files[0]).exists() {
-            save::note_bad(&dir.join(files[0]));
+            // 兩份都壞了:備份裡還有
+            let old = save::from_backup(&dir.join(files[0]), |b| std::str::from_utf8(b).ok()?.trim().parse::<u32>().ok());
+            if let Some((s, _)) = old {
+                return s;
+            }
+            save::note_bad(&dir.join(files[0]), None);
         }
         return SEED;
     }
