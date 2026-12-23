@@ -94,6 +94,8 @@ pub struct Other {
     pub lk: u16,
     /// 正在跟哪個住戶說話(房主讓他站著等)
     pub talk: Option<usize>,
+    /// 他要看多遠(區塊):房主只送這個範圍
+    view: i32,
 }
 
 impl Other {
@@ -105,7 +107,7 @@ impl Other {
     }
 
     pub(crate) fn new(id: u32, name: &str, col: usize, p: [f32; 3]) -> Other {
-        Other { id, name: name.into(), col, p, a: 0.0, b: 0.0, to: p, ta: 0.0, tb: 0.0, amp: 0.0, t: 0.0, fly: false, dead: false, held: 0, left: 0, ht: 0.0, cr: false, j: -1, lv: 0, lk: 0, talk: None }
+        Other { id, name: name.into(), col, p, a: 0.0, b: 0.0, to: p, ta: 0.0, tb: 0.0, amp: 0.0, t: 0.0, fly: false, dead: false, held: 0, left: 0, ht: 0.0, cr: false, j: -1, lv: 0, lk: 0, talk: None, view: crate::VIEW }
     }
 }
 
@@ -1296,14 +1298,13 @@ fn host_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32) {
 
 /// 送區塊:每個客人身邊視距內缺的(近的先),太遠的叫他拿掉
 fn stream(net: &mut Net, g: &mut Game) {
-    let view = crate::VIEW;
-    let keep = (view + 2) * (view + 2);
     for k in 0..net.links.len() {
         if !net.links[k].ready {
             continue;
         }
         let id = net.links[k].id;
-        let Some(at) = net.players.iter().find(|q| q.id == id).map(|q| q.to) else { continue };
+        let Some((at, view)) = net.players.iter().find(|q| q.id == id).map(|q| (q.to, q.view)) else { continue };
+        let keep = (view + 2) * (view + 2);
         let c = crate::chunks::chunk_of(at);
         let l = &mut net.links[k];
         let far: Vec<ChunkPos> = l.seen.iter().filter(|cp| (cp.0 - c.0).pow(2) + (cp.1 - c.1).pow(2) > keep).copied().collect();
@@ -1498,6 +1499,10 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             q.lk = int(&m["lk"]).clamp(0, u16::MAX as i64) as u16;
             q.left = int(&m["lh"]).clamp(0, u16::MAX as i64) as Id;
             q.talk = usize::try_from(int(&m["tk"]) - 1).ok();
+            // 調近的少送一點;沒說的(舊版)、調遠的都照預設
+            if m["vd"].is_i64() {
+                q.view = int(&m["vd"]).clamp(crate::view::DIST_MIN as i64, crate::VIEW as i64) as i32;
+            }
             if int(&m["hu"]) != 0 {
                 q.ht = 0.25;
             }
@@ -1890,7 +1895,7 @@ fn guest_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, 
         send(h, &json!({"t": "me", "x": r2(p[0]), "y": r2(p[1]), "z": r2(p[2]), "a": r2(me.yaw + std::f32::consts::PI), "b": r2(me.pitch),
                         "f": me.body.flying as u8, "d": g.health.dead as u8, "h": inv.held(), "cr": inv.creative as u8, "hu": (g.health.hurt_t > 0.0) as u8,
                         "j": g.rpg.job.map_or(-1, |j| j as i64), "l": g.rpg.lv, "lk": crate::wings::look(&g.worn), "lh": inv.left(&g.worn),
-                        "tk": inv.dweller().map_or(0, |i| i + 1)}), true);
+                        "tk": inv.dweller().map_or(0, |i| i + 1), "vd": g.view.range(net)}), true);
     }
     // 自己打到的怪物(房主算血)
     for (id, d) in std::mem::take(&mut g.mobs.hits) {
@@ -2003,9 +2008,15 @@ fn undo(g: &mut Game, inv: &mut Inv, feet: [f32; 3], plus: &[Slot], minus: &[Slo
                 g.drops.at_feet(feet, Slot { id, n: left, g: gg });
             }
         } else {
-            let n = ((-d) as u32).min(inv.bag.count(id)).min(u16::MAX as u32) as u16;
-            if n > 0 {
-                inv.bag.take(id, n);
+            // 屬性也要一樣:背包裡可能有另一件同種的裝備。剛丟進垃圾桶的也算,不然拿回來會多一份
+            let mut need = (-d) as u32;
+            for s in inv.bag.s.iter_mut().chain([&mut inv.trash]).filter(|s| (s.id, s.g) == (id, gg)) {
+                let k = need.min(s.n as u32);
+                s.n -= k as u16;
+                need -= k;
+                if s.n == 0 {
+                    *s = Slot::EMPTY;
+                }
             }
         }
     }

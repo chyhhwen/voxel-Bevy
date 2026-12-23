@@ -347,18 +347,18 @@ pub fn cells_from(t: &str) -> Vec<[i32; 3]> {
 }
 
 /// 有人(自己或客人)離還沒蓋的地方這麼近就開始蓋:看得到的範圍再多一個地方的大小,再多一點跑過去的時間
-pub fn trigger(site: &Site) -> f32 {
-    (crate::VIEW * CW + site.reach() + 96) as f32
+pub fn trigger(site: &Site, view: i32) -> f32 {
+    (view * CW + site.reach() + 96) as f32
 }
 
 /// 下一個要蓋的:離 who 裡任何一個人夠近、還沒蓋的,最近的那個
-/// keep:離出生點這麼近的不蓋(以前開的世界出生點附近已經有地城了,別挖到一起)
-pub fn next(done: &HashSet<String>, seed: u32, targets: &[Option<[i32; 2]>; 5], who: &[[f32; 3]], keep: f32) -> Option<Site> {
+/// view:可視距離(區塊);keep:離出生點這麼近的不蓋(以前開的世界出生點附近已經有地城了,別挖到一起)
+pub fn next(done: &HashSet<String>, seed: u32, targets: &[Option<[i32; 2]>; 5], who: &[[f32; 3]], view: i32, keep: f32) -> Option<Site> {
     let mut best: Option<(f32, Site)> = None;
     for p in who {
-        for s in near(seed, targets, p[0], p[2], (crate::VIEW * CW + 200) as f32) {
+        for s in near(seed, targets, p[0], p[2], (view * CW + 200) as f32) {
             let d = (s.x as f32 - p[0]).hypot(s.z as f32 - p[2]);
-            if d > trigger(&s) || done.contains(&s.key()) || (s.x as f32).hypot(s.z as f32) < keep {
+            if d > trigger(&s, view) || done.contains(&s.key()) || (s.x as f32).hypot(s.z as f32) < keep {
                 continue;
             }
             if best.as_ref().is_none_or(|b| d < b.0) {
@@ -380,6 +380,7 @@ pub fn tick(
     saves: bevy::prelude::Res<crate::Saves>,
     terrain: bevy::prelude::Res<crate::Terrain>,
     net: bevy::prelude::Res<crate::mp::Net>,
+    view: bevy::prelude::Res<crate::view::View>,
     me: bevy::prelude::Single<&crate::Me>,
 ) {
     if net.guest() || saves.frozen {
@@ -408,7 +409,7 @@ pub fn tick(
     who.extend(net.players.iter().map(|o| o.p));
     let old = story.dungeons.iter().any(|d| d.e[0].abs() < dungeon::HALF && d.e[2].abs() < dungeon::HALF);
     let keep = if old { OLD_KEEP } else { 0.0 };
-    let site = next(&sites.done, terrain.0.seed, &story.plan, &who, keep);
+    let site = next(&sites.done, terrain.0.seed, &story.plan, &who, view.dist.max(crate::VIEW), keep);
     sites.idle = site.is_none();
     let Some(site) = site else { return };
     let tg: Arc<Gen> = terrain.0.clone();

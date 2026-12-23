@@ -18,21 +18,21 @@ pub(crate) fn mark_around(world: &World, ch: &mut Chunks, cp: ChunkPos) {
     }
 }
 
-/// 離你這麼多區塊的看得到嗎(要畫)
-pub(crate) fn in_view(dx: i32, dz: i32) -> bool {
-    dx * dx + dz * dz <= VIEW * VIEW
+/// 離你這麼多區塊的看得到嗎(要畫)。r:可視距離
+pub(crate) fn in_view(dx: i32, dz: i32, r: i32) -> bool {
+    dx * dx + dz * dz <= r * r
 }
 
 /// 要載入嗎:看得到的,加上它們旁邊那一圈。光會跨區塊,旁邊八個都在才畫得對;先多載入一圈,
 /// 走過去時看得到的每一塊就只要畫一次(以前旁邊每多一塊就整個重畫)
-pub(crate) fn wanted(dx: i32, dz: i32) -> bool {
-    in_view((dx.abs() - 1).max(0), (dz.abs() - 1).max(0))
+pub(crate) fn wanted(dx: i32, dz: i32, r: i32) -> bool {
+    in_view((dx.abs() - 1).max(0), (dz.abs() - 1).max(0), r)
 }
 
 /// 要載入的那些,用離你多少區塊表示
-pub(crate) fn around() -> impl Iterator<Item = ChunkPos> {
-    const R: i32 = VIEW + 1;
-    (-R..=R).flat_map(|dz| (-R..=R).map(move |dx| (dx, dz))).filter(|&(dx, dz)| wanted(dx, dz))
+pub(crate) fn around(r: i32) -> impl Iterator<Item = ChunkPos> {
+    let e = r + 1;
+    (-e..=e).flat_map(move |dz| (-e..=e).map(move |dx| (dx, dz))).filter(move |&(dx, dz)| wanted(dx, dz, r))
 }
 
 /// 旁邊八個都載入了嗎
@@ -85,15 +85,16 @@ pub(crate) fn drop_chunk(world: &mut World, ch: &mut Chunks, cp: ChunkPos) -> Ve
 }
 
 /// 跟著玩家:背景讀好的放進世界,缺的交給背景讀(近的先),太遠的卸下(改過的存檔)
-pub(crate) fn stream_chunks(mut commands: Commands, mut world: ResMut<World>, mut ch: ResMut<Chunks>, saves: Res<Saves>, terrain: Res<Terrain>, net: Res<mp::Net>, mut me: Single<&mut Me>) {
+pub(crate) fn stream_chunks(mut commands: Commands, mut world: ResMut<World>, mut ch: ResMut<Chunks>, saves: Res<Saves>, terrain: Res<Terrain>, net: Res<mp::Net>, view: Res<view::View>, mut me: Single<&mut Me>) {
     let center = chunk_of(me.body.pos);
+    let r = view.range(&net);
     let from = |cp: ChunkPos| (cp.0 - center.0, cp.1 - center.1);
     // 在朋友的世界:區塊是房主送來的(房主叫拿掉才拿掉),這裡不載入、不卸下、不存
     if !net.guest() {
         let mut got = Vec::new();
         ch.loads.retain(|&cp, task| {
             let (dx, dz) = from(cp);
-            if !wanted(dx, dz) {
+            if !wanted(dx, dz, r) {
                 return false; // 讀到一半你走遠了
             }
             match block_on(poll_once(task)) {
@@ -108,7 +109,7 @@ pub(crate) fn stream_chunks(mut commands: Commands, mut world: ResMut<World>, mu
             add_chunk(&mut world, &mut ch, cp, c);
         }
 
-        let mut missing: Vec<(i32, ChunkPos)> = around()
+        let mut missing: Vec<(i32, ChunkPos)> = around(r)
             .map(|(dx, dz)| (dx * dx + dz * dz, (center.0 + dx, center.1 + dz)))
             .filter(|(_, cp)| !world.chunks.contains_key(cp) && !ch.loads.contains_key(cp))
             .collect();
@@ -126,7 +127,7 @@ pub(crate) fn stream_chunks(mut commands: Commands, mut world: ResMut<World>, mu
             .copied()
             .filter(|&cp| {
                 let (dx, dz) = from(cp);
-                dx * dx + dz * dz > (VIEW + 3) * (VIEW + 3) && !(net.host() && net.holds(cp))
+                dx * dx + dz * dz > (r + 3) * (r + 3) && !(net.host() && net.holds(cp))
             })
             .collect();
         for cp in far {
@@ -177,15 +178,15 @@ pub(crate) fn simulate(time: Res<Time>, stage: Res<Stage>, mut world: ResMut<Wor
 }
 
 /// 要重畫的交給背景畫,近的先。旁邊八個還沒到齊的先等著;看不到的不畫,走近了再畫
-pub(crate) fn start_meshing(mut ch: ResMut<Chunks>, world: Res<World>, net: Res<mp::Net>, me: Single<&Me>) {
+pub(crate) fn start_meshing(mut ch: ResMut<Chunks>, world: Res<World>, net: Res<mp::Net>, view: Res<view::View>, me: Single<&Me>) {
     if ch.pending.is_empty() || ch.tasks.len() >= MESH_TASKS {
         return;
     }
     let c = chunk_of(me.body.pos);
     // 客人:房主送來的就這些,最外圈永遠等不到旁邊的,有什麼畫什麼。
     // 房主:客人身邊的也要畫,順便算的火把光,那邊生怪物要用
-    let guest = net.guest();
-    let can = |cp: ChunkPos| if guest { true } else if in_view(cp.0 - c.0, cp.1 - c.1) { whole(&world, cp) } else { net.holds(cp) };
+    let (guest, r) = (net.guest(), view.range(&net));
+    let can = |cp: ChunkPos| if guest { true } else if in_view(cp.0 - c.0, cp.1 - c.1, r) { whole(&world, cp) } else { net.holds(cp) };
     let mut list: Vec<(i32, ChunkPos)> = ch
         .pending
         .iter()

@@ -29,6 +29,7 @@ pub enum TalkHit {
     Vol(i8),
     /// 視野角度換成幾度
     Fov(i32),
+    Dist(i32),
     /// 打開設定按鍵頁 / 回到設定
     Keys,
     Menu,
@@ -358,6 +359,16 @@ pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
             text(r, font, format!("越大看得越廣(預設 {FOV0}°)"), 13.0, theme::DIM);
         });
         c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+            let d = g.view.dist;
+            label(r, font, "可視距離");
+            btn(r, font, "−", TalkHit::Dist(d - 1), false);
+            bar(r, Bar::Dist, g);
+            btn(r, font, "+", TalkHit::Dist(d + 1), false);
+            text(r, font, format!("{} 格", d * crate::world::CW), 14.0, theme::INK);
+            let tip = if g.net.guest() && d > crate::VIEW { format!("在朋友的世界最遠 {} 格", crate::VIEW * crate::world::CW) } else { format!("會卡就調近一點(預設 {} 格)", crate::VIEW * crate::world::CW) };
+            text(r, font, tip, 13.0, theme::DIM);
+        });
+        c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
             btn(r, font, "重新看新手引導", TalkHit::Tut, false);
             text(r, font, if g.tut.on.is_some() { "引導正在進行(畫面上方)" } else { "" }, 13.0, theme::DIM);
         });
@@ -425,6 +436,7 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
             g.sfx.save_vol();
         }
         TalkHit::Fov(v) => g.view.set(v),
+        TalkHit::Dist(d) => g.view.set_dist(d),
         TalkHit::Keys => inv.page = Page::Keys,
         TalkHit::Menu => inv.page = Page::Menu,
         TalkHit::Key(a) => {

@@ -789,6 +789,43 @@ pub fn chest_put_all(bag: &mut Bag, chest: &mut [Slot]) -> bool {
     short
 }
 
+/// 整理:一樣的疊在一起,照種類排好,空格排到最後。同一種裝備稀有度高的在前面
+pub fn tidy(slots: &mut [Slot]) {
+    let mut all: Vec<Slot> = slots.iter().copied().filter(|s| !s.is_empty()).collect();
+    all.sort_by_key(|s| (crate::creative::order(s.id), s.id, std::cmp::Reverse(s.g)));
+    let mut out: Vec<Slot> = Vec::new();
+    for mut s in all {
+        if let Some(l) = out.last_mut().filter(|l| (l.id, l.g) == (s.id, s.g)) {
+            let k = max_stack(s.id).saturating_sub(l.n).min(s.n);
+            l.n += k;
+            s.n -= k;
+        }
+        if s.n > 0 {
+            out.push(s);
+        }
+    }
+    slots.fill(Slot::EMPTY);
+    slots[..out.len()].copy_from_slice(&out);
+}
+
+/// 收進箱子:箱子裡已經有的東西,背包裡一樣的都放進去。快捷欄不動;裝備、工具這種一格一件的也不動(可能是比較好的那件)。
+/// 回傳 (放進去幾個, 是不是有放不下的)
+pub fn chest_stash(bag: &mut Bag, chest: &mut [Slot]) -> (u32, bool) {
+    let (mut moved, mut short) = (0, false);
+    for j in HOT..BAG {
+        let q = bag.s[j];
+        if q.is_empty() || max_stack(q.id) == 1 || !chest.iter().any(|c| !c.is_empty() && c.id == q.id) {
+            continue;
+        }
+        let n = room(chest, q.id, q.n);
+        short |= n < q.n;
+        moved += n as u32;
+        bag.take_from(j, n);
+        fill(chest, q.id, n, q.g);
+    }
+    (moved, short)
+}
+
 // ---- 一句話說明這東西做什麼(網頁版 itemHow,只留已經搬過來的) ----
 
 pub fn how(id: Id) -> String {

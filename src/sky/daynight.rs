@@ -67,7 +67,7 @@ pub(crate) fn clock(
     me: Single<(&Me, &Transform)>,
     mut sky: Single<&mut Transform, (With<SkyBox>, Without<Me>)>,
     mut clear: ResMut<ClearColor>,
-    (terrain, precip, stage, lamps): (Res<Terrain>, Res<weather::Precip>, Res<Stage>, Res<HandLamps>),
+    (terrain, precip, stage, lamps, view): (Res<Terrain>, Res<weather::Precip>, Res<Stage>, Res<HandLamps>, Res<crate::view::View>),
 ) {
     let (me, cam) = me.into_inner();
     let dt = time.delta_secs().min(0.1);
@@ -147,7 +147,7 @@ pub(crate) fn clock(
     // 雲:晴天三成左右的天空有雲,陰天整片;亮度跟著白天,陰天的雲是灰的
     let cover = 0.41 + 0.45 * ov; // 0.41 → 三成的格子有雲,0.86 → 整片(雜訊分布量過)
     let cbr = (0.16 + 0.8 * dayf) * (1.0 - 0.4 * ov);
-    let far_clear = ((VIEW - 1) * CW) as f32;
+    let far_clear = ((view.range(&net) - 1) * CW) as f32;
     // 霧:下雨看到 60 格左右、起霧只剩 24 格;在洞裡、屋裡淡一些
     let fog = look.fog * (0.4 + 0.6 * precip.out);
     let far = far_clear + (24.0 - far_clear) * fog;

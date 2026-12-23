@@ -35,13 +35,13 @@ pub fn playing(stage: Res<Stage>) -> bool {
 }
 
 /// 附近載入了幾成(0..1),1 = 全部好了:每個區塊讀好算一份,視距內的畫好再算一份,附近該蓋的也都蓋好
-pub fn progress(world: &World, ch: &Chunks, sites: &sites::Sites, center: ChunkPos) -> f32 {
+pub fn progress(world: &World, ch: &Chunks, sites: &sites::Sites, center: ChunkPos, r: i32) -> f32 {
     let (mut done, mut all) = (0, 0);
-    for (dx, dz) in chunks::around() {
+    for (dx, dz) in chunks::around(r) {
         let cp = (center.0 + dx, center.1 + dz);
         all += 1;
         done += world.chunks.contains_key(&cp) as usize;
-        if chunks::in_view(dx, dz) {
+        if chunks::in_view(dx, dz, r) {
             all += 1;
             done += (ch.entities.contains_key(&cp) && !ch.pending.contains(&cp) && !ch.tasks.contains_key(&cp)) as usize;
         }
@@ -186,7 +186,7 @@ pub fn tick(
     mut commands: Commands,
     time: Res<Time<Real>>,
     mut stage: ResMut<Stage>,
-    (world, chunks, sites, inv, font): (Res<World>, Res<Chunks>, Res<sites::Sites>, Res<Inv>, Res<UiFont>),
+    (world, chunks, sites, inv, font, net, view): (Res<World>, Res<Chunks>, Res<sites::Sites>, Res<Inv>, Res<UiFont>, Res<mp::Net>, Res<view::View>),
     (mut clock, mut sfx, mut saves, mut exit): (ResMut<Clock>, ResMut<sfx::Sfx>, ResMut<Saves>, MessageWriter<AppExit>),
     (mouse, mut keys): (Res<ButtonInput<MouseButton>>, ResMut<ButtonInput<KeyCode>>),
     win: Single<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
@@ -216,7 +216,7 @@ pub fn tick(
     let dt = time.delta_secs().min(0.1);
 
     // ---- 載入了幾成 ----
-    st.done = st.done.max(progress(&world, &chunks, &sites, chunks::chunk_of(me.body.pos)));
+    st.done = st.done.max(progress(&world, &chunks, &sites, chunks::chunk_of(me.body.pos), view.range(&net)));
     let ready = st.done >= 1.0;
 
     // ---- 按鈕:按下和放開都在同一顆上才算 ----

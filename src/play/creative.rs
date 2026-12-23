@@ -2,6 +2,9 @@
 //! 生存背包原封不動,切回來就還給你。挖方塊一下就掉(不給東西),不會受傷,怪物不理你(自己叫出來的 Boss 和怪物除外),
 //! 連按兩下空白鍵飛。照網頁版的 CAT、CINV、setCreative、drawCatalog。
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 use bevy::prelude::*;
 
 use crate::block::*;
@@ -45,6 +48,12 @@ pub fn catalog() -> Vec<(&'static str, Vec<Id>)> {
             v
         }),
     ]
+}
+
+/// 整理背包時排第幾:照目錄的順序(方塊、建築、工具、裝備…),一樣的東西排在一起
+pub fn order(id: Id) -> usize {
+    static ORDER: LazyLock<HashMap<Id, usize>> = LazyLock::new(|| catalog().into_iter().flat_map(|c| c.1).enumerate().map(|(i, id)| (id, i)).collect());
+    ORDER.get(&id).copied().unwrap_or(usize::MAX)
 }
 
 /// 創造模式的快捷欄一開始放的東西

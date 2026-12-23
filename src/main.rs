@@ -65,7 +65,8 @@ use hud::{hud, combat_ui};
 use savegame::{save_dir, use_data_dir, weather_from_text, world_from_text, world_seed, make_world, save_all, net_leave, autosave, drop_file, save_on_exit, swap_world};
 use tutorial::{prog_ctx, tut_mark, tut_tick, tut_line, prog_tick};
 
-/// 視距(區塊半徑)。8 = 周圍約 200 個區塊、半徑 128 格(再多載入一圈)。網頁版整個世界是 256 × 256。
+/// 預設的視距(區塊半徑),玩家可以在設定調(view::View)。8 = 周圍約 200 個區塊、半徑 128 格(再多載入一圈)。
+/// 網頁版整個世界是 256 × 256。
 pub(crate) const VIEW: i32 = 8;
 /// 同時在背景讀(或生成)幾個區塊
 const LOAD_TASKS: usize = 16;

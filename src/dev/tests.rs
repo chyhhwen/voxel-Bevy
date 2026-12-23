@@ -2495,6 +2495,13 @@ fn fov_saves_and_reaches_the_camera() {
     }
     save::save_text(&dir, "fov.txt", "abc").unwrap();
     assert_eq!(View::load(&dir).fov, FOV0);
+    // 可視距離也一樣;在朋友的世界最遠到預設的
+    assert_eq!(View::load(&dir).dist, crate::VIEW);
+    for (set, want) in [(6, 6), (99, view::DIST_MAX), (0, view::DIST_MIN)] {
+        v.set_dist(set);
+        save::flush();
+        assert_eq!((v.dist, View::load(&dir).dist, v.range(&crate::mp::Net::default())), (want, want, want));
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 
     let mut app = App::new();
@@ -2574,7 +2581,7 @@ fn setting_bars_drag() {
     use bevy::prelude::*;
     use bevy::window::PrimaryWindow;
     // 15 格,每格一樣寬;兩邊超出去是最邊邊
-    assert_eq!((Bar::Fov.n(), Bar::Vol.n()), (15, 11));
+    assert_eq!((Bar::Fov.n(), Bar::Vol.n(), Bar::Dist.n()), (15, 11, 8));
     for i in 0..15 {
         assert_eq!(step_at((i as f32 + 0.5) / 15.0, 15), i);
     }
@@ -2959,6 +2966,7 @@ fn ecs_world() -> bevy::ecs::world::World {
     w.insert_resource(crate::Terrain(std::sync::Arc::new(terrain::Gen::new(SEED))));
     w.insert_resource(Says::default());
     w.insert_resource(crate::mp::Net::default());
+    w.insert_resource(crate::view::View::default());
     w.insert_resource(crate::farm::Farm::default());
     w.insert_resource(crate::pets::Pets::new(SEED));
     w.insert_resource(crate::fx::Fx::default());
@@ -4510,7 +4518,7 @@ fn far_villages_dungeons_and_altars_build_the_same_every_time() {
     }
     // 以前開的世界不會在出生點附近再多挖地城;新世界會
     let done = Default::default();
-    let first = |keep: f32| sites::next(&done, SEED, &plan, &[[0.0, 40.0, 0.0]], keep).map(|s| (s.x as f32).hypot(s.z as f32));
+    let first = |keep: f32| sites::next(&done, SEED, &plan, &[[0.0, 40.0, 0.0]], crate::VIEW, keep).map(|s| (s.x as f32).hypot(s.z as f32));
     assert!(first(0.0).unwrap() < sites::OLD_KEEP);
     assert!(first(sites::OLD_KEEP).is_none_or(|d| d >= sites::OLD_KEEP));
 }
@@ -5013,6 +5021,98 @@ fn one_game_per_save() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 改可視距離:調近就只留近的,調遠就把多出來的都載入、畫好;畫過的不重畫
+#[test]
+fn view_distance_changes_what_is_drawn() {
+    use crate::chunks::{around, in_view};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::{Assets, Mesh};
+    bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+    let dir = temp_saves("dist");
+    let mut w = ecs_world();
+    w.insert_resource(World::default());
+    w.insert_resource(crate::Saves { dir: dir.clone(), ..Default::default() });
+    w.insert_resource(Assets::<Mesh>::default());
+    w.spawn(someone(8.5, 40.0, 8.5));
+    let sites = crate::sites::Sites { idle: true, ..Default::default() };
+    let mut go = |r: i32| {
+        w.resource_mut::<crate::view::View>().dist = r;
+        let t = std::time::Instant::now();
+        loop {
+            w.run_system_once(crate::stream_chunks).unwrap();
+            w.run_system_once(crate::start_meshing).unwrap();
+            w.run_system_once(crate::finish_meshing).unwrap();
+            if crate::title::progress(w.resource::<World>(), w.resource::<crate::Chunks>(), &sites, (0, 0), r) >= 1.0 {
+                break;
+            }
+            assert!(t.elapsed().as_secs() < 60, "可視距離 {r} 載入不完");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let (all, ch) = (w.resource::<World>().chunks.len(), w.resource::<crate::Chunks>());
+        assert!(around(r).filter(|c| in_view(c.0, c.1, r)).all(|c| ch.entities.contains_key(&c)));
+        (all, ch.entities.clone())
+    };
+    let (small, near) = go(5);
+    assert_eq!((small, near.len()), (around(5).count(), 81));
+    let (_, far) = go(12);
+    assert_eq!(far.len(), 441);
+    assert!(near.iter().all(|(c, e)| far[c] == *e), "本來就畫好的不用重畫");
+    let (again, _) = go(5);
+    assert!(again < around(8).count(), "調近就卸下遠的,還有 {again} 塊");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 整理:疊好、照種類排、一個都不少;收進箱子:只收箱子裡有的,快捷欄和裝備不動
+#[test]
+fn tidy_and_stash_keep_every_item() {
+    use crate::items::{Bag, HOT, Slot, chest_stash, max_stack, tidy};
+    let (stone, dirt) = (STONE as items::Id, DIRT as items::Id);
+    let (sword, map, hat) = (120, items::TREASURE_MAP, crate::gear::id(3, 0));
+    let count = |l: &[&[Slot]]| {
+        let mut m = std::collections::BTreeMap::new();
+        for s in l.iter().flat_map(|s| s.iter()).filter(|s| !s.is_empty()) {
+            *m.entry((s.id, s.g)).or_insert(0u32) += s.n as u32;
+        }
+        m
+    };
+    let good = 3 * crate::gear::G24 + 5;
+    let mut s = [Slot::EMPTY; 12];
+    for (i, x) in [(1, (stone, 40, 0)), (2, (hat, 1, 5)), (4, (dirt, 3, 0)), (5, (stone, 50, 0)), (7, (hat, 1, good)), (8, (map, 1, 9)), (9, (map, 1, 4)), (11, (sword, 1, 0))] {
+        s[i] = Slot { id: x.0, n: x.1, g: x.2 };
+    }
+    let was = count(&[&s]);
+    tidy(&mut s);
+    assert_eq!(count(&[&s]), was);
+    let m = max_stack(stone);
+    assert_eq!((s[0].id, s[1].id, s[1].n), (dirt, stone, m.min(90)), "泥土在石頭前面,跟目錄一樣");
+    let hats: Vec<u32> = s.iter().filter(|q| q.id == hat).map(|q| q.g).collect();
+    assert_eq!(hats, [good, 5], "好的在前面");
+    let used = s.iter().filter(|q| !q.is_empty()).count();
+    assert!(s[..used].iter().all(|q| !q.is_empty()), "空格都在後面");
+    let same = s;
+    tidy(&mut s);
+    assert!(s == same, "再整理一次不會變");
+
+    let mut bag = Bag::default();
+    bag.s[0] = Slot::new(stone, 7); // 快捷欄
+    bag.s[HOT] = Slot::new(stone, 20);
+    bag.s[HOT + 1] = Slot::new(dirt, 9); // 箱子裡沒有
+    bag.s[HOT + 2] = Slot { id: hat, n: 1, g: good };
+    let mut chest = [Slot::EMPTY; items::CHEST_SLOTS];
+    chest[3] = Slot::new(stone, 1);
+    chest[4] = Slot { id: hat, n: 1, g: 5 };
+    let was = count(&[&bag.s, &chest]);
+    assert_eq!(chest_stash(&mut bag, &mut chest), (20, false));
+    assert_eq!(count(&[&bag.s, &chest]), was);
+    assert_eq!((bag.s[0].n, bag.s[HOT].n, bag.s[HOT + 1].n, bag.s[HOT + 2].g, chest[3].n), (7, 0, 9, good, 21));
+    assert_eq!(chest_stash(&mut bag, &mut chest), (0, false));
+    // 箱子快滿了:放得下多少算多少
+    chest = [Slot::new(dirt, max_stack(dirt)); items::CHEST_SLOTS];
+    chest[0].n -= 4;
+    assert_eq!(chest_stash(&mut bag, &mut chest), (4, true));
+    assert_eq!(bag.s[HOT + 1].n, 5);
+}
+
 /// 背包和箱子之間拖:裝備拖到同一種裝備上就交換(附的能力不一樣),可以疊的照樣疊
 #[test]
 fn dragging_gear_onto_the_same_gear_swaps() {
@@ -5064,8 +5164,8 @@ fn ecs_streaming_draws_each_chunk_once() {
     use std::collections::{HashMap, HashSet};
     bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
     // 看得到的,旁邊八個一定都會載入
-    let load: HashSet<(i32, i32)> = around().collect();
-    for &(x, z) in load.iter().filter(|c| in_view(c.0, c.1)) {
+    let load: HashSet<(i32, i32)> = around(crate::VIEW).collect();
+    for &(x, z) in load.iter().filter(|c| in_view(c.0, c.1, crate::VIEW)) {
         assert!((-1..=1).all(|dz| (-1..=1).all(|dx| load.contains(&(x + dx, z + dz)))), "({x}, {z})");
     }
     let dir = temp_saves("stream");
@@ -5088,7 +5188,7 @@ fn ecs_streaming_draws_each_chunk_once() {
                 *drawn.entry(*cp).or_default() += 1;
             }
             w.run_system_once(crate::finish_meshing).unwrap();
-            if crate::title::progress(w.resource::<World>(), w.resource::<crate::Chunks>(), &sites, (cx, cz)) >= 1.0 {
+            if crate::title::progress(w.resource::<World>(), w.resource::<crate::Chunks>(), &sites, (cx, cz), crate::VIEW) >= 1.0 {
                 return drawn;
             }
             assert!(t0.elapsed().as_secs() < 120, "一直載入不完");
@@ -5097,12 +5197,12 @@ fn ecs_streaming_draws_each_chunk_once() {
     };
     let first = go(&mut w, 0, 0);
     assert_eq!(w.resource::<World>().chunks.len(), load.len());
-    assert_eq!(first.len(), load.iter().filter(|c| in_view(c.0, c.1)).count(), "看得到的都畫、看不到的不畫");
+    assert_eq!(first.len(), load.iter().filter(|c| in_view(c.0, c.1, crate::VIEW)).count(), "看得到的都畫、看不到的不畫");
     assert!(first.values().all(|&n| n == 1), "每一塊只畫一次:{first:?}");
     assert!(w.get::<crate::Me>(me).unwrap().ready);
     // 往東走一個區塊:只畫新看到的
     let next = go(&mut w, 1, 0);
-    let new: HashSet<(i32, i32)> = load.iter().map(|c| (c.0 + 1, c.1)).filter(|c| in_view(c.0 - 1, c.1) && !in_view(c.0, c.1)).collect();
+    let new: HashSet<(i32, i32)> = load.iter().map(|c| (c.0 + 1, c.1)).filter(|c| in_view(c.0 - 1, c.1, crate::VIEW) && !in_view(c.0, c.1, crate::VIEW)).collect();
     assert_eq!(next.keys().copied().collect::<HashSet<_>>(), new);
     assert!(next.values().all(|&n| n == 1), "{next:?}");
     // 改一格,走到很遠再回來
@@ -5459,6 +5559,47 @@ fn ecs_panel_click_does_not_reach_the_world() {
     };
     assert!(press(&mut w, None));
     assert!(!press(&mut w, Some((1, String::new()))));
+
+    // 垃圾桶:背包、箱子的東西拖過去就不見,點一下拿回最後丟的;再丟別的,前一樣就真的沒了
+    w.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+    let dirt = DIRT as Id;
+    let (box_at, bin, side) = ([8, 11, 6], 500.0, 600.0);
+    w.resource_mut::<crate::World>().set(box_at[0], box_at[1], box_at[2], CHEST0);
+    w.resource_mut::<crate::World>().chest_mut(box_at[0], box_at[1], box_at[2]).unwrap()[2] = Slot::new(dirt, 5);
+    for (x, h) in [(400.0, Hit::Slot(Area::Bag, 7)), (450.0, Hit::Slot(Area::Bag, 8)), (bin, Hit::Trash), (side, Hit::Slot(Area::Chest, 2))] {
+        w.spawn((ComputedNode { size: Vec2::splat(40.0), ..default() }, UiGlobalTransform::from_translation(Vec2::new(x, 400.0)), h));
+    }
+    {
+        let mut inv = w.resource_mut::<Inv>();
+        (inv.creative, inv.open, inv.page, inv.rename) = (false, true, Page::Bag, None);
+        inv.bag = Bag::default();
+        inv.bag.s[7] = Slot::new(STONE as Id, 9);
+    }
+    let go = |w: &mut bevy::ecs::world::World, from: f64, to: f64| {
+        for (x, b) in [(from, Some(true)), (to, None), (to, Some(false))] {
+            w.get_mut::<Window>(win).unwrap().set_physical_cursor_position(Some(bevy::math::DVec2::new(x, 400.0)));
+            let mut m = w.resource_mut::<ButtonInput<MouseButton>>();
+            match b {
+                Some(true) => m.press(MouseButton::Left),
+                Some(false) => m.release(MouseButton::Left),
+                None => {}
+            }
+            w.run_system(panel).unwrap();
+            w.resource_mut::<ButtonInput<MouseButton>>().clear();
+        }
+        let inv = w.resource::<Inv>();
+        (inv.trash, inv.bag.count(STONE as Id), inv.bag.count(dirt))
+    };
+    let (rock, soil) = (Slot::new(STONE as Id, 9), Slot::new(dirt, 5));
+    assert_eq!(go(&mut w, 400.0, bin as f64), (rock, 0, 0), "丟掉");
+    assert_eq!(go(&mut w, 450.0, bin as f64), (rock, 0, 0), "拖空格過去:不算");
+    assert_eq!(go(&mut w, bin as f64, bin as f64), (Slot::EMPTY, 9, 0), "拿回來");
+    w.resource_mut::<Inv>().bag = Bag::default();
+    w.resource_mut::<Inv>().trash = rock;
+    w.resource_mut::<Inv>().chest = Some(box_at);
+    assert_eq!(go(&mut w, side as f64, bin as f64), (soil, 0, 0), "箱子裡的也可以丟;前一樣沒了");
+    assert!(w.resource_mut::<crate::World>().chest_mut(box_at[0], box_at[1], box_at[2]).unwrap()[2].is_empty());
+    assert_eq!(go(&mut w, bin as f64, bin as f64), (Slot::EMPTY, 0, 5));
 }
 
 /// 打字:輸入法的中文和 emoji、Ctrl+V、Backspace 刪一整個 emoji、字數上限;組到一半的注音看得到但不算打進去
@@ -5569,10 +5710,10 @@ fn ecs_title_waits_until_loaded() {
     }
     assert_eq!(*w.resource::<Stage>(), Stage::Loading);
     assert!(!w.resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Enter), "這一下 Enter 不會再打開聊天");
-    let pct = |w: &bevy::ecs::world::World| title::progress(w.resource::<crate::World>(), w.resource::<crate::Chunks>(), w.resource::<crate::sites::Sites>(), (0, 0));
+    let pct = |w: &bevy::ecs::world::World| title::progress(w.resource::<crate::World>(), w.resource::<crate::Chunks>(), w.resource::<crate::sites::Sites>(), (0, 0), crate::VIEW);
     assert_eq!(pct(&w), 0.0);
     // 區塊都好了,附近還有東西要蓋:還是等
-    for cp in crate::chunks::around() {
+    for cp in crate::chunks::around(crate::VIEW) {
         w.resource_mut::<crate::World>().chunks.insert(cp, Chunk::empty());
         w.resource_mut::<crate::Chunks>().entities.insert(cp, [None; 3]);
     }

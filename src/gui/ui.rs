@@ -50,6 +50,8 @@ pub struct Inv {
     pub reveal: Option<Reveal>,
     /// 上次「全部放進箱子」是哪個箱子、背包每格原本放什麼:「全部拿出來」照這個放回去(不存檔)
     home: Option<([i32; 3], [Slot; items::BAG])>,
+    /// 垃圾桶裡最後丟的一樣:點一下拿回來,再丟別的就真的不見了(不存檔)
+    pub trash: Slot,
     /// 說明欄在講背包第幾格
     pub info: Option<usize>,
     press: Option<Press>,
@@ -133,6 +135,7 @@ impl Inv {
             chest: None,
             reveal: None,
             home: None,
+            trash: Slot::EMPTY,
             info: None,
             press: None,
             dirty: true,
@@ -272,6 +275,8 @@ pub enum Hit {
     Shop(crate::market::ShopHit),
     /// 穿在身上的第幾格
     Eq(usize),
+    /// 垃圾桶
+    Trash,
     /// 創造模式:快捷欄第幾格(true)或目錄裡的物品(false)
     Cat(bool, Id),
     /// 村民對話、成就、設定
@@ -287,6 +292,10 @@ pub enum Btn {
     Split,
     TakeAll,
     PutAll,
+    /// 箱子裡有的,背包裡一樣的都收進去
+    Stash,
+    /// 整理背包(快捷欄不動)、整理箱子
+    Tidy(Area),
     Close,
     Equip,
     Unequip,
@@ -513,6 +522,22 @@ fn slot_box() -> Node {
         align_items: AlignItems::Center,
         ..default()
     }
+}
+
+/// 垃圾桶和「整理背包」,背包底下那一排的右邊
+fn bag_tools(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFont) {
+    p.spawn(Node { column_gap: px(8), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+        let mut e = slot_node(r, icons, font, inv.trash, Hit::Trash, false, false, false, true);
+        if inv.trash.is_empty() {
+            // 空的:畫一個桶子(把手、蓋子、桶身)
+            e.insert(Node { flex_direction: FlexDirection::Column, row_gap: px(2), ..slot_box() }).with_children(|c| {
+                c.spawn((Node { width: px(8), height: px(3), ..default() }, BackgroundColor(theme::DIM)));
+                c.spawn((Node { width: px(22), height: px(3), ..default() }, BackgroundColor(theme::DIM)));
+                c.spawn((Node { width: px(16), height: px(18), border_radius: BorderRadius::bottom(px(3)), ..default() }, BackgroundColor(theme::DIM)));
+            });
+        }
+        button(r, font, "整理背包", Btn::Tidy(Area::Bag), true);
+    });
 }
 
 /// 寶箱第 k 格:還沒打開的是木頭色的問號,正在開的那格框的顏色一級一級往上跳;打開的照稀有度框起來
@@ -1060,6 +1085,13 @@ fn draw_panel(
                                 button(b, font, "全部拿出來", Btn::TakeAll, true);
                                 button(b, font, "全部放進箱子", Btn::PutAll, true);
                             });
+                            // 寶箱正在一件一件看:照格子記著哪件打開了,不能重排
+                            if inv.reveal.is_none() {
+                                c.spawn(Node { column_gap: px(8), ..default() }).with_children(|b| {
+                                    button(b, font, "收進同樣的", Btn::Stash, true);
+                                    button(b, font, "整理箱子", Btn::Tidy(Area::Chest), true);
+                                });
+                            }
                         });
                         cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(8), ..default() }).with_children(|c| {
                             heading(c, font, "背包");
@@ -1069,9 +1101,10 @@ fn draw_panel(
                                     slot_node(g, icons, font, q, Hit::Slot(Area::Bag, j), j < HOT, j == inv.sel, false, s);
                                 }
                             });
+                            bag_tools(c, inv, icons, font);
                         });
                     });
-                    let tip = if inv.reveal.is_some_and(|r| r.left(ch) > 0) { "一件一件打開中 · 點一下就全部打開" } else { "點一下:整組搬到另一邊 · 拖曳:放到想要的格子 · 拖到面板外面:丟出去" };
+                    let tip = if inv.reveal.is_some_and(|r| r.left(ch) > 0) { "一件一件打開中 · 點一下就全部打開" } else { "點一下:整組搬到另一邊 · 拖曳:放到想要的格子 · 拖到面板外面:丟出去 · 拖到垃圾桶:不要了" };
                     p.spawn((Text::new(tip), font.tf(13.0), TextColor(theme::DIM)));
                 }
                 None => {
@@ -1099,9 +1132,12 @@ fn draw_panel(
                                     bag_menu(gw, inv, font, i);
                                 }
                             });
-                            c.spawn((Text::new(format!("金幣 {}", g.wallet.coins)), font.tf(13.0), TextColor(theme::GOLD)));
+                            c.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|b| {
+                                b.spawn((Text::new(format!("金幣 {}", g.wallet.coins)), font.tf(13.0), TextColor(theme::GOLD)));
+                                bag_tools(b, inv, icons, font);
+                            });
                             c.spawn((
-                                Text::new(format!("金框那排是快捷欄(1~6)\n點物品:旁邊出現選單\n按住拖曳:搬到別格 · 右鍵拖曳:搬一半\n拖到面板外面:丟出去\n燈籠:拖到「左手」那格,或按 {}", Act::Lamp.name())),
+                                Text::new(format!("金框那排是快捷欄(1~6)\n點物品:旁邊出現選單\n按住拖曳:搬到別格 · 右鍵拖曳:搬一半\n拖到面板外面:丟出去 · 拖到垃圾桶:不要了\n垃圾桶點一下:拿回最後丟的\n燈籠:拖到「左手」那格,或按 {}", Act::Lamp.name())),
                                 font.tf(12.0),
                                 TextColor(theme::DIM),
                             ));
@@ -1459,6 +1495,11 @@ pub fn panel_mouse(
                         inv.bag.drag(i, j);
                         inv.info = Some(j);
                     }
+                } else if let Some(Hit::Trash) = hit {
+                    let n = inv.bag.s[i].n;
+                    if n > 0 {
+                        inv.trash = inv.bag.take_from(i, if pr.half { n.div_ceil(2) } else { n });
+                    }
                 } else if let Some(Hit::Eq(gear::LEFT)) = hit {
                     bag_to_left(&mut inv, &mut g.worn, i);
                 } else if !on_panel && !pr.half {
@@ -1467,13 +1508,21 @@ pub fn panel_mouse(
             }
             Some(c) => {
                 let Some(ch) = world.chest_mut(c[0], c[1], c[2]) else { return };
-                let Inv { bag, .. } = &mut *inv;
+                let Inv { bag, trash, .. } = &mut *inv;
                 let mut toss: Option<Slot> = None;
                 let mut note = None;
                 if !pr.moved {
                     note = items::chest_tap(bag, ch, pr.area, pr.k);
                 } else if let Some(Hit::Slot(dst, j)) = hit {
                     items::chest_drag(bag, ch, pr.area, pr.k, dst, j);
+                } else if let Some(Hit::Trash) = hit {
+                    let s = match pr.area {
+                        Area::Bag => bag.take_from(pr.k, u16::MAX),
+                        Area::Chest => std::mem::take(&mut ch[pr.k]),
+                    };
+                    if !s.is_empty() {
+                        *trash = s;
+                    }
                 } else if !on_panel {
                     toss = Some(match pr.area {
                         Area::Bag => bag.take_from(pr.k, u16::MAX),
@@ -1568,6 +1617,37 @@ pub fn panel_mouse(
                         }
                     }
                 }
+                Btn::Tidy(Area::Bag) => {
+                    items::tidy(&mut inv.bag.s[HOT..]);
+                    // 說明欄、選單講的那一格已經換成別的東西了
+                    (inv.info, inv.menu) = (None, None);
+                }
+                Btn::Tidy(Area::Chest) => {
+                    if let Some(c) = chest_at.filter(|_| inv.reveal.is_none())
+                        && let Some(ch) = g.world.chest_mut(c[0], c[1], c[2])
+                    {
+                        items::tidy(ch);
+                        g.world.chest_changed(c[0], c[1], c[2]);
+                    }
+                }
+                Btn::Stash => {
+                    if let Some(c) = chest_at
+                        && let Some(ch) = g.world.chest_mut(c[0], c[1], c[2])
+                    {
+                        let old = inv.home.filter(|h| h.0 == c).map(|h| h.1);
+                        inv.home = Some((c, items::chest_home(&inv.bag, old)));
+                        let (n, short) = items::chest_stash(&mut inv.bag, ch);
+                        g.world.chest_changed(c[0], c[1], c[2]);
+                        inv.show_hint(
+                            match (n, short) {
+                                (_, true) => "箱子滿了,有些放不進去".to_string(),
+                                (0, _) => "背包裡沒有跟箱子一樣的東西".to_string(),
+                                _ => format!("收進去 {n} 個"),
+                            },
+                            1.5,
+                        );
+                    }
+                }
                 Btn::TakeAll | Btn::PutAll => {
                     if let Some(c) = chest_at {
                         let Game { world, .. } = &mut g;
@@ -1602,6 +1682,19 @@ pub fn panel_mouse(
         Some(Hit::Cat(hot, id)) => crate::creative::press(hot, id, &mut inv),
         Some(Hit::Talk(h)) => crate::talkui::press(h, &mut inv, &mut g, me.body.pos, &mut cursor, &mut exit),
         Some(Hit::Net(h)) => crate::netui::press(h, &mut inv, &mut g, &mut window),
+        Some(Hit::Trash) => {
+            let s = inv.trash;
+            if !s.is_empty() {
+                let left = inv.bag.give(s.id, s.n, s.g);
+                inv.trash.n = left;
+                if left > 0 {
+                    inv.show_hint("背包滿了,垃圾桶裡的拿不完", 1.5);
+                } else {
+                    inv.trash = Slot::EMPTY;
+                }
+                inv.dirty = true;
+            }
+        }
         Some(Hit::Eq(k)) => {
             if k == gear::LEFT && g.worn.s[k].id == 0 {
                 inv.show_hint(format!("把背包裡的燈籠拖到這裡,或按 {}", Act::Lamp.name()), 2.0);
