@@ -3,6 +3,7 @@
 pub mod arena;
 pub mod build;
 pub mod dungeon;
+pub mod marks;
 pub mod shrine;
 pub mod sites;
 pub mod treasure;

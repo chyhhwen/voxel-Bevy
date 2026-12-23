@@ -2622,6 +2622,9 @@ fn arrive(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, f: &Value, wi
         }
     }
     set_lists(g, f);
+    // 大地圖換成這個世界的,自己世界的先存好
+    g.atlas.save(&g.saves.dir);
+    g.atlas.load(&g.saves.dir, Some(g.terrain.0.seed));
     g.mining.at = None;
     inv.chest = None;
     me.body = crate::physics::Player::new(net.spawn);

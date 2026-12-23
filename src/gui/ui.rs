@@ -15,6 +15,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use crate::bind::Act;
 use crate::items::{self, Area, Bag, CHEST_SLOTS, HOT, Id, RECIPES, Slot};
 use crate::jobs::{self, JobHit, Page};
+use crate::petui::Named;
 use crate::sound::Snd;
 use crate::treasure::{self, Beat, Look, Reveal};
 use crate::{Game, Me, gear, theme};
@@ -92,8 +93,8 @@ pub struct Inv {
     pub page: Page,
     /// 重選派系:第一次按的時間(4 秒內再按一次才算)
     pub confirm_at: f32,
-    /// 寵物頁:正在改名字(哪隻、打到一半的字)
-    pub rename: Option<(u32, String)>,
+    /// 正在改名字(哪隻寵物、哪支旗子,打到一半的字)
+    pub rename: Option<(Named, String)>,
     /// 輸入法組到一半的字(注音),還不算打進去(typein)
     pub pre: String,
     /// 設定按鍵頁:正在等哪個動作的新按鍵、上面那行字(空的就寫說明)
@@ -170,6 +171,10 @@ impl Inv {
             notes: Vec::new(),
             portrait: Handle::default(),
         }
+    }
+    #[cfg(test)]
+    pub fn tick_clock(&mut self, dt: f32) {
+        self.clock += dt;
     }
     pub fn clock_now(&self) -> f32 {
         self.clock
@@ -271,6 +276,8 @@ pub enum Hit {
     Farm(crate::farmui::FarmHit),
     /// 寵物頁
     Pet(crate::petui::PetHit),
+    /// 大地圖下面那排
+    Map(crate::atlas::MapHit),
     /// 市集
     Shop(crate::market::ShopHit),
     /// 穿在身上的第幾格
@@ -980,6 +987,7 @@ fn draw_panel(
     font: &UiFont,
     g: &Game,
     eggs: &[crate::petui::EggRow],
+    me: [f32; 3],
 ) {
     let rpg = &g.rpg;
     commands.entity(root).despawn_children();
@@ -1016,6 +1024,7 @@ fn draw_panel(
                 (false, Page::Shop) => "市集",
                 (false, Page::Talk(_)) => "村民",
                 (false, Page::Shrine(_)) => "祠 · 傳送",
+                (false, Page::Map) => "大地圖",
                 (false, Page::Prog | Page::Menu | Page::Keys | Page::Net) if inv.paused => "選單 · 遊戲暫停中",
                 (false, Page::Prog | Page::Menu | Page::Keys | Page::Net) => "選單 · 連線中不會暫停",
             };
@@ -1028,6 +1037,7 @@ fn draw_panel(
                 match inv.page {
                     Page::Talk(i) => return crate::talkui::talk_panel(p, inv, g, i, font),
                     Page::Shrine(at) => return crate::shrine::panel(p, at, g, font),
+                    Page::Map => return crate::atlas::panel(p, inv, g, me, font),
                     Page::Prog => return crate::talkui::prog_panel(p, inv, g, font),
                     Page::Menu => return crate::talkui::menu_panel(p, g, font),
                     Page::Keys => return crate::bind::panel(p, inv, font),
@@ -1164,7 +1174,7 @@ fn draw_panel(
             TabCol,
         ))
         .with_children(|c| {
-            if inv.chest.is_none() && !matches!(inv.page, Page::Talk(_) | Page::Shrine(_)) {
+            if inv.chest.is_none() && !matches!(inv.page, Page::Talk(_) | Page::Shrine(_) | Page::Map) {
                 crate::farmui::tabs(c, inv, icons, font, rpg.job.is_some());
                 c.spawn((Node { width: px(30), height: px(1), margin: UiRect::axes(px(8), px(2)), ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.6))));
             }
@@ -1269,7 +1279,7 @@ pub fn keys(
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if inv.rename.is_some() {
-        return; // 正在改寵物的名字:鍵盤給名字用
+        return; // 正在改名字:鍵盤給名字用
     }
     // P:寵物頁
     if Act::Pets.hit(&keys) && !g.health.dead {
@@ -1278,6 +1288,14 @@ pub fn keys(
         } else {
             jobs::open_page(&mut inv, &mut cursor, Page::Pets);
             inv.chest = None;
+        }
+    }
+    // M:大地圖
+    if Act::Map.hit(&keys) && !g.health.dead {
+        if inv.open && inv.chest.is_none() && inv.page == Page::Map {
+            set_open(&mut inv, &mut cursor, false);
+        } else {
+            crate::atlas::open(&mut inv, &mut g, &me, &mut cursor);
         }
     }
     // X:燈籠拿到左手 / 收起來
@@ -1674,7 +1692,8 @@ pub fn panel_mouse(
         }
         Some(Hit::Job(h)) => jobs::press(h, &mut inv, &mut g, &me, &mut cursor),
         Some(Hit::Farm(h)) => crate::farmui::press(h, &mut inv),
-        Some(Hit::Pet(h)) => crate::petui::press(h, &mut inv, &mut g.pets.pen(), &mut window),
+        Some(Hit::Pet(h)) => crate::petui::press(h, &mut inv, &mut g.pets.pen(), &mut g.atlas, &mut window),
+        Some(Hit::Map(h)) => crate::atlas::press(h, &mut inv, &mut g, &me, &mut window),
         Some(Hit::Shop(h)) => {
             let season = g.season();
             crate::market::press(h, &mut inv, &mut g.wallet.coins, season);
@@ -1802,7 +1821,7 @@ pub fn draw(
             } else {
                 Vec::new()
             };
-            draw_panel(&mut commands, root_e, &inv, chest.as_ref(), &icons, &font, &g, &eggs);
+            draw_panel(&mut commands, root_e, &inv, chest.as_ref(), &icons, &font, &g, &eggs, me.body.pos);
         } else {
             commands.entity(root_e).despawn_children();
         }

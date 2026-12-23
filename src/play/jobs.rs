@@ -56,6 +56,8 @@ pub enum Page {
     Talk(usize),
     /// 祠的清單(對著哪一座祠打開的,shrine.rs)
     Shrine([i32; 3]),
+    /// 大地圖(atlas.rs)
+    Map,
     Prog,
     Menu,
     /// 設定按鍵(bind.rs),從設定頁進去

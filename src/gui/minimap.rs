@@ -1,6 +1,6 @@
-//! 右上角的圓形小地圖(外面一圈黃銅羅盤,標 N E S W):你身邊 64 × 64 格(按 M 放大成 128 × 128),北邊朝上,一格 3 個像素。
+//! 右上角的圓形小地圖(外面一圈黃銅羅盤,標 N E S W):你身邊 64 × 64 格,北邊朝上,一格 3 個像素。按 M 打開的大地圖在 atlas.rs。
 //! 地面顏色是那一格最上面方塊的材質平均色(草和葉子照季節、水越深越暗、耕地和作物看得出來),高的地方亮一點。
-//! 地面走一格只算新露出來的那一排,其他的每一幀輪流重算幾排(半秒一輪,看得到改過的地方);怪物(Boss 大一點、金色)、村民(❗ 黃、✓ 綠)、地城入口(紫)、看過的藏寶圖(紅叉叉,太遠就畫在羅盤上)、你的寵物(白)、村子的安全區(淡黃虛線)和你
+//! 地面走一格只算新露出來的那一排,其他的每一幀輪流重算幾排(半秒一輪,看得到改過的地方);怪物(Boss 大一點、金色)、村民(❗ 黃、✓ 綠)、地城入口(紫)、看過的藏寶圖(紅叉叉)和自己插的旗子(太遠就畫在羅盤上)、你的寵物(白)、村子的安全區(淡黃虛線)和你
 //! 每 0.1 秒畫上去。照網頁版 drawMini / mapColour / mapNpcs 移過來。
 
 use bevy::asset::RenderAssetUsages;
@@ -16,7 +16,9 @@ use crate::village::{NPCS, Now};
 use crate::world::{CH, Chunk, OUTSIDE, World, Y0, split};
 use crate::Me;
 
-const PX: usize = 3;
+/// 一格幾個像素、一邊幾格
+pub const PX: usize = 3;
+pub const SIZE: usize = 64;
 const MAP_GRASS: [[u8; 3]; 4] = [[109, 187, 74], [90, 168, 60], [184, 164, 68], [223, 230, 234]];
 
 #[derive(Component)]
@@ -27,7 +29,13 @@ pub struct Mini {
     img: Handle<Image>,
     ground: Ground,
     dots_t: f32,
-    pub big: bool,
+}
+
+impl Mini {
+    /// 每種方塊的平均色
+    pub fn cols(&self) -> &[[u8; 3]] {
+        &self.ground.cols
+    }
 }
 
 /// 地面:一格一個顏色
@@ -97,11 +105,11 @@ fn colours(pix: &[u8]) -> Vec<[u8; 3]> {
         .collect()
 }
 
-fn image(n: usize) -> Image {
+pub fn image(w: usize, h: usize) -> Image {
     let mut img = Image::new(
-        Extent3d { width: (n * PX) as u32, height: (n * PX) as u32, depth_or_array_layers: 1 },
+        Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
         TextureDimension::D2,
-        vec![0; n * PX * n * PX * 4],
+        vec![0; w * h * 4],
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     );
@@ -110,20 +118,20 @@ fn image(n: usize) -> Image {
 }
 
 pub fn setup(commands: &mut Commands, images: &mut Assets<Image>, pix: &[u8]) {
-    let img = images.add(image(64));
+    let img = images.add(image(SIZE * PX, SIZE * PX));
     commands.spawn((
         ImageNode::new(img.clone()),
         Node {
             position_type: PositionType::Absolute,
             right: px(10),
             top: px(10),
-            width: px(64 * PX),
-            height: px(64 * PX),
+            width: px(SIZE * PX),
+            height: px(SIZE * PX),
             ..default()
         },
         MiniNode,
     ));
-    commands.insert_resource(Mini { img, ground: Ground::new(colours(pix)), dots_t: 0.0, big: false });
+    commands.insert_resource(Mini { img, ground: Ground::new(colours(pix)), dots_t: 0.0 });
 }
 
 /// 一格最上面的方塊(玻璃看穿過去)
@@ -133,7 +141,7 @@ fn column_top(at: impl Fn(i32) -> u8) -> (i32, u8) {
 
 /// 地圖上一格的顏色。整直排都在同一個區塊,所以區塊只查一次:往下每看一格都問世界「這是哪個區塊」的話,
 /// 一張地圖要 5 毫秒,走路時每跨一格就掉一格畫面
-fn colour(world: &World, sea: usize, cols: &[[u8; 3]], x: i32, z: i32) -> [u8; 3] {
+pub fn colour(world: &World, sea: usize, cols: &[[u8; 3]], x: i32, z: i32) -> [u8; 3] {
     let (cp, lx, lz) = split(x, z);
     let Some(chunk) = world.chunks.get(&cp) else { return [26, 20, 16] };
     let at = |y: i32| if y < Y0 { OUTSIDE } else { chunk.blocks[Chunk::idx(lx, y, lz)] };
@@ -176,23 +184,154 @@ fn colour(world: &World, sea: usize, cols: &[[u8; 3]], x: i32, z: i32) -> [u8; 3
     c.map(|v| (v as f32 * k).min(255.0) as u8)
 }
 
-pub fn toggle(keys: Res<ButtonInput<KeyCode>>, inv: Res<Inv>, mut mini: ResMut<Mini>, mut node: Single<&mut Node, With<MiniNode>>) {
-    if crate::bind::Act::Map.hit(&keys) && inv.rename.is_none() {
-        mini.big = !mini.big;
-        let n = if mini.big { 128 } else { 64 };
-        node.width = px(n * PX);
-        node.height = px(n * PX);
+/// 畫記號的地方(小地圖和大地圖共用):一張 w × h 的圖,座標是像素
+pub struct Canvas<'a> {
+    pub px: &'a mut [u8],
+    pub w: usize,
+    pub h: usize,
+}
+
+/// 旗子:# 旗面、| 桿子、. 黑邊。桿子底下是那個地方
+const FLAG: [&[u8]; 14] = [b"...........", b".|########.", b".|#######. ", b".|######.  ", b".|#######. ", b".|########.", b".|.........", b".|.        ", b".|.        ", b".|.        ", b".|.        ", b".|.        ", b".|.        ", b"...        "];
+/// 鳥居:祠
+const TORII: [&[u8]; 9] = [b"#########", b"#########", b" ##   ## ", b"#########", b" ##   ## ", b" ##   ## ", b" ##   ## ", b" ##   ## ", b" ##   ## "];
+
+impl Canvas<'_> {
+    fn put(&mut self, x: f32, y: f32, c: [u8; 3]) {
+        if x >= 0.0 && y >= 0.0 && (x as usize) < self.w && (y as usize) < self.h {
+            let o = (y as usize * self.w + x as usize) * 4;
+            self.px[o..o + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
     }
-    // 面板開著時收起來(很寬的頁面,旁邊那排圓形按鈕會蓋到小地圖)
-    let d = if inv.open { Display::None } else { Display::Flex };
-    if node.display != d {
-        node.display = d;
+    fn disc(&mut self, at: Vec2, r: f32, c: [u8; 3], ring: Option<[u8; 3]>) {
+        let rr = r + if ring.is_some() { 1.5 } else { 0.0 };
+        for dy in -(rr.ceil() as i32)..=rr.ceil() as i32 {
+            for dx in -(rr.ceil() as i32)..=rr.ceil() as i32 {
+                let d = ((dx * dx + dy * dy) as f32).sqrt();
+                if d <= r {
+                    self.put(at.x + dx as f32, at.y + dy as f32, c);
+                } else if let Some(k) = ring
+                    && d <= rr
+                {
+                    self.put(at.x + dx as f32, at.y + dy as f32, k);
+                }
+            }
+        }
+    }
+    /// 有邊的方塊
+    fn square(&mut self, at: Vec2, r: i32, c: [u8; 3], edge: [u8; 3]) {
+        for dy in -r..=r {
+            for dx in -r..=r {
+                self.put(at.x + dx as f32, at.y + dy as f32, if dx.abs() == r || dy.abs() == r { edge } else { c });
+            }
+        }
+    }
+    /// 地城入口:紫框
+    pub fn dungeon(&mut self, at: Vec2) {
+        self.square(at, 4, [20, 18, 28], [185, 140, 255]);
+    }
+    /// 外面的村子:朱紅的小方塊
+    pub fn village(&mut self, at: Vec2) {
+        self.square(at, 3, [215, 80, 50], [60, 30, 20]);
+    }
+    /// Boss 祭壇:紅色的菱形,金邊
+    pub fn arena(&mut self, at: Vec2) {
+        for dy in -6i32..=6 {
+            for dx in -6i32..=6 {
+                let d = dx.abs() + dy.abs();
+                if d <= 6 {
+                    self.put(at.x + dx as f32, at.y + dy as f32, if d >= 5 { [255, 210, 90] } else { [200, 40, 40] });
+                }
+            }
+        }
+    }
+    /// 藏寶圖:紅色的叉叉,白邊
+    pub fn cross(&mut self, at: Vec2) {
+        for white in [true, false] {
+            for i in -5i32..=5 {
+                for (a, b) in [(i, i), (i, -i)] {
+                    let r = if white { 2i32 } else { 1 };
+                    for oy in -r..=r {
+                        for ox in -r..=r {
+                            if ox.abs() + oy.abs() <= r {
+                                self.put(at.x + (a + ox) as f32, at.y + (b + oy) as f32, if white { [255, 250, 240] } else { [214, 30, 24] });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    /// 自己插的旗子;on:選著的,白邊
+    pub fn flag(&mut self, at: Vec2, col: [u8; 3], on: bool) {
+        for (j, row) in FLAG.iter().enumerate() {
+            for (i, b) in row.iter().enumerate() {
+                let c = match b {
+                    b'#' => col,
+                    b'|' => if on { [20, 18, 28] } else { [250, 246, 236] },
+                    b'.' => if on { [255, 255, 255] } else { [20, 18, 28] },
+                    _ => continue,
+                };
+                self.put(at.x + i as f32 - 1.0, at.y + j as f32 - 12.0, c);
+            }
+        }
+    }
+    /// 祠:朱紅的小鳥居,白邊
+    pub fn shrine(&mut self, at: Vec2) {
+        for white in [true, false] {
+            for (j, row) in TORII.iter().enumerate() {
+                for (i, _) in row.iter().enumerate().filter(|x| *x.1 == b'#') {
+                    let (x, y) = (at.x + i as f32 - 4.0, at.y + j as f32 - 4.0);
+                    if white {
+                        for (ox, oy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+                            self.put(x + ox, y + oy, [255, 250, 240]);
+                        }
+                    } else {
+                        self.put(x, y, [214, 60, 36]);
+                    }
+                }
+            }
+        }
+    }
+    /// 你:朝看的方向的箭頭(網頁版 a = 0 朝 +z)
+    pub fn arrow(&mut self, at: Vec2, yaw: f32) {
+        let a = yaw + std::f32::consts::PI;
+        let (fx, fz) = (a.sin(), a.cos());
+        let (cx, cy) = (at.x, at.y);
+        let r = 7.0;
+        let tip = (cx + fx * r, cy + fz * r);
+        let (lx, ly) = (cx - fx * r * 0.6 - fz * r * 0.7, cy - fz * r * 0.6 + fx * r * 0.7);
+        let (rx, ry) = (cx - fx * r * 0.6 + fz * r * 0.7, cy - fz * r * 0.6 - fx * r * 0.7);
+        let inside = |x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32, ccx: f32, ccy: f32| {
+            let s = |px: f32, py: f32, qx: f32, qy: f32| (x - qx) * (py - qy) - (px - qx) * (y - qy);
+            let (d1, d2, d3) = (s(ax, ay, bx, by), s(bx, by, ccx, ccy), s(ccx, ccy, ax, ay));
+            !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
+        };
+        for dy in -9..=9 {
+            for dx in -9..=9 {
+                let (x, y) = (cx + dx as f32 + 0.5, cy + dy as f32 + 0.5);
+                let a1 = inside(x, y, tip.0, tip.1, lx, ly, cx, cy) || inside(x, y, tip.0, tip.1, cx, cy, rx, ry);
+                if a1 {
+                    self.put(x, y, [255, 255, 255]);
+                } else {
+                    let near = (-1..=1).any(|oy| (-1..=1).any(|ox| inside(x + ox as f32 * 1.5, y + oy as f32 * 1.5, tip.0, tip.1, lx, ly, cx, cy) || inside(x + ox as f32 * 1.5, y + oy as f32 * 1.5, tip.0, tip.1, cx, cy, rx, ry)));
+                    if near {
+                        self.put(x, y, [0, 0, 0]);
+                    }
+                }
+            }
+        }
     }
 }
 
-pub fn draw(time: Res<Time>, world: Res<World>, clock: Res<crate::Clock>, mobs: Query<&crate::mobs::Mob>, farm: Res<crate::farm::Farm>, pets: crate::pets::PetsRef, (story, terrain): (Res<crate::Story>, Res<crate::Terrain>), (npcs, folks): (crate::people::Folk, Res<crate::folk::Folks>), prog: Res<crate::prog::Prog>, quests: Res<crate::village::Quests>, inv: Res<Inv>, me: Single<&Me>, mut mini: ResMut<Mini>, mut images: ResMut<Assets<Image>>) {
+pub fn draw(time: Res<Time>, world: Res<World>, clock: Res<crate::Clock>, mobs: Query<&crate::mobs::Mob>, farm: Res<crate::farm::Farm>, pets: crate::pets::PetsRef, (story, terrain, atlas): (Res<crate::Story>, Res<crate::Terrain>, Res<crate::atlas::Atlas>), (npcs, folks): (crate::people::Folk, Res<crate::folk::Folks>), prog: Res<crate::prog::Prog>, quests: Res<crate::village::Quests>, inv: Res<Inv>, me: Single<&Me>, mut mini: ResMut<Mini>, mut images: ResMut<Assets<Image>>, mut node: Single<&mut Node, With<MiniNode>>) {
+    // 面板開著時收起來(很寬的頁面,旁邊那排圓形按鈕會蓋到小地圖)
+    let show = if inv.open { Display::None } else { Display::Flex };
+    if node.display != show {
+        node.display = show;
+    }
     let dt = time.delta_secs();
-    let n = if mini.big { 128 } else { 64 };
+    let n = SIZE;
     let p = me.body.pos;
     let (x0, z0) = (p[0].floor() as i32 - n as i32 / 2, p[2].floor() as i32 - n as i32 / 2);
     mini.dots_t -= dt;
@@ -205,9 +344,6 @@ pub fn draw(time: Res<Time>, world: Res<World>, clock: Res<crate::Clock>, mobs: 
     mini.dots_t = 0.1;
     let w = n * PX;
     let Some(mut img) = images.get_mut(&mini.img) else { return };
-    if img.width() as usize != w {
-        *img = image(n);
-    }
     let Some(data) = img.data.as_mut() else { return };
     for (k, c) in mini.ground.px.iter().enumerate() {
         let (cx, cz) = (k % n, k / n);
@@ -218,76 +354,34 @@ pub fn draw(time: Res<Time>, world: Res<World>, clock: Res<crate::Clock>, mobs: 
             }
         }
     }
-    let sx = |x: f32| (x - x0 as f32) * PX as f32;
-    let put = |data: &mut Vec<u8>, x: f32, y: f32, c: [u8; 3]| {
-        if x >= 0.0 && y >= 0.0 && (x as usize) < w && (y as usize) < w {
-            let o = ((y as usize) * w + x as usize) * 4;
-            data[o..o + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
-        }
-    };
-    let disc = |data: &mut Vec<u8>, x: f32, z: f32, r: f32, c: [u8; 3], ring: Option<[u8; 3]>| {
-        let (cx, cy) = (sx(x), (z - z0 as f32) * PX as f32);
-        let rr = r + if ring.is_some() { 1.5 } else { 0.0 };
-        for dy in -(rr.ceil() as i32)..=rr.ceil() as i32 {
-            for dx in -(rr.ceil() as i32)..=rr.ceil() as i32 {
-                let d = ((dx * dx + dy * dy) as f32).sqrt();
-                if d <= r {
-                    put(data, cx + dx as f32, cy + dy as f32, c);
-                } else if let Some(k) = ring
-                    && d <= rr
-                {
-                    put(data, cx + dx as f32, cy + dy as f32, k);
-                }
-            }
-        }
-    };
+    let mut cv = Canvas { px: data, w, h: w };
+    let dot = |x: f32, z: f32| Vec2::new((x - x0 as f32) * PX as f32, (z - z0 as f32) * PX as f32);
+    let mid = |x: i32, z: i32| dot(x as f32 + 0.5, z as f32 + 0.5);
     for d in &story.dungeons {
-        let (cx, cz) = (d.e[0] as f32 + 0.5, d.e[2] as f32 + 0.5);
-        for dz in -4..=4 {
-            for dx in -4..=4 {
-                let edge = dx * dx == 16 || dz * dz == 16;
-                put(data, sx(cx) + dx as f32, (cz - z0 as f32) * PX as f32 + dz as f32, if edge { [185, 140, 255] } else { [20, 18, 28] });
-            }
-        }
+        cv.dungeon(mid(d.e[0], d.e[2]));
     }
     // 村子的安全區:淡黃色的虛線,怪物進不來
     for c in &world.safe {
         for k in 0..150 {
             let a = k as f32 / 150.0 * std::f32::consts::TAU;
-            let (x, z) = (sx(c[0] + a.cos() * crate::mobs::SAFE_R), (c[1] + a.sin() * crate::mobs::SAFE_R - z0 as f32) * PX as f32);
+            let q = dot(c[0] + a.cos() * crate::mobs::SAFE_R, c[1] + a.sin() * crate::mobs::SAFE_R);
             for (dx, dz) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
-                put(data, x + dx, z + dz, [255, 236, 150]);
+                cv.put(q.x + dx, q.y + dz, [255, 236, 150]);
             }
         }
     }
-    // 外面的村子:朱紅的小方塊
     for v in &story.villages {
-        let (cx, cz) = (sx(v[0] as f32 + 0.5), (v[2] as f32 + 0.5 - z0 as f32) * PX as f32);
-        for dz in -3i32..=3 {
-            for dx in -3i32..=3 {
-                let edge = dx.abs() == 3 || dz.abs() == 3;
-                put(data, cx + dx as f32, cz + dz as f32, if edge { [60, 30, 20] } else { [215, 80, 50] });
-            }
-        }
+        cv.village(mid(v[0], v[2]));
     }
-    // Boss 祭壇:紅色的菱形,金邊
     for a in &story.arenas {
-        let (cx, cz) = (sx(a.a[0] as f32 + 0.5), (a.a[2] as f32 + 0.5 - z0 as f32) * PX as f32);
-        for dz in -6i32..=6 {
-            for dx in -6i32..=6 {
-                let d = dx.abs() + dz.abs();
-                if d <= 6 {
-                    put(data, cx + dx as f32, cz + dz as f32, if d >= 5 { [255, 210, 90] } else { [200, 40, 40] });
-                }
-            }
-        }
+        cv.arena(mid(a.a[0], a.a[2]));
     }
     for pt in pets.view().mine() {
-        disc(data, pt.x, pt.z, 2.0, [255, 255, 255], None);
+        cv.disc(dot(pt.x, pt.z), 2.0, [255, 255, 255], None);
     }
     for m in &mobs {
         let boss = m.kind().boss.is_some();
-        disc(data, m.x, m.z, if boss { 5.0 } else { 3.0 }, if boss { [255, 194, 58] } else { [255, 90, 60] }, boss.then_some([0, 0, 0]));
+        cv.disc(dot(m.x, m.z), if boss { 5.0 } else { 3.0 }, if boss { [255, 194, 58] } else { [255, 90, 60] }, boss.then_some([0, 0, 0]));
     }
     let (found, tk) = crate::people::now(&farm, &pets.st);
     let now = Now { day: clock.day, found: &found, peace: story.peace, reg: prog.reg, tamed_kinds: tk };
@@ -302,60 +396,22 @@ pub fn draw(time: Res<Time>, world: Res<World>, clock: Res<crate::Clock>, mobs: 
     for d in &folks.list {
         let Some(q) = crate::folk::who(seed, &story.homes, d.id) else { continue };
         let m = if inv.creative { ' ' } else { crate::folk::mark(&quests, &q, d.id, seed, clock.day, &found, &count) };
-        disc(data, d.p[0], d.p[2], 1.5, [20, 18, 28], Some(ring(m)));
+        cv.disc(dot(d.p[0], d.p[2]), 1.5, [20, 18, 28], Some(ring(m)));
     }
     for (i, s) in crate::people::spots(&story, &npcs).iter().enumerate().take(NPCS.len()) {
         let m = if inv.creative { ' ' } else { quests.mark(i, &now, &count) };
-        disc(data, s.x, s.z, 3.5, [20, 18, 28], Some(ring(m)));
+        cv.disc(dot(s.x, s.z), 3.5, [20, 18, 28], Some(ring(m)));
     }
-    // 你:朝看的方向的箭頭(網頁版 a = 0 朝 +z)
-    let a = me.yaw + std::f32::consts::PI;
-    let (fx, fz) = (a.sin(), a.cos());
-    let (cx, cy) = (sx(p[0]), (p[2] - z0 as f32) * PX as f32);
-    let r = 7.0;
-    let tip = (cx + fx * r, cy + fz * r);
-    let (lx, ly) = (cx - fx * r * 0.6 - fz * r * 0.7, cy - fz * r * 0.6 + fx * r * 0.7);
-    let (rx, ry) = (cx - fx * r * 0.6 + fz * r * 0.7, cy - fz * r * 0.6 - fx * r * 0.7);
-    let inside = |x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32, ccx: f32, ccy: f32| {
-        let s = |px: f32, py: f32, qx: f32, qy: f32| (x - qx) * (py - qy) - (px - qx) * (y - qy);
-        let (d1, d2, d3) = (s(ax, ay, bx, by), s(bx, by, ccx, ccy), s(ccx, ccy, ax, ay));
-        !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
-    };
-    for dy in -9..=9 {
-        for dx in -9..=9 {
-            let (x, y) = (cx + dx as f32 + 0.5, cy + dy as f32 + 0.5);
-            let a1 = inside(x, y, tip.0, tip.1, lx, ly, cx, cy) || inside(x, y, tip.0, tip.1, cx, cy, rx, ry);
-            if a1 {
-                put(data, x, y, [255, 255, 255]);
-            } else {
-                let near = (-1..=1).any(|oy| (-1..=1).any(|ox| inside(x + ox as f32 * 1.5, y + oy as f32 * 1.5, tip.0, tip.1, lx, ly, cx, cy) || inside(x + ox as f32 * 1.5, y + oy as f32 * 1.5, tip.0, tip.1, cx, cy, rx, ry)));
-                if near {
-                    put(data, x, y, [0, 0, 0]);
-                }
-            }
-        }
-    }
-    compass(data, w);
-    // 看過的藏寶圖:紅色的叉叉,白邊。太遠就畫在羅盤那一圈上,指出方向
-    let c = w as f32 / 2.0;
+    cv.arrow(dot(p[0], p[2]), me.yaw);
+    compass(cv.px, w);
+    // 看過的藏寶圖和自己插的旗子:太遠就畫在羅盤那一圈上,指出方向
+    let c = Vec2::splat(w as f32 / 2.0);
+    let edge = |x: i32, z: i32| c + ((Vec2::new(x as f32 + 0.5 - p[0], z as f32 + 0.5 - p[2])) * PX as f32).clamp_length_max(c.x - RING / 2.0);
     for [x, z] in crate::treasure::marks(&inv, p) {
-        let (dx, dy) = ((x as f32 + 0.5 - p[0]) * PX as f32, (z as f32 + 0.5 - p[2]) * PX as f32);
-        let k = ((c - RING / 2.0) / dx.hypot(dy).max(0.1)).min(1.0);
-        let (cx, cy) = (c + dx * k, c + dy * k);
-        for white in [true, false] {
-            for i in -5i32..=5 {
-                for (a, b) in [(i, i), (i, -i)] {
-                    let r = if white { 2 } else { 1 };
-                    for oy in -r..=r {
-                        for ox in -r..=r {
-                            if (ox as i32).abs() + (oy as i32).abs() <= r {
-                                put(data, cx + (a + ox) as f32, cy + (b + oy) as f32, if white { [255, 250, 240] } else { [214, 30, 24] });
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        cv.cross(edge(x, z));
+    }
+    for m in &atlas.marks {
+        cv.flag(edge(m.x, m.z), crate::marks::COLS[m.c], false);
     }
 }
 

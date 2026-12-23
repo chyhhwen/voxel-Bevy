@@ -3,6 +3,7 @@
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
+use crate::atlas::Atlas;
 use crate::farm::season_text;
 use crate::items;
 use crate::jobs::Page;
@@ -20,6 +21,13 @@ const BOSS_TAG: Color = Color::srgb(1.0, 0.8, 0.28);
 const PET_TAG_R: f32 = 9.0;
 pub const MOB_TAG_R: f32 = 16.0;
 pub const BOSS_TAG_R: f32 = 32.0;
+/// 正在改誰的名字:寵物的編號,或大地圖上第幾支旗子
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Named {
+    Pet(u32),
+    Mark(usize),
+}
+
 const OK: Color = Color::srgb(0.55, 0.9, 0.55);
 
 /// 寵物頁上按得到的東西
@@ -151,7 +159,7 @@ fn pet_row(p: &mut ChildSpawnerCommands, inv: &Inv, q: &pets::Pet, day: u32, ico
         c.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(2), flex_grow: 1.0, ..default() }).with_children(|x| {
             x.spawn(Node { column_gap: px(6), align_items: AlignItems::Center, ..default() }).with_children(|t| {
                 // 名字:點一下改名(正在改的顯示輸入中的字和游標)
-                let editing = inv.rename.as_ref().filter(|r| r.0 == q.id);
+                let editing = inv.rename.as_ref().filter(|r| r.0 == Named::Pet(q.id));
                 let (label, col) = match editing {
                     Some((_, s)) => (shown(s, &inv.pre), theme::GOLD),
                     None => (q.name.clone(), theme::INK),
@@ -198,10 +206,10 @@ fn pet_row(p: &mut ChildSpawnerCommands, inv: &Inv, q: &pets::Pet, day: u32, ico
 }
 
 /// 按下寵物頁上的東西
-pub fn press(h: PetHit, inv: &mut Inv, pets: &mut pets::Pen, window: &mut Window) {
+pub fn press(h: PetHit, inv: &mut Inv, pets: &mut pets::Pen, atlas: &mut Atlas, window: &mut Window) {
     inv.dirty = true;
     if !matches!(h, PetHit::Rename(_)) {
-        finish_rename(inv, pets, window, true);
+        finish_rename(inv, pets, atlas, window, true);
     }
     match h {
         PetHit::Mode(id) => {
@@ -237,25 +245,34 @@ pub fn press(h: PetHit, inv: &mut Inv, pets: &mut pets::Pen, window: &mut Window
             }
         }
         PetHit::Rename(id) => {
-            if inv.rename.as_ref().is_some_and(|r| r.0 == id) {
+            if inv.rename.as_ref().is_some_and(|r| r.0 == Named::Pet(id)) {
                 return;
             }
-            finish_rename(inv, pets, window, true);
+            finish_rename(inv, pets, atlas, window, true);
             if let Some(q) = pets.list.iter().find(|q| q.id == id) {
-                inv.rename = Some((id, q.name.clone()));
-                inv.pre.clear();
-                window.ime_enabled = true;
+                start_rename(inv, Named::Pet(id), q.name.clone(), window);
             }
         }
     }
 }
 
+/// 開始改名:s 是一開始就在那裡的字
+pub fn start_rename(inv: &mut Inv, who: Named, s: String, window: &mut Window) {
+    inv.rename = Some((who, s));
+    inv.pre.clear();
+    window.ime_enabled = true;
+}
+
 /// 改名結束:keep 就存起來(空的不算)
-pub fn finish_rename(inv: &mut Inv, pets: &mut pets::Pen, window: &mut Window, keep: bool) {
-    if let Some((id, s)) = inv.rename.take() {
-        if keep {
-            pets.rename(id, &s);
-            pets.ask(id, "name", &s);
+pub fn finish_rename(inv: &mut Inv, pets: &mut pets::Pen, atlas: &mut Atlas, window: &mut Window, keep: bool) {
+    if let Some((who, s)) = inv.rename.take() {
+        match who {
+            Named::Pet(id) if keep => {
+                pets.rename(id, &s);
+                pets.ask(id, "name", &s);
+            }
+            Named::Mark(k) if keep => crate::atlas::rename(atlas, k, &s),
+            _ => {}
         }
         window.ime_enabled = false;
         inv.pre.clear();
@@ -270,14 +287,19 @@ pub fn type_name(
     mut buttons: ResMut<ButtonInput<KeyCode>>,
     mut inv: ResMut<Inv>,
     mut pets: crate::pets::PetsMut,
+    mut atlas: ResMut<Atlas>,
     mut window: Single<&mut Window, With<PrimaryWindow>>,
 ) {
-    if inv.rename.is_none() {
-        input.clear();
-        return;
-    }
-    if !inv.open || inv.page != Page::Pets {
-        finish_rename(&mut inv, &mut pets.pen(), &mut window, true);
+    let (page, cap) = match inv.rename {
+        None => {
+            input.clear();
+            return;
+        }
+        Some((Named::Pet(_), _)) => (Page::Pets, 8),
+        Some((Named::Mark(_), _)) => (Page::Map, crate::marks::NAME),
+    };
+    if !inv.open || inv.page != page {
+        finish_rename(&mut inv, &mut pets.pen(), &mut atlas, &mut window, true);
         return;
     }
     // 打的字只給名字用:不然打 c 會切換創造模式、Esc 會連面板一起關
@@ -285,11 +307,11 @@ pub fn type_name(
     let inv = &mut *inv;
     let t = input.read(&mut inv.pre, || net.paste());
     if let Some((_, s)) = inv.rename.as_mut() {
-        t.apply(s, 8);
+        t.apply(s, cap);
     }
     inv.dirty |= t.changed();
     if let Some(keep) = t.done {
-        finish_rename(inv, &mut pets.pen(), &mut window, keep);
+        finish_rename(inv, &mut pets.pen(), &mut atlas, &mut window, keep);
     }
 }
 

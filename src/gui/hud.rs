@@ -10,7 +10,7 @@ pub(crate) fn hud(
     me: Single<(&Me, &Transform)>,
     inv: Res<Inv>,
     (mut params, mut buffers): (ResMut<VoxelParams>, ResMut<Assets<ShaderBuffer>>),
-    (mini, mut parts, mut spans): (Option<Res<crate::minimap::Mini>>, Query<(&Hud, &mut Text, &mut Node, Option<&Children>), Without<HudAim>>, Query<&mut TextSpan>),
+    (mut parts, mut spans): (Query<(&Hud, &mut Text, &mut Node, Option<&Children>), Without<HudAim>>, Query<&mut TextSpan>),
     mut aim: Single<(&mut Text, &mut Node), (With<HudAim>, Without<Hud>)>,
 ) {
     let (me, tf) = me.into_inner();
@@ -68,8 +68,7 @@ pub(crate) fn hud(
     if !buffs.is_empty() {
         extra = if extra.is_empty() { format!("料理效果:{buffs}") } else { format!("料理效果:{buffs}\n{extra}") };
     }
-    // 小地圖按 M 會放大,下面的字跟著往下
-    let map = if mini.is_some_and(|m| m.big) { 128.0 * 3.0 } else { 64.0 * 3.0 };
+    let map = (minimap::SIZE * minimap::PX) as f32;
     for (part, mut t, mut node, kids) in &mut parts {
         let (main, rest, show) = match *part {
             Hud::Coord => (coord.clone(), None, true),

@@ -530,6 +530,17 @@ pub(crate) fn screenshot_and_quit(
                     inv.page = jobs::Page::Shrine(at);
                 }
             }
+            // flags:插幾支旗子(近的、遠的);map:再打開大地圖
+            if want.split(',').any(|x| x == "flags" || x == "map") {
+                let p = me.body.pos.map(|v| v.floor() as i32);
+                for (dx, dz) in [(12, -14), (-90, 40), (60, 300)] {
+                    let r = g.terrain.0.region_at_world(p[0] + dx, p[2] + dz) as usize;
+                    marks::add(&mut g.atlas.marks, p[0] + dx, p[2] + dz, r);
+                }
+                if want.split(',').any(|x| x == "map") {
+                    atlas::open(&mut inv, &mut g, &me, &mut cursor);
+                }
+            }
             // gift:第一次跟村長說話(身世和見面禮);craft:合成分頁
             if want.split(',').any(|x| x == "gift") {
                 set_open_demo(&mut inv, &mut cursor);

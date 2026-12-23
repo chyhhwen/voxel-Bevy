@@ -22,11 +22,11 @@ mod voxel;
 use art::{cropart, icons, textures};
 use audio::{sfx, sound};
 use dev::demo;
-use gui::{bind, bossbar, farmui, hud, minimap, netui, petui, talkui, theme, title, typein, ui, view};
+use gui::{atlas, bind, bossbar, farmui, hud, minimap, netui, petui, talkui, theme, title, typein, ui, view};
 use item::{drops, dropview, gear, items, market, tools, wings};
 use mob::{folk, folkview, mobs, mobview, people, pets};
 use net::{mp, rtc};
-use place::{arena, build, dungeon, shrine, sites, treasure};
+use place::{arena, build, dungeon, marks, shrine, sites, treasure};
 use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
 use sky::{daynight, parade, weather};
 use storage::{crash, save, savegame, websave};
@@ -368,6 +368,7 @@ pub struct Game<'w, 's> {
     pub net: ResMut<'w, mp::Net>,
     pub sfx: ResMut<'w, sfx::Sfx>,
     pub view: ResMut<'w, view::View>,
+    pub atlas: ResMut<'w, atlas::Atlas>,
     /// 怪物和箭是實體;要一次改全部時用 herd() 借成一排
     pub mob_q: Query<'w, 's, &'static mut mobs::Mob>,
     pub arrow_q: Query<'w, 's, &'static mut mobs::Arrow>,
@@ -517,7 +518,7 @@ fn play() -> AppExit {
             (
                 // 主畫面和載入:進遊戲之前只有它、天空、區塊和村民在動,其他的都等進去了才跑
                 title::tick.run_if(not(playing)),
-                (netui::typing, grab_cursor, petui::type_name, bind::capture, ui::keys, ui::panel_mouse, view::drag, look).chain().run_if(playing),
+                (netui::typing, grab_cursor, petui::type_name, bind::capture, ui::keys, ui::panel_mouse, atlas::mouse, view::drag, look).chain().run_if(playing),
                 (stream_chunks, daynight::hand_lamps, clock).chain(),
                 (movement, interact, fish::tick, jobs::cast, combat_ui).chain().run_if(playing),
                 simulate,
@@ -530,8 +531,8 @@ fn play() -> AppExit {
                 (
                     wings::self_body,
                     wings::portrait,
-                    minimap::toggle,
                     minimap::draw,
+                    (atlas::record, atlas::draw).chain(),
                     jobs::draw_fx,
                     fx::draw_wards,
                     fish::draw,
@@ -728,6 +729,7 @@ fn setup(
     let homes = save::load_text(&dir, "homes.txt").map(|t| build::lots_from(&t)).unwrap_or_default();
     let sealed = save::load_text(&dir, "sealed.txt").map(|t| sites::cells_from(&t)).unwrap_or_default();
     let shrines = save::load_text(&dir, "shrines.txt").map(|t| shrine::from_text(&t)).unwrap_or_default();
+    atlas::setup(&mut commands, &mut images, &dir);
     commands.insert_resource(sites0);
     let prog = save::load_text(dir.parent().unwrap_or(&dir), "achievements.txt").map_or_else(prog::Prog::new, |t| prog::Prog::from_text(&t));
     let quests = save::load_text(&dir, "quests.txt").map(|t| village::Quests::from_text(&t)).unwrap_or_default();

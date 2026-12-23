@@ -280,8 +280,9 @@ pub(crate) fn save_all(g: &mut Game, me: &Me, inv: &Inv) {
     }
 }
 
-/// 跟著自己的東西:背包、錢、職業、裝備、創造模式、成就。在朋友的世界只存這些,自己的世界不動
-pub(crate) fn save_pockets(g: &Game, inv: &Inv) {
+/// 跟著自己的東西:背包、錢、職業、裝備、創造模式、成就、大地圖(朋友的世界另外一份)。在朋友的世界只存這些,自己的世界不動
+pub(crate) fn save_pockets(g: &mut Game, inv: &Inv) {
+    g.atlas.save(&g.saves.dir);
     let dir = &g.saves.dir;
     if g.rpg.job.is_some() {
         save::text_later(dir, "rpg.txt", g.rpg.to_text());

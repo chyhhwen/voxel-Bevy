@@ -18,7 +18,6 @@ pub const FOV_MIN: i32 = 30;
 pub const FOV_MAX: i32 = 100;
 pub const FOV_STEP: i32 = 5;
 /// 可視距離(區塊半徑)可以調到多近、多遠;沒調過是 crate::VIEW。
-/// 再近的話,小地圖放大時(半徑 64 格)邊邊會是空的
 pub const DIST_MIN: i32 = 5;
 pub const DIST_MAX: i32 = 12;
 

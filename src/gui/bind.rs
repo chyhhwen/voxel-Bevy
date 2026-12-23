@@ -57,7 +57,7 @@ pub const ACTS: [(Act, &str, &str, KeyCode); N] = [
     (Act::Bag, "bag", "背包", KeyCode::KeyI),
     (Act::Job, "job", "職業頁", KeyCode::KeyJ),
     (Act::Pets, "pets", "寵物頁", KeyCode::KeyP),
-    (Act::Map, "map", "放大小地圖", KeyCode::KeyM),
+    (Act::Map, "map", "大地圖", KeyCode::KeyM),
     (Act::Creative, "creative", "創造模式", KeyCode::KeyC),
     (Act::Time, "time", "時間快轉", KeyCode::KeyT),
 ];

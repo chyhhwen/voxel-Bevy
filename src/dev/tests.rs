@@ -2967,6 +2967,7 @@ fn ecs_world() -> bevy::ecs::world::World {
     w.insert_resource(Says::default());
     w.insert_resource(crate::mp::Net::default());
     w.insert_resource(crate::view::View::default());
+    w.init_resource::<crate::atlas::Atlas>();
     w.insert_resource(crate::farm::Farm::default());
     w.insert_resource(crate::pets::Pets::new(SEED));
     w.insert_resource(crate::fx::Fx::default());
@@ -5619,7 +5620,7 @@ fn ecs_panel_click_does_not_reach_the_world() {
         w.resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::KeyC)
     };
     assert!(press(&mut w, None));
-    assert!(!press(&mut w, Some((1, String::new()))));
+    assert!(!press(&mut w, Some((crate::petui::Named::Pet(1), String::new()))));
 
     // 垃圾桶:背包、箱子的東西拖過去就不見,點一下拿回最後丟的;再丟別的,前一樣就真的沒了
     w.resource_mut::<ButtonInput<KeyCode>>().reset_all();
@@ -5740,11 +5741,181 @@ fn ecs_typing_takes_ime_emoji_and_paste() {
     {
         let mut inv = w.resource_mut::<Inv>();
         inv.page = crate::jobs::Page::Pets;
-        inv.rename = Some((1, String::new()));
+        inv.rename = Some((crate::petui::Named::Pet(1), String::new()));
     }
     clip("小白🐶");
     run(&mut w, vec![commit("阿")], vec![ctrl(true), v(), ctrl(false)]);
-    assert_eq!(w.resource::<Inv>().rename, Some((1, "阿小白🐶".into())));
+    assert_eq!(w.resource::<Inv>().rename, Some((crate::petui::Named::Pet(1), "阿小白🐶".into())));
+
+    // 大地圖的旗子:Esc 不存、Enter 存;關掉大地圖就照打好的存
+    crate::marks::add(&mut w.resource_mut::<crate::atlas::Atlas>().marks, 5, 5, 1);
+    let mut name = |start: &str, typed: &str, k: Option<Key>, open| {
+        let mut inv = w.resource_mut::<Inv>();
+        (inv.page, inv.open) = (crate::jobs::Page::Map, true);
+        inv.rename = Some((crate::petui::Named::Mark(0), start.into()));
+        run(&mut w, vec![commit(typed)], k.into_iter().map(|k| key(KeyCode::F12, k, "", true)).collect());
+        w.resource_mut::<Inv>().open = open;
+        run(&mut w, vec![], vec![]);
+        assert!(w.resource::<Inv>().rename.is_none());
+        w.resource::<crate::atlas::Atlas>().marks[0].n.clone()
+    };
+    assert_eq!(name("", "鐵礦洞", Some(Key::Escape), true), "森林");
+    assert_eq!(name("", "", Some(Key::Enter), true), "森林", "什麼都沒打:名字不變");
+    assert_eq!(name("鐵", "礦洞", Some(Key::Enter), true), "鐵礦洞");
+    assert_eq!(name("", "一二三四五六七八九十一二三四五", None, false), "一二三四五六七八九十一二");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 旗子:名字、顏色、上限,存檔讀回來一樣,壞掉的行不管
+#[test]
+fn map_marks_names_and_limits() {
+    use crate::marks::{COLS, MAX, NAME, add, from_text, rename, to_text};
+    let mut l = Vec::new();
+    for (x, z, r) in [(-5, 7, 1), (-6, 7, 1), (90, -400, 4)] {
+        assert!(add(&mut l, x, z, r));
+    }
+    let show = |l: &[crate::marks::Mark]| l.iter().map(|m| (m.n.clone(), m.c)).collect::<Vec<_>>();
+    assert_eq!(show(&l), [("森林".into(), 0), ("森林 2".into(), 1), ("雪山".into(), 2)]);
+    l.remove(1);
+    add(&mut l, 1, 1, 1);
+    assert_eq!(show(&l)[2], ("森林 2".into(), 1), "刪掉的名字和顏色可以再用");
+    rename(&mut l, 0, " 鐵礦 \n洞 ");
+    rename(&mut l, 1, "  ");
+    rename(&mut l, 9, "沒有這個");
+    assert_eq!((l[0].n.as_str(), l[1].n.as_str()), ("鐵礦 洞", "雪山"));
+    while add(&mut l, 0, 0, 0) {}
+    assert_eq!(l.len(), MAX);
+    assert_eq!(from_text(&to_text(&l)), l);
+    let odd = from_text(&format!("壞掉\n1 2 99 甲\n1 2 -1 {}\n1 2 0\n1 2 0  \n4 5 0 a b c\n", "字".repeat(40)));
+    assert_eq!(odd.iter().map(|m| m.n.chars().count()).collect::<Vec<_>>(), [1, NAME, 5]);
+    assert!(odd.iter().all(|m| m.c < COLS.len()));
+}
+
+/// 大地圖:點哪裡旗子就插在哪裡、拖著看、滾輪對著滑鼠放大;看過的地方記得住;自己的世界和朋友的分開存
+#[test]
+fn ecs_atlas_flags_pan_zoom_and_files() {
+    use crate::atlas::{self, Atlas, MapHit, MapNode};
+    use crate::petui::Named;
+    use crate::ui::Inv;
+    use bevy::input::mouse::AccumulatedMouseScroll;
+    use bevy::prelude::*;
+    let (mut w, win) = title_world();
+    w.init_resource::<crate::gear::Worn>();
+    w.init_resource::<AccumulatedMouseScroll>();
+    w.init_resource::<crate::drops::Drops>();
+    w.init_resource::<crate::Mining>();
+    w.init_resource::<crate::mobs::Mobs>();
+    w.init_resource::<crate::Wallet>();
+    w.init_resource::<crate::prog::Prog>();
+    w.init_resource::<crate::village::Quests>();
+    w.init_resource::<crate::Tut>();
+    w.init_resource::<crate::folk::Folks>();
+    w.init_resource::<crate::Story>();
+    w.init_resource::<Assets<Image>>();
+    w.insert_resource(flat_world(1, 10));
+    let dir = temp_saves("atlas");
+    std::fs::create_dir_all(&dir).unwrap();
+    w.insert_resource(crate::Saves { dir: dir.clone(), ..Default::default() });
+    let img = {
+        let mut q = bevy::ecs::world::CommandQueue::default();
+        w.resource_scope(|w, mut images: Mut<Assets<Image>>| atlas::setup(&mut Commands::new(&mut q, w), &mut images, &dir));
+        q.apply(&mut w);
+        w.resource::<Assets<Image>>().ids().next().unwrap()
+    };
+    // 地圖 800 × 600 點(400 × 300 像素),正中間在畫面的 (500, 400);人站在 (8.5, 8.5)
+    w.spawn((ComputedNode { size: Vec2::new(800.0, 600.0), ..default() }, UiGlobalTransform::from_translation(Vec2::new(500.0, 400.0)), MapNode));
+    let sys = w.register_system(atlas::mouse);
+    let open = w.register_system(|mut inv: ResMut<Inv>, mut g: crate::Game, me: Single<&crate::Me>, mut c: Local<bevy::window::CursorOptions>| atlas::open(&mut inv, &mut g, &me, &mut c));
+    let hit = w.register_system(|h: In<MapHit>, mut inv: ResMut<Inv>, mut g: crate::Game, me: Single<&crate::Me>, mut win: Single<&mut Window>| atlas::press(*h, &mut inv, &mut g, &me, &mut win));
+    // 按在一個地方、拖到另一個地方放開
+    let drag = |w: &mut bevy::ecs::world::World, from: [f64; 2], to: [f64; 2]| {
+        for (p, down) in [(from, Some(true)), (to, None), (to, Some(false))] {
+            w.get_mut::<Window>(win).unwrap().set_physical_cursor_position(Some(p.into()));
+            let mut m = w.resource_mut::<ButtonInput<MouseButton>>();
+            m.clear();
+            match down {
+                Some(true) => m.press(MouseButton::Left),
+                Some(false) => m.release(MouseButton::Left),
+                None => {}
+            }
+            w.run_system(sys).unwrap();
+        }
+    };
+    let marks = |w: &bevy::ecs::world::World| w.resource::<Atlas>().marks.iter().map(|m| [m.x, m.z]).collect::<Vec<_>>();
+    drag(&mut w, [500.0, 400.0], [500.0, 400.0]);
+    assert!(marks(&w).is_empty(), "大地圖沒開:不管");
+    w.run_system(open).unwrap();
+    // 剛打開一個像素一格:往右 40 個像素、往上 20 個像素(一個像素 2 點)
+    drag(&mut w, [580.0, 360.0], [580.0, 360.0]);
+    assert_eq!(marks(&w), [[48, -12]]);
+    assert_eq!(w.resource::<Inv>().rename, Some((Named::Mark(0), String::new())), "接著打名字");
+    // 選著的時候點空地:只是放開。再點旗面:選起來,不會又插一支
+    drag(&mut w, [300.0, 300.0], [300.0, 300.0]);
+    assert_eq!((w.resource::<Atlas>().sel, w.resource::<Inv>().rename.is_none(), marks(&w).len()), (None, true, 1));
+    drag(&mut w, [588.0, 346.0], [588.0, 346.0]);
+    assert_eq!((w.resource::<Atlas>().sel, marks(&w).len()), (Some(0), 1));
+    drag(&mut w, [300.0, 300.0], [300.0, 300.0]);
+    // 拖 100 點 = 50 格,放開不算點;再點正中間插在拖過去的地方
+    drag(&mut w, [500.0, 400.0], [400.0, 400.0]);
+    assert_eq!(marks(&w).len(), 1);
+    drag(&mut w, [500.0, 400.0], [500.0, 400.0]);
+    assert_eq!(marks(&w)[1], [58, 8]);
+    w.run_system_with(hit, MapHit::Del).unwrap();
+    assert_eq!(marks(&w), [[48, -12]], "刪掉選著的那支");
+    // 拖到外面放開、在外面按下:都不會插
+    drag(&mut w, [500.0, 400.0], [990.0, 400.0]);
+    drag(&mut w, [20.0, 20.0], [20.0, 20.0]);
+    assert_eq!(marks(&w).len(), 1);
+    // 滾輪:滑鼠指著的地方不動
+    w.run_system_with(hit, MapHit::Home).unwrap();
+    for dy in [-1.0, -1.0, 1.0] {
+        w.get_mut::<Window>(win).unwrap().set_physical_cursor_position(Some([700.0, 200.0].into()));
+        w.resource_mut::<AccumulatedMouseScroll>().delta.y = dy;
+        w.resource_mut::<Inv>().tick_clock(1.0);
+        w.run_system(sys).unwrap();
+    }
+    w.resource_mut::<AccumulatedMouseScroll>().delta.y = 0.0;
+    drag(&mut w, [700.0, 200.0], [700.0, 200.0]);
+    assert_eq!(marks(&w)[1], [108, -92]);
+
+    // 記下看過的區塊,畫出來:中間有顏色、沒看過的是暗的;存檔讀回來一樣
+    let cols: Vec<[u8; 3]> = (0..=255u8).map(|b| [b, b.wrapping_mul(7), 255 - b]).collect();
+    let n = w.resource::<crate::World>().chunks.len();
+    w.resource_scope(|w, mut a: Mut<Atlas>| {
+        for cx in -3..=3 {
+            for cz in -3..=3 {
+                a.note(w.resource::<crate::World>(), 0, &cols, (cx, cz));
+            }
+        }
+        a.save(&dir);
+    });
+    crate::save::flush();
+    let text = std::fs::read_to_string(dir.join("map.txt")).unwrap();
+    assert_eq!(text.lines().count(), n);
+    w.run_system(open).unwrap();
+    let paint = w.register_system(atlas::draw);
+    let shot = |w: &mut bevy::ecs::world::World| {
+        w.run_system(paint).unwrap();
+        let i = w.resource::<Assets<Image>>().get(img).unwrap();
+        assert_eq!((i.width(), i.height()), (400, 300));
+        i.data.clone().unwrap()
+    };
+    let a = shot(&mut w);
+    let at = |v: &[u8], x: usize, y: usize| [v[(y * 400 + x) * 4], v[(y * 400 + x) * 4 + 1], v[(y * 400 + x) * 4 + 2]];
+    assert!(at(&a, 3, 3)[0] < 50 && at(&a, 209, 141) != at(&a, 3, 3));
+    // 進朋友的世界:旗子和看過的地方都是另外的,回來還在
+    let mut go = |friend: Option<u32>| {
+        let mut a = w.resource_mut::<Atlas>();
+        a.save(&dir);
+        a.load(&dir, friend);
+        w.run_system(open).unwrap();
+        (shot(&mut w), marks(&w).len())
+    };
+    let away = go(Some(7));
+    assert!(away.1 == 0 && at(&away.0, 209, 141)[0] < 50);
+    let back = go(None);
+    assert_eq!(back.1, 2);
+    assert_eq!(at(&back.0, 209, 141), at(&a, 209, 141));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
