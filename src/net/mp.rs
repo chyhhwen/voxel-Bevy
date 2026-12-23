@@ -1651,7 +1651,9 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
         "hoard" => {
             let (Some(p), Some(qp), b) = (cell(&m["p"]), qp, int(&m["b"])) else { return };
             let near = d2(qp, [p[0] as f32 + 0.5, p[1] as f32, p[2] as f32 + 0.5]) < 100.0;
-            if near && g.world.loaded(p[0], p[2]) && (Y0 + 1..CH).contains(&p[1]) && u8::try_from(b).is_ok_and(block::is_chest) && !crate::arena::locked(&g.story.arenas, p) {
+            // 那裡已經有箱子就不放,不然會蓋掉裡面的東西
+            let free = g.world.loaded(p[0], p[2]) && (Y0 + 1..CH).contains(&p[1]) && !block::is_chest(g.world.get(p[0], p[1], p[2]));
+            if near && free && u8::try_from(b).is_ok_and(block::is_chest) && !crate::arena::locked(&g.story.arenas, p) {
                 crate::treasure::bury(g, p, b as u8);
             }
         }

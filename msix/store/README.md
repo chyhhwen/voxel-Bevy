@@ -85,21 +85,21 @@ Last updated: December 20, 2026
 | 打人形的角色 | 有:房主打開「玩家互打」時,可以用刀打一起玩的人(預設關著)。村民打不到 |
 | 恐怖 | 有妖怪、幽靈和骷髏,方塊造型,沒有血腥畫面 |
 | 色情、裸露、粗話、菸酒、毒品 | 沒有 |
-| 賭博、抽獎、轉蛋 | 沒有。寵物蛋是撿到或寵物下的,不能用錢買 |
+| 賭博、抽獎、轉蛋 | 沒有。寵物蛋是撿到或寵物下的;寶箱要自己走過去找、自己挖,裡面的東西一件一件打開來看。都不能用錢買 |
 | 玩家之間能不能交流 | **可以**:同一個房間的人能打字聊天,看得到對方取的名字 |
 | 分享所在位置 | 沒有 |
 | 用錢買東西 | 沒有 |
 
 ## 5. Packages
 
-上傳 `target\msix\VOXEL_1.3.0.0_x64.msix`。Product identity 的值已經填好了。每次重新送審,版本號都要比上一次高。
+上傳 `target\msix\VOXEL_1.4.0.0_x64.msix`。Product identity 的值已經填好了。每次重新送審,版本號都要比上一次高。
 
 ## 6. Store listings(繁體中文)
 
 **Description**
 
 ```
-日本風的方塊世界。草原的春天開滿櫻花,森林裡是高高的杉木和竹林,再往外走還有砂丘、火山和雪山。你可以待在村子旁邊種田、養寵物,也可以出發去打妖怪,或是找朋友一起玩。
+日本風的方塊世界。草原的春天開滿櫻花,森林裡是高高的杉木和竹林,再往外走還有砂丘、火山和雪山。你可以待在村子旁邊種田、養寵物,也可以出發去打妖怪,或是找朋友一起玩。每個新世界的地圖都不一樣。
 
 【種田、做料理】
 32 種作物、37 道料理。翻土、播種、澆水、收成,不同的作物種在一起,還會雜交出新品種。
@@ -110,8 +110,16 @@ Last updated: December 20, 2026
 【釣魚】
 13 種魚,看季節、晚上、下雨出現,有幾種只有地底湖才釣得到。找水邊的漁夫幫忙,可以把釣竿一級一級升上去。
 
+【逛村子】
+散在世界各處的村子有人住。拉開門就能進屋,住戶白天出門、天黑回家,會跟你聊天、送你東西,也會請你幫忙。村子裡沒有怪物,累了就在這裡歇一晚。
+
 【打妖怪】
 從武士、弓手、陰陽師、式神使裡挑一個職業,一共 16 招技能。每個地區有自己的妖怪,還有一隻 Boss 等你拿召喚石去挑戰。
+
+每 7 天有一個晚上是百鬼夜行,妖怪特別多,掉的東西也特別好。不想打的話,待在村子裡,或睡到天亮就好。
+
+【尋寶】
+地城和釣魚會拿到藏寶圖。照著它說的方向走,往下挖,就挖得到寶箱。
 
 【往地底走】
 地面下有連成一片的洞穴、地底湖和少見的礦。沿著朱紅鳥居後面的坡道走到最深處,就是黃泉,Boss 餓者髑髏在那裡等你。
@@ -130,7 +138,7 @@ Last updated: December 20, 2026
 ・散在世界各處的地城、村子
 ・31 個成就
 ・用鋼琴演奏的音效
-・和平模式:不想打怪的時候,可以讓怪物不出現
+・難度可以選簡單、普通、困難;不想打怪的時候,還有怪物不出現的和平模式
 
 【玩之前請先知道】
 ・需要鍵盤和滑鼠,不支援手把和觸控。
@@ -140,15 +148,26 @@ Last updated: December 20, 2026
 ・沒有廣告,也沒有內購。
 ```
 
-**What's new in this version**:只寫商店上那一版之後的改動。商店上現在是 1.2.0,送 1.3.0 時貼這一段:
+**What's new in this version**:只寫商店上那一版之後的改動。這一段是 1.3.0 之後的,所以要等 1.3.0 上架了再送 1.4.0:
+
+```
+・每個新世界的地圖都不一樣了。主畫面多了「開新世界」,原本的世界會留在電腦裡。
+・村子有人住了:房子有拉門、家具和放著食物的箱子。住戶白天出門、天黑回家,可以聊天,每天會送你東西,或請你幫忙。
+・村子裡不會再有怪物。難度可以選簡單、普通、困難。
+・尋寶:地城和釣魚會拿到藏寶圖,照著走就挖得到寶箱。
+・百鬼夜行:每 7 天有一個晚上,妖怪特別多,掉的東西也特別好。待在村子裡,或睡到天亮,就不會碰上。
+・遊戲意外關掉時,會說明原因和可以怎麼辦。
+・以前的世界可以接著玩,地圖不變;已經去過的村子和地城也照舊。
+・連線時,兩邊都要更新到這一版。
+```
+
+要是 1.3.0 沒有上架就直接送 1.4.0,把 1.3.0 的也貼在後面:
 
 ```
 ・可以釣魚了:13 種魚、4 道魚料理,還有魚圖鑑。水邊多了一位漁夫,可以找他升級釣竿、買魚餌。
 ・世界往下加深 64 格:有連成一片的洞穴、地底湖,和只在深處的緋緋色金礦。以前的世界也能接著往下挖。
 ・地底多了三種妖怪,最深處是黃泉和新的 Boss「餓者髑髏」,村長的主線也多了一章。
 ・新裝備:冥骨套裝、冥府太刀、緋緋色金鎬和刀。
-・地底有水滴聲,離黃泉越近,低鳴越大聲。
-・挖過地底的世界,舊版不能再開。連線時,兩邊都要更新到這一版。
 ```
 
 **Product features**(一行一項)
@@ -163,9 +182,12 @@ Last updated: December 20, 2026
 6 級翅膀,越高級飛得越快、越高
 鳥居、枯山水庭園、民家、神社、五重塔五種建築藍圖
 四季和六種天氣
-散在世界各處的地城和村子
+每個新世界的地圖都不一樣
+散在世界各處的地城,和有人住的村子
+照著藏寶圖走,挖出寶箱
+每 7 天一次的百鬼夜行
 最多 8 人連線,傳邀請碼給朋友就能連上
-和平模式:怪物不出現,專心種田、蓋房子
+三種難度,還有怪物不出現的和平模式
 ```
 
 **Screenshots**(Desktop,照這個順序放;說明貼在每張圖的 Caption)
@@ -224,9 +246,11 @@ Win32 game written in Rust with the Bevy engine, packaged as MSIX, not UWP. Full
 **Notes for certification**
 
 ```
-VOXEL 櫻與妖怪 is a first-person voxel game. The interface is in Traditional Chinese. There is no account or sign-in. The game opens on a title screen: choose "進入遊戲" (or press Enter) to start, or "離開遊戲" to quit. If nearby terrain is still loading, a progress bar is shown and the game starts by itself when it is done. The first time, the game asks the player to pick one of four jobs.
+VOXEL 櫻與妖怪 is a first-person voxel game. The interface is in Traditional Chinese. There is no account or sign-in. The game opens on a title screen: choose "進入遊戲" (or press Enter) to start, "開新世界" (press twice) to start over on a new random map, or "離開遊戲" to quit. If nearby terrain is still loading, a progress bar is shown and the game starts by itself when it is done. The first time, the game asks the player to pick one of four jobs.
 
 Controls: the mouse is captured while playing; if it is free, click the window to capture it again. WASD to move, mouse to look, Space to jump, left-click to mine or attack, right-click or E to place, use or talk, I or Tab for the bag, Esc to release the mouse and open the menu (settings, achievements, multiplayer). These are the default keys; they can be changed in the settings page under "設定按鍵". "存檔並離開" in the settings page saves and quits.
+
+The game needs a graphics device with Direct3D 12 or Vulkan. Without one it shows a message in Chinese that explains this, and closes. Difficulty (簡單, 普通, 困難) and a peaceful mode without monsters are in the settings page.
 
 Multiplayer is optional and needs two computers. In the Esc menu open "連線" and choose "開房間"; the game copies an invite code to the clipboard, which the player sends to a friend outside the game. The friend chooses "貼上邀請碼" and sends back the reply code. There are no public rooms and no matchmaking. The game uses the network only for this: it asks a public STUN server (stun.l.google.com) for this computer's public address, then connects directly to the friend's computer.
 

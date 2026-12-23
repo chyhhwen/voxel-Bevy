@@ -19,8 +19,8 @@
 推一個 `v` 開頭的標籤就會自動打包(`.github/workflows/msix.yml`):
 
 ```
-git tag v1.3.0
-git push origin v1.3.0
+git tag v1.4.0
+git push origin v1.4.0
 ```
 
 也可以不用標籤:在 GitHub 的「Actions」頁選左邊的「打包 MSIX」,按「Run workflow」。
@@ -62,9 +62,9 @@ powershell -ExecutionPolicy Bypass -File msix\build.ps1
 
 ### 版本號
 
-自動用 `Cargo.toml` 的版本,後面補一個 `.0`(1.3.0 → 1.3.0.0)。商店的規定:
+自動用 `Cargo.toml` 的版本,後面補一個 `.0`(1.4.0 → 1.4.0.0)。商店的規定:
 
-- 第一段不能是 0(現在是 1.3.0)
+- 第一段不能是 0(現在是 1.4.0)
 - 第四段要是 0,留給商店用
 - 要比上一次送審的高,已經安裝的人才會收到更新
 
