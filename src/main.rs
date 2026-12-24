@@ -28,7 +28,7 @@ use mob::{folk, folkview, mobs, mobview, people, pets};
 use net::{mp, rtc};
 use place::{arena, build, decor, dungeon, marks, shrine, sites, square, treasure};
 use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
-use sky::{daynight, parade, weather};
+use sky::{daynight, festival, parade, weather};
 use storage::{crash, save, savegame, websave};
 use voxel::{block, chunks, edit, light, mesh, path, physics, terrain, ward, world};
 
@@ -533,7 +533,7 @@ fn play() -> AppExit {
                 (ui::draw, ui::left_hand, hud, bossbar::update, dropview::place, mobview::place, mobview::dying).chain().run_if(playing),
                 mobview::sun_light,
                 petui::name_tags.run_if(playing),
-                (people::draw, folkview::draw, decor::draw).chain(),
+                (people::draw, folkview::draw, decor::draw, decor::fireworks.run_if(playing)).chain(),
                 (
                     wings::self_body,
                     wings::portrait,
@@ -556,6 +556,7 @@ fn play() -> AppExit {
         .add_systems(Update, sites::tick.after(stream_chunks).before(simulate))
         .add_systems(Update, sites::zones.after(stream_chunks).before(movement).run_if(playing))
         .add_systems(Update, parade::tick.after(clock).before(movement).run_if(playing))
+        .add_systems(Update, festival::tick.after(clock).before(ui::draw).run_if(playing))
         .add_systems(Update, treasure::tick.after(interact).before(ui::draw).run_if(playing))
         .add_systems(Update, (shrine::tick, shrine::land).chain().after(stream_chunks).before(movement))
         .add_systems(Update, (drop_file, savegame::warn_saves).before(ui::draw))

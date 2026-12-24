@@ -3,7 +3,7 @@
 //! 燈籠串、旗子這些不是方塊的擺設(decor.rs)照它畫。以前蓋的村子沒有這一筆。
 
 use crate::block::*;
-use crate::build::{self, GARDEN, HALL, HOUSE, Lot, TOWER};
+use crate::build::{self, GARDEN, HALL, HOUSE, Lot, STALL, TOWER};
 use crate::terrain::WATER_LVL;
 use crate::world::{CH, World};
 
@@ -108,6 +108,8 @@ pub fn build(w: &mut World, ox: i32, oz: i32, k: usize, tower: bool, top: u8, se
     let mut lots = vec![sq.lot(HALL, 0, -13, 2)];
     lots.push(if tower { sq.lot(TOWER, 13, -2, 3) } else { sq.lot(GARDEN, 15, -2, 3) });
     lots.extend([sq.lot(HOUSE, -13, -2, 1), sq.lot(HOUSE, 8, 17, 3), sq.lot(HOUSE, -8, 17, 1), sq.lot(HOUSE, -13, -20, 1)]);
+    // 大街兩邊四個攤位:第幾個攤位的老闆住第幾間民家(folk.rs 靠這個順序)
+    lots.extend([sq.lot(STALL, 4, 12, 3), sq.lot(STALL, -4, 12, 1), sq.lot(STALL, 4, 22, 3), sq.lot(STALL, -4, 22, 1)]);
     for l in &lots {
         build::raise(w, l, seed);
     }

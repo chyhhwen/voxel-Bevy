@@ -97,6 +97,7 @@ fn talk_of(g: &Game, inv: &Inv, i: usize) -> (String, Vec<village::Card>) {
         let mood = match (g.clock.parade, folk::mood(g.folks.get(id).is_some_and(|d| d.sit), g.clock.tod)) {
             (crate::parade::Parade::Now, _) => folk::Mood::Parade,
             (crate::parade::Parade::Tonight, folk::Mood::Out) => folk::Mood::Omen,
+            (_, folk::Mood::Out) if crate::festival::of(g.clock.day) => folk::Mood::Fest,
             (_, m) => m,
         };
         return folk::talk(&g.quests, &q, id, seed, g.clock.day, g.folks.talks, mood, inv.creative, g.rpg.job.is_some(), &folk::found(&g.farm), &|it| inv.bag.count(it));

@@ -23,7 +23,7 @@ struct Voxel {
 };
 
 struct Village {
-    tint: vec4<f32>, // 薄膜的顏色;w 擺設那格火把加的亮度
+    tint: vec4<f32>, // 薄膜的顏色;擺設的 x 是還剩幾成(煙火慢慢散掉);w 擺設那格火把加的亮度
     dome: vec4<f32>, // 薄膜:xyz 村子中間的地面,w 半徑(0 = 這是擺設)
 };
 
@@ -93,6 +93,10 @@ fn fragment(in: In) -> @location(0) vec4<f32> {
     let wp = in.world_position.xyz;
     if (v.dome.w > 0.0) {
         return membrane(wp, in.world_normal);
+    }
+    // 煙火快散了:一點一點不見
+    if (v.tint.x < 1.0 && fract(sin(dot(floor(in.frag.xy), vec2<f32>(12.9898, 78.233))) * 43758.5453) > v.tint.x) {
+        discard;
     }
     let n = normalize(in.world_normal);
     let day = u.hor.w;

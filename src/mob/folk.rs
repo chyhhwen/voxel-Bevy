@@ -1,4 +1,4 @@
-//! 村子裡的住戶:民家住著婆婆、木匠和小孩,神社有巫女,五重塔有僧人。白天出門在村子裡走動,
+//! 村子裡的住戶:民家住著婆婆、木匠、小孩和擺攤的老闆,神社有巫女,五重塔有僧人。白天出門在村子裡走動,
 //! 傍晚(或下雨)走回家、開門進去、把門關上,坐在被褥上睡覺。每天有的送你東西、有的拜託你帶東西來、有的只聊天。
 //!
 //! 誰住哪一棟、叫什麼、今天有什麼事,全部照房子的清單(Story.homes)和地圖的種子算:不用存,客人那邊算出來也一樣。
@@ -8,7 +8,7 @@
 use bevy::prelude::*;
 
 use crate::block::*;
-use crate::build::{self, HALL, HOUSE, Lot, TOWER};
+use crate::build::{self, HALL, HOUSE, Lot, STALL, TOWER};
 use crate::farm::{CROP_ITEM0, CROPS, DISH0, SEED0};
 use crate::items::{self, Id};
 use crate::mobs::{Eye, in_sight};
@@ -33,6 +33,8 @@ pub enum Job {
     Kid,
     Miko,
     Monk,
+    /// 擺攤的:白天站在攤位後面
+    Vendor,
 }
 
 /// 一個住戶是誰:工作、名字、樣子(people.rs 的 look 和衣服顏色)、身高
@@ -50,6 +52,7 @@ const CARPENTER: [&str; 6] = ["木匠源太", "木匠平助", "木匠政吉", "�
 const BOY: [&str; 6] = ["小太郎", "阿吉", "小健", "寅吉", "阿松", "小虎"];
 const GIRL: [&str; 6] = ["小鈴", "小春", "阿花", "小夜", "小楓", "小菊"];
 const MIKO: [&str; 6] = ["巫女千代", "巫女紗夜", "巫女琴音", "巫女美月", "巫女伊織", "巫女初音"];
+const VENDOR: [&str; 6] = ["攤主阿福", "攤主金助", "攤主小梅", "攤主文吉", "攤主阿常", "攤主小滿"];
 const MONK: [&str; 6] = ["僧人了然", "僧人海空", "僧人慧心", "僧人玄水", "僧人無塵", "僧人淨雲"];
 
 fn hash(a: u32, b: u32) -> u32 {
@@ -68,6 +71,13 @@ fn hash_lot(seed: u32, l: &Lot) -> u32 {
 pub fn who(seed: u32, homes: &[Lot], id: usize) -> Option<Who> {
     let (h, s) = (id / 2, id % 2);
     let lot = homes.get(h)?;
+    if lot.k == STALL {
+        // 同一個村子的四個攤位連著排,名字也連著
+        let i = homes[..h].iter().rev().take_while(|l| l.k == STALL).count();
+        let n = (hash_lot(seed, &homes[h - i]) >> 3) as usize + i;
+        abode(homes, h)?;
+        return (s == 0).then(|| Who { job: Job::Vendor, n: VENDOR[n % 6], look: 11, col: n % 3, size: 1.0 });
+    }
     if s >= build::rooms(lot.k)?.beds.len() {
         return None;
     }
@@ -104,6 +114,15 @@ fn dweller(seed: u32, homes: &[Lot], h: usize, s: usize, n: usize) -> Option<Who
     })
 }
 
+/// 第 h 棟的人晚上回哪一棟:攤位的老闆住前面第四棟的民家(square::build 的順序),其他人就是那一棟
+fn abode(homes: &[Lot], h: usize) -> Option<Lot> {
+    let lot = *homes.get(h)?;
+    if lot.k != STALL {
+        return Some(lot);
+    }
+    h.checked_sub(4).map(|k| homes[k]).filter(|l| l.k == HOUSE)
+}
+
 /// 走多快(格/秒)
 fn speed(j: Job) -> f32 {
     match j {
@@ -112,6 +131,7 @@ fn speed(j: Job) -> f32 {
         Job::Kid => 3.0,
         Job::Miko => 1.7,
         Job::Monk => 1.5,
+        Job::Vendor => 1.8,
     }
 }
 
@@ -120,10 +140,11 @@ pub fn bedtime(tod: f32) -> bool {
     !(0.24..0.875).contains(&tod)
 }
 
-/// 現在該在家嗎:天黑到天亮(每個人差一點點,不會同時出門),或外面在下雨
-pub fn home_time(id: usize, tod: f32, wet: bool) -> bool {
+/// 現在該在家嗎:天黑到天亮(每個人差一點點,不會同時出門),或外面在下雨。fest:今晚有祭典,逛到散場才回家
+pub fn home_time(id: usize, tod: f32, wet: bool, fest: bool) -> bool {
     let off = (hash(id as u32, 77) % 100) as f32 / 100.0 * 0.03 - 0.015;
-    wet || !(0.265 + off..0.745 + off).contains(&tod)
+    let late = if fest { crate::festival::TO } else { 0.745 };
+    wet || !(0.265 + off..late + off).contains(&tod)
 }
 
 #[derive(Clone, Debug)]
@@ -166,6 +187,8 @@ pub struct Town<'a> {
     /// 村子的廣場:白天大家多半在這裡和大街上
     pub squares: &'a [Square],
     pub tod: f32,
+    /// 今晚有祭典
+    pub fest: bool,
     /// 那裡在下雨嗎
     pub wet: &'a dyn Fn(i32, i32) -> bool,
     /// 大家的腳(自己和一起玩的人)
@@ -224,9 +247,27 @@ fn way(w: &World, lot: &Lot) -> Option<([i32; 3], [i32; 3], [i32; 3])> {
     let open = (0..2).all(|k| is_door(w.get(door[0], door[1] + k, door[2])) || !solid(w.get(door[0], door[1] + k, door[2])));
     (open && path::stand(w, inner[0], inner[1], inner[2])).then_some((door, inner, porch))
 }
-fn bed(lot: &Lot, id: usize) -> [i32; 3] {
-    let b = build::rooms(lot.k).map_or([0; 3], |r| r.beds[(id % 2).min(r.beds.len() - 1)]);
-    lot.at(b[0], b[1], b[2])
+/// 住戶 id 的被褥在哪一格
+fn bed(homes: &[Lot], id: usize) -> Option<[i32; 3]> {
+    let lot = abode(homes, id / 2)?;
+    let s = if homes[id / 2].k == STALL { 2 } else { id % 2 };
+    let b = *build::rooms(lot.k)?.beds.get(s)?;
+    Some(lot.at(b[0], b[1], b[2]))
+}
+/// 攤位後面老闆站的那格,和他面對的方向(大街)
+fn behind(l: &Lot) -> ([i32; 3], f32) {
+    let (c, f) = (l.at(1, 0, 1), l.at(1, 0, 0));
+    (c, ((f[0] - c[0]) as f32).atan2((f[2] - c[2]) as f32))
+}
+
+/// 這一格是不是哪個攤位的檯子:回傳老闆的編號
+pub fn stall_at(homes: &[Lot], c: [i32; 3]) -> Option<usize> {
+    homes.iter().position(|l| l.k == STALL && (0..3).any(|x| l.at(x, 0, 0) == c)).map(|h| h * 2)
+}
+/// 老闆站在攤位後面嗎(不在就不能買賣)
+pub fn minding(folks: &Folks, homes: &[Lot], id: usize) -> bool {
+    let Some(l) = homes.get(id / 2) else { return false };
+    folks.get(id).is_some_and(|d| flat(d.p, mid(behind(l).0)) < 3.0)
 }
 
 impl Folks {
@@ -300,11 +341,13 @@ impl Folks {
     fn roll(&mut self, w: &World, t: &Town) {
         let near = |l: &Lot, r: f32| t.people.iter().any(|p| (p[0] - l.x as f32).hypot(p[2] - l.z as f32) < r);
         self.list.retain(|d| t.homes.get(d.id / 2).is_some_and(|l| near(l, FAR) && w.loaded(l.x, l.z)));
-        for (h, l) in t.homes.iter().enumerate().filter(|(_, l)| build::rooms(l.k).is_some() && near(l, NEAR)) {
+        // 一個都還沒有 = 剛走進來、剛開遊戲:直接站在外面,不用管有沒有人看到
+        let fresh = self.list.is_empty();
+        for h in (0..t.homes.len()).filter(|&h| near(&t.homes[h], NEAR)) {
             for id in h * 2..h * 2 + 2 {
                 if who(t.seed, t.homes, id).is_some()
                     && self.get(id).is_none()
-                    && let Some(d) = self.place(w, t, l, id)
+                    && let Some(d) = self.place(w, t, id, fresh)
                 {
                     self.list.push(d);
                 }
@@ -313,17 +356,18 @@ impl Folks {
     }
 
     /// 剛出現的人在哪:該在家就在被褥上,白天多半已經在外面(不在誰眼前冒出來)
-    fn place(&mut self, w: &World, t: &Town, l: &Lot, id: usize) -> Option<Dweller> {
-        let b = bed(l, id);
+    fn place(&mut self, w: &World, t: &Town, id: usize, fresh: bool) -> Option<Dweller> {
+        let b = bed(t.homes, id)?;
+        let l = &abode(t.homes, id / 2)?;
         let loaded = |c: [i32; 3]| w.loaded(c[0], c[2]);
         if !loaded(b) {
             return None;
         }
-        let home = home_time(id, t.tod, (t.wet)(l.x, l.z));
-        if !home && self.rnd() < 0.65 {
+        let home = home_time(id, t.tod, (t.wet)(l.x, l.z), t.fest);
+        if !home && (self.rnd() < 0.65 || t.homes[id / 2].k == STALL) {
             for _ in 0..12 {
                 if let Some(c) = self.stroll(w, t, id)
-                    && !in_sight(w, t.eyes, mid(c))
+                    && (fresh || !in_sight(w, t.eyes, mid(c)))
                 {
                     let mut d = Dweller::new(id, mid(c), self.rnd() * 6.28);
                     d.wait = self.rnd() * 6.0;
@@ -339,7 +383,7 @@ impl Folks {
         d.inside = c.is_some();
         d.wait = if home { 0.0 } else { self.rnd() * 25.0 };
         if home && c == Some(b) {
-            sit(w, &mut d, l, who(t.seed, t.homes, id)?.size);
+            sit(w, &mut d, l, b, who(t.seed, t.homes, id)?.size);
         }
         Some(d)
     }
@@ -349,9 +393,9 @@ impl Folks {
         let j = who(t.seed, t.homes, id)?.job;
         let me = t.homes[id / 2];
         // 一半以上的時候去廣場和大街
-        let sq = t.squares.iter().find(|s| (s.x - me.x).abs().max((s.z - me.z).abs()) < 60);
+        let sq = t.squares.iter().filter(|_| j != Job::Vendor).find(|s| (s.x - me.x).abs().max((s.z - me.z).abs()) < 60);
         if let Some(q) = sq
-            && self.rnd() < if j == Job::Miko { 0.35 } else { 0.6 }
+            && self.rnd() < if t.fest && t.tod > 0.7 { 0.9 } else if j == Job::Miko { 0.35 } else { 0.6 }
         {
             let (r1, r2) = (self.rnd(), self.rnd());
             let [x, z] = if r1 < 0.6 {
@@ -372,6 +416,10 @@ impl Folks {
         let (c, r) = match j {
             Job::Granny => (front(&me, 5), 7.0),
             Job::Miko => (front(&me, 5), 10.0),
+            Job::Vendor => {
+                let c = behind(&me).0;
+                return path::stand(w, c[0], c[1], c[2]).then_some(c);
+            }
             Job::Carpenter => (any(&town)?, 6.0),
             Job::Monk => (any(&town.iter().copied().filter(|l| l.k != HOUSE).collect::<Vec<_>>())?, 7.0),
             // 小孩:一半的時候跑去找另一個小孩
@@ -387,13 +435,14 @@ impl Folks {
 
     fn step(&mut self, w: &mut World, t: &Town, i: usize, h: f32, find: &mut bool, doors: &mut Vec<[i32; 3]>) {
         let id = self.list[i].id;
-        let (Some(q), Some(lot)) = (who(t.seed, t.homes, id), t.homes.get(id / 2).copied()) else { return };
+        let (Some(q), Some(lot)) = (who(t.seed, t.homes, id), abode(t.homes, id / 2)) else { return };
+        let Some(bed) = bed(t.homes, id) else { return };
         let c0 = cell(self.list[i].p);
         if !w.loaded(c0[0], c0[2]) {
             return;
         }
         let wet = (t.wet)(lot.x, lot.z);
-        let home = home_time(id, t.tod, wet);
+        let home = home_time(id, t.tod, wet, t.fest);
         let d = &mut self.list[i];
         d.amp -= d.amp * (h * 8.0).min(1.0);
         // 有人在旁邊(或正在說話):停下來。站在門口的時候不停,免得擋住門
@@ -419,6 +468,19 @@ impl Folks {
             return;
         }
         d.wait -= h;
+        // 待在原地的(睡覺、顧攤位)不用找路,別佔掉這一步的機會
+        if d.sit && home {
+            return;
+        }
+        if q.job == Job::Vendor && !home && !d.sit {
+            let (c, a) = behind(&t.homes[id / 2]);
+            if cell(d.p) == c {
+                if close.is_none() {
+                    turn(d, a, h);
+                }
+                return;
+            }
+        }
         if d.wait > 0.0 || !*find {
             return;
         }
@@ -426,13 +488,9 @@ impl Folks {
         *find = false;
         let way = way(w, &lot);
         if d.sit {
-            if home {
-                d.wait = 1.0;
-                return;
-            }
             // 起床:從被褥上站起來
             d.sit = false;
-            d.p = mid(bed(&lot, id));
+            d.p = mid(bed);
             d.wait = 1.5;
             return;
         }
@@ -456,7 +514,7 @@ impl Folks {
         };
         // 現在要走到哪一格;到了要不要過門
         let (goal, cross) = match (home, d.inside) {
-            (true, true) => (bed(&lot, id), None),
+            (true, true) => (bed, None),
             (true, false) => (porch, Some(inner)),
             (false, true) => (inner, Some(porch)),
             (false, false) => {
@@ -482,7 +540,7 @@ impl Folks {
                     d.door = Some(door);
                     d.path = vec![[door[0], door[1], door[2]], to];
                 }
-                None => sit(w, d, &lot, q.size),
+                None => sit(w, d, &lot, bed, q.size),
             }
             return;
         }
@@ -507,22 +565,21 @@ impl Folks {
     /// 走不回去:兩邊都沒人看到的時候,直接出現在家裡
     fn back_home(&mut self, w: &World, t: &Town, i: usize, lot: &Lot) {
         let id = self.list[i].id;
-        let b = bed(lot, id);
+        let Some(b) = bed(t.homes, id) else { return };
         if in_sight(w, t.eyes, self.list[i].p) || in_sight(w, t.eyes, mid(b)) || !path::stand(w, b[0], b[1], b[2]) {
             return;
         }
         let mut d = Dweller::new(id, mid(b), 0.0);
         d.inside = true;
-        if home_time(id, t.tod, (t.wet)(lot.x, lot.z)) {
-            sit(w, &mut d, lot, who(t.seed, t.homes, id).map_or(1.0, |q| q.size));
+        if home_time(id, t.tod, (t.wet)(lot.x, lot.z), t.fest) {
+            sit(w, &mut d, lot, b, who(t.seed, t.homes, id).map_or(1.0, |q| q.size));
         }
         self.list[i] = d;
     }
 }
 
 /// 坐到被褥上:臉朝屋子中間,腳伸直(people.rs 畫成坐著)
-fn sit(w: &World, d: &mut Dweller, lot: &Lot, size: f32) {
-    let b = bed(lot, d.id);
+fn sit(w: &World, d: &mut Dweller, lot: &Lot, b: [i32; 3], size: f32) {
     let low = w.get(b[0], b[1], b[2]) == BED;
     // 坐著時屁股在 0.6 高,被褥高 9/16
     d.p = [b[0] as f32 + 0.5, b[1] as f32 + if low { 0.5625 } else { 0.0 } - 0.6 * size, b[2] as f32 + 0.5];
@@ -626,7 +683,7 @@ pub fn deal(j: Job, id: usize, seed: u32, day: u32, first: bool, found: &[usize]
     let r = (h >> 8) as usize;
     let food = DISH0 + FOOD[r % FOOD.len()] as Id;
     let seeds = SEED0 + (r % 8) as Id;
-    if first || h % 4 == 0 {
+    if j != Job::Vendor && (first || h % 4 == 0) {
         return match j {
             Job::Granny => Deal::Gift(food, 1, "剛做好的,帶著路上吃。"),
             Job::Carpenter if r % 2 == 0 => Deal::Gift(PLANK as Id, 8, "這些是多的材料,你拿去用。"),
@@ -638,9 +695,10 @@ pub fn deal(j: Job, id: usize, seed: u32, day: u32, first: bool, found: &[usize]
             // 卷軸只有第一次見面給
             Job::Monk if first => Deal::Gift(items::SCROLL, 1, "相逢就是有緣,這卷給你。"),
             Job::Monk => Deal::Gift(DISH0 + 2, 1, "寺裡只有白飯,別嫌棄。"),
+            Job::Vendor => Deal::Chat,
         };
     }
-    if h % 4 == 3 {
+    if h % 4 == 3 || j == Job::Vendor {
         return Deal::Chat;
     }
     let of = |l: &[(Id, u32, u32, &'static str)], extra: (Id, u16)| {
@@ -658,6 +716,7 @@ pub fn deal(j: Job, id: usize, seed: u32, day: u32, first: bool, found: &[usize]
         Job::Kid => of(&WANT_K, if r % 2 == 0 { (items::BAIT0, 2) } else { (seeds, 2) }),
         Job::Miko => of(&WANT_M, (NAIL as Id, 1)),
         Job::Monk => of(&WANT_B, (DISH0 + 2, 1)),
+        Job::Vendor => Deal::Chat,
     }
 }
 
@@ -705,6 +764,7 @@ fn lines(j: Job) -> &'static [&'static str] {
             "這座塔有五層,每天爬上爬下,膝蓋不太好了。",
             "地城的寶箱裡常有一張舊地圖。照著走,到了就往下挖。",
         ],
+        Job::Vendor => &["歡迎光臨!"],
     }
 }
 /// 下雨天在家
@@ -715,6 +775,7 @@ fn rainy(j: Job) -> &'static str {
         Job::Kid => "下雨好無聊喔……你陪我說說話嘛。",
         Job::Miko => "雨水會把參道洗乾淨,也不是壞事。",
         Job::Monk => "聽,雨打在瓦上的聲音,多好。",
+        Job::Vendor => "下雨天不擺攤,等雨停吧。",
     }
 }
 /// 傍晚回到家,還沒睡
@@ -725,6 +786,7 @@ fn evening(j: Job) -> &'static str {
         Job::Kid => "再玩一下下就去睡!真的只有一下下!",
         Job::Miko => "晚課剛做完。外面天黑了,路上小心。",
         Job::Monk => "天色暗了。村子裡安全,在這裡歇一晚吧。",
+        Job::Vendor => "收攤了,明天再來吧!",
     }
 }
 fn asleep(j: Job) -> &'static str {
@@ -734,6 +796,7 @@ fn asleep(j: Job) -> &'static str {
         Job::Kid => "我才沒有睡著……呼……",
         Job::Miko => "……這麼晚了,發生什麼事了嗎?",
         Job::Monk => "……夜裡的風聲,也是一種經文。早點休息吧。",
+        Job::Vendor => "……收攤了……明天請早……",
     }
 }
 /// 百鬼夜行那天的白天
@@ -744,6 +807,7 @@ fn omen(j: Job) -> &'static str {
         Job::Kid => "今晚妖怪會排隊走路!我好想看……可是大人說不可以。",
         Job::Miko => "今晚是百鬼夜行。想出去打的話,先把吃的和武器備齊。",
         Job::Monk => "每七天一次,百鬼夜行。不想碰上,睡一覺就過去了。",
+        Job::Vendor => "今晚是百鬼夜行,要補貨趁現在!",
     }
 }
 /// 百鬼夜行的時候
@@ -754,6 +818,18 @@ fn parade(j: Job) -> &'static str {
         Job::Kid => "我從窗戶看到好多妖怪!你打得贏嗎?",
         Job::Miko => "今晚的妖怪身上帶著好東西,但是數量很多,別逞強。",
         Job::Monk => "天一亮牠們就散了。撐不住的話,回村子裡來。",
+        Job::Vendor => "今晚不做生意了,外面太嚇人。",
+    }
+}
+/// 祭典那天
+fn fest(j: Job) -> &'static str {
+    match j {
+        Job::Granny => "今晚有祭典,我把壓箱底的和服都翻出來了。",
+        Job::Carpenter => "廣場的燈籠是我掛的,好看吧?晚上還有煙火!",
+        Job::Kid => "祭典!祭典!今天可以晚一點睡!",
+        Job::Miko => "祭典是給神明看的,也是給大家看的。玩得開心點。",
+        Job::Monk => "一年到頭,就這幾個晚上塔裡聽得到笑聲。真好。",
+        Job::Vendor => "祭典攤位開到九點多,慢慢逛!",
     }
 }
 fn thanks(j: Job) -> &'static str {
@@ -763,6 +839,7 @@ fn thanks(j: Job) -> &'static str {
         Job::Kid => "哇!謝謝你!你最好了!",
         Job::Miko => "謝謝你。神明都看在眼裡。",
         Job::Monk => "多謝施主,功德無量。",
+        Job::Vendor => "多謝惠顧!",
     }
 }
 
@@ -796,6 +873,8 @@ pub enum Mood {
     /// 今晚、現在是百鬼夜行(talkui 看時鐘換的)
     Omen,
     Parade,
+    /// 今晚、現在是祭典
+    Fest,
 }
 pub fn mood(sit: bool, tod: f32) -> Mood {
     match sit {
@@ -817,6 +896,7 @@ pub fn talk(q: &Quests, who: &Who, id: usize, seed: u32, day: u32, talks: u32, m
         Mood::Evening => evening(who.job),
         Mood::Omen => omen(who.job),
         Mood::Parade => parade(who.job),
+        Mood::Fest => fest(who.job),
         // 每次說話換一句
         Mood::Out => l[(hash(day, id as u32) as usize / 16 + talks as usize) % l.len()],
     };
@@ -869,7 +949,7 @@ pub fn tick(
     let talk: Vec<usize> = inv.dweller().into_iter().chain(others.iter().filter_map(|o| o.talk)).collect();
     // 有門等著關的時候才要看門口有沒有怪物、動物
     let block: Vec<[f32; 3]> = if folks.shut.is_empty() { Vec::new() } else { mob_q.iter().map(|m| [m.x, m.y, m.z]).chain(pets.view().0.iter().map(|p| [p.x, p.y, p.z])).collect() };
-    let t = Town { seed: tg.seed, homes: &story.homes, squares: &story.squares, tod: clock.tod, wet: &wet, people: &people, eyes: &mobs.eyes, block: &block, talk: &talk };
+    let t = Town { seed: tg.seed, homes: &story.homes, squares: &story.squares, tod: clock.tod, fest: crate::festival::of(clock.day), wet: &wet, people: &people, eyes: &mobs.eyes, block: &block, talk: &talk };
     let mut doors = Vec::new();
     // 時間快轉、卡住一下的時候也不會一步跨太遠
     let dt = time.delta_secs().min(0.1);

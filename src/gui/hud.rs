@@ -123,12 +123,14 @@ pub(crate) fn hud(
     aim.0.0 = if let Some(i) = people::pick(&people::spots(&story, &npcs), eye, look, block_d) {
         format!("{} · 右鍵說話", village::NPCS[i].n)
     } else if let Some(q) = folk::pick(&folks, terrain.0.seed, &story.homes, eye, look, block_d).and_then(|i| folk::who(terrain.0.seed, &story.homes, i)) {
-        format!("{} · 右鍵說話", q.n)
+        format!("{} · {}", q.n, if q.job == folk::Job::Vendor { "右鍵買賣" } else { "右鍵說話" })
     } else if let Some(i) = pets.view().pick(eye, look, block_d) {
         pets.view().tip(i, inv.held(), clock.day)
     } else if let Some(i) = mobs::under_aim(mob_list.iter().copied(), me.body.pos, look) {
         let m = mob_list[i];
         format!("{}  {} / {}", m.name(), m.hp.max(0), m.mx)
+    } else if let Some(i) = physics::target(&world, eye, look, false).and_then(|h| folk::stall_at(&story.homes, h.block)) {
+        if folk::minding(&folks, &story.homes, i) { "攤位 · 右鍵買賣" } else { "攤位 · 老闆不在" }.into()
     } else if let Some(k) = items::bp_index(inv.held()) {
         // 拿著藍圖:蓋得下嗎
         let o = physics::target(&world, eye, look, false);

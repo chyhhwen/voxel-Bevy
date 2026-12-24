@@ -128,7 +128,22 @@ pub(crate) fn interact(
     // 動物:餵、馴服、摸摸(比準心的方塊近才算)
     let block_d = o.as_ref().map_or(f32::INFINITY, |o| dist3(eye, o.block));
     let npc = people::pick(&people::spots(&g.story, &g.npc_q), eye, look, block_d);
-    if let Some(i) = npc.or_else(|| folk::pick(&g.folks, g.terrain.0.seed, &g.story.homes, eye, look, block_d).map(|i| folk::DWELL0 + i)) {
+    let dweller = folk::pick(&g.folks, g.terrain.0.seed, &g.story.homes, eye, look, block_d).filter(|_| npc.is_none());
+    // 攤位(檯子或老闆):老闆在就開市集頁
+    let stall = dweller.filter(|&i| g.story.homes[i / 2].k == crate::build::STALL).or_else(|| folk::stall_at(&g.story.homes, o.as_ref().filter(|_| npc.or(dweller).is_none())?.block));
+    if let Some(i) = stall {
+        if once {
+            if folk::minding(&g.folks, &g.story.homes, i) {
+                inv.chest = None;
+                ui::set_open(&mut inv, &mut cursor, true);
+                inv.page = jobs::Page::Shop;
+            } else {
+                inv.toast("老闆不在攤位上,白天沒下雨的時候再來");
+            }
+        }
+        return;
+    }
+    if let Some(i) = npc.or(dweller.map(|i| folk::DWELL0 + i)) {
         if once {
             inv.chest = None;
             ui::set_open(&mut inv, &mut cursor, true);

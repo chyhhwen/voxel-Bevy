@@ -1,4 +1,4 @@
-//! 住戶(folk.rs)畫在畫面上:跟村民一樣是 people.rs 的方塊人,六種樣子的衣服和頭髮在這裡。
+//! 住戶(folk.rs)畫在畫面上:跟村民一樣是 people.rs 的方塊人,七種樣子的衣服和頭髮在這裡。
 //! 走路時手腳前後擺,你走近就看著你、揮揮手,晚上坐在被褥上打瞌睡。頭上的名字也在這裡。
 
 use std::collections::HashMap;
@@ -71,6 +71,15 @@ const MONK: [[f32; 8]; 3] = [
     [-0.2, 1.31, -0.155, 0.2, 1.365, 0.145, 8.0, 0.0],
     [-0.39, 0.62, 0.1, -0.33, 0.8, 0.135, 8.0, 3.0],
 ];
+/// 擺攤的老闆(11):半纏的下襬、圍裙和口袋裡的毛巾、頭上綁的毛巾和旁邊的結
+const VENDOR: [[f32; 8]; 6] = [
+    [-0.26, 0.5, -0.15, 0.26, 0.76, 0.15, 0.0, 0.0],
+    [-0.265, 0.76, -0.155, 0.265, 0.82, 0.155, 7.0, 0.0],
+    [-0.2, 0.36, 0.155, 0.2, 0.8, 0.175, 5.0, 0.0],
+    [0.09, 0.42, 0.175, 0.17, 0.62, 0.19, 5.0, 0.0],
+    [-0.245, 1.67, -0.245, 0.245, 1.74, 0.245, 5.0, 5.0],
+    [-0.3, 1.66, -0.06, -0.245, 1.78, 0.06, 5.0, 5.0],
+];
 
 /// 這種樣子身上多的那幾塊(people::look_parts 用)
 pub(crate) fn parts(look: u8) -> &'static [[f32; 8]] {
@@ -81,11 +90,12 @@ pub(crate) fn parts(look: u8) -> &'static [[f32; 8]] {
         8 => &CARPENTER[..],
         9 => &MIKO[..],
         10 => &MONK[..],
+        11 => &VENDOR[..],
         _ => &[],
     }
 }
 pub(crate) fn ours(look: u8) -> bool {
-    (5..=10).contains(&look)
+    (5..=11).contains(&look)
 }
 
 fn hash(x: f32, y: f32, z: f32) -> f32 {
@@ -106,15 +116,16 @@ const SAFFRON: [f32; 3] = [0.88, 0.5, 0.16];
 
 /// 衣服的顏色(每種樣子三種,照 Who.col 選)
 fn cloth(look: u8, col: usize) -> [f32; 3] {
-    const C: [[[f32; 3]; 3]; 6] = [
+    const C: [[[f32; 3]; 3]; 7] = [
         [[0.45, 0.39, 0.54], [0.36, 0.46, 0.39], [0.55, 0.35, 0.33]],
         [[0.26, 0.45, 0.68], [0.36, 0.58, 0.34], [0.8, 0.52, 0.2]],
         [[0.9, 0.38, 0.45], [0.95, 0.62, 0.3], [0.6, 0.44, 0.8]],
         [[0.17, 0.26, 0.46], [0.2, 0.39, 0.35], [0.36, 0.24, 0.2]],
         [[0.95, 0.94, 0.91]; 3],
         [[0.24, 0.22, 0.25]; 3],
+        [[0.72, 0.2, 0.17], [0.16, 0.32, 0.55], [0.22, 0.46, 0.3]],
     ];
-    C[(look as usize - 5).min(5)][col % 3]
+    C[(look as usize - 5).min(6)][col % 3]
 }
 fn hair(look: u8) -> [f32; 3] {
     match look {
@@ -212,7 +223,7 @@ pub(crate) fn paint(c: usize, look: u8, col: usize, part: usize, p: Vec3, n: Vec
                     // 領口:左右交叉的 V 字,旁邊一條領子
                     let v = (y - 1.17) * 0.62;
                     let collar = match look {
-                        8 => WHITE,
+                        8 | 11 => WHITE,
                         9 => RED,
                         10 => WHITE,
                         5 => [0.9, 0.87, 0.8],
@@ -222,11 +233,11 @@ pub(crate) fn paint(c: usize, look: u8, col: usize, part: usize, p: Vec3, n: Vec
                         return SKIN;
                     }
                     // 右邊的領子蓋過左邊:斜斜一條到腰帶
-                    if y > 1.17 && p.x.abs() < v + 0.045 || look != 8 && y <= 1.17 && (p.x + (1.17 - y) * 0.5 - 0.02).abs() < 0.026 {
+                    if y > 1.17 && p.x.abs() < v + 0.045 || !matches!(look, 8 | 11) && y <= 1.17 && (p.x + (1.17 - y) * 0.5 - 0.02).abs() < 0.026 {
                         return collar;
                     }
                     // 木匠的半纏:前面兩條白領子一路到底,裡面是深色的腹掛
-                    if look == 8 {
+                    if matches!(look, 8 | 11) {
                         let d = p.x.abs() - 0.075;
                         if d < 0.0 {
                             return [0.13, 0.14, 0.18];
@@ -237,7 +248,7 @@ pub(crate) fn paint(c: usize, look: u8, col: usize, part: usize, p: Vec3, n: Vec
                     }
                 }
                 // 木匠背上的圓形家紋
-                if look == 8 && back {
+                if matches!(look, 8 | 11) && back {
                     let r = p.x.hypot(p.y - 1.14);
                     if (0.075..0.11).contains(&r) || r < 0.03 {
                         return WHITE;
@@ -279,7 +290,7 @@ pub(crate) fn paint(c: usize, look: u8, col: usize, part: usize, p: Vec3, n: Vec
                         SKIN
                     }
                 }
-                8 => {
+                8 | 11 => {
                     if y < 0.24 {
                         [0.12, 0.12, 0.15]
                     } else if (0.24..0.27).contains(&y) {
@@ -325,7 +336,7 @@ pub(crate) fn paint(c: usize, look: u8, col: usize, part: usize, p: Vec3, n: Vec
             // 髮圈
             6 | 7 => RED,
             // 手巾:白底藍點
-            8 => {
+            8 | 11 => {
                 let side = if n.x.abs() > 0.5 { p.z } else { p.x };
                 if ((side * 20.0).floor() as i32 + (p.y * 30.0).floor() as i32).rem_euclid(4) == 0 { [0.35, 0.5, 0.75] } else { WHITE }
             }

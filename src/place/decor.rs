@@ -1,9 +1,9 @@
-//! 村子裡不是方塊的擺設:燈籠串、大門的旗子;還有罩住整個村子的結界薄膜。
+//! 村子裡不是方塊的擺設:燈籠串、大門的旗子、攤位的棚子和貨、祭典的燈籠和煙火;還有罩住整個村子的結界薄膜。
 //! 都照 `square::Square` 算出來,不佔格子、不進存檔、拿不走;客人那邊照房主送的廣場畫,看到的一樣。
 //! 每件擺設用一小格一小格的點堆出來(1/16 格),烤成一個網格,走近村子才做。著色器在 assets/shaders/village.wesl。
 
 use std::collections::HashMap;
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
@@ -19,7 +19,7 @@ use crate::square::Square;
 
 #[derive(ShaderType, Clone, Copy, Default, Debug, PartialEq)]
 pub struct VillageUniform {
-    /// 薄膜的顏色;w 擺設那格火把加的亮度
+    /// 薄膜的顏色;擺設的 x 是還剩幾成(煙火散掉);w 擺設那格火把加的亮度
     tint: Vec4,
     /// 薄膜:村子中間的地面,w 半徑(0 = 這是擺設)
     dome: Vec4,
@@ -150,6 +150,13 @@ impl Kit {
             self.idx.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
         }
     }
+    fn add(&mut self, o: Kit) {
+        let n = self.pos.len() as u32;
+        self.pos.extend(o.pos);
+        self.nrm.extend(o.nrm);
+        self.col.extend(o.col);
+        self.idx.extend(o.idx.into_iter().map(|i| i + n));
+    }
     /// 有幾個面
     #[cfg(test)]
     pub fn faces(&self) -> usize {
@@ -241,13 +248,263 @@ fn flag(cloth: u32, mark: u32) -> Kit {
     k
 }
 
+/// 攤位賣的東西(檯子上擺什麼)
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Goods {
+    /// 一籃一籃圓圓的:蔬果、柿子
+    Fruit([u32; 3]),
+    /// 一串三顆:糰子
+    Sticks([u32; 3]),
+    /// 躺在木板上的魚
+    Fish,
+    /// 陶甕、瓶子:梅干、楓糖
+    Jars(u32),
+    /// 碗,裡面裝什麼顏色:熱粥、湯、麵
+    Bowls(u32),
+    /// 茶壺
+    Pots(u32),
+    /// 竹簍
+    Baskets,
+    /// 小盆栽
+    Bonsai,
+    /// 一捲一捲的布
+    Rolls([u32; 3]),
+    /// 立著的風箏
+    Kites([u32; 3]),
+}
+
+/// 圓的一點一點:中心 c、半徑 r(x、y、z 可以不一樣)
+fn ball(p: Vec3, c: Vec3, r: Vec3) -> bool {
+    ((p - c) / r).length_squared() < 1.0
+}
+
+/// 檯子上的貨:x 從 −1.4 到 1.4,z 從 −0.4(大街那邊)到 0.4,檯面 y = 1
+fn goods(k: &mut Kit, g: Goods) {
+    let top = 1.0;
+    // 一排三份,中間在 x
+    let three = [-0.95f32, 0.0, 0.95];
+    match g {
+        Goods::Rolls(c) => {
+            // 布捲橫著疊:下面三捲、上面兩捲
+            for (i, (x, y)) in [(-0.9, 0.14), (0.0, 0.14), (0.9, 0.14), (-0.45, 0.4), (0.45, 0.4)].into_iter().enumerate() {
+                let o = Vec3::new(x, top + y, 0.0);
+                k.dots(o - Vec3::new(0.4, 0.15625, 0.3125), PX, [13, 5, 10], &|p| {
+                    let q = p - o;
+                    let r = (q.y / 0.15).hypot(q.z / 0.28);
+                    let end = q.x.abs() > 0.34;
+                    (r < 1.0).then_some(Dot(hex(if end && r < 0.45 { 0xc9a36a } else { c[i % 3] }).map(|v| v * if r > 0.8 && end { 0.8 } else { 1.0 }), false))
+                });
+            }
+        }
+        Goods::Fruit(c) => {
+            for (i, x) in three.into_iter().enumerate() {
+                basket(k, Vec3::new(x, top, 0.0), 0.42, 0.2);
+                for (j, (dx, dy, dz)) in [(-0.18, 0.2, -0.15), (0.17, 0.2, -0.17), (-0.15, 0.2, 0.17), (0.19, 0.2, 0.15), (0.0, 0.36, 0.0)].into_iter().enumerate() {
+                    let o = Vec3::new(x + dx, top + dy + 0.02, dz);
+                    k.dots(o - Vec3::splat(0.15625), PX, [5, 5, 5], &|p| {
+                        ball(p, o, Vec3::splat(0.15)).then_some(Dot(if p.y - o.y > 0.1 && (p - o).x.hypot((p - o).z) < 0.05 { hex(0x3f6b34) } else { hex(c[(i + j / 4) % 3]) }, false))
+                    });
+                }
+            }
+        }
+        Goods::Sticks(c) => {
+            for x in three {
+                k.block(Vec3::new(x - 0.375, top, -0.3125), Vec3::new(x + 0.375, top + PX, 0.3125), PX, &|_| Dot(hex(0xe9e2d3), false));
+                for (i, dz) in [-0.2f32, 0.0, 0.2].into_iter().enumerate() {
+                    let y = top + 0.14 + if i == 1 { 0.03 } else { 0.0 };
+                    k.rod(Vec3::new(x - 0.36, y, dz), Vec3::new(x + 0.3, y, dz), 0.015, 0xd9bb84);
+                    for (j, cc) in c.into_iter().enumerate() {
+                        let o = Vec3::new(x - 0.14 + j as f32 * 0.17, y, dz);
+                        k.dots(o - Vec3::splat(0.09375), PX / 2.0, [6, 6, 6], &|p| ball(p, o, Vec3::splat(0.088)).then_some(Dot(hex(cc), false)));
+                    }
+                }
+            }
+        }
+        Goods::Fish => {
+            k.dots(Vec3::new(-1.375, top, -0.375), PX, [44, 6, 12], &|p| (p.y - top < 0.08 + (p.z + 0.375) * 0.3).then_some(Dot(if p.y - top < 0.05 { hex(0x7a5a3a) } else { hex(0xdff1f7) }, false)));
+            for i in 0..5 {
+                let o = Vec3::new(-1.08 + i as f32 * 0.54, top + 0.27, 0.0);
+                let body = [0x7f9db0, 0xd9705a, 0x8fa9a0, 0x6f8fb8, 0xc9ced4][i];
+                k.dots(o - Vec3::new(0.125, 0.125, 0.375), PX, [4, 5, 12], &|p| {
+                    let q = p - o;
+                    // 頭朝大街;尾巴在後面張開
+                    let half = if q.z > 0.2 { 0.04 + (q.z - 0.2) * 0.6 } else { 0.115 * (1.0 - ((q.z + 0.06) / 0.32).powi(2)).max(0.0).sqrt() };
+                    let on = q.x.abs() < half && (q.y - q.z * 0.3).abs() < 0.075;
+                    on.then_some(Dot(if q.z < -0.2 && q.x.abs() > 0.05 { hex(0x20242c) } else if q.x.abs() < 0.04 { hex(body).map(|v| v * 0.8) } else { hex(body) }, false))
+                });
+            }
+        }
+        Goods::Jars(c) => {
+            for x in three {
+                for (dx, dz, h) in [(-0.2, 0.12, 0.5), (0.2, 0.12, 0.5), (0.0, -0.2, 0.36)] {
+                    let o = Vec3::new(x + dx, top, dz);
+                    k.dots(o - Vec3::new(0.1875, 0.0, 0.1875), PX, [6, (h / PX) as i32, 6], &|p| {
+                        let (r, y) = ((p.x - o.x).hypot(p.z - o.z), (p.y - top) / h);
+                        let wide = if y > 0.82 { 0.12 } else if y > 0.7 { 0.09 } else { 0.18 * (1.0 - (y - 0.4).powi(2)).sqrt() };
+                        (r < wide).then_some(Dot(hex(if y > 0.82 { 0xe9dcc0 } else if (0.3..0.5).contains(&y) && p.z < o.z { 0xfff4dc } else { c }), false))
+                    });
+                }
+            }
+        }
+        Goods::Bowls(c) => {
+            for x in three {
+                for dz in [-0.18f32, 0.2] {
+                    let o = Vec3::new(x + if dz > 0.0 { 0.12 } else { -0.12 }, top, dz);
+                    k.dots(o - Vec3::new(0.1875, 0.0, 0.1875), PX, [6, 4, 6], &|p| {
+                        let (r, y) = ((p.x - o.x).hypot(p.z - o.z), p.y - top);
+                        let wide = 0.1 + y * 0.45;
+                        (r < wide).then_some(Dot(if y > 0.18 && r < 0.13 { hex(c) } else { hex(0xb5372c) }, false))
+                    });
+                }
+            }
+            // 後面一大鍋
+            let o = Vec3::new(1.05, top, 0.28);
+            k.dots(o - Vec3::new(0.3125, 0.0, 0.3125), PX, [10, 7, 10], &|p| {
+                let (r, y) = ((p.x - o.x).hypot(p.z - o.z), p.y - top);
+                (r < 0.3).then_some(Dot(if y > 0.37 && r < 0.24 { hex(c) } else { hex(0x33302f) }, false))
+            });
+        }
+        Goods::Pots(c) => {
+            for x in three {
+                let o = Vec3::new(x, top + 0.2, 0.0);
+                k.dots(o - Vec3::new(0.4375, 0.25, 0.25), PX, [14, 11, 8], &|p| teapot(p - o, c));
+            }
+        }
+        Goods::Baskets => {
+            for (x, h) in three.into_iter().zip([0.42f32, 0.3, 0.5]) {
+                basket(k, Vec3::new(x, top, 0.0), 0.36, h);
+            }
+        }
+        Goods::Bonsai => {
+            for (i, x) in three.into_iter().enumerate() {
+                let o = Vec3::new(x, top, 0.0);
+                k.dots(o - Vec3::new(0.375, 0.0, 0.3125), PX, [12, 13, 10], &|p| {
+                    let q = p - o;
+                    if q.y < 0.14 {
+                        return (q.x.abs() < 0.26 && q.z.abs() < 0.18).then_some(Dot(hex([0x35506e, 0x7a3b2c, 0x4d6b4f][i]), false));
+                    }
+                    let lean = (q.y * 5.0).sin() * 0.09;
+                    if ball(q, Vec3::new(lean + 0.12, 0.46, 0.0), Vec3::new(0.22, 0.09, 0.2)) || ball(q, Vec3::new(-0.13, 0.62, 0.0), Vec3::new(0.2, 0.1, 0.18)) {
+                        return Some(Dot(hex(0x3f7a43), false));
+                    }
+                    ((q.x - lean).abs() < 0.05 && q.z.abs() < 0.05 && q.y < 0.62).then_some(Dot(hex(0x5b4030), false))
+                });
+            }
+        }
+        Goods::Kites(c) => {
+            for (i, x) in three.into_iter().enumerate() {
+                let o = Vec3::new(x, top + 0.45, 0.2);
+                k.dots(o - Vec3::new(0.40625, 0.4375, 0.03125), PX, [13, 14, 1], &|p| {
+                    let q = p - o;
+                    let d = q.x.abs() / 0.4 + q.y.abs() / 0.44;
+                    let bone = q.x.abs() < 0.04 || q.y.abs() < 0.04;
+                    (d < 1.0).then_some(Dot(hex(if bone { 0x7a5a3a } else if d > 0.72 || (q.x * q.y) > 0.0 { c[i] } else { 0xfff4dc }), false))
+                });
+                k.rod(o - Vec3::Y * 0.44, o - Vec3::new(0.12, 0.45, 0.4), 0.015, c[i]);
+            }
+        }
+    }
+}
+/// 竹簍:一條一條編起來的
+fn basket(k: &mut Kit, o: Vec3, r: f32, h: f32) {
+    let n = (2.0 * r / PX).ceil() as i32;
+    k.dots(o - Vec3::new(r, 0.0, r), PX, [n, (h / PX).round() as i32, n], &|p| {
+        let d = (p.x - o.x).hypot(p.z - o.z);
+        let weave = (((p.x + p.z) / PX / 2.0).floor() as i32 + ((p.y - o.y) / PX) as i32) % 2 == 0;
+        (d < r && (d > r - 0.11 || p.y - o.y < PX)).then_some(Dot(hex(if p.y - o.y > h - PX { 0x8a6432 } else if weave { 0xc9a15c } else { 0xb18a48 }), false))
+    });
+}
+/// 一把茶壺(中心在原點,大約 0.85 寬)
+fn teapot(q: Vec3, c: u32) -> Option<Dot> {
+    let body = ball(q, Vec3::ZERO, Vec3::new(0.24, 0.19, 0.24));
+    let lid = q.y > 0.15 && q.y < 0.21 && q.x.hypot(q.z) < 0.13 || q.y >= 0.21 && q.y < 0.28 && q.x.hypot(q.z) < 0.05;
+    let spout = q.z.abs() < 0.05 && q.x > 0.18 && q.x < 0.4 && (q.y - (q.x - 0.2) * 0.9).abs() < 0.06;
+    let ring = (q.x + 0.25).hypot(q.y);
+    let grip = q.z.abs() < 0.04 && q.x < -0.15 && (0.08..0.15).contains(&ring);
+    let band = q.y.abs() < 0.04 && body;
+    (body || lid || spout || grip).then_some(Dot(hex(if band { 0xf0e2c0 } else { c }), false))
+}
+
+/// 一個攤位:棚子、檯子前的布、貨。原點在檯子中間那格的地面,−z 是大街
+fn stall(cloth: u32, g: Goods) -> Kit {
+    let mut k = Kit::default();
+    for (x, z, h) in [(-1.6, -0.55, 2.5), (1.6, -0.55, 2.5), (-1.6, 1.7, 2.9), (1.6, 1.7, 2.9)] {
+        k.rod(Vec3::new(x, 0.0, z), Vec3::new(x, h, z), 0.05, POLE);
+    }
+    // 斜的布棚:紅白直條,前面垂下來一片一片的
+    let px = 0.125;
+    let slope = |z: f32| 2.42 + (z + 0.9) * 0.19;
+    k.dots(Vec3::new(-1.875, 2.0, -1.0), px, [30, 9, 24], &|p| {
+        let stripe = ((p.x + 1.875) / 0.375).floor() as i32 % 2 == 0;
+        let c = Dot(hex(if stripe { cloth } else { 0xf6ecd8 }), false);
+        if p.z < -0.875 {
+            let u = ((p.x + 1.875) / 0.375).fract();
+            return (p.y < slope(p.z) + 0.07 && p.y > if (0.2..0.8).contains(&u) { 2.06 } else { 2.2 }).then_some(c);
+        }
+        ((p.y - slope(p.z)).abs() < 0.07).then_some(c)
+    });
+    // 檯子前面的布,中間一個白圓
+    k.dots(Vec3::new(-1.5, 0.1875, -0.5625), PX, [48, 13, 1], &|p| {
+        let r = p.x.hypot(p.y - 0.6);
+        Some(Dot(hex(if r < 0.24 && r > 0.15 || r < 0.07 { 0xfff4dc } else { cloth }).map(|v| v * if p.y < 0.26 { 0.8 } else { 1.0 }), false))
+    });
+    k.block(Vec3::new(-1.5625, 1.0, -0.5625), Vec3::new(1.5625, 1.0625, 0.5625), PX, &|p| Dot(hex(0x8a6440).map(|v| v * if (p.z * 5.0).fract().abs() < 0.12 { 0.82 } else { 1.0 }), false));
+    let mut top = Kit::default();
+    goods(&mut top, g);
+    for p in &mut top.pos {
+        p[1] += PX;
+    }
+    k.add(top);
+    lantern(&mut k, Vec3::new(-1.35, 2.35, -0.6), cloth);
+    lantern(&mut k, Vec3::new(1.35, 2.35, -0.6), cloth);
+    k
+}
+
+/// 祭典的太鼓:架子上橫躺的大鼓
+fn drum() -> Kit {
+    let mut k = Kit::default();
+    for (x, z) in [(-0.5, -0.4), (0.5, -0.4), (-0.5, 0.4), (0.5, 0.4)] {
+        k.rod(Vec3::new(x * 1.2, 0.0, z), Vec3::new(x * 0.8, 1.0, z), 0.06, POLE);
+    }
+    let o = Vec3::new(0.0, 1.45, 0.0);
+    k.dots(o - Vec3::new(0.625, 0.625, 0.5), PX, [20, 20, 16], &|p| {
+        let q = p - o;
+        let r = q.x.hypot(q.y);
+        let skin = q.z.abs() > 0.43;
+        let c = if skin {
+            // 鼓皮上三個巴紋,邊上一圈鉚釘
+            if r > 0.5 { 0x2b2422 } else if (0..3).any(|i| { let a = i as f32 * TAU / 3.0; (q.x - a.cos() * 0.17).hypot(q.y - a.sin() * 0.17) < 0.11 }) { 0x2b2422 } else { 0xf3e4c4 }
+        } else if q.z.abs() > 0.36 { 0xd9b04a } else { 0x9c3226 };
+        (r < 0.56 + 0.06 * (1.0 - (q.z / 0.45).powi(2))).then_some(Dot(hex(c), false))
+    });
+    k
+}
+
 /// 廣場四個角和大街兩邊掛燈籠串的柱子
 const CORNER: f32 = 7.0;
 const STREET: f32 = 3.0;
+/// 大街上掛燈籠的地方(中間空出來的兩段是攤位)
+const ROWS: [f32; 4] = [10.0, 15.0, 20.0, 25.0];
 const STRUNG: f32 = 4.75;
 
+/// 祭典才掛出來的:廣場上空交叉的彩色燈籠、祭壇兩邊的太鼓
+pub fn festive() -> Vec<Piece> {
+    let len = CORNER * 2.0 * std::f32::consts::SQRT_2;
+    let mut out = Vec::new();
+    for (x, turn, c) in [(-CORNER, FRAC_PI_4, 0xf2b632), (CORNER, 3.0 * FRAC_PI_4, 0x3f8fd0)] {
+        out.push(Piece { at: Vec3::new(x, STRUNG, CORNER), turn, sway: Sway::Swing, kit: string(len, 10, c) });
+    }
+    for (x, turn) in [(-3.2, 0.4), (3.2, -0.4)] {
+        out.push(Piece { at: Vec3::new(x, 0.0, -6.0), turn, sway: Sway::Still, kit: drum() });
+    }
+    for z in ROWS {
+        out.push(Piece { at: Vec3::new(-STREET, STRUNG - 0.9, z + 2.5), turn: 0.0, sway: Sway::Swing, kit: string(2.0 * STREET, 3, 0xf2b632) });
+    }
+    out
+}
+
 /// 這個村子的擺設
-pub fn pieces(_sq: &Square) -> Vec<Piece> {
+pub fn pieces(sq: &Square) -> Vec<Piece> {
     let (paper, cloth, mark) = (0xe2492f, 0xb8322c, 0xfff1cf);
     let mut out = Vec::new();
     let mut add = |x: f32, y: f32, z: f32, turn: f32, sway: Sway, kit: Kit| out.push(Piece { at: Vec3::new(x, y, z), turn, sway, kit });
@@ -264,11 +521,28 @@ pub fn pieces(_sq: &Square) -> Vec<Piece> {
     add(-c, STRUNG, c, 0.0, Sway::Swing, string(2.0 * c, 7, paper));
     add(-c, STRUNG, c, FRAC_PI_2, Sway::Swing, string(2.0 * c, 7, paper));
     add(c, STRUNG, c, FRAC_PI_2, Sway::Swing, string(2.0 * c, 7, paper));
-    for z in [11.0, 14.0, 21.0, 24.0] {
+    for z in ROWS {
         for x in [-STREET, STREET] {
             add(x, 0.0, z, 0.0, Sway::Still, one(STRUNG));
         }
         add(-STREET, STRUNG, z, 0.0, Sway::Swing, string(2.0 * STREET, 4, paper));
+    }
+    // 攤位:檯子的位置跟 square::build 的 STALL 一樣
+    let all = [
+        Goods::Fruit([0xd8452e, 0xf0a030, 0x6aa544]),
+        Goods::Sticks([0xf2a7bd, 0xfdf6e8, 0x8fbf6a]),
+        Goods::Fish,
+        Goods::Pots(0x3f6b58),
+        Goods::Bowls(0xf3e3b8),
+        Goods::Jars(0x8a4a32),
+        Goods::Baskets,
+        Goods::Rolls([0x3b5fa0, 0xc85a6e, 0xe0b04a]),
+        Goods::Bonsai,
+        Goods::Kites([0xd8452e, 0x3f8fd0, 0xe0a030]),
+    ];
+    for (i, (x, z)) in [(4.0, 12.0), (-4.0, 12.0), (4.0, 22.0), (-4.0, 22.0)].into_iter().enumerate() {
+        // −z 那面轉向大街
+        add(x, 0.0, z, if x > 0.0 { FRAC_PI_2 } else { -FRAC_PI_2 }, Sway::Still, stall([0xc8402f, 0x2f6f9f, 0x3d7f56, 0xd08a2c][i], all[(sq.k * 3 + i) % all.len()]));
     }
     for z in [27.0, 30.0, 33.0] {
         add(3.5, 0.0, z, 0.0, Sway::Flap, flag(cloth, mark));
@@ -295,10 +569,10 @@ pub struct Decor {
 
 #[derive(Resource, Default)]
 pub struct Shown {
-    /// 做好的村子:照哪個廣場做的、實體
-    towns: HashMap<usize, (Square, Vec<Entity>)>,
+    /// 做好的村子(第幾個、是不是祭典那些):照哪個廣場做的、實體
+    towns: HashMap<(usize, bool), (Square, Vec<Entity>)>,
     /// 一個村子一件一件做,還沒做的
-    todo: Vec<(usize, Piece)>,
+    todo: Vec<((usize, bool), Piece)>,
     dome: Option<Handle<Mesh>>,
     /// 每個村子的薄膜(world.safe 的第幾個):中心、實體
     domes: HashMap<usize, (Vec3, Entity)>,
@@ -361,7 +635,7 @@ fn ground(world: &crate::world::World, story: &crate::Story, k: usize) -> Option
 pub fn draw(
     mut commands: Commands,
     time: Res<Time>,
-    (world, story, chunks, params): (Res<crate::world::World>, Res<crate::Story>, Res<crate::Chunks>, Res<crate::VoxelParams>),
+    (world, story, chunks, params, clock): (Res<crate::world::World>, Res<crate::Story>, Res<crate::Chunks>, Res<crate::VoxelParams>, Res<crate::Clock>),
     me: Single<&crate::Me>,
     mut shown: ResMut<Shown>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -371,18 +645,21 @@ pub fn draw(
     let shown = &mut *shown;
     let p = me.body.pos;
     let far = |x: f32, z: f32| (p[0] - x).hypot(p[2] - z);
-    // 收起來:走遠了、換了世界
+    let fest = crate::festival::on(clock.day, clock.tod);
+    // 收起來:走遠了、換了世界、祭典散場
     shown.towns.retain(|k, (sq, list)| {
-        let keep = story.squares.iter().any(|s| s.k == *k && s == sq) && far(sq.x as f32, sq.z as f32) < FAR;
+        let keep = (fest || !k.1) && story.squares.iter().any(|s| s == sq) && far(sq.x as f32, sq.z as f32) < FAR;
         if !keep {
             list.iter().for_each(|e| commands.entity(*e).despawn());
             shown.todo.retain(|t| t.0 != *k);
         }
         keep
     });
-    if let Some(sq) = story.squares.iter().find(|s| !shown.towns.contains_key(&s.k) && far(s.x as f32, s.z as f32) < NEAR) {
-        shown.towns.insert(sq.k, (*sq, Vec::new()));
-        shown.todo.extend(pieces(sq).into_iter().map(|q| (sq.k, q)));
+    for f in [false, true].into_iter().filter(|f| fest || !f) {
+        if let Some(sq) = story.squares.iter().find(|s| !shown.towns.contains_key(&(s.k, f)) && far(s.x as f32, s.z as f32) < NEAR) {
+            shown.towns.insert((sq.k, f), (*sq, Vec::new()));
+            shown.todo.extend(if f { festive() } else { pieces(sq) }.into_iter().map(|q| ((sq.k, f), q)));
+        }
     }
     // 一幀做兩件
     for _ in 0..2 {
@@ -432,4 +709,89 @@ pub fn draw(
             (c, commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat), Transform::from_translation(c), NotShadowCaster, NotShadowReceiver)).id())
         });
     }
+}
+
+// ---- 煙火 ----
+
+/// 一朵煙火:放了多久、實體、材質
+pub struct Shot {
+    t: f32,
+    e: Entity,
+    mat: Handle<VillageMaterial>,
+}
+/// 一朵多大、亮多久
+const BURST_R: f32 = 9.0;
+const BURST_T: f32 = 2.0;
+
+/// 一朵煙火的光點:一層層的圓球,外面兩圈一個顏色、裡面一個
+fn burst(a: u32, b: u32) -> Kit {
+    let mut k = Kit::default();
+    let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
+    for (n, r, s, c) in [(90, 1.0, 0.36, a), (60, 0.8, 0.26, a), (40, 0.5, 0.26, b)] {
+        for i in 0..n {
+            let y = 1.0 - 2.0 * (i as f32 + 0.5) / n as f32;
+            let (q, t) = ((1.0 - y * y).sqrt(), golden * i as f32 + r);
+            let o = Vec3::new(t.cos() * q, y, t.sin() * q) * BURST_R * r;
+            k.dots(o - Vec3::splat(s / 2.0), s, [1; 3], &|_| Some(Dot(hex(c), true)));
+        }
+    }
+    k
+}
+
+/// 祭典晚上天黑後,最近的村子上空一朵一朵放
+#[allow(clippy::too_many_arguments)]
+pub fn fireworks(
+    mut commands: Commands,
+    time: Res<Time>,
+    (story, clock, params): (Res<crate::Story>, Res<crate::Clock>, Res<crate::VoxelParams>),
+    me: Single<&crate::Me>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<VillageMaterial>>,
+    mut sfx: ResMut<crate::sfx::Sfx>,
+    mut tfs: Query<&mut Transform, With<NotShadowCaster>>,
+    (mut shots, mut looks, mut wait, mut seed): (Local<Vec<Shot>>, Local<Vec<Handle<Mesh>>>, Local<f32>, Local<u32>),
+) {
+    let dt = time.delta_secs().min(0.1);
+    shots.retain_mut(|s| {
+        s.t += dt;
+        if s.t >= BURST_T {
+            commands.entity(s.e).despawn();
+            return false;
+        }
+        let k = s.t / BURST_T;
+        if let Ok(mut tf) = tfs.get_mut(s.e) {
+            tf.scale = Vec3::splat(1.0 - (1.0 - k).powi(4));
+            tf.translation.y -= dt * 2.2 * k;
+        }
+        // 後半段暗下去
+        if let Some(mut m) = mats.get_mut(&s.mat) {
+            m.u.tint = Vec4::new(1.0, 1.0, 1.0, 0.0) * (1.0 - ((k - 0.45) / 0.55).max(0.0)).powf(1.5);
+        }
+        true
+    });
+    if !crate::festival::on(clock.day, clock.tod) || clock.tod < crate::festival::DARK || crate::weather::wet(clock.weather) {
+        return;
+    }
+    *wait -= dt;
+    let p = me.body.pos;
+    let far = |s: &&Square| (p[0] - s.x as f32).hypot(p[2] - s.z as f32);
+    let Some(sq) = story.squares.iter().min_by(|a, b| far(a).total_cmp(&far(b))).filter(|s| far(s) < 150.0) else { return };
+    if *wait > 0.0 {
+        return;
+    }
+    let mut rnd = || {
+        *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (*seed >> 8) as f32 / 16_777_216.0
+    };
+    *wait = 0.7 + rnd() * 2.4;
+    if looks.is_empty() {
+        looks.extend([(0xff5a4a, 0xffe08a), (0x58c4ff, 0xffffff), (0xffc84a, 0xff7a3a), (0xb98cff, 0xffd0f0), (0x7dff9a, 0xfff7c0)].map(|(a, b)| meshes.add(burst(a, b).mesh())));
+    }
+    let look = looks[(rnd() * looks.len() as f32) as usize % looks.len()].clone();
+    // 神社那一頭的天上:站在廣場和大街都看得到
+    let at = facing(sq) * Vec3::new((rnd() - 0.5) * 44.0, 30.0 + rnd() * 12.0, -30.0 - rnd() * 16.0) + Vec3::new(sq.x as f32, sq.y as f32, sq.z as f32);
+    let mat = mats.add(VillageMaterial { sky: params.buf.clone(), u: VillageUniform { tint: Vec4::ONE, dome: Vec4::ZERO } });
+    let e = commands.spawn((Mesh3d(look), MeshMaterial3d(mat.clone()), Transform::from_translation(at).with_scale(Vec3::splat(0.01)), NotShadowCaster, NotShadowReceiver)).id();
+    shots.push(Shot { t: 0.0, e, mat });
+    sfx.at(crate::sound::Snd::Boom, (at.lerp(Vec3::from_array(p), 0.6)).to_array());
 }

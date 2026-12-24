@@ -221,16 +221,22 @@ fn pagoda(put: &mut Put) {
     }
 }
 
-/// 跟 BP_LIST 同順序:藍圖 k 蓋 builds()[k]
+/// 攤位:一排三格的檯子,老闆站在後面。棚子和貨是擺設(decor.rs)
+fn stall(put: &mut Put) {
+    bfill(put, 0, 0, 0, 2, 0, 0, TIMBER);
+}
+
+/// 跟 BP_LIST 同順序:藍圖 k 蓋 builds()[k];最後的攤位只有村子裡有,沒有藍圖
 pub fn builds() -> &'static [Build] {
     static B: OnceLock<Vec<Build>> = OnceLock::new();
     B.get_or_init(|| {
-        let list: [(i32, i32, i32, fn(&mut Put)); 5] = [
+        let list: [(i32, i32, i32, fn(&mut Put)); 6] = [
             (9, 1, 9, |p| torii(p, 0, 0)),
             (9, 7, 4, garden),
             (11, 7, 8, house),
             (11, 20, 11, shrine),
             (11, 11, 30, pagoda),
+            (3, 3, 3, stall),
         ];
         list.iter()
             .map(|&(w, d, h, draw)| {
@@ -433,6 +439,7 @@ pub const GARDEN: usize = 1;
 pub const HOUSE: usize = 2;
 pub const HALL: usize = 3;
 pub const TOWER: usize = 4;
+pub const STALL: usize = 5;
 
 /// 村子裡蓋好的一棟:第幾種(builds 的編號)、正面中間 (x, z)、地面上第一層 y、轉了幾次
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -468,21 +475,21 @@ pub fn lots_from(t: &str) -> Vec<Lot> {
 /// 村子裡的房子才有的家具(玩家用藍圖蓋的沒有):被褥、矮桌、箱子。箱子朝哪邊用自己的座標
 fn furniture(k: usize) -> &'static [(i32, i32, i32, u8)] {
     match k {
-        HOUSE => &[(2, 1, 4, BED), (3, 1, 4, BED_FOOT0 + 2), (2, 1, 2, BED), (3, 1, 2, BED_FOOT0 + 2), (8, 1, 2, SLAB_WOOD), (8, 1, 4, CHEST0 + 3)],
+        HOUSE => &[(2, 1, 4, BED), (3, 1, 4, BED_FOOT0 + 2), (2, 1, 2, BED), (3, 1, 2, BED_FOOT0 + 2), (8, 1, 2, SLAB_WOOD), (8, 1, 4, CHEST0 + 3), (7, 1, 4, BED), (6, 1, 4, BED_FOOT0)],
         HALL => &[(3, 2, 15, BED), (3, 2, 14, BED_FOOT0 + 1), (7, 2, 15, CHEST0 + 3)],
         TOWER => &[(4, 1, 6, BED), (4, 1, 5, BED_FOOT0 + 1), (6, 1, 6, CHEST0 + 3)],
         _ => &[],
     }
 }
 
-/// 有人住的一棟,自己的座標:拉門的下半、每張被褥的枕頭(一張睡一個人)
+/// 有人住的一棟,自己的座標:拉門的下半、每張被褥的枕頭(一張睡一個人;民家第三張給擺攤的老闆)
 pub struct Rooms {
     pub door: [i32; 3],
     pub beds: &'static [[i32; 3]],
 }
 pub fn rooms(k: usize) -> Option<Rooms> {
     match k {
-        HOUSE => Some(Rooms { door: [5, 1, 1], beds: &[[2, 1, 4], [2, 1, 2]] }),
+        HOUSE => Some(Rooms { door: [5, 1, 1], beds: &[[2, 1, 4], [2, 1, 2], [7, 1, 4]] }),
         HALL => Some(Rooms { door: [3, 2, 12], beds: &[[3, 2, 15]] }),
         TOWER => Some(Rooms { door: [5, 1, 3], beds: &[[4, 1, 6]] }),
         _ => None,
