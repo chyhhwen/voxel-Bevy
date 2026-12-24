@@ -203,11 +203,15 @@ pub(crate) fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) 
             w.chunks.insert((cx, cz), c);
         }
     }
-    let lots = if fresh && dun.is_none() { build::village(&mut w, tg.seed) } else { Vec::new() };
-    if !lots.is_empty()
-        && let Err(e) = save::save_text(dir, "homes.txt", &build::lots_text(&lots))
-    {
-        error!("房子存檔失敗: {e}");
+    let mut lots = Vec::new();
+    if fresh && dun.is_none() {
+        let sq;
+        (sq, lots) = square::build(&mut w, 0, 0, 0, true, block::GRASS, tg.seed);
+        for (f, t) in [("homes.txt", build::lots_text(&lots)), ("squares.txt", square::to_text(&[sq]))] {
+            if let Err(e) = save::save_text(dir, f, &t) {
+                error!("{f} 存檔失敗: {e}");
+            }
+        }
     }
     let list = dun.unwrap_or_default();
     let spots = village::place(&w, npcs);

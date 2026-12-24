@@ -2557,7 +2557,7 @@ fn ent(net: &mut Net, g: &mut Game, m: &Value) {
 fn lists(g: &Game) -> Value {
     let plan: Vec<Value> = g.story.plan.iter().map(|p| p.map_or(Value::Null, |[x, z]| json!([x, z]))).collect();
     json!({"dun": crate::dungeon::to_text(&g.story.dungeons), "alt": crate::arena::to_json(&g.story.arenas), "plan": plan,
-           "vil": crate::sites::cells_text(&g.story.villages), "hom": crate::build::lots_text(&g.story.homes), "shr": crate::shrine::to_text(&g.story.shrines),
+           "vil": crate::sites::cells_text(&g.story.villages), "hom": crate::build::lots_text(&g.story.homes), "sqr": crate::square::to_text(&g.story.squares), "shr": crate::shrine::to_text(&g.story.shrines),
            "sea": crate::sites::cells_text(&g.story.sealed)})
 }
 fn set_lists(g: &mut Game, f: &Value) {
@@ -2566,6 +2566,7 @@ fn set_lists(g: &mut Game, f: &Value) {
     g.story.villages = crate::sites::cells_from(f["vil"].as_str().unwrap_or(""));
     g.story.sealed = crate::sites::cells_from(f["sea"].as_str().unwrap_or(""));
     g.story.homes = crate::build::lots_from(f["hom"].as_str().unwrap_or(""));
+    g.story.squares = crate::square::from_text(f["sqr"].as_str().unwrap_or(""));
     g.story.shrines = crate::shrine::from_text(f["shr"].as_str().unwrap_or(""));
     let p = row(&f["plan"]);
     for (k, v) in g.story.plan.iter_mut().enumerate() {

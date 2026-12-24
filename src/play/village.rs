@@ -616,7 +616,7 @@ pub fn place(w: &World, mut out: Vec<Spot>) -> Vec<Spot> {
             out.push(s);
             continue;
         }
-        'find: for r in if i > 0 { 6 } else { 3 }..=18 {
+        'find: for r in 6..=18 {
             for s in 0..12 {
                 let an = i as f32 * 1.5708 + 0.8 + (s >> 1) as f32 * if s & 1 == 1 { 0.22 } else { -0.22 };
                 let (x, z) = ((an.cos() * r as f32).floor() as i32, (an.sin() * r as f32).floor() as i32);

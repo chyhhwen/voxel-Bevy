@@ -26,7 +26,7 @@ use gui::{atlas, bind, bossbar, farmui, hud, minimap, netui, petui, talkui, them
 use item::{drops, dropview, gear, items, market, tools, wings};
 use mob::{folk, folkview, mobs, mobview, people, pets};
 use net::{mp, rtc};
-use place::{arena, build, dungeon, marks, shrine, sites, treasure};
+use place::{arena, build, decor, dungeon, marks, shrine, sites, square, treasure};
 use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
 use sky::{daynight, parade, weather};
 use storage::{crash, save, savegame, websave};
@@ -309,6 +309,8 @@ pub struct Story {
     pub here: Option<usize>,
     /// 村子裡蓋好的每一棟(出生點的也算;以前的版本蓋的沒有記)
     pub homes: Vec<build::Lot>,
+    /// 每個村子的廣場(以前的版本蓋的沒有)
+    pub squares: Vec<square::Square>,
     /// 地城、場地、村子、祠的清單改了就加一(房主再送給客人)
     pub ver: u32,
     /// 還沒有人開過的寶箱(第一次打開時一件一件看)
@@ -493,6 +495,7 @@ fn play() -> AppExit {
             }),
             MaterialPlugin::<VoxelMaterial>::default(),
             MaterialPlugin::<mobview::CharMaterial>::default(),
+            MaterialPlugin::<decor::VillageMaterial>::default(),
         ))
         .insert_resource(ClearColor(Color::srgb(0.55, 0.7, 0.9)))
         .insert_resource(AutoSave(Timer::from_seconds(5.0, TimerMode::Repeating)))
@@ -501,6 +504,7 @@ fn play() -> AppExit {
         .init_resource::<people::People>()
         .init_resource::<folk::Folks>()
         .init_resource::<folkview::Looks>()
+        .init_resource::<decor::Shown>()
         .init_resource::<netui::Buddies>()
         .init_resource::<bossbar::Seen>()
         .init_resource::<wings::Cam3>()
@@ -529,7 +533,7 @@ fn play() -> AppExit {
                 (ui::draw, ui::left_hand, hud, bossbar::update, dropview::place, mobview::place, mobview::dying).chain().run_if(playing),
                 mobview::sun_light,
                 petui::name_tags.run_if(playing),
-                (people::draw, folkview::draw).chain(),
+                (people::draw, folkview::draw, decor::draw).chain(),
                 (
                     wings::self_body,
                     wings::portrait,
@@ -726,6 +730,7 @@ fn setup(
     let arenas: Vec<arena::Arena> = arenas.into_iter().chain(arena::yomi(&terrain_gen0)).collect();
     let villages = sites0.villages.clone();
     let homes = save::load_text(&dir, "homes.txt").map(|t| build::lots_from(&t)).unwrap_or_default();
+    let squares = save::load_text(&dir, "squares.txt").map(|t| square::from_text(&t)).unwrap_or_default();
     let sealed = save::load_text(&dir, "sealed.txt").map(|t| sites::cells_from(&t)).unwrap_or_default();
     let shrines = save::load_text(&dir, "shrines.txt").map(|t| shrine::from_text(&t)).unwrap_or_default();
     atlas::setup(&mut commands, &mut images, &dir);
@@ -792,7 +797,7 @@ fn setup(
     commands.insert_resource(pets);
     commands.insert_resource(worn);
     commands.insert_resource(Wallet { coins });
-    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, level, born_npcs: npcs, prog_t: 1.0, plan, villages, homes, sealed, shrines, rounds, ..default() });
+    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, level, born_npcs: npcs, prog_t: 1.0, plan, villages, homes, squares, sealed, shrines, rounds, ..default() });
     commands.insert_resource(prog);
     commands.insert_resource(quests);
     commands.insert_resource(Tut { on: tut, ..default() });

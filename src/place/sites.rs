@@ -8,8 +8,8 @@
 
 use crate::block::*;
 use crate::terrain::{Gen, OFF, PATCH, WATER_LVL};
-use crate::world::{CH, CW, Chunk, ChunkPos, World};
-use crate::{arena, build, dungeon, save};
+use crate::world::{CW, Chunk, ChunkPos, World};
+use crate::{arena, build, dungeon, save, square};
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -165,17 +165,9 @@ pub fn near(seed: u32, targets: &[Option<[i32; 2]>; 5], x: f32, z: f32, dist: f3
     out.into_iter().map(|o| o.1).collect()
 }
 
-/// 村子蓋哪幾棟(先列的先挑地方):一定有神社和兩間民家,有時再加五重塔、庭園
-fn village_kinds(seed: u32, cell: (i32, i32)) -> Vec<usize> {
-    let mut k = vec![3];
-    if h01(cell.0, cell.1, 5, seed) < 0.4 {
-        k.push(4);
-    }
-    k.extend([2, 2]);
-    if h01(cell.0, cell.1, 6, seed) < 0.5 {
-        k.push(1);
-    }
-    k
+/// 這個村子有沒有五重塔(沒有的是庭園)
+fn has_tower(seed: u32, cell: (i32, i32)) -> bool {
+    h01(cell.0, cell.1, 5, seed) < 0.4
 }
 
 /// 起始村子叫什麼(每張地圖都一樣:主線的村民住在這裡)
@@ -228,7 +220,7 @@ pub fn zones(
 /// 蓋好的結果:記下什麼(村子 x, y, z 和蓋了哪幾棟 · 地城 · 場地;None = 找不到地方)
 #[derive(Clone, Debug)]
 pub enum Made {
-    Village([i32; 3], Vec<build::Lot>),
+    Village(square::Square, Vec<build::Lot>),
     Dungeon(Option<dungeon::Dun>),
     Arena(Option<arena::Arena>),
 }
@@ -244,8 +236,8 @@ pub struct Out {
     pub ms: f32,
 }
 
-/// 在暫用的世界裡蓋一個地方(背景執行緒用)。dir:存檔資料夾(改過的區塊照存檔)
-pub fn make(site: Site, tg: &Gen, dir: &Path) -> Out {
+/// 在暫用的世界裡蓋一個地方(背景執行緒用)。dir:存檔資料夾(改過的區塊照存檔);nth:村子的話是第幾個(`village_name` 的編號)
+pub fn make(site: Site, tg: &Gen, dir: &Path, nth: usize) -> Out {
     let t0 = std::time::Instant::now();
     let seed = tg.seed;
     let mut w = World::default();
@@ -276,12 +268,8 @@ pub fn make(site: Site, tg: &Gen, dir: &Path) -> Out {
                 4 => SNOWB,
                 _ => GRASS,
             };
-            let lots = build::village_at(&mut w, site.x, site.z, &village_kinds(seed, site.cell), top, seed);
-            let mut y = CH - 1;
-            while y > 0 && !solid(w.get(site.x, y, site.z)) {
-                y -= 1;
-            }
-            Made::Village([site.x, y + 1, site.z], lots)
+            let (sq, lots) = square::build(&mut w, site.x, site.z, nth, has_tower(seed, site.cell), top, seed);
+            Made::Village(sq, lots)
         }
         Kind::Dungeon => Made::Dungeon(dungeon::build_near(&mut w, tg, seed, site.x, site.z)),
         Kind::Arena(r) => Made::Arena(arena::build_at(&mut w, tg, seed, r as usize, site.x, site.z)),
@@ -414,7 +402,8 @@ pub fn tick(
     let Some(site) = site else { return };
     let tg: Arc<Gen> = terrain.0.clone();
     let dir: PathBuf = saves.dir.clone();
-    sites.job = Some(AsyncComputeTaskPool::get().spawn(async move { make(site, &tg, &dir) }));
+    let nth = sites.villages.len() + 1;
+    sites.job = Some(AsyncComputeTaskPool::get().spawn(async move { make(site, &tg, &dir, nth) }));
 }
 
 /// 把背景蓋好的放進世界:載入的區塊直接改(會重畫),沒載入的照存檔(或種子)讀出來、改好、存檔
@@ -473,13 +462,13 @@ pub fn put(sites: &mut Sites, world: &mut World, story: &mut crate::Story, dir: 
     }
     sites.done.insert(out.site.key());
     let what = match &out.made {
-        Made::Village(v, lots) => {
-            if !lots.is_empty() {
-                sites.villages.push(*v);
-                story.homes.extend(lots);
-                save::text_later(dir, "homes.txt", build::lots_text(&story.homes));
-            }
-            format!("村子 {} 棟 {v:?}", lots.len())
+        Made::Village(sq, lots) => {
+            sites.villages.push([sq.x, sq.y, sq.z]);
+            story.homes.extend(lots);
+            story.squares.push(*sq);
+            save::text_later(dir, "homes.txt", build::lots_text(&story.homes));
+            save::text_later(dir, "squares.txt", square::to_text(&story.squares));
+            format!("村子 {} 棟 {sq:?}", lots.len())
         }
         Made::Dungeon(d) => {
             if let Some(d) = d {

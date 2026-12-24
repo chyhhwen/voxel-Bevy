@@ -252,7 +252,7 @@ pub fn builds() -> &'static [Build] {
 }
 
 /// 整棟轉 r 次,有方向的方塊(斜坡、箱子、門)跟著轉
-fn turn_block(b: u8, r: u8) -> u8 {
+pub fn turn_block(b: u8, r: u8) -> u8 {
     if is_slope(b) {
         slope_id(slope_fam(b), slope_kind(b), (slope_dir(b) + r) & 3)
     } else if is_chest(b) {
@@ -427,7 +427,9 @@ pub fn blueprint_plan(w: &World, o: Option<&RayHit>, k: usize, face: u8, me: [f3
     (Some(p), why)
 }
 
-/// builds() 裡有人住的三種
+/// builds() 裡的幾種;民家、神社、塔有人住
+pub const TORII: usize = 0;
+pub const GARDEN: usize = 1;
 pub const HOUSE: usize = 2;
 pub const HALL: usize = 3;
 pub const TOWER: usize = 4;
@@ -532,161 +534,14 @@ fn furnish(w: &mut World, lot: &Lot, seed: u32) {
     }
 }
 
-/// 新世界:出生點 (0, 0) 周圍一圈蓋神社、五重塔、兩間民家、一座庭園,各自找最平的地方、正面朝中間,
-/// 蓋之前先把地整平。要的區塊都載入了才蓋(見 VILLAGE_R)
+/// 蓋一個村子時動到離中心多遠(square.rs)、要先載入多大一片。怪物的安全區也差不多這麼大
 pub const VILLAGE_R: i32 = 76;
-pub fn village(w: &mut World, seed: u32) -> Vec<Lot> {
-    village_at(w, 0, 0, &[HALL, TOWER, HOUSE, HOUSE, 1], GRASS, seed)
-}
 
-/// 在 (ox, oz) 周圍蓋一個村子:kinds 是要蓋哪幾棟(照 builds() 的編號,先列的先挑地方),
-/// top 是整平的地面鋪什麼,seed 決定箱子裡放什麼。w 要有 (ox, oz) 周圍 VILLAGE_R 格的區塊。回傳蓋好的每一棟
-pub fn village_at(w: &mut World, ox: i32, oz: i32, kinds: &[usize], top: u8, seed: u32) -> Vec<Lot> {
-    // 每一欄的地面高度(樹和雜草看穿)和那格是不是水,先算好整片
-    let s = 2 * VILLAGE_R + 1;
-    let mut gh = vec![(0i32, false); (s * s) as usize];
-    for z in -VILLAGE_R..=VILLAGE_R {
-        for x in -VILLAGE_R..=VILLAGE_R {
-            let mut y = CH - 1;
-            while y > 0 && matches!(w.get(ox + x, y, oz + z), AIR | WOOD | LEAF | TALL | SUSUKI | SUGI | BAMBOO) {
-                y -= 1;
-            }
-            gh[((z + VILLAGE_R) * s + x + VILLAGE_R) as usize] = (y, matches!(w.get(ox + x, y, oz + z), WATER | LAVA | ICE));
-        }
+/// 村子裡蓋一棟:放方塊、擺家具。地要先整平、清空
+pub fn raise(w: &mut World, lot: &Lot, seed: u32) {
+    let p = build_plan(lot.k, lot.x, lot.y, lot.z, lot.r);
+    for (x, y, z, id) in p.cells {
+        w.set(x, y, z, id);
     }
-    let ground = |x: i32, z: i32| gh[((z + VILLAGE_R) * s + x + VILLAGE_R) as usize];
-    let mut taken: Vec<(i32, i32, i32, i32)> = Vec::new();
-    let mut lots = Vec::new();
-    for &k in kinds {
-        let b = &builds()[k];
-        let mut best: Option<(f32, (i32, i32, i32, i32), i32, i32, i32, u8)> = None;
-        for cz in (-60i32..=60).step_by(2) {
-            for cx in (-60i32..=60).step_by(2) {
-                let dist = (cx as f32).hypot(cz as f32);
-                if !(24.0..=54.0).contains(&dist) {
-                    continue;
-                }
-                let (vx, vz) = (-cx, -cz);
-                let f: u8 = if vx.abs() > vz.abs() { if vx > 0 { 0 } else { 2 } } else if vz > 0 { 1 } else { 3 };
-                let r = (f + 1) & 3;
-                let hd = b.d >> 1;
-                let ax = cx - if r == 1 { -hd } else if r == 3 { hd } else { 0 };
-                let az = cz - if r == 0 { hd } else if r == 2 { -hd } else { 0 };
-                let p = plan_rect(k, ax, az, r);
-                if p.0.abs().max(p.1.abs()).max(p.2.abs()).max(p.3.abs()) > VILLAGE_R - 6 {
-                    continue;
-                }
-                let nx = (p.0 - 3).max((p.1 + 3).min(0));
-                let nz = (p.2 - 3).max((p.3 + 3).min(0));
-                if (nx as f32).hypot(nz as f32) < 23.0 {
-                    continue;
-                }
-                if taken.iter().any(|t| p.0 - 6 <= t.1 && p.1 + 6 >= t.0 && p.2 - 6 <= t.3 && p.3 + 6 >= t.2) {
-                    continue;
-                }
-                // 地面高度的中位數,其他欄差它多少
-                let mut hist = [0i32; CH as usize];
-                let (mut cnt, mut water) = (0, 0);
-                for z in p.2 - 1..=p.3 + 1 {
-                    for x in p.0 - 1..=p.1 + 1 {
-                        let (g, wet) = ground(x, z);
-                        hist[g as usize] += 1;
-                        cnt += 1;
-                        if wet {
-                            water += 1;
-                        }
-                    }
-                }
-                let mut med = 0usize;
-                let mut c = 0;
-                while med < CH as usize {
-                    c += hist[med];
-                    if c > cnt >> 1 {
-                        break;
-                    }
-                    med += 1;
-                }
-                let l = (crate::terrain::WATER_LVL + 1).max(med as i32);
-                if l + b.h >= CH - 2 {
-                    continue;
-                }
-                let mut cost = water as f32 * 25.0 + (dist - 36.0).abs() * 0.6 + if k == TOWER { (l - 26).max(0) as f32 * 30.0 } else { 0.0 };
-                for (y, &h) in hist.iter().enumerate() {
-                    cost += (h * (y as i32 - l).abs()) as f32;
-                }
-                if best.as_ref().is_none_or(|b| cost < b.0) {
-                    best = Some((cost, p, l, ax, az, r));
-                }
-            }
-        }
-        let Some((_, p, l, ax, az, r)) = best else { continue };
-        level_site(w, (p.0 + ox, p.1 + ox, p.2 + oz, p.3 + oz), l, top);
-        let lot = Lot { k, x: ax + ox, y: l + 1, z: az + oz, r };
-        for (x, y, z, id) in build_plan(k, lot.x, lot.y, lot.z, r).cells {
-            w.set(x, y, z, id);
-        }
-        furnish(w, &lot, seed);
-        taken.push(p);
-        lots.push(lot);
-    }
-    lots
-}
-
-/// 建築下面和周圍兩格整平到高度 l,最外圈往外斜下去
-fn level_site(w: &mut World, p: (i32, i32, i32, i32), l: i32, top: u8) {
-    let m = 2;
-    fell_trees(w, p.0 - m - 1, p.2 - m - 1, p.1 + m + 1, p.3 + m + 1);
-    for z in p.2 - m..=p.3 + m {
-        for x in p.0 - m..=p.1 + m {
-            let mut t = CH - 1;
-            while t > 0 && matches!(w.get(x, t, z), AIR | TALL) {
-                t -= 1;
-            }
-            let edge = x < p.0 - 1 || x > p.1 + 1 || z < p.2 - 1 || z > p.3 + 1;
-            let goal = if edge { ((t + l) as f32 / 2.0).round() as i32 } else { l };
-            for y in (goal + 1..CH).rev() {
-                if w.get(x, y, z) != AIR {
-                    w.set(x, y, z, AIR);
-                }
-            }
-            let mut y = goal;
-            while y > 0 && (y > t || matches!(w.get(x, y, z), WATER | AIR)) {
-                w.set(x, y, z, DIRT);
-                y -= 1;
-            }
-            w.set(x, goal, z, top);
-        }
-    }
-}
-
-/// 站在這個長方形裡的整棵樹:樹幹和樹冠
-fn fell_trees(w: &mut World, x0: i32, z0: i32, x1: i32, z1: i32) {
-    let ground_y = |w: &World, x: i32, z: i32| {
-        let mut y = CH - 1;
-        while y > 0 && matches!(w.get(x, y, z), AIR | WOOD | LEAF | SUGI | BAMBOO) {
-            y -= 1;
-        }
-        y
-    };
-    for z in z0..=z1 {
-        for x in x0..=x1 {
-            let g = ground_y(w, x, z);
-            if !trunk(w.get(x, g + 1, z)) {
-                continue;
-            }
-            for y in g + 1..CH {
-                if trunk(w.get(x, y, z)) {
-                    w.set(x, y, z, AIR);
-                }
-            }
-            for k in 0..9 {
-                let (xx, zz) = (x - 1 + k % 3, z - 1 + k / 3);
-                for y in g + 1..CH {
-                    if leafy(w.get(xx, y, zz)) {
-                        w.set(xx, y, zz, AIR);
-                    }
-                }
-            }
-        }
-    }
+    furnish(w, lot, seed);
 }

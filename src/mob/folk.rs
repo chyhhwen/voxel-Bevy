@@ -12,6 +12,7 @@ use crate::build::{self, HALL, HOUSE, Lot, TOWER};
 use crate::farm::{CROP_ITEM0, CROPS, DISH0, SEED0};
 use crate::items::{self, Id};
 use crate::mobs::{Eye, in_sight};
+use crate::square::Square;
 use crate::village::{Card, Quests, reward_text};
 use crate::world::{World, Y0};
 use crate::{edit, fish, path, physics, village};
@@ -70,11 +71,23 @@ pub fn who(seed: u32, homes: &[Lot], id: usize) -> Option<Who> {
     if s >= build::rooms(lot.k)?.beds.len() {
         return None;
     }
-    let v = hash_lot(seed, lot);
-    let n = (v >> 3) as usize % 6;
-    Some(match (lot.k, s) {
+    let mut n = (hash_lot(seed, lot) >> 3) as usize % 6;
+    // 同一個村子前面的民家已經有人叫這個名字:換下一個
+    if lot.k == HOUSE {
+        let near = |l: &Lot| (l.x - lot.x).abs() < 130 && (l.z - lot.z).abs() < 130;
+        let used: Vec<&str> = (0..h).rev().take_while(|&i| near(&homes[i])).filter_map(|i| who(seed, homes, i * 2 + s)).map(|q| q.n).collect();
+        while used.contains(&dweller(seed, homes, h, s, n)?.n) {
+            n = (n + 1) % 6;
+        }
+    }
+    dweller(seed, homes, h, s, n)
+}
+
+/// 第 h 棟第 s 張床的人,用第 n 個名字
+fn dweller(seed: u32, homes: &[Lot], h: usize, s: usize, n: usize) -> Option<Who> {
+    Some(match (homes[h].k, s) {
         (HOUSE, _) => {
-            // 一個村子兩間民家:先蓋的住婆婆,後蓋的住木匠;一家一個男孩、一家一個女孩
+            // 民家兩間兩間算:先蓋的住婆婆,後蓋的住木匠;一家一個男孩、一家一個女孩
             let nth = homes[..h].iter().filter(|l| l.k == HOUSE).count();
             let second = nth % 2;
             let boy = (hash(seed, nth as u32 / 2) as usize + second) % 2 == 0;
@@ -150,6 +163,8 @@ impl Dweller {
 pub struct Town<'a> {
     pub seed: u32,
     pub homes: &'a [Lot],
+    /// 村子的廣場:白天大家多半在這裡和大街上
+    pub squares: &'a [Square],
     pub tod: f32,
     /// 那裡在下雨嗎
     pub wet: &'a dyn Fn(i32, i32) -> bool,
@@ -333,6 +348,21 @@ impl Folks {
     fn stroll(&mut self, w: &World, t: &Town, id: usize) -> Option<[i32; 3]> {
         let j = who(t.seed, t.homes, id)?.job;
         let me = t.homes[id / 2];
+        // 一半以上的時候去廣場和大街
+        let sq = t.squares.iter().find(|s| (s.x - me.x).abs().max((s.z - me.z).abs()) < 60);
+        if let Some(q) = sq
+            && self.rnd() < if j == Job::Miko { 0.35 } else { 0.6 }
+        {
+            let (r1, r2) = (self.rnd(), self.rnd());
+            let [x, z] = if r1 < 0.6 {
+                let (a, r) = (r2 * std::f32::consts::TAU, 3.0 + self.rnd() * 5.0);
+                [(a.cos() * r).round() as i32, (a.sin() * r).round() as i32]
+            } else {
+                [(self.rnd() * 5.0) as i32 - 2, 9 + (r2 * 20.0) as i32]
+            };
+            let [x, z] = q.at(x, z);
+            return village::stand(w, x, z).map(|y| [x, y, z]);
+        }
         let front = |l: &Lot, n: i32| l.at(build::builds()[l.k].w / 2, 0, -n);
         // 同一個村子的其他房子
         let town: Vec<&Lot> = t.homes.iter().filter(|l| (l.x - me.x).abs() < 130 && (l.z - me.z).abs() < 130).collect();
@@ -839,7 +869,7 @@ pub fn tick(
     let talk: Vec<usize> = inv.dweller().into_iter().chain(others.iter().filter_map(|o| o.talk)).collect();
     // 有門等著關的時候才要看門口有沒有怪物、動物
     let block: Vec<[f32; 3]> = if folks.shut.is_empty() { Vec::new() } else { mob_q.iter().map(|m| [m.x, m.y, m.z]).chain(pets.view().0.iter().map(|p| [p.x, p.y, p.z])).collect() };
-    let t = Town { seed: tg.seed, homes: &story.homes, tod: clock.tod, wet: &wet, people: &people, eyes: &mobs.eyes, block: &block, talk: &talk };
+    let t = Town { seed: tg.seed, homes: &story.homes, squares: &story.squares, tod: clock.tod, wet: &wet, people: &people, eyes: &mobs.eyes, block: &block, talk: &talk };
     let mut doors = Vec::new();
     // 時間快轉、卡住一下的時候也不會一步跨太遠
     let dt = time.delta_secs().min(0.1);

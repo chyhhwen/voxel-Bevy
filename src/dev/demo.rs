@@ -708,6 +708,35 @@ pub(crate) fn screenshot_and_quit(
             }
             return;
         }
+        // square:飄在離出生點第幾近的村子裡(0 = 出生點;還沒蓋的先飛過去等它蓋)。VOXEL_SQUARE=第幾個,x,y,z,往 x 看,往 z 看,仰角(村子自己的座標,z 往大門;y 從廣場的地面算)
+        if !*posed
+            && want.split(',').any(|x| x == "square")
+            && let Ok(v) = std::env::var("VOXEL_SQUARE")
+        {
+            let v: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            let seed = g.terrain.0.seed;
+            let far = crate::sites::near(seed, &g.story.plan, 0.0, 0.0, 1500.0);
+            let site = v.first().and_then(|&n| (n as usize).checked_sub(1)).and_then(|n| far.iter().filter(|s| s.kind == crate::sites::Kind::Village).nth(n));
+            let [sx, sz] = site.map_or([0, 0], |s| [s.x, s.z]);
+            let hit = g.story.squares.iter().find(|q| q.x == sx && q.z == sz).copied();
+            if hit.is_none() {
+                me.body.pos = [sx as f32 + 0.5, 60.0, sz as f32 + 0.5];
+                me.body.flying = true;
+            }
+            if let (&[n, x, y, z, dx, dz, pitch], Some(q)) = (v.as_slice(), hit) {
+                let (o, ex) = (q.at(0, 0), q.at(1, 0));
+                let (c, s) = ((ex[0] - o[0]) as f32, (ex[1] - o[1]) as f32);
+                let turn = |x: f32, z: f32| [c * x - s * z, s * x + c * z];
+                let (p, d) = (turn(x, z), turn(dx, dz));
+                me.body.pos = [o[0] as f32 + 0.5 + p[0], q.y as f32 + y, o[1] as f32 + 0.5 + p[1]];
+                (me.yaw, me.pitch) = ((-d[0]).atan2(-d[1]), pitch);
+                me.body.flying = true;
+                me.body.g = 0.0;
+                *posed = true;
+                println!("第 {n} 個廣場 {q:?},站在 {:?}", me.body.pos);
+            }
+            return;
+        }
         // folk:VOXEL_FOLK=編號,要不要打開對話(0/1),從哪邊看(度,0 正面、180 背後),離幾格:跟著這個住戶看
         if want.split(',').any(|x| x == "folk")
             && let Ok(v) = std::env::var("VOXEL_FOLK")

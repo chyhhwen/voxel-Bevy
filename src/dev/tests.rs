@@ -2365,8 +2365,8 @@ fn village_goes_up_around_spawn() {
             w.chunks.insert((cx, cz), g.generate((cx, cz)));
         }
     }
-    let lots = crate::build::village(&mut w, SEED);
-    assert_eq!(lots.len(), 5);
+    let lots = crate::square::build(&mut w, 0, 0, 0, true, GRASS, SEED).1;
+    assert_eq!(lots.len(), 6, "神社、塔、四間民家");
     let mut count = std::collections::HashMap::new();
     for cz in -r..=r {
         for cx in -r..=r {
@@ -4601,8 +4601,8 @@ fn far_villages_dungeons_and_altars_build_the_same_every_time() {
     let d = *list.iter().find(|s| s.kind == Kind::Dungeon).unwrap();
     let a = sites::Site { kind: Kind::Arena(1), cell: (0, 0), x: plan[1].unwrap()[0], z: plan[1].unwrap()[1] };
     for s in [v, d, a] {
-        let o = sites::make(s, &g, dir);
-        let again = sites::make(s, &g, dir);
+        let o = sites::make(s, &g, dir, 1);
+        let again = sites::make(s, &g, dir, 1);
         println!("{} {:?} {:.0} ms,改了 {} 個區塊", s.key(), o.made, o.ms, o.edits.len());
         assert_eq!(o.edits, again.edits, "同一個種子要蓋得一樣");
         // 背景做好的整塊,跟「照種子生一塊、再把改到的放上去」一樣
@@ -4988,7 +4988,7 @@ fn held_lanterns_light_up_the_nearest_ones_first() {
     assert!(many.iter().enumerate().all(|(i, l)| l.x == 2.0 + i as f32));
     // 著色器的陣列大小要一樣
     let n = format!("const LAMPS: u32 = {}u;", crate::LAMPS);
-    for s in [include_str!("../../assets/shaders/voxel.wesl"), include_str!("../../assets/shaders/char.wesl")] {
+    for s in [include_str!("../../assets/shaders/voxel.wesl"), include_str!("../../assets/shaders/char.wesl"), include_str!("../../assets/shaders/village.wesl")] {
         assert!(s.contains(&n));
     }
 }
@@ -6353,7 +6353,7 @@ fn survey_random_maps() {
                     }
                     v.push(("釣得到魚的水", pond));
                     let t = std::time::Instant::now();
-                    v.push(("村子幾棟", build::village(&mut w, seed).len() as f32));
+                    v.push(("村子幾棟", crate::square::build(&mut w, 0, 0, 0, true, GRASS, seed).1.len() as f32));
                     let sp = village::place(&w, Vec::new());
                     v.push(("ms 蓋村子", t.elapsed().as_secs_f32() * 1e3));
                     v.push(("村民幾個", sp.len() as f32));
@@ -6584,7 +6584,7 @@ fn village_buildings_have_doors_furniture_and_full_chests() {
     for seed in [SEED, crate::SEED, 7] {
         let g = terrain::Gen::new(seed);
         let mut w = area(&g, 0, 0, build::VILLAGE_R + 16);
-        let lots = build::village(&mut w, seed);
+        let lots = crate::square::build(&mut w, 0, 0, 0, true, GRASS, seed).1;
         assert_eq!(build::lots_from(&build::lots_text(&lots)), lots);
         let mut chests = 0;
         for lot in &lots {
@@ -6622,7 +6622,7 @@ fn village_buildings_have_doors_furniture_and_full_chests() {
                 }
             }
         }
-        assert_eq!(chests, 4, "神社、五重塔、兩間民家");
+        assert_eq!(chests, 6, "神社、五重塔、四間民家");
     }
     // 玩家用藍圖蓋的:有門,沒有箱子和被褥;轉 90 度門片也跟著轉
     for r in 0..4 {
@@ -6632,14 +6632,63 @@ fn village_buildings_have_doors_furniture_and_full_chests() {
     }
 }
 
+/// 結界的罩子是完整的:每個點都是數字,最上面收成一點
+#[test]
+fn village_dome_has_no_hole() {
+    let m = crate::decor::dome_mesh();
+    let p = m.attribute(bevy::prelude::Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+    assert!(p.iter().flatten().all(|v| v.is_finite()));
+    let top = p.iter().map(|v| v[1]).fold(0.0, f32::max);
+    assert!(p.iter().filter(|v| v[1] == top).all(|v| v[0].hypot(v[2]) < 0.1));
+}
+
+/// 村子的版面:大門到廣場到神社一路是平的,走得到每一家門口;鄰近的地形慢慢接上;廣場的紀錄存得回來
+#[test]
+fn village_square_street_and_gate_connect() {
+    use crate::square::{self, DAIS, Square};
+    use crate::{build, path};
+    for seed in [SEED, crate::SEED, 7, 99] {
+        let (w, homes, [sq]) = village_of(seed);
+        assert_eq!(square::from_text(&square::to_text(&[sq, Square { k: 3, r: 2, ..sq }])), [sq, Square { k: 3, r: 2, ..sq }]);
+        for (x, z) in [(0, 0), (3, -7), (-5, 28), (11, 8)] {
+            let [wx, wz] = sq.at(x, z);
+            assert_eq!(sq.local(wx, wz), [x, z]);
+        }
+        let cell = |x: i32, z: i32| {
+            let [wx, wz] = sq.at(x, z);
+            [wx, sq.y, wz]
+        };
+        // 玩家的出生點站得住,從那裡走得出大門、走得到每一家門前
+        let from = cell(0, 0);
+        assert!(path::stand(&w, from[0], from[1], from[2]), "種子 {seed}:廣場中間站不住");
+        let gate = cell(0, 31);
+        assert_eq!(path::find(&w, from, gate, None).unwrap().last(), Some(&gate), "種子 {seed}:走不到大門");
+        for l in homes.iter().filter(|l| build::rooms(l.k).is_some()) {
+            let d = build::rooms(l.k).unwrap().door;
+            let to = path::cell_of(&w, { let c = l.at(d[0], d[1], d[2] - 1); [c[0] as f32 + 0.5, c[1] as f32, c[2] as f32 + 0.5] }).unwrap();
+            // 一次最多找幾十格:分兩段走
+            let near = path::find(&w, from, to, None).unwrap().last().copied().unwrap_or(from);
+            let end = path::find(&w, near, to, None).unwrap().last().copied().unwrap_or(near);
+            assert_eq!(end, to, "種子 {seed}:從廣場走不到 {l:?} 的門前");
+        }
+        // 祭壇高出來一格
+        let d = cell(DAIS[0], DAIS[1]);
+        assert_eq!((w.get(d[0], d[1], d[2]), w.get(d[0], d[1] + 1, d[2])), (PAVING, AIR));
+        // 擺設:每件都有東西,面數在一般電腦畫得動的範圍
+        let all = crate::decor::pieces(&sq);
+        let faces: usize = all.iter().map(|p| p.kit.faces()).sum();
+        assert!(all.iter().all(|p| p.kit.faces() > 0) && faces < 60_000, "{} 件 {faces} 面", all.len());
+    }
+}
+
 // ---- 村子裡的住戶(folk.rs) ----
 
 /// 種子 seed 的出生點村子和裡面的每一棟
-fn village_of(seed: u32) -> (World, Vec<crate::build::Lot>) {
+fn village_of(seed: u32) -> (World, Vec<crate::build::Lot>, [crate::square::Square; 1]) {
     let g = terrain::Gen::new(seed);
     let mut w = area(&g, 0, 0, crate::build::VILLAGE_R + 16);
-    let homes = crate::build::village(&mut w, seed);
-    (w, homes)
+    let (sq, homes) = crate::square::build(&mut w, 0, 0, 0, true, GRASS, seed);
+    (w, homes, [sq])
 }
 
 #[test]
@@ -6649,13 +6698,13 @@ fn every_house_has_its_own_people() {
     let mut names = std::collections::HashSet::new();
     let mut looks = std::collections::HashSet::new();
     for seed in [SEED, crate::SEED, 7, 99, 1234] {
-        let (w, homes) = village_of(seed);
+        let (w, homes, _) = village_of(seed);
         let all: Vec<_> = (0..homes.len() * 2).filter_map(|id| Some((id, who(seed, &homes, id)?))).collect();
-        assert_eq!(all.len(), 6, "兩間民家各兩個人,神社、五重塔各一個");
-        assert_eq!(all.iter().filter(|q| q.1.job == Job::Kid).count(), 2);
-        // 兩個小孩一個男孩、一個女孩
+        assert_eq!(all.len(), 10, "四間民家各兩個人,神社、五重塔各一個");
+        assert_eq!(all.iter().filter(|q| q.1.job == Job::Kid).count(), 4);
+        // 小孩有男孩、有女孩
         assert_eq!(all.iter().map(|q| q.1.look).collect::<std::collections::HashSet<_>>().len(), 6);
-        assert_eq!(all.iter().map(|q| q.1.n).collect::<std::collections::HashSet<_>>().len(), 6, "同一個村子沒有同名的");
+        assert_eq!(all.iter().map(|q| q.1.n).collect::<std::collections::HashSet<_>>().len(), 10, "同一個村子沒有同名的");
         for (id, q) in &all {
             names.insert(q.n);
             looks.insert((q.look, q.col));
@@ -6692,7 +6741,7 @@ fn villagers_go_out_by_day_and_sleep_at_home() {
     use crate::folk::{Folks, Town};
     use crate::{build, folk};
     for seed in [SEED, crate::SEED, 7, 99] {
-        let (mut w, homes) = village_of(seed);
+        let (mut w, homes, sq) = village_of(seed);
         let mut f = Folks::default();
         let dry = |_: i32, _: i32| false;
         // 有人在村子裡(飛在天上,不會讓他們停下來)
@@ -6703,7 +6752,7 @@ fn villagers_go_out_by_day_and_sleep_at_home() {
         let mut last: Vec<[f32; 3]> = Vec::new();
         let mut steps = 0;
         while tod < 0.97 {
-            let t = Town { seed, homes: &homes, tod, wet: &dry, people: &people, eyes: &[], block: &[], talk: &[] };
+            let t = Town { seed, homes: &homes, squares: &sq, tod, wet: &dry, people: &people, eyes: &[], block: &[], talk: &[] };
             f.tick(&mut w, &t, dt, &mut doors);
             for (i, d) in f.list.iter().enumerate() {
                 let lot = homes[d.id / 2];
@@ -6724,7 +6773,7 @@ fn villagers_go_out_by_day_and_sleep_at_home() {
             tod += dt / 1440.0;
             steps += 1;
         }
-        assert_eq!(f.list.len(), 6);
+        assert_eq!(f.list.len(), 10);
         for d in &f.list {
             let lot = homes[d.id / 2];
             let q = folk::who(seed, &homes, d.id).unwrap();
@@ -6734,7 +6783,7 @@ fn villagers_go_out_by_day_and_sleep_at_home() {
             assert_eq!([d.p[0].floor() as i32, d.p[2].floor() as i32], [b[0], b[2]], "{} 睡在自己的床上", q.n);
             assert!(far[d.id] > 8.0 && out[d.id] > 30, "種子 {seed}:{} 白天幾乎沒出門(最遠 {},在外面 {} 次)", q.n, far[d.id], out[d.id]);
         }
-        assert!(doors.len() >= 14, "四扇門早晚各開一次、關一次(同一家的會一起過):{}", doors.len());
+        assert!(doors.len() >= 22, "六扇門早晚各開一次、關一次(同一家的會一起過):{}", doors.len());
         // 門都關好了
         for lot in &homes {
             for c in build::builds()[lot.k].cells.iter().filter(|c| is_door(c.3)) {
@@ -6751,13 +6800,13 @@ fn villagers_go_home_in_the_rain_and_respect_walls() {
     use crate::folk::{Folks, Town};
     use crate::{build, folk};
     let seed = SEED;
-    let (mut w, homes) = village_of(seed);
+    let (mut w, homes, sq) = village_of(seed);
     let mut f = Folks::default();
     let people = [[0.5, 60.0, 0.5]];
     let run = |f: &mut Folks, w: &mut World, rain: bool, tod: f32, secs: f32, talk: &[usize], people: &[[f32; 3]]| {
         let wet = move |_: i32, _: i32| rain;
         for _ in 0..(secs * 10.0) as i32 {
-            f.tick(w, &Town { seed, homes: &homes, tod, wet: &wet, people, eyes: &[], block: &[], talk }, 0.1, &mut Vec::new());
+            f.tick(w, &Town { seed, homes: &homes, squares: &sq, tod, wet: &wet, people, eyes: &[], block: &[], talk }, 0.1, &mut Vec::new());
         }
     };
     run(&mut f, &mut w, false, 0.45, 120.0, &[], &people);
@@ -6792,7 +6841,7 @@ fn villagers_go_home_in_the_rain_and_respect_walls() {
     run(&mut f, &mut w, false, 0.45, 1.0, &[], &[[300.0, 20.0, 0.0]]);
     assert!(f.list.is_empty());
     run(&mut f, &mut w, false, 0.9, 1.0, &[], &people);
-    assert_eq!(f.list.len(), 6);
+    assert_eq!(f.list.len(), 10);
     assert!(f.list.iter().all(|d| d.sit), "晚上走進村子:都已經睡在家裡");
 }
 
@@ -6802,7 +6851,7 @@ fn villagers_give_and_ask_once_a_day() {
     use crate::folk::{Deal, Job, Mood, deal, mark, talk, today, who};
     use crate::items;
     use crate::village::Quests;
-    let (_, homes) = village_of(SEED);
+    let (_, homes, _) = village_of(SEED);
     let found: Vec<usize> = (0..12).collect();
     let none = |_: Id| 0u32;
     let lots = |_: Id| 99u32;
@@ -6874,7 +6923,7 @@ fn villagers_give_and_ask_once_a_day() {
 fn a_first_visit_meets_everyone_anew() {
     use crate::folk::{Deal, today, who};
     use crate::village::{Quest, Quests};
-    let (_, homes) = village_of(SEED);
+    let (_, homes, _) = village_of(SEED);
     let q = who(SEED, &homes, 0).unwrap();
     let mut mem = Quests { ch: 2, rod: 1, gift: true, ..Default::default() };
     mem.accept("m2").unwrap();
@@ -6968,7 +7017,7 @@ fn talking_to_a_villager_hands_things_over() {
     use crate::folk::{DWELL0, Deal, today, who};
     use crate::talkui::{TalkHit, press};
     use crate::ui::Inv;
-    let (_, homes) = village_of(SEED);
+    let (_, homes, _) = village_of(SEED);
     let id = 0;
     let q = who(SEED, &homes, id).unwrap();
     let mut w = game_world();
