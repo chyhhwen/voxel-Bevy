@@ -199,7 +199,16 @@ pub fn spawn_skills(row: &mut ChildSpawnerCommands, font: &UiFont) {
             // 冷卻:從上面蓋下來的暗色
             b.spawn((Node { position_type: PositionType::Absolute, top: px(0), left: px(0), width: percent(100), height: percent(0), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)), HudBar::Cd(i)));
         });
-        row.spawn((Text::new(""), font.tf(13.0), Node { align_self: AlignSelf::End, border_radius: BorderRadius::all(px(4)), ..default() }, BackgroundColor(DARK), Visibility::Hidden, HudBar::Btn, HudText::Key(i)));
+        row.spawn((
+            Text::new(""),
+            font.tf(13.0),
+            TextLayout::no_wrap(),
+            Node { align_self: AlignSelf::End, padding: UiRect::horizontal(px(4)), border_radius: BorderRadius::all(px(4)), ..default() },
+            BackgroundColor(DARK),
+            Visibility::Hidden,
+            HudBar::Btn,
+            HudText::Key(i),
+        ));
     }
 }
 
@@ -225,15 +234,16 @@ pub fn hud(
     let creative = inv.creative;
     let mx = r.max_mp();
     let bar = r.skill_bar();
-    let set = |t: &mut Text, s: String| {
+    // 收 Mut 才不會一碰就算改過:沒變的字不必每一格重新排版
+    let set = |mut t: Mut<Text>, s: String| {
         if t.0 != s {
             t.0 = s;
         }
     };
-    for (h, mut t) in &mut texts {
+    for (h, t) in &mut texts {
         match *h {
-            HudText::Lv => set(&mut t, format!("Lv {}", r.lv)),
-            HudText::Mp => set(&mut t, format!("魔力 {} / {}", r.mp.floor() as i32, mx)),
+            HudText::Lv => set(t, format!("Lv {}", r.lv)),
+            HudText::Mp => set(t, format!("魔力 {} / {}", r.mp.floor() as i32, mx)),
             HudText::Buff => {
                 let mut v = Vec::new();
                 if r.roar > 0.0 {
@@ -248,9 +258,9 @@ pub fn hud(
                 if health.ward > 0.0 {
                     v.push(format!("光盾 {} 點", health.wd));
                 }
-                set(&mut t, v.join(" · "));
+                set(t, v.join(" · "));
             }
-            HudText::Key(i) => set(&mut t, format!("\u{a0}{}\u{a0}", KEYS[i].name())),
+            HudText::Key(i) => set(t, KEYS[i].name().into()),
         }
     }
     for (f, mut im) in &mut faces {

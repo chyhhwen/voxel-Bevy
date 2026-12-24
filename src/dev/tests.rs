@@ -8593,3 +8593,94 @@ fn a_boss_shows_the_move_it_is_about_to_make() {
         assert_eq!(seen.len(), 2, "Boss {r} 兩種招都看過:{seen:?}");
     }
 }
+
+/// 整套 Bevy,但不開視窗、不用顯示卡、不碰手把和喇叭:介面真的會排版,字真的會畫成圖集。
+/// 第 3 格起多幾段每一格都在變的字(遊戲裡的時鐘、村民的名字)。晚一點才放,排版時才會排在最後面:
+/// Bevy 每格只留最後兩段字用到的系統字型,後面沒有別的字要排就看不出圖集一直變多
+fn headless() -> bevy::prelude::App {
+    use bevy::prelude::*;
+    use bevy::render::{RenderPlugin, settings::WgpuSettings};
+    #[derive(Component)]
+    struct Busy;
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .build()
+            .disable::<bevy::winit::WinitPlugin>()
+            .disable::<bevy::log::LogPlugin>()
+            .disable::<bevy::audio::AudioPlugin>()
+            .disable::<bevy::gilrs::GilrsPlugin>()
+            .set(RenderPlugin { render_creation: WgpuSettings { backends: None, ..default() }.into(), ..default() }),
+    );
+    let font = app.world_mut().resource_mut::<Assets<Font>>().add(Font::from_bytes(include_bytes!("../../assets/fonts/voxel-tc.otf").to_vec()));
+    app.insert_resource(crate::ui::UiFont(font));
+    app.world_mut().spawn(Camera2d);
+    app.add_systems(Update, |mut c: Commands, font: Res<crate::ui::UiFont>, mut q: Query<&mut Text, With<Busy>>, mut n: Local<u32>| {
+        *n += 1;
+        if *n == 3 {
+            (0..4).for_each(|_| _ = c.spawn((Text::new(""), font.tf(13.0), Busy)));
+        }
+        q.iter_mut().for_each(|mut t| t.0 = format!("第 {} 天", *n));
+    });
+    app
+}
+
+/// 先畫 20 格暖身,再畫 60 格:圖多了幾張
+fn pictures_added(app: &mut bevy::prelude::App) -> usize {
+    use bevy::prelude::*;
+    app.finish();
+    app.cleanup();
+    let mut run = |n| {
+        (0..n).for_each(|_| app.update());
+        app.world().resource::<Assets<Image>>().len()
+    };
+    let a = run(20);
+    run(60).saturating_sub(a)
+}
+
+/// 1.6.0 的大錯:技能按鈕旁邊的按鍵用了字型裡沒有的空白,每一格又都重新排版,每次多留一張 1 MB 的圖集,玩兩分鐘顯示卡就滿了
+#[test]
+fn skill_bar_does_not_pile_up_pictures() {
+    use bevy::prelude::*;
+    #[derive(Resource, Default)]
+    struct Redone(usize);
+    let mut app = headless();
+    app.insert_resource(crate::rpg::Rpg { job: Some(0), ..default() });
+    app.insert_resource(crate::ui::Icons { skill: vec![Handle::default(); crate::rpg::SKILLS.len()], ..default() });
+    app.init_resource::<crate::mobs::Health>().insert_resource(crate::ui::Inv::new(crate::items::Bag::default(), 0)).init_resource::<Redone>();
+    app.add_systems(Startup, |mut c: Commands, font: Res<crate::ui::UiFont>| {
+        c.spawn(Node::default()).with_children(|p| {
+            crate::jobs::spawn_bar(p, &font);
+            crate::jobs::spawn_skills(p, &font);
+        });
+    });
+    app.add_systems(Update, crate::jobs::hud);
+    app.add_systems(Last, |q: Query<(), (Changed<Text>, With<crate::jobs::HudText>)>, mut r: ResMut<Redone>| r.0 += q.iter().count());
+    assert_eq!(pictures_added(&mut app), 0, "畫 60 格,圖不能變多");
+    let fonts: std::collections::HashSet<u32> = app.world().resource::<bevy::text::FontAtlasSet>().keys().map(|k| k.id).collect();
+    assert_eq!(fonts.len(), 1, "技能列的字都在遊戲的字型裡,不用跟系統借");
+    let n = app.world().resource::<Redone>().0;
+    let w = app.world_mut();
+    let texts: Vec<String> = w.query_filtered::<&Text, With<crate::jobs::HudText>>().iter(w).map(|t| t.0.clone()).collect();
+    assert!(texts.iter().any(|t| t == "Lv 1") && texts.iter().filter(|t| t.trim().chars().count() == 1).count() == 2, "等級和兩個按鍵都有寫:{texts:?}");
+    assert!(n <= 2 * texts.len(), "內容沒變就不要重新排版:80 格改了 {n} 次");
+}
+
+/// 玩家自己打的名字有 emoji:字型是跟系統借的,每重新排版一次 Bevy 就多留一張圖集。沒有字在用的要丟掉,還在用的要留著
+#[test]
+fn borrowed_fonts_do_not_pile_up_pictures() {
+    use bevy::prelude::*;
+    #[derive(Component)]
+    struct Name;
+    let mut app = headless();
+    app.add_systems(Startup, |mut c: Commands, font: Res<crate::ui::UiFont>| {
+        c.spawn((Text::new("小明🎮"), font.tf(14.0), Name));
+    });
+    app.add_systems(Update, |mut q: Query<&mut Text, With<Name>>| q.iter_mut().for_each(|mut t| t.set_changed()));
+    app.add_systems(Last, crate::ui::drop_old_glyphs);
+    let more = pictures_added(&mut app);
+    assert!(more <= 1, "畫 60 格,圖多了 {more} 張");
+    let w = app.world_mut();
+    let used: Vec<_> = w.query::<&bevy::text::TextLayoutInfo>().iter(w).flat_map(|i| i.glyphs.iter().map(|g| g.atlas_info.texture)).collect();
+    assert!(used.len() > 3 && used.iter().all(|&id| w.resource::<Assets<Image>>().contains(id)), "畫面上的字用到的圖集都還在");
+}

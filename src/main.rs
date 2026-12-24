@@ -514,6 +514,7 @@ fn play() -> AppExit {
         .insert_resource(ClearColor(Color::srgb(0.55, 0.7, 0.9)))
         .add_systems(PreUpdate, theme::fit)
         .add_systems(PostUpdate, ui::pills.before(bevy::ui::UiSystems::Layout))
+        .add_systems(Last, ui::drop_old_glyphs)
         .insert_resource(AutoSave(Timer::from_seconds(5.0, TimerMode::Repeating)))
         .insert_resource(Stage::first())
         .add_plugins((sfx::plugin, view::plugin, bind::plugin, pad::plugin, savegame::plugin))

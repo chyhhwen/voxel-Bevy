@@ -4,11 +4,11 @@
 //! 面板的內容有變(`Inv::dirty`)就整個重畫:一百多個節點,重畫一次很便宜,比一格一格同步簡單。
 //! 滑鼠指到哪一格由這裡自己算(節點的位置和大小),不用 Bevy 的點選事件。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
-use bevy::text::FontSize;
+use bevy::text::{ComputedTextBlock, FontAtlasSet, FontSize};
 use bevy::ui::{CalculatedClip, ComputedNode, UiGlobalTransform};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
@@ -39,6 +39,21 @@ impl UiFont {
     pub fn tf(&self, px: f32) -> TextFont {
         TextFont { font: self.0.clone().into(), font_size: FontSize::Px(px), ..default() }
     }
+}
+
+/// 字型裡沒有的字(emoji、少見的漢字)是跟系統借字型來畫的。Bevy 重新排版時常常把借來的字型重讀一次、編個新號碼,
+/// 舊號碼的圖集(一張 1 MB)卻永遠不收,1.6.0 就這樣把顯示卡吃滿。圖集變多時才看一次:沒有字在用的字型,圖集丟掉
+pub fn drop_old_glyphs(mut set: ResMut<FontAtlasSet>, texts: Query<&ComputedTextBlock>, mut seen: Local<usize>) {
+    if set.len() > *seen {
+        let mut used = HashSet::new();
+        for t in &texts {
+            for line in t.buffer().lines() {
+                used.extend(line.runs().map(|r| r.font().data.id() as u32));
+            }
+        }
+        set.retain(|k, _| used.contains(&k.id));
+    }
+    *seen = set.len();
 }
 
 /// 背包和面板的狀態
