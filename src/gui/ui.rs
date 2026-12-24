@@ -339,6 +339,9 @@ pub struct Scroll2;
 pub struct Ghost;
 #[derive(Component)]
 pub struct HintText;
+/// 提示在的那一排
+#[derive(Component)]
+pub struct HintRow;
 #[derive(Component)]
 pub struct HeldText;
 #[derive(Component)]
@@ -354,7 +357,7 @@ pub struct LeftHand;
 #[derive(Component)]
 pub struct TabCol;
 
-pub const SLOT_BG: Color = Color::srgba(0.0, 0.0, 0.0, 0.45);
+pub const SLOT_BG: Color = Color::srgba(0.0, 0.0, 0.0, 0.62);
 const SLOT_EDGE: Color = Color::srgba(1.0, 1.0, 1.0, 0.18);
 pub const DIM: Color = Color::srgba(1.0, 1.0, 1.0, 0.6);
 
@@ -371,11 +374,29 @@ pub const HP_BG: Color = Color::srgba(0.2, 0.04, 0.08, 0.75);
 pub const HP_RED: Color = Color::srgb(0.886, 0.271, 0.361);
 
 /// 準心周圍、快捷欄、面板、拖曳中的小圖。setup 時呼叫一次。
-/// 提示、通知有字才顯示底
-pub fn pills(mut q: Query<(&Text, &mut Node), (Changed<Text>, Or<(With<HintText>, With<ToastText>)>)>) {
+/// 提示、手上東西的名字、通知有字才顯示底
+pub fn pills(mut q: Query<(&Text, &mut Node), (Changed<Text>, Or<(With<HintText>, With<HeldText>, With<ToastText>)>)>) {
     for (t, mut n) in &mut q {
         n.display = if t.0.is_empty() { Display::None } else { Display::Flex };
     }
+}
+
+/// 通知、提示太長的自己折行:交給 Bevy 折的話,介面縮放後量出來的寬度差一點點,會多折出最後一個字
+/// 盡量折在標點後面
+pub fn fold(s: &str) -> String {
+    const W: usize = 38;
+    let mut out = Vec::new();
+    for l in s.lines() {
+        let l: Vec<char> = l.chars().collect();
+        let mut l = l.as_slice();
+        while l.len() > W {
+            let at = l[W / 2..W].iter().rposition(|c| "。;,、:!? ".contains(*c)).map_or(W, |k| W / 2 + k + 1);
+            out.push(l[..at].iter().collect::<String>());
+            l = &l[at..];
+        }
+        out.push(l.iter().collect());
+    }
+    out.join("\n")
 }
 
 /// 疊在世界上的字的底:深色圓角,什麼背景都看得清楚。沒有字的時候收起來
@@ -393,9 +414,9 @@ pub fn spawn(commands: &mut Commands, font: &UiFont) {
             justify_content: JustifyContent::Center,
             ..default()
         })
-        .insert(GlobalZIndex(15))
+        .insert((GlobalZIndex(15), HintRow))
         .with_children(|p| {
-            p.spawn((Text::new(""), font.tf(18.0), pill(), HintText));
+            p.spawn((Text::new(""), font.tf(18.0), pill(), TextLayout::new(Justify::Center, LineBreak::NoWrap), HintText));
         });
     // 上方的通知(打 Boss 時 bossbar 會把它往下挪)
     commands
@@ -411,7 +432,7 @@ pub fn spawn(commands: &mut Commands, font: &UiFont) {
             ToastRow,
         ))
         .with_children(|p| {
-            p.spawn((Text::new(""), font.tf(18.0), pill(), TextLayout::justify(Justify::Center), ToastText));
+            p.spawn((Text::new(""), font.tf(18.0), pill(), TextLayout::new(Justify::Center, LineBreak::NoWrap), ToastText));
         });
     // 快捷欄和它上面那行字
     commands
@@ -425,7 +446,7 @@ pub fn spawn(commands: &mut Commands, font: &UiFont) {
             ..default()
         })
         .with_children(|p| {
-            p.spawn((Text::new(""), font.tf(17.0), TextShadow::default(), TextLayout::justify(Justify::Center), HeldText));
+            p.spawn((Text::new(""), font.tf(17.0), pill(), TextLayout::new(Justify::Center, LineBreak::NoWrap), HeldText));
             // 生命條,右邊是等級、魔力、經驗(選了職業才有)
             jobs::spawn_bar(p, font);
             p.spawn(Node { column_gap: px(4), ..default() }).with_children(|row| {
@@ -455,7 +476,7 @@ pub fn spawn(commands: &mut Commands, font: &UiFont) {
                         s.spawn((
                             Text::new(""),
                             font.tf(13.0),
-                            TextShadow::default(),
+                            crate::theme::shadow(),
                             Node { position_type: PositionType::Absolute, right: px(3), bottom: px(0), ..default() },
                             HotCount(i),
                         ));
@@ -1268,7 +1289,7 @@ pub fn keys(
             inv.chest = None;
         }
     }
-    if Act::Drop.hit(&keys) {
+    if Act::Drop.hit(&keys) && !g.health.dead {
         let all = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
         if !inv.open {
             if inv.held() == 0 {
@@ -1664,7 +1685,8 @@ pub fn panel_mouse(
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     mut commands: Commands,
-    time: Res<Time>,
+    // 不用遊戲的時間:開著選單時遊戲停了,通知還是要會消失
+    time: Res<Time<Real>>,
     window: Single<&Window, With<PrimaryWindow>>,
     mut inv: ResMut<Inv>,
     mut g: Game,
@@ -1775,7 +1797,7 @@ pub fn draw(
     inv.held_t -= dt;
     let line = if inv.held_t > 0.0 && h != 0 && !inv.open {
         let how = items::how(h);
-        if how.is_empty() { items::name(h).to_string() } else { crate::pad::say(&format!("{}\n{}", items::name(h), how)) }
+        if how.is_empty() { items::name(h).to_string() } else { fold(&crate::pad::say(&format!("{}\n{}", items::name(h), how))) }
     } else {
         String::new()
     };
@@ -1785,7 +1807,7 @@ pub fn draw(
 
     // 提示和通知
     inv.hint_t -= dt;
-    let hs = if inv.hint_t > 0.0 { crate::pad::say(&inv.hint) } else { String::new() };
+    let hs = if inv.hint_t > 0.0 { fold(&crate::pad::say(&inv.hint)) } else { String::new() };
     if hint.0 != hs {
         hint.0 = hs;
     }
@@ -1793,7 +1815,9 @@ pub fn draw(
         t.1 -= dt;
     }
     inv.toasts.retain(|t| t.1 > 0.0);
-    let ts = crate::pad::say(&inv.toasts.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join("\n"));
+    // 面板開著時只留最新的一則,不擋到面板
+    let old = if inv.open { inv.toasts.len().saturating_sub(1) } else { 0 };
+    let ts = fold(&crate::pad::say(&inv.toasts[old..].iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join("\n")));
     if toast.0 != ts {
         toast.0 = ts;
     }

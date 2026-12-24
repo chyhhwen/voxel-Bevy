@@ -458,6 +458,7 @@ pub fn draw(
             TextLayout::justify(Justify::Center),
             Node { position_type: PositionType::Absolute, width: px(160), ..default() },
             Visibility::Hidden,
+            crate::theme::BEHIND,
             Tag(d.id),
         ));
     }

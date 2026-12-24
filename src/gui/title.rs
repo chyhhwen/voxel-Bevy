@@ -126,7 +126,7 @@ fn spawn(commands: &mut Commands, font: &UiFont) {
             p.spawn(Node { align_items: AlignItems::Center, column_gap: px(14), margin: UiRect::bottom(px(46)), ..default() }).with_children(|r| {
                 let line = || (Node { width: px(56), height: px(2), ..default() }, BackgroundColor(theme::ACCENT));
                 r.spawn(line());
-                r.spawn((Text::new("櫻與妖怪"), font.tf(34.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.92)), TextShadow::default()));
+                r.spawn((Text::new("櫻與妖怪"), font.tf(34.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.92)), crate::theme::shadow()));
                 r.spawn(line());
             });
             p.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(12), ..default() }, Buttons)).with_children(|c| {
@@ -157,7 +157,7 @@ fn spawn(commands: &mut Commands, font: &UiFont) {
                 c.spawn((Node { width: px(360), height: px(8), border_radius: BorderRadius::all(px(4)), ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.22)), Bar::Track)).with_children(|b| {
                     b.spawn((Node { width: percent(0), height: percent(100), border_radius: BorderRadius::all(px(4)), ..default() }, BackgroundColor(theme::ACCENT), Bar::Fill));
                 });
-                c.spawn((Text::new(""), font.tf(15.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.85)), TextShadow::default(), Bar::Text));
+                c.spawn((Text::new(""), font.tf(15.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.85)), crate::theme::shadow(), Bar::Text));
             });
         });
 }

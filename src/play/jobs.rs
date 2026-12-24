@@ -25,8 +25,9 @@ pub fn weapon_of(j: usize) -> Id {
     [120, items::BOW, items::STAFF, ROD_ICON][j]
 }
 const KEYS: [Act; 2] = [Act::Skill1, Act::Skill2];
-const DIM: Color = Color::srgba(1.0, 1.0, 1.0, 0.6);
 const GOLD: Color = Color::srgb(0.95, 0.78, 0.3);
+/// 小字的底:站在雪地上也看得清楚
+const DARK: Color = Color::srgba(0.0, 0.0, 0.0, 0.8);
 
 /// 面板現在顯示什麼
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -120,7 +121,7 @@ pub fn spawn_bar(p: &mut ChildSpawnerCommands, font: &UiFont) {
                     ));
                     b.spawn((Node { position_type: PositionType::Absolute, width: percent(100), justify_content: JustifyContent::Center, ..default() },))
                         .with_children(|t| {
-                            t.spawn((Text::new(""), font.tf(12.0), TextShadow::default(), crate::ui::HpBar::Text));
+                            t.spawn((Text::new(""), font.tf(12.0), crate::theme::shadow(), crate::ui::HpBar::Text));
                         });
                 });
             });
@@ -128,10 +129,10 @@ pub fn spawn_bar(p: &mut ChildSpawnerCommands, font: &UiFont) {
         .with_children(|r| {
             r.spawn((
                 Node { padding: UiRect::axes(px(6), px(1)), border_radius: BorderRadius::all(px(4)), ..default() },
-                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5)),
+                BackgroundColor(DARK),
             ))
             .with_children(|t| {
-                t.spawn((Text::new("Lv 1"), font.tf(13.0), TextColor(GOLD), HudText::Lv));
+                t.spawn((Text::new("Lv 1"), font.tf(13.0), TextColor(GOLD), TextLayout::no_wrap(), HudText::Lv));
             });
             r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(2), width: px(176), ..default() }).with_children(|c| {
                 c.spawn((
@@ -152,7 +153,7 @@ pub fn spawn_bar(p: &mut ChildSpawnerCommands, font: &UiFont) {
                         Node { position_type: PositionType::Absolute, width: percent(100), justify_content: JustifyContent::Center, ..default() },
                     ))
                     .with_children(|t| {
-                        t.spawn((Text::new(""), font.tf(12.0), TextShadow::default(), HudText::Mp));
+                        t.spawn((Text::new(""), font.tf(12.0), crate::theme::shadow(), HudText::Mp));
                     });
                 });
                 c.spawn((Node { height: px(3), border_radius: BorderRadius::all(px(2)), overflow: Overflow::clip(), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5))))
@@ -160,7 +161,16 @@ pub fn spawn_bar(p: &mut ChildSpawnerCommands, font: &UiFont) {
                         b.spawn((Node { width: percent(0), height: percent(100), ..default() }, BackgroundColor(GOLD), HudBar::XpFill));
                     });
             });
-            r.spawn((Text::new(""), font.tf(12.0), TextShadow::default(), TextColor(Color::srgb(1.0, 0.9, 0.6)), HudText::Buff));
+            // 掛在這一排的右邊外面:字再長也不會把等級和魔力條擠扁
+            r.spawn((
+                Text::new(""),
+                font.tf(12.0),
+                crate::theme::shadow(),
+                TextColor(Color::srgb(1.0, 0.9, 0.6)),
+                TextLayout::no_wrap(),
+                Node { position_type: PositionType::Absolute, left: percent(100), margin: UiRect::left(px(6)), ..default() },
+                HudText::Buff,
+            ));
         });
     });
 }
@@ -189,7 +199,7 @@ pub fn spawn_skills(row: &mut ChildSpawnerCommands, font: &UiFont) {
             // 冷卻:從上面蓋下來的暗色
             b.spawn((Node { position_type: PositionType::Absolute, top: px(0), left: px(0), width: percent(100), height: percent(0), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)), HudBar::Cd(i)));
         });
-        row.spawn((Text::new(""), font.tf(13.0), TextShadow::default(), TextColor(DIM), Node { align_self: AlignSelf::End, ..default() }, HudText::Key(i)));
+        row.spawn((Text::new(""), font.tf(13.0), Node { align_self: AlignSelf::End, border_radius: BorderRadius::all(px(4)), ..default() }, BackgroundColor(DARK), Visibility::Hidden, HudBar::Btn, HudText::Key(i)));
     }
 }
 
@@ -240,7 +250,7 @@ pub fn hud(
                 }
                 set(&mut t, v.join(" · "));
             }
-            HudText::Key(i) => set(&mut t, KEYS[i].name().into()),
+            HudText::Key(i) => set(&mut t, format!("\u{a0}{}\u{a0}", KEYS[i].name())),
         }
     }
     for (f, mut im) in &mut faces {

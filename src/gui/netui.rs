@@ -226,6 +226,8 @@ pub fn typing(
         return;
     }
     let t = input.read(&mut inv.pre, || net.paste());
+    // 手把的「關掉」只有按鍵、沒有字
+    let esc = buttons.just_pressed(KeyCode::Escape);
     buttons.reset_all();
     let cap = if matches!(net.typing, Some(Typing::Name(_))) { 10 } else { 80 };
     if let Some(Typing::Chat(s) | Typing::Name(s)) = net.typing.as_mut() {
@@ -234,7 +236,7 @@ pub fn typing(
     if matches!(net.typing, Some(Typing::Name(_))) && t.changed() {
         inv.dirty = true;
     }
-    if let Some(keep) = t.done {
+    if let Some(keep) = t.done.or(esc.then_some(false)) {
         match net.typing.take() {
             Some(Typing::Chat(s)) if keep => net.say_chat(&s),
             Some(Typing::Name(s)) if keep => net.set_name(&s),
@@ -338,6 +340,7 @@ pub fn draw_players(
             TextLayout::justify(Justify::Center),
             Node { position_type: PositionType::Absolute, width: px(160), ..default() },
             Visibility::Hidden,
+            crate::theme::BEHIND,
             BuddyTag(q.id),
         ));
     }

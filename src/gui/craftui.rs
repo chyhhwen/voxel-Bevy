@@ -204,22 +204,26 @@ pub fn press(h: CraftHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3]) {
             let r = &RECIPES[ri];
             // 材料用完、不在「能做的」裡了,右邊也還是這樣東西
             inv.craft_pick = Some(ri);
-            let (mut made, mut left, mut gg) = (0, 0, 0);
+            let (mut made, mut left, mut best) = (0, 0, 0);
             for _ in 0..times {
                 // 裝備做出來時才擲稀有度和屬性
-                gg = if gear::of(r.out.0).is_some() { gear::roll(gear::Src::Craft, &mut || g.rnd()) } else { 0 };
+                let gg = if gear::of(r.out.0).is_some() { gear::roll(gear::Src::Craft, &mut || g.rnd()) } else { 0 };
                 let Some(over) = items::craft(&mut inv.bag, r, gg) else { break };
+                if made == 0 || gear::rarity(gg) > gear::rarity(best) {
+                    best = gg;
+                }
                 made += r.out.1;
                 left += over;
+                // 每一件的屬性不一樣,一件一件掉
+                g.drops.at_feet(feet, Slot { id: r.out.0, n: over, g: gg });
             }
             if made == 0 {
                 return;
             }
             let n = if made > 1 { format!(" ×{made}") } else { String::new() };
-            inv.toast(format!("做好了:{}{n}", gear::slot_name(r.out.0, gg)));
+            inv.toast(format!("做好了:{}{n}", gear::slot_name(r.out.0, best)));
             if left > 0 {
                 inv.show_hint(format!("背包滿了:{} ×{left} 掉在腳邊", items::name(r.out.0)), 1.8);
-                g.drops.at_feet(feet, Slot { id: r.out.0, n: left, g: gg });
             }
         }
     }

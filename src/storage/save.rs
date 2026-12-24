@@ -157,7 +157,7 @@ pub fn decode(bytes: &[u8]) -> Option<Chunk> {
         }
         let (t, r) = rest.split_first_chunk::<8>()?;
         rest = r;
-        farm_t = f64::from_le_bytes(*t);
+        farm_t = Some(f64::from_le_bytes(*t)).filter(|t| t.is_finite()).unwrap_or(-1.0);
     }
     // 舊存檔、或檔案裡漏掉的:耕地和作物格都要有一筆
     for (i, &b) in blocks.iter().enumerate() {
@@ -502,7 +502,8 @@ pub fn load_player(dir: &Path) -> Option<[f32; STATE_LEN]> {
     if v.len() == 9 {
         v.push(crate::mobs::HP_MAX as f32);
     }
-    v.try_into().ok()
+    // 數字壞掉的當成沒存過:從出生點開始,不要卡在算不出來的地方
+    v.try_into().ok().filter(|v: &[f32; STATE_LEN]| v.iter().all(|f| f.abs() < 3e7))
 }
 
 /// 背包:一行一格「物品 數量 屬性」,30 行(以前的存檔 24 行,後面的格子是空的)

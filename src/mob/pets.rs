@@ -1786,7 +1786,8 @@ impl Pen<'_> {
         Some(msg)
     }
     pub fn rename(&mut self, id: u32, name: &str) {
-        let v: String = name.trim().chars().take(8).collect();
+        // 朋友傳來的可能夾著換行、tab:存檔一行一隻,會讀壞
+        let v: String = name.trim().chars().filter(|c| !c.is_control()).take(8).collect();
         if v.is_empty() {
             return;
         }
@@ -1815,7 +1816,7 @@ impl Pets {
         let mut lines = t.lines();
         if let Some(head) = lines.next() {
             let v: Vec<u32> = head.split_whitespace().filter_map(|x| x.parse().ok()).collect();
-            ps.seq = v.first().copied().unwrap_or(0);
+            ps.seq = v.first().copied().unwrap_or(0) % (1 << 30);
             ps.seen = v.get(1).copied().unwrap_or(0) as u16 & 0x1fff;
             ps.tamed = v.get(2).copied().unwrap_or(0) as u16 & 0x1fff;
             ps.coins = v.get(3).copied().unwrap_or(0);

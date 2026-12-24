@@ -46,7 +46,7 @@ static NOW: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0
 /// 按著滑鼠時先不變:正在拖「介面大小」那條,條自己不能跑掉
 pub fn fit(
     window: Single<&Window, With<bevy::window::PrimaryWindow>>,
-    (view, inv, mouse): (Res<crate::view::View>, Res<crate::ui::Inv>, Res<ButtonInput<MouseButton>>),
+    (view, inv, mouse, stage): (Res<crate::view::View>, Res<crate::ui::Inv>, Res<ButtonInput<MouseButton>>, Res<crate::title::Stage>),
     root: Query<&Children, With<crate::ui::PanelRoot>>,
     nodes: Query<&ComputedNode>,
     mut ui: ResMut<UiScale>,
@@ -56,7 +56,9 @@ pub fn fit(
     }
     let win = window.size();
     let need = root.iter().flatten().filter(|_| inv.open).find_map(|&e| nodes.get(e).ok()).map_or(Vec2::ZERO, |n| n.size * n.inverse_scale_factor);
-    let k = sized(win, view.size, need);
+    // 主畫面本來就排得滿滿的:可以縮小,不放大
+    let size = if *stage == crate::title::Stage::Play { view.size } else { view.size.min(100) };
+    let k = sized(win, size, need);
     if ui.0 != k {
         ui.0 = k;
     }
@@ -71,6 +73,14 @@ pub fn sized(win: Vec2, size: i32, need: Vec2) -> f32 {
 /// 畫面上的一點(world_to_viewport、滑鼠)換成介面的座標
 pub fn on_ui(at: Vec2) -> Vec2 {
     at / f32::from_bits(NOW.load(Relaxed))
+}
+
+/// 頭上的名字放在其他介面後面,不要蓋到小地圖和提示
+pub const BEHIND: GlobalZIndex = GlobalZIndex(-1);
+
+/// 疊在世界上的字的影子(Bevy 預設的偏 4 點,介面放大後像印了兩次)
+pub fn shadow() -> TextShadow {
+    TextShadow { offset: Vec2::splat(1.5), ..default() }
 }
 
 /// 面板的底:一般是很白的半透明,越亮的地方越灰(bright 0..1)

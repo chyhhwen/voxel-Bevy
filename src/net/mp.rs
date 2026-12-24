@@ -252,7 +252,8 @@ fn r2(v: f32) -> f64 {
     (v as f64 * 100.0).round() / 100.0
 }
 fn num(v: &Value) -> f32 {
-    v.as_f64().unwrap_or(0.0) as f32
+    // 太大的變成無限大,之後算格子會壞掉
+    v.as_f64().map(|v| v.clamp(-3e7, 3e7) as f32).unwrap_or(0.0)
 }
 fn int(v: &Value) -> i64 {
     v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)).unwrap_or(0)
@@ -267,7 +268,7 @@ fn pt(m: &Value) -> Option<[f32; 3]> {
 /// [x, y, z] 的格子
 fn cell(v: &Value) -> Option<[i32; 3]> {
     let a = v.as_array()?;
-    (a.len() == 3 && a.iter().all(|v| v.is_i64())).then(|| [int(&a[0]) as i32, int(&a[1]) as i32, int(&a[2]) as i32])
+    (a.len() == 3 && a.iter().all(|v| v.as_i64().is_some_and(|v| v.abs_diff(0) < 1 << 25))).then(|| [int(&a[0]) as i32, int(&a[1]) as i32, int(&a[2]) as i32])
 }
 fn row(v: &Value) -> &[Value] {
     v.as_array().map(|v| &v[..]).unwrap_or(&[])
@@ -1326,7 +1327,7 @@ fn stream(net: &mut Net, g: &mut Game) {
         let keep = (view + 2) * (view + 2);
         let c = crate::chunks::chunk_of(at);
         let l = &mut net.links[k];
-        let far: Vec<ChunkPos> = l.seen.iter().filter(|cp| (cp.0 - c.0).pow(2) + (cp.1 - c.1).pow(2) > keep).copied().collect();
+        let far: Vec<ChunkPos> = l.seen.iter().filter(|cp| ((cp.0 - c.0) as i64).pow(2) + ((cp.1 - c.1) as i64).pow(2) > keep as i64).copied().collect();
         if !far.is_empty() {
             for cp in &far {
                 l.seen.remove(cp);
@@ -1518,7 +1519,7 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             q.lk = int(&m["lk"]).clamp(0, u16::MAX as i64) as u16;
             q.left = int(&m["lh"]).clamp(0, u16::MAX as i64) as Id;
             q.act = crate::gesture::known(int(&m["ac"]));
-            q.talk = usize::try_from(int(&m["tk"]) - 1).ok();
+            q.talk = usize::try_from(int(&m["tk"]).saturating_sub(1)).ok();
             // 調近的少送一點;沒說的(舊版)、調遠的都照預設
             if m["vd"].is_i64() {
                 q.view = int(&m["vd"]).clamp(crate::view::DIST_MIN as i64, crate::VIEW as i64) as i32;
@@ -2123,7 +2124,7 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
         "lst" => set_lists(g, &m["f"]),
         "gen" => {
             let c = row(&m["c"]);
-            if c.len() == 2 && c.iter().all(Value::is_i64) {
+            if c.len() == 2 && c.iter().all(|c| c.as_i64().is_some_and(|c| c.abs_diff(0) < 1 << 21)) {
                 let cp = (int(&c[0]) as i32, int(&c[1]) as i32);
                 let ch = g.terrain.0.generate(cp);
                 put(net, g, cp, ch);
@@ -2928,6 +2929,152 @@ mod tests {
         assert_eq!(m.len(), 2);
         assert_eq!(crate::village::Quests::from_text(&m["小明"]), a);
         assert_eq!(crate::village::Quests::from_text(&m["@阿花"]), crate::village::Quests::default());
+    }
+
+    /// 對方傳來亂七八糟的東西(版本不同、壞掉、故意的):可以不理,不能當掉,自己的位置和背包也不能壞掉
+    #[test]
+    fn garbage_messages_do_no_harm() {
+        use bevy::ecs::system::RunSystemOnce;
+        const T: [&str; 44] = [
+            "hi", "qs", "me", "ed", "hit", "pvp", "sleep", "chat", "dead", "boss", "mob", "chest", "hoard", "unseal", "arrow", "toss", "pick", "pet", "al", "heal", "fx", "lst", "gen", "drop", "env", "farm", "ent", "pets", "join",
+            "left", "sys", "hurt", "give", "toast", "hint", "set", "slept", "bye", "xp", "wel", "me", "ed", "chest", "ent",
+        ];
+        const K: [&str; 62] = [
+            "a", "b", "x", "y", "z", "f", "d", "h", "cr", "hu", "j", "l", "lk", "lh", "ac", "tk", "vd", "e", "g", "m", "to", "p", "s", "from", "id", "n", "v", "r", "k", "px", "py", "pz", "pa", "c", "ts", "pk", "day", "tod", "wxr", "par", "disc", "ar", "pl",
+            "dr", "al", "fo", "pu", "ri", "why", "ok", "no", "say", "down", "q", "take", "hint", "toast", "pv", "by", "fx", "fz", "seed",
+        ];
+        struct R(u64);
+        impl R {
+            fn n(&mut self, k: usize) -> usize {
+                self.0 ^= self.0 << 13;
+                self.0 ^= self.0 >> 7;
+                self.0 ^= self.0 << 17;
+                (self.0 % k as u64) as usize
+            }
+            fn val(&mut self, deep: usize) -> Value {
+                match self.n(if deep > 0 { 16 } else { 12 }) {
+                    0 => Value::Null,
+                    1 => json!(self.n(2) == 0),
+                    2 => json!([i64::MAX, i64::MIN, i32::MAX as i64, i32::MIN as i64, u32::MAX as i64, -1, 65536][self.n(7)]),
+                    3 => json!([1e300, -1e300, 1e-300, 0.5, 1e10, -3e7][self.n(6)]),
+                    4 => json!(["", "open", "close", "set", "data", "gone", "使用", "\n@a\tb\0", "use", "name", "free", "callall", "mode"][self.n(13)]),
+                    5..=7 => json!(self.n(20)),
+                    8..=9 => json!(self.n(400) as i64 - 60),
+                    10 => json!(self.n(3000) as f64 / 100.0 - 10.0),
+                    11 => json!(self.n(3)),
+                    12 => json!([self.n(20), self.n(20), self.n(20)]),
+                    _ => {
+                        let n = [2, 3, 4, 5, 8, 10, 19, 30][self.n(8)];
+                        Value::Array((0..n).map(|_| self.val(deep - 1)).collect())
+                    }
+                }
+            }
+        }
+        let dir = crate::dev::tests::temp_saves("garbage");
+        for role in [Role::Host, Role::Guest] {
+            let mut w = crate::dev::tests::game_world();
+            w.resource_mut::<crate::Saves>().dir = dir.join("main");
+            w.spawn(Me { ready: true, ..crate::dev::tests::someone(4.5, 11.0, 4.5) });
+            let run = move |mut g: Game, mut inv: bevy::prelude::ResMut<Inv>, mut me: bevy::prelude::Single<&mut Me>| {
+                let mut r = R(0x9e37_79b9_7f4a_7c15);
+                let mut net = Net { role, id: 2, ..Net::default() };
+                let mut l = Link::new(Peer::offer("甲"), if role == Role::Host { 2 } else { 1 }, "甲".into());
+                (l.open, l.ready) = (true, true);
+                net.links.push(l);
+                net.pvp = true;
+                net.gh = Some(0);
+                let mut wipe = Vec::new();
+                let mut row = me_row(&g, &inv, &me);
+                row[0] = json!(2);
+                let slot = json!([[3, 5, 0], [0, 0, 0]]);
+                let good = [
+                    json!({"t": "me", "x": 5.0, "y": 11.0, "z": 5.0, "a": 1.0, "b": 0.0, "f": 0, "d": 0, "h": 3, "cr": 0, "j": 1, "l": 3, "lk": 0, "lh": 0, "ac": 1, "tk": 0, "vd": 6, "hu": 0}),
+                    json!({"t": "ed", "e": [5, 12, 5, 3, 6, 12, 5, 0], "g": [5, 12, 5, 1.0]}),
+                    json!({"t": "gen", "c": [1, 1]}),
+                    json!({"t": "arrow", "l": [[5.0, 12.0, 5.0, 1.0, 0.0, 1.0, 1]]}),
+                    json!({"t": "toss", "l": [[3, 5, 0, 5.0, 12.0, 5.0, 1.0, 2.0, 1.0, 0.5]]}),
+                    json!({"t": "drop", "c": [5, 12, 5, 3]}),
+                    json!({"t": "chest", "a": "set", "p": [5, 12, 5], "from": slot, "to": slot}),
+                    json!({"t": "give", "l": [[3, 5, 0]], "c": 5, "ts": ["金幣 +5"], "pk": 1}),
+                    json!({"t": "hurt", "d": 1, "fx": 5.0, "fz": 5.0, "by": "甲", "pv": 1}),
+                    json!({"t": "boss", "r": 0, "px": 5.0, "py": 11.0, "pz": 5.0, "pa": 0.0, "pb": 0.0}),
+                    json!({"t": "hoard", "p": [5, 12, 5], "b": 60}),
+                    json!({"t": "env", "tod": 0.4, "day": 3, "wxr": [0, 1, 0, 0, 0], "par": 0}),
+                    json!({"t": "fx", "pu": [[5.0, 12.0, 5.0, 255, 8, 0.3, 2.0]], "ri": [[5.0, 12.0, 5.0, 2.0, 255, 0.4]]}),
+                    json!({"t": "ent", "m": [[7, 5.0, 11.0, 5.0, 0, 10, 0, 10, null, 0.0, 0.0, 0, 0, 0.0, 1, 0, 0.0, 0, 0.0]], "p": [[9, 0, 5.0, 11.0, 5.0, 0.0, 0.0, 1.0, 1, 0.0, 0.0]], "ar": [[1, 5.0, 11.0, 5.0, 1.0, 0.0, 0.0, 0]], "pl": [row], "dr": [[1, 3, 5, 0, 5.0, 11.0, 5.0]], "al": [[3, 1, 0, 5.0, 11.0, 5.0, 0.0, 0.0]], "fo": [[0, 5.0, 11.0, 5.0, 0.0, 0]]}),
+                    json!({"t": "join", "id": 3, "n": "乙", "c": 2, "x": 5.0, "y": 11.0, "z": 5.0}),
+                    {
+                        let mut f = lists(&g);
+                        f["t"] = json!("lst");
+                        json!({"t": "lst", "f": f})
+                    },
+                ];
+                for i in 0..60_000 {
+                    if net.players.is_empty() {
+                        net.players.push(Other::new(2, "甲", 1, [5.0, 11.0, 5.0]));
+                    }
+                    let t = T[r.n(T.len())];
+                    if role == Role::Guest && t == "wel" || t == "hi" {
+                        continue; // 這兩個會換世界、換連線,別的測試有
+                    }
+                    // 一半是全部亂寫的,一半是正常的訊息改壞一兩個地方
+                    let mut m = json!({"t": t});
+                    if r.n(2) == 0 {
+                        m = good[r.n(good.len())].clone();
+                        for _ in 0..r.n(3) {
+                            let v = r.val(2);
+                            let mut at = &mut m;
+                            for _ in 0..4 {
+                                let n = match &*at {
+                                    Value::Array(a) => a.len(),
+                                    Value::Object(o) => o.len(),
+                                    _ => 0,
+                                };
+                                if n == 0 || r.n(5) == 0 {
+                                    break;
+                                }
+                                let k = r.n(n);
+                                at = match at {
+                                    Value::Array(a) => &mut a[k],
+                                    Value::Object(o) => o.iter_mut().nth(k).unwrap().1,
+                                    _ => unreachable!(),
+                                };
+                            }
+                            *at = v;
+                        }
+                    } else {
+                        for _ in 0..1 + r.n(9) {
+                            let v = r.val(3);
+                            m[K[r.n(K.len())]] = v;
+                        }
+                    }
+                    if role == Role::Host { host_msg(&mut net, &mut g, &mut inv, &mut me, 0, &m) } else { guest_msg(&mut net, &mut g, &mut inv, &mut me, &m, &mut wipe) }
+                    if i % 40 == 0 {
+                        smooth(&mut net, &mut g, 0.05);
+                        prune_ghosts(&mut net, &mut g);
+                        if role == Role::Host {
+                            stream(&mut net, &mut g);
+                            chests(&mut net, &mut g);
+                            let row = me_row(&g, &inv, &me);
+                            entities(&net, &g, &net.links[0], me.body.pos, &row);
+                            net.links[0].seen.retain(|c| c.0.abs() < 9);
+                        }
+                        // 太多了測試會跑不完
+                        g.drops.clear();
+                        net.players.truncate(8);
+                        net.chat.clear();
+                        if g.world.chunks.len() > 400 {
+                            g.world.chunks.retain(|c, _| c.0.abs() < 3 && c.1.abs() < 3);
+                        }
+                    }
+                    assert!(me.body.pos.iter().all(|v| v.is_finite()), "{m}");
+                    assert!(inv.bag.s.iter().all(|s| s.is_empty() || (items::exists(s.id) && s.n <= items::max_stack(s.id))), "{m}");
+                    assert!(net.players.iter().all(|q| q.p.iter().chain(&q.to).all(|v| v.abs() < 1e9)), "{m}");
+                }
+            };
+            w.run_system_once(run).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

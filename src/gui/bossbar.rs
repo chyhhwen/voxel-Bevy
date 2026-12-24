@@ -88,7 +88,7 @@ pub fn spawn(commands: &mut Commands, font: &UiFont) {
             BossBar,
         ))
         .with_children(|p| {
-            p.spawn((Text::new(""), font.tf(18.0), TextColor(NAME), TextShadow::default(), BossName));
+            p.spawn((Text::new(""), font.tf(18.0), TextColor(NAME), crate::theme::shadow(), BossName));
             p.spawn((
                 Node {
                     width: px(W),
@@ -110,7 +110,7 @@ pub fn spawn(commands: &mut Commands, font: &UiFont) {
                     BackgroundColor(RED),
                     BossFill,
                 ));
-                f.spawn((Text::new(""), font.tf(12.0), TextShadow::default(), BossNum));
+                f.spawn((Text::new(""), font.tf(12.0), crate::theme::shadow(), BossNum));
             });
         });
 }
@@ -128,6 +128,7 @@ pub fn update(
     mut fill: Single<(&mut Node, &mut BackgroundColor), (With<BossFill>, Without<BossFrame>)>,
     mut frame: Single<&mut BorderColor, With<BossFrame>>,
     mut toast: Single<&mut Node, (With<crate::ui::ToastRow>, Without<BossFill>)>,
+    mut hint: Single<&mut Node, (With<crate::ui::HintRow>, Without<BossFill>, Without<crate::ui::ToastRow>)>,
     inv: Res<crate::ui::Inv>,
 ) {
     let mut list: Vec<&Mob> = mob_q.iter().collect();
@@ -136,10 +137,15 @@ pub fn update(
     let boss = mobs::boss_near(list.iter().copied(), p, NEAR);
     let glow = seen.step(boss.map(|m| (m.id, m.hp)), time.delta_secs());
     let show = boss.is_some();
-    // 上方的通知往下挪,不要壓在血條上;面板開著時放到下面,不擋標題
-    let top = if inv.open { percent(80) } else if show { px(TOP_H) } else { px(14) };
-    if toast.top != top {
-        toast.top = top;
+    // 上方的通知往下挪,不要壓在血條上;面板開著時放到最下面,不擋面板上的按鈕
+    let (top, bottom) = if inv.open { (auto(), px(4)) } else if show { (px(TOP_H), auto()) } else { (px(14), auto()) };
+    if (toast.top, toast.bottom) != (top, bottom) {
+        (toast.top, toast.bottom) = (top, bottom);
+    }
+    // 準心下面的提示也一樣,放在通知上面
+    let (top, bottom) = if inv.open { (auto(), px(42)) } else { (percent(66), auto()) };
+    if (hint.top, hint.bottom) != (top, bottom) {
+        (hint.top, hint.bottom) = (top, bottom);
     }
     let vis = if show { Visibility::Inherited } else { Visibility::Hidden };
     if **bar != vis {

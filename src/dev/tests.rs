@@ -2299,12 +2299,15 @@ mod pets_t {
         // 改名、存檔再讀回來
         let id = ps.list[cat].id;
         ps.rename(id, "小 花");
+        // 朋友傳來的名字夾著換行、tab:一行一隻,不能讀壞
+        ps.rename(ps.list[dog].id, "小\n9\t白");
         ps.coins = 42;
         ps.add(4, [1.5, 11.0, 1.5], true); // 野生的不存
         let back = Pets::from_text(&ps.to_text(), 9);
         assert_eq!(back.born.len(), 2);
         assert_eq!(back.coins, 42);
         assert_eq!(back.tamed, ps.tamed);
+        assert_eq!(back.born.iter().find(|p| p.s == 0).unwrap().name, "小9白");
         let c = back.born.iter().find(|p| p.s == 1).unwrap();
         assert_eq!(c.name, "小 花");
         assert_eq!(c.aff, ps.list[cat].aff);
@@ -2716,6 +2719,21 @@ fn the_interface_grows_with_the_window() {
     let (hd, none) = (Vec2::new(1920.0, 1080.0), Vec2::ZERO);
     for (size, need, want) in [(100, none, 1.5), (120, none, 1.8), (70, none, 1.05), (150, none, 2.25), (150, Vec2::new(700.0, 588.0), 1.8), (150, Vec2::new(1268.0, 400.0), 1.5), (70, Vec2::new(700.0, 588.0), 1.05), (150, Vec2::new(900.0, 900.0), 1.5)] {
         assert_eq!(sized(hd, size, need), want, "{size}% {need}");
+    }
+}
+
+/// 疊在畫面上的長字自己折行:一個字都不少,折在標點後面;介面放到最大也放得下
+#[test]
+fn long_messages_fold_after_punctuation() {
+    use crate::ui::fold;
+    assert_eq!(fold("短的\n兩行"), "短的\n兩行");
+    assert_eq!(fold(&"字".repeat(80)).lines().map(|l| l.chars().count()).collect::<Vec<_>>(), [38, 38, 4]);
+    let s = "2 個村子照新的樣子重蓋好了。原本放在村子裡的東西收在廣場旁邊的箱子。原本的世界整份留在 saves/main-old-1";
+    assert_eq!(fold(s).lines().next(), Some("2 個村子照新的樣子重蓋好了。原本放在村子裡的東西收在廣場旁邊的箱子。"));
+    for s in crate::items::all().into_iter().map(crate::items::how).chain([s.to_string()]) {
+        let f = fold(&s);
+        assert!(f.lines().all(|l| l.chars().count() <= 38), "{s}");
+        assert_eq!(f.replace('\n', ""), s.replace('\n', ""));
     }
 }
 
@@ -5344,11 +5362,11 @@ fn the_left_hand_holds_one_lantern() {
 
 // ---- 背景存檔、載入、主畫面 ----
 
-fn temp_saves(name: &str) -> std::path::PathBuf {
+pub(crate) fn temp_saves(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("voxel-{name}-{}", std::process::id()))
 }
 
-fn someone(x: f32, y: f32, z: f32) -> crate::Me {
+pub(crate) fn someone(x: f32, y: f32, z: f32) -> crate::Me {
     crate::Me { body: Player::new([x, y, z]), yaw: 0.0, pitch: 0.0, jump_cd: 0.0, ready: false, from_save: true, space_t: -9.0 }
 }
 
@@ -7539,7 +7557,7 @@ fn guests_see_the_hosts_villagers() {
 }
 
 /// 整份遊戲狀態(`Game` 用得到的都在):測按鈕、收成這種一次動很多東西的
-fn game_world() -> bevy::ecs::world::World {
+pub(crate) fn game_world() -> bevy::ecs::world::World {
     let mut w = ecs_world();
     w.init_resource::<crate::Saves>();
     w.init_resource::<crate::drops::Drops>();
@@ -7585,6 +7603,207 @@ fn closing_the_window_saves_first() {
     let saved = std::fs::read_to_string(dir.join("main").join("player.txt")).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(saved.starts_with("40.5 "), "關掉時沒有存:{saved:?}");
+}
+
+/// 位置的數字壞掉:當成沒存過,從出生點開始
+#[test]
+fn broken_position_starts_at_the_spawn() {
+    let dir = temp_saves("where");
+    for (x, ok) in [("4.5", true), ("NaN", false), ("inf", false), ("1e30", false)] {
+        save::save_text(&dir, "player.txt", &format!("{x} 30 7.4 -6.3 -1.5 2 1 0.4 0 22")).unwrap();
+        assert_eq!(save::load_player(&dir).is_some(), ok, "{x}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 地上的東西:平常走過去就撿;創造模式和被擊倒的時候,背包都不能動
+#[test]
+fn creative_and_fallen_players_pick_nothing_up() {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+    for (creative, dead, want) in [(true, false, 0), (false, true, 0), (false, false, 5)] {
+        let mut w = game_world();
+        w.insert_resource(crate::ui::Inv::new(Bag::default(), 0));
+        w.resource_mut::<crate::ui::Inv>().creative = creative;
+        w.resource_mut::<crate::mobs::Health>().dead = dead;
+        w.spawn(crate::Me { ready: true, ..someone(4.5, 11.0, 4.5) });
+        w.run_system_once(|mut g: crate::Game| {
+            g.drops.spawn(Slot::new(PLANK as Id, 5), [4.5, 11.2, 4.5], [0.0; 3], 0.0);
+        })
+        .unwrap();
+        for _ in 0..20 {
+            w.resource_mut::<Time>().advance_by(std::time::Duration::from_millis(50));
+            w.run_system_once(crate::act::tick_drops).unwrap();
+        }
+        assert_eq!(w.resource::<crate::ui::Inv>().bag.count(PLANK as Id), want, "創造 {creative} 倒下 {dead}");
+    }
+}
+
+/// 手把的「關掉」只有按鍵、沒有字:一樣要能取消改名,名字不變、面板留著
+#[test]
+fn escape_without_text_cancels_renaming() {
+    use crate::petui::{Named, type_name};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+    let mut w = game_world();
+    w.init_resource::<Messages<bevy::input::keyboard::KeyboardInput>>();
+    w.init_resource::<Messages<Ime>>();
+    w.init_resource::<ButtonInput<KeyCode>>();
+    w.spawn((Window::default(), bevy::window::PrimaryWindow));
+    let mut inv = w.resource_mut::<crate::ui::Inv>();
+    (inv.open, inv.page) = (true, crate::jobs::Page::Pets);
+    inv.rename = Some((Named::Pet(1), "打到一半".into()));
+    w.run_system_once(type_name).unwrap();
+    assert!(w.resource::<crate::ui::Inv>().rename.is_some());
+    w.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+    w.run_system_once(type_name).unwrap();
+    let inv = w.resource::<crate::ui::Inv>();
+    assert!(inv.rename.is_none() && inv.open && !w.resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Escape));
+}
+
+/// 背包、箱子、身上的裝備之間亂搬幾萬次:每一種東西的總數都不能變
+#[test]
+fn shuffling_things_around_never_makes_or_loses_any() {
+    use crate::items::{BAG, CHEST_SLOTS, chest_drag, chest_home, chest_put_all, chest_stash, chest_take_all, chest_tap, tidy};
+    let mut r = 0x9e37_79b9u64;
+    let mut n = move |k: usize| {
+        r ^= r << 13;
+        r ^= r >> 7;
+        r ^= r << 17;
+        (r % k as u64) as usize
+    };
+    let gear = crate::gear::all();
+    let pool: Vec<Id> = crate::items::all().into_iter().filter(|&i| crate::gear::of(i).is_none()).step_by(9).take(8).chain(gear.iter().copied().step_by(5)).collect();
+    for _ in 0..60 {
+        let (mut bag, mut chest, mut worn) = (Bag::default(), [Slot::EMPTY; CHEST_SLOTS], crate::gear::Worn::default());
+        for s in bag.s.iter_mut().chain(&mut chest) {
+            if n(3) == 0 {
+                continue;
+            }
+            let id = pool[n(pool.len())];
+            *s = Slot { id, n: 1 + n(crate::items::max_stack(id) as usize) as u16, g: if crate::gear::of(id).is_some() { n(1 << 26) as u32 } else { 0 } };
+        }
+        let sum = |bag: &Bag, chest: &[Slot], worn: &crate::gear::Worn| {
+            let mut m = std::collections::BTreeMap::new();
+            for s in bag.s.iter().chain(chest).chain(&worn.s).filter(|s| !s.is_empty()) {
+                assert!(s.n <= crate::items::max_stack(s.id));
+                *m.entry((s.id, s.g)).or_insert(0u32) += s.n as u32;
+            }
+            m
+        };
+        let first = sum(&bag, &chest, &worn);
+        let mut home = None;
+        for _ in 0..600 {
+            let (i, j, c, d) = (n(BAG), n(BAG), n(CHEST_SLOTS), n(CHEST_SLOTS));
+            let what = n(15);
+            match what {
+                0 => bag.drag(i, j),
+                1 => drop(bag.split(i, (n(2) == 0).then_some(j))),
+                2 => drop(chest_tap(&mut bag, &mut chest, Area::Bag, i)),
+                3 => drop(chest_tap(&mut bag, &mut chest, Area::Chest, c)),
+                4 => chest_drag(&mut bag, &mut chest, Area::Bag, i, Area::Chest, c),
+                5 => chest_drag(&mut bag, &mut chest, Area::Chest, c, Area::Bag, i),
+                6 => chest_drag(&mut bag, &mut chest, Area::Chest, c, Area::Chest, d),
+                7 if n(9) == 0 => {
+                    home = Some(chest_home(&bag, home));
+                    chest_put_all(&mut bag, &mut chest);
+                }
+                8 if n(9) == 0 => drop(chest_take_all(&mut bag, &mut chest, home.as_ref())),
+                9 => drop(chest_stash(&mut bag, &mut chest)),
+                10 => tidy(&mut chest),
+                11 => tidy(&mut bag.s[6..]),
+                12 => drop(worn.equip(&mut bag, i, None, Some(n(4)))),
+                13 => drop(worn.hold_left(&mut bag, i)),
+                14 => drop(worn.unequip(&mut bag, n(worn.s.len()))),
+                _ => {}
+            }
+            assert_eq!(sum(&bag, &chest, &worn), first, "第 {what} 種搬法");
+        }
+    }
+}
+
+/// 存檔的文字和區塊壞成什麼樣子都好(少一截、改幾個字、數字變超大):讀的時候不能當掉,讀不懂就當沒有
+#[test]
+fn damaged_saves_never_crash_the_loader() {
+    let mut r = 0x2545_f491_4f6c_dd1du64;
+    let mut n = move |k: usize| {
+        r ^= r << 13;
+        r ^= r >> 7;
+        r ^= r << 17;
+        (r % k as u64) as usize
+    };
+    const ODD: [&str; 14] = ["-1", "0", "99999999999999999999", "-2147483648", "2147483647", "4294967295", "65536", "NaN", "inf", "-1e39", "", "字", "\n", " "];
+    let hurt = |t: &str, n: &mut dyn FnMut(usize) -> usize| -> String {
+        let mut c: Vec<char> = t.chars().collect();
+        for _ in 0..1 + n(3) {
+            let at = n(c.len() + 1);
+            match n(4) {
+                0 => c.truncate(at),
+                1 if at < c.len() => drop(c.remove(at)),
+                // 一個數字整個換掉
+                _ => {
+                    let stop = |c: &char| c.is_whitespace() || *c == '|' || *c == ',';
+                    let a = c[..at].iter().rposition(stop).map_or(0, |i| i + 1);
+                    let b = c[at..].iter().position(stop).map_or(c.len(), |i| at + i);
+                    c.splice(a..b.max(a), ODD[n(ODD.len())].chars());
+                }
+            }
+        }
+        c.into_iter().collect()
+    };
+    let gen_ = terrain::Gen::new(SEED);
+    let pets = "9 3 3 42\n0 4.50 11.00 4.50 40 2 1 0 4.50 11.00 4.50 1.000 0 小白\n1 8.50 11.00 4.50 40 2 1 1 8.50 11.00 4.50 0.600 0 小黑\t甲";
+    let good: [(&str, &str, fn(&str)); 19] = [
+        ("dungeons", "dun1\n3 157 32 170 123 17 193\n2 212 30 -208 190 15 -200", |t| _ = crate::dungeon::from_text(t)),
+        ("arenas", "arena1\n0 8 20 8\n3 90 31 -44", |t| _ = crate::arena::from_text(t)),
+        ("rounds", "1 0 2 0 0 0 1", |t| _ = crate::arena::Rounds::from_text(t)),
+        ("homes", "3 -13 26 0 1\n4 -2 26 -13 2", |t| _ = crate::build::lots_from(t)),
+        ("squares", "0 0 26 0 3\n1 383 39 -5 0", |t| _ = crate::square::from_text(t)),
+        ("shrines", "0 0 26 0 1\n1 383 39 -5 0", |t| _ = crate::shrine::from_text(t)),
+        ("cells", "123 17 193\n190 15 -200", |t| _ = crate::sites::cells_from(t)),
+        ("npcs", "4.50 26.00 4.50\n-4.50 26.00 4.50", |t| _ = crate::village::spots_from(t)),
+        ("quests", "quest1\n3\n1:2 - 0:5 -\ngift 0 1\nfolk 3 9", |t| _ = crate::village::Quests::from_text(t).to_text()),
+        ("achievements", "prog1\n3 4 5\n0 1 1 0\n12 9 0", |t| _ = crate::prog::Prog::from_text(t)),
+        ("marks", "12 -40 1 家\n300 20 2 礦坑", |t| _ = crate::marks::from_text(t)),
+        ("keys", "drop KeyQ\nbag KeyE\njump Space", |t| _ = crate::bind::Binds::from_text(t)),
+        ("eq", "950 67113106\n951 0\n952 0\n0 0", |t| _ = crate::gear::Worn::from_text(t)),
+        ("farm", "0.81 255 0 0 3 0 0 1 0", |t| _ = crate::farm::Farm::from_text(t)),
+        ("creative", "1\n11 2 1 3 21 4\n0", |t| _ = crate::creative::from_text(t)),
+        ("rpg", "job bow\nlv 9\nxp 0\nmp 46\nlearn tri eagle\nfac 1\nbar tri eagle", |t| {
+            let r = crate::rpg::Rpg::from_text(t);
+            assert!(r.max_hp() > 0 && r.lv > 0, "{t:?}");
+        }),
+        ("pets", "", |t| _ = crate::pets::Pets::from_text(t, SEED)),
+        ("weather", "0 0 0 0 0 2.17 2.17 2.17 2.17 2.17", |t| _ = crate::weather_from_text(t)),
+        ("world", "w7\n0\n0 0 0 0 0\n0\n1\n0 0 0 0 0 0 0", |t| _ = crate::world_from_text(t)),
+    ];
+    for (name, t, read) in good {
+        let t = if name == "pets" { pets } else { t };
+        read(t);
+        for _ in 0..4000 {
+            read(&hurt(t, &mut n));
+        }
+    }
+    // 區塊:挖過、放了箱子和作物的一塊
+    let mut c = gen_.generate((0, 0));
+    for i in 0..400 {
+        c.blocks[i * 37] = (i % 90) as u8;
+    }
+    let ok = save::encode(&c);
+    assert!(save::decode(&ok).is_some());
+    for _ in 0..3000 {
+        let mut b = ok.clone();
+        for _ in 0..1 + n(4) {
+            let i = n(b.len());
+            b[i] = n(256) as u8;
+        }
+        if n(3) == 0 {
+            b.truncate(n(b.len()));
+        }
+        if let Some(c) = save::decode(&b) {
+            assert!(c.chests.values().flatten().all(|s| s.is_empty() || s.n <= crate::items::max_stack(s.id)));
+        }
+    }
 }
 
 /// 真的按下對話卡片:收禮物、交東西,各一天一次

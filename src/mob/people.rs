@@ -664,6 +664,7 @@ pub fn draw(
             TextLayout::justify(Justify::Center),
             Node { position_type: PositionType::Absolute, width: px(140), ..default() },
             Visibility::Hidden,
+            crate::theme::BEHIND,
             PersonTag(i),
         ));
     }

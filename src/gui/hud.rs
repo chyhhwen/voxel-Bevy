@@ -8,7 +8,7 @@ pub(crate) fn hud(
     (npcs, folks): (people::Folk, Res<folk::Folks>),
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     me: Single<(&Me, &Transform)>,
-    inv: Res<Inv>,
+    (inv, health): (Res<Inv>, Res<mobs::Health>),
     (mut params, mut buffers): (ResMut<VoxelParams>, ResMut<Assets<ShaderBuffer>>),
     (mut parts, mut spans): (Query<(&Hud, &mut Text, &mut Node, Option<&Children>), Without<HudAim>>, Query<&mut TextSpan>),
     mut aim: Single<(&mut Text, &mut Node), (With<HudAim>, Without<Hud>)>,
@@ -27,7 +27,7 @@ pub(crate) fn hud(
         _ => "",
     };
     let mins = (clock.tod * 24.0 * 60.0) as u32;
-    let help = if inv.open || grabbed(&cursor) { String::new() } else { if pad::on() { format!("按 {} 開始玩", pad::yes()) } else { "點一下畫面開始玩".into() } };
+    let help = if inv.open || health.dead || grabbed(&cursor) { String::new() } else { if pad::on() { format!("按 {} 開始玩", pad::yes()) } else { "點一下畫面開始玩".into() } };
     let info = format!(
         "第 {} 天  {}  {:02}:{:02}  {}\n{}{village}{omen}\nX {wx}  Y {:.0}  Z {wz}\n金幣 {}{}",
         clock.day,
@@ -147,7 +147,7 @@ pub(crate) fn hud(
         }
     };
     // 能按右鍵的寫在準心下面(東西 [右鍵] 做什麼),只是名字的留在小地圖下面
-    let (what, act) = line.split_once("右鍵").filter(|_| !inv.open).unwrap_or(("", ""));
+    let (what, act) = line.split_once("右鍵").filter(|_| !inv.open && !health.dead).unwrap_or(("", ""));
     let d = if act.is_empty() { Display::None } else { Display::Flex };
     if pill.display != d {
         pill.display = d;
@@ -158,7 +158,7 @@ pub(crate) fn hud(
             t.0 = s.into();
         }
     }
-    let name = if act.is_empty() && !inv.open { line.as_str() } else { "" };
+    let name = if act.is_empty() && !inv.open && !health.dead { line.as_str() } else { "" };
     if aim.0.0 != name {
         aim.0.0 = name.into();
     }

@@ -808,7 +808,8 @@ pub(crate) fn break_plant(g: &mut Game, inv: &mut Inv, me: &Me, c: [i32; 3]) {
 }
 
 /// 地上的東西:跟著物理走(同樣的小步數),走過去就撿起來
-pub(crate) fn tick_drops(time: Res<Time>, world: Res<World>, mut drops: ResMut<drops::Drops>, mut drop_q: Query<&'static mut drops::Drop>, mut inv: ResMut<Inv>, me: Single<&Me>, mut sfx: ResMut<sfx::Sfx>) {
+pub(crate) fn tick_drops(time: Res<Time>, world: Res<World>, mut drops: ResMut<drops::Drops>, mut drop_q: Query<&'static mut drops::Drop>, mut inv: ResMut<Inv>, me: Single<&Me>, health: Res<mobs::Health>, mut sfx: ResMut<sfx::Sfx>) {
+    let dead = health.dead;
     // 在朋友的世界:地上的東西是房主算的,這裡只讓它上下浮動(撿東西在 mp 問房主)
     if drops.remote {
         for mut d in &mut drop_q {
@@ -824,8 +825,10 @@ pub(crate) fn tick_drops(time: Res<Time>, world: Res<World>, mut drops: ResMut<d
     let steps = (dt / 0.02).ceil().max(1.0) as i32;
     let h = dt / steps as f32;
     let mut got = Vec::new();
+    // 創造模式:生存背包不動。被擊倒了也撿不到
+    let feet = (!inv.creative && !dead).then_some(me.body.pos);
     for _ in 0..steps {
-        got.extend(pile.tick(&world, h, Some(me.body.pos), &mut inv.bag, |x, z| world.loaded(x.floor() as i32, z.floor() as i32)));
+        got.extend(pile.tick(&world, h, feet, &mut inv.bag, |x, z| world.loaded(x.floor() as i32, z.floor() as i32)));
     }
     if !got.is_empty() {
         sfx.play(sound::Snd::Pickup);

@@ -290,7 +290,8 @@ pub fn type_name(
         finish_rename(&mut inv, &mut pets.pen(), &mut atlas, &mut window, true);
         return;
     }
-    // 打的字只給名字用:不然打 c 會切換創造模式、Esc 會連面板一起關
+    // 打的字只給名字用:不然打 c 會切換創造模式、Esc 會連面板一起關。手把的「關掉」只有按鍵、沒有字,先記著
+    let esc = buttons.just_pressed(KeyCode::Escape);
     buttons.reset_all();
     let inv = &mut *inv;
     let t = input.read(&mut inv.pre, || net.paste());
@@ -298,7 +299,7 @@ pub fn type_name(
         t.apply(s, cap);
     }
     inv.dirty |= t.changed();
-    if let Some(keep) = t.done {
+    if let Some(keep) = t.done.or(esc.then_some(false)) {
         finish_rename(inv, &mut pets.pen(), &mut atlas, &mut window, keep);
     }
 }
@@ -365,10 +366,11 @@ pub fn name_tags(
             Text::new(""),
             font.tf(13.0),
             TextColor(Color::NONE),
-            TextShadow::default(),
+            crate::theme::shadow(),
             TextLayout::justify(Justify::Center),
             Node { position_type: PositionType::Absolute, width: px(120), ..default() },
             Visibility::Hidden,
+            crate::theme::BEHIND,
             NameTag(k),
         ));
     }

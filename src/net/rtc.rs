@@ -104,7 +104,7 @@ fn mdns_uuid(a: &str) -> Option<[u8; 16]> {
     if parts.iter().map(|p| p.len()).collect::<Vec<_>>() != [8, 4, 4, 4, 12] { return None; }
     let hex: String = parts.concat();
     let mut u = [0u8; 16];
-    for i in 0..16 { u[i] = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?; }
+    for i in 0..16 { u[i] = u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()?; }
     Some(u)
 }
 

@@ -767,7 +767,7 @@ fn setup(
     let mut rpg = rpg;
     worn.apply(&mut rpg);
     // 第 6 段的金幣記在寵物檔,搬過來
-    let coins = save::load_text(&dir, "coins.txt").and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0) + std::mem::take(&mut pets.coins);
+    let coins = save::load_text(&dir, "coins.txt").and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0).saturating_add(std::mem::take(&mut pets.coins));
     let (day, tod, weather) = match saved {
         Some(v) => ((v[6] as u32).max(1), v[7].rem_euclid(1.0), (v[8] as u8).min(weather::KINDS as u8 - 1)),
         None => (1, 0.35, 0),
@@ -900,7 +900,7 @@ fn setup(
     commands.spawn((
         Text::new(""),
         tf(14.0),
-        TextShadow::default(),
+        crate::theme::shadow(),
         TextLayout::justify(Justify::Center),
         Node { position_type: PositionType::Absolute, right: px(10), top: px(206), width: px(192), justify_content: JustifyContent::Center, ..default() },
         Hud::Info,
@@ -909,7 +909,7 @@ fn setup(
     commands.spawn((
         Text::new(""),
         tf(15.0),
-        TextShadow::default(),
+        crate::theme::shadow(),
         Node { position_type: PositionType::Absolute, right: px(12), top: px(254), ..default() },
         HudAim,
     ));
