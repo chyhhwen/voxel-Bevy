@@ -3,3 +3,5 @@
 pub mod demo;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wiki;
