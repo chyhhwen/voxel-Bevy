@@ -7740,6 +7740,20 @@ fn charge_runs_there_and_hits_on_the_way() {
     assert!((6.2..6.7).contains(xs.last().unwrap()), "停在牆前面:{xs:?}");
 }
 
+/// 技能的小圖:每一招一張,跟物品的小圖一樣大、沒有破洞、彼此看得出不同
+#[test]
+fn skill_icons_are_all_different() {
+    let all: Vec<_> = SKILLS.iter().enumerate().map(|(k, s)| crate::skills::make(k, crate::jobs::JOB_COL[s.job])).collect();
+    for (i, a) in all.iter().enumerate() {
+        assert_eq!((a.size, a.rgba.len()), (16, 16 * 16 * 4), "{}", SKILLS[i].n);
+        assert!(a.rgba.chunks(4).all(|p| p[3] == 255), "{} 沒有破洞", SKILLS[i].n);
+        for (j, b) in all.iter().enumerate().take(i) {
+            let d = a.rgba.chunks(4).zip(b.rgba.chunks(4)).filter(|(p, q)| p != q).count();
+            assert!(d > 80, "{} 和 {} 太像:只差 {d} 點", SKILLS[i].n, SKILLS[j].n);
+        }
+    }
+}
+
 /// 玩家的動作:每一招都真的有動作、手上都有東西;做完會回到原來的樣子;連線傳來的怪數字不會出事
 #[test]
 fn every_skill_moves_the_body() {

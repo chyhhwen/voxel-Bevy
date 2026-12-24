@@ -28,6 +28,8 @@ pub struct Icons {
     pub px: HashMap<Id, crate::icons::Icon>,
     /// 圓形按鈕上的小圖(theme::glyph)
     pub glyph: Vec<Handle<Image>>,
+    /// 每招技能的小圖(skills.rs)
+    pub skill: Vec<Handle<Image>>,
 }
 
 #[derive(Resource, Clone)]
@@ -1062,7 +1064,7 @@ fn draw_panel(
                 return;
             }
             if inv.chest.is_none() && inv.page != Page::Bag {
-                jobs::panel(p, inv, rpg, font);
+                jobs::panel(p, inv, rpg, icons, font);
                 return;
             }
             if chest.is_none() && inv.creative {

@@ -24,11 +24,6 @@ pub fn job_color(j: usize) -> Color {
 pub fn weapon_of(j: usize) -> Id {
     [120, items::BOW, items::STAFF, ROD_ICON][j]
 }
-/// 技能的小圖:網頁版是表情符號,字型裡沒有,改成技能名字的第一個字放在職業顏色的方塊裡
-pub fn glyph(k: usize) -> String {
-    SKILLS[k].n.chars().next().unwrap_or('?').to_string()
-}
-
 const KEYS: [Act; 2] = [Act::Skill1, Act::Skill2];
 const DIM: Color = Color::srgba(1.0, 1.0, 1.0, 0.6);
 const GOLD: Color = Color::srgb(0.95, 0.78, 0.3);
@@ -88,18 +83,18 @@ pub enum HudText {
     Lv,
     Mp,
     Buff,
-    Glyph(usize),
     Key(usize),
-    Sec(usize),
 }
+/// 第幾個按鈕上的技能小圖
+#[derive(Component)]
+pub struct SkillFace(usize);
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum HudBar {
     /// 整排(還沒選職業就藏起來)
     Row,
     MpFill,
     XpFill,
-    Btn(usize),
-    Face(usize),
+    Btn,
     Cd(usize),
 }
 
@@ -171,18 +166,16 @@ pub fn spawn_bar(p: &mut ChildSpawnerCommands, font: &UiFont) {
     });
 }
 
-/// 快捷欄右邊的兩個技能按鈕
+/// 快捷欄右邊的兩個技能按鈕:框裡只有圖,按鍵寫在框的右邊
 pub fn spawn_skills(row: &mut ChildSpawnerCommands, font: &UiFont) {
     for i in 0..2 {
         row.spawn((
             Node {
-                width: px(46),
-                height: px(46),
-                margin: UiRect::left(px(if i == 0 { 10 } else { 0 })),
+                width: px(52),
+                height: px(52),
+                margin: UiRect::left(px(if i == 0 { 10 } else { 4 })),
                 border: UiRect::all(px(2)),
                 border_radius: BorderRadius::all(px(8)),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
                 align_self: AlignSelf::Center,
                 overflow: Overflow::clip(),
                 ..default()
@@ -190,40 +183,36 @@ pub fn spawn_skills(row: &mut ChildSpawnerCommands, font: &UiFont) {
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5)),
             BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.25)),
             Visibility::Hidden,
-            HudBar::Btn(i),
+            HudBar::Btn,
         ))
         .with_children(|b| {
-            b.spawn((
-                Node { width: px(34), height: px(34), border_radius: BorderRadius::all(px(6)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
-                BackgroundColor(Color::srgb(0.4, 0.4, 0.4)),
-                HudBar::Face(i),
-            ))
-            .with_children(|f| {
-                f.spawn((Text::new(""), font.tf(19.0), TextShadow::default(), HudText::Glyph(i)));
-            });
-            // 冷卻:從上面蓋下來的暗色,剩下的秒數
-            b.spawn((Node { position_type: PositionType::Absolute, top: px(0), left: px(0), width: percent(100), height: percent(0), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)), HudBar::Cd(i)));
-            b.spawn((Node { position_type: PositionType::Absolute, ..default() },)).with_children(|t| {
-                t.spawn((Text::new(""), font.tf(16.0), TextShadow::default(), HudText::Sec(i)));
-            });
-            b.spawn((Node { position_type: PositionType::Absolute, left: px(3), top: px(0), ..default() },)).with_children(|t| {
-                t.spawn((Text::new(KEYS[i].name()), font.tf(11.0), TextShadow::default(), TextColor(DIM), HudText::Key(i)));
-            });
+            b.spawn((ImageNode::default(), Node { width: px(48), height: px(48), border_radius: BorderRadius::all(px(6)), ..default() }, SkillFace(i)));
+            // 冷卻:從上面蓋下來的暗色
+            b.spawn((Node { position_type: PositionType::Absolute, top: px(0), left: px(0), width: percent(100), height: percent(0), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)), HudBar::Cd(i)));
         });
+        row.spawn((Text::new(""), font.tf(13.0), TextShadow::default(), TextColor(DIM), Node { align_self: AlignSelf::End, ..default() }, HudText::Key(i)));
     }
 }
 
 /// 每幀:等級、魔力、經驗、技能按鈕(冷卻、魔力不夠變暗、還沒學會半透明)、作用中的效果
-pub fn hud(health: Res<crate::mobs::Health>, rpg: Res<crate::rpg::Rpg>, inv: Res<Inv>, mut texts: Query<(&HudText, &mut Text, &mut TextColor)>, mut bars: Query<(&HudBar, &mut Node, &mut BackgroundColor, &mut Visibility)>) {
+pub fn hud(
+    health: Res<crate::mobs::Health>,
+    rpg: Res<crate::rpg::Rpg>,
+    inv: Res<Inv>,
+    icons: Res<ui::Icons>,
+    mut texts: Query<(&HudText, &mut Text)>,
+    mut bars: Query<(&HudBar, &mut Node, &mut Visibility)>,
+    mut faces: Query<(&SkillFace, &mut ImageNode)>,
+) {
     let r = &rpg;
-    let Some(j) = r.job else {
-        for (b, _, _, mut v) in &mut bars {
-            if matches!(b, HudBar::Row | HudBar::Btn(_)) {
+    if r.job.is_none() {
+        for (b, _, mut v) in &mut bars {
+            if matches!(b, HudBar::Row | HudBar::Btn) {
                 *v = Visibility::Hidden;
             }
         }
         return;
-    };
+    }
     let creative = inv.creative;
     let mx = r.max_mp();
     let bar = r.skill_bar();
@@ -232,7 +221,7 @@ pub fn hud(health: Res<crate::mobs::Health>, rpg: Res<crate::rpg::Rpg>, inv: Res
             t.0 = s;
         }
     };
-    for (h, mut t, mut c) in &mut texts {
+    for (h, mut t) in &mut texts {
         match *h {
             HudText::Lv => set(&mut t, format!("Lv {}", r.lv)),
             HudText::Mp => set(&mut t, format!("魔力 {} / {}", r.mp.floor() as i32, mx)),
@@ -252,19 +241,24 @@ pub fn hud(health: Res<crate::mobs::Health>, rpg: Res<crate::rpg::Rpg>, inv: Res
                 }
                 set(&mut t, v.join(" · "));
             }
-            HudText::Glyph(i) => {
-                let k = bar[i];
-                set(&mut t, glyph(k));
-                c.0 = if r.learn.contains(&k) { Color::WHITE } else { Color::srgba(1.0, 1.0, 1.0, 0.35) };
-            }
             HudText::Key(i) => set(&mut t, KEYS[i].name().into()),
-            HudText::Sec(i) => {
-                let cd = r.cd[bar[i]];
-                set(&mut t, if cd > 0.0 { format!("{}", cd.ceil() as i32) } else { String::new() });
-            }
         }
     }
-    for (b, mut n, mut bg, mut v) in &mut bars {
+    for (f, mut im) in &mut faces {
+        let k = bar[f.0];
+        if im.image != icons.skill[k] {
+            im.image = icons.skill[k].clone();
+        }
+        // 還沒學會:淡淡的;魔力不夠:暗紅
+        im.color = if !r.learn.contains(&k) {
+            Color::srgba(1.0, 1.0, 1.0, 0.3)
+        } else if !creative && r.mp < r.sk_mp(k) as f32 {
+            Color::srgb(0.6, 0.3, 0.36)
+        } else {
+            Color::WHITE
+        };
+    }
+    for (b, mut n, mut v) in &mut bars {
         match *b {
             HudBar::Row => *v = Visibility::Inherited,
             HudBar::MpFill => n.width = percent(100.0 * (r.mp / mx as f32).clamp(0.0, 1.0)),
@@ -272,17 +266,7 @@ pub fn hud(health: Res<crate::mobs::Health>, rpg: Res<crate::rpg::Rpg>, inv: Res
                 let f = if r.lv >= rpg::LV_MAX { 1.0 } else { r.xp as f32 / rpg::xp_need(r.lv) as f32 };
                 n.width = percent(100.0 * f.clamp(0.0, 1.0));
             }
-            HudBar::Btn(i) => {
-                *v = Visibility::Inherited;
-                let k = bar[i];
-                let low = !creative && r.mp < r.sk_mp(k) as f32 && r.learn.contains(&k);
-                bg.0 = if low { Color::srgba(0.25, 0.05, 0.08, 0.6) } else { Color::srgba(0.0, 0.0, 0.0, 0.5) };
-            }
-            HudBar::Face(i) => {
-                let k = bar[i];
-                let c = job_color(j);
-                bg.0 = if r.learn.contains(&k) { c } else { c.with_alpha(0.3) };
-            }
+            HudBar::Btn => *v = Visibility::Inherited,
             HudBar::Cd(i) => {
                 let k = bar[i];
                 let full = r.sk_cd(k).max(0.01);
@@ -419,15 +403,12 @@ fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, px_: 
     p.spawn((Text::new(s.into()), font.tf(px_), TextColor(c)));
 }
 
-fn skill_box(p: &mut ChildSpawnerCommands, font: &UiFont, k: usize, size: f32, lit: bool) {
-    let c = job_color(SKILLS[k].job);
+/// 技能的小圖(size 是 16 的倍數才清楚);還沒學會就淡一點
+fn skill_box(p: &mut ChildSpawnerCommands, icons: &ui::Icons, k: usize, size: f32, lit: bool) {
     p.spawn((
-        Node { width: px(size), height: px(size), border_radius: BorderRadius::all(px(6)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, flex_shrink: 0.0, ..default() },
-        BackgroundColor(if lit { c } else { c.with_alpha(0.3) }),
-    ))
-    .with_children(|b| {
-        b.spawn((Text::new(glyph(k)), font.tf(size * 0.5), TextShadow { offset: Vec2::new(1.0, 1.0), color: Color::srgba(0.0, 0.0, 0.0, 0.35) }));
-    });
+        ImageNode { image: icons.skill[k].clone(), color: Color::WHITE.with_alpha(if lit { 1.0 } else { 0.35 }), ..default() },
+        Node { width: px(size), height: px(size), border_radius: BorderRadius::all(px(6)), flex_shrink: 0.0, ..default() },
+    ));
 }
 
 fn card(p: &mut ChildSpawnerCommands, h: JobHit, f: impl FnOnce(&mut ChildSpawnerCommands)) {
@@ -465,15 +446,15 @@ fn skill_line(r: &Rpg, k: usize) -> String {
 }
 
 /// 面板裡的職業頁(page 不是 Bag 時 ui::draw_panel 呼叫)
-pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, r: &Rpg, font: &UiFont) {
+pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, r: &Rpg, icons: &ui::Icons, font: &UiFont) {
     match inv.page {
-        Page::PickJob => pick_job(p, r, font),
-        Page::PickFac => pick_fac(p, r, font),
-        _ => job_page(p, inv, r, font),
+        Page::PickJob => pick_job(p, r, icons, font),
+        Page::PickFac => pick_fac(p, r, icons, font),
+        _ => job_page(p, inv, r, icons, font),
     }
 }
 
-fn pick_job(p: &mut ChildSpawnerCommands, r: &Rpg, font: &UiFont) {
+fn pick_job(p: &mut ChildSpawnerCommands, r: &Rpg, icons: &ui::Icons, font: &UiFont) {
     let change = r.job.is_some();
     text(p, font, if change { "換職業" } else { "選一個職業" }, 18.0, theme::INK);
     text(
@@ -491,7 +472,7 @@ fn pick_job(p: &mut ChildSpawnerCommands, r: &Rpg, font: &UiFont) {
         for (j, jb) in JOBS.iter().enumerate() {
             card(row, JobHit::Pick(j), |c| {
                 c.spawn(Node { column_gap: px(8), align_items: AlignItems::Center, ..default() }).with_children(|t| {
-                    skill_box(t, font, jb.sk[0], 30.0, true);
+                    skill_box(t, icons, jb.sk[0], 48.0, true);
                     text(t, font, jb.n, 17.0, if r.job == Some(j) { theme::GOLD } else { theme::INK });
                 });
                 text(c, font, jb.d, 13.0, theme::DIM);
@@ -516,7 +497,7 @@ fn pick_job(p: &mut ChildSpawnerCommands, r: &Rpg, font: &UiFont) {
     }
 }
 
-fn pick_fac(p: &mut ChildSpawnerCommands, r: &Rpg, font: &UiFont) {
+fn pick_fac(p: &mut ChildSpawnerCommands, r: &Rpg, icons: &ui::Icons, font: &UiFont) {
     let Some(j) = r.job else { return };
     text(p, font, "選一個派系", 18.0, theme::INK);
     text(
@@ -530,7 +511,7 @@ fn pick_fac(p: &mut ChildSpawnerCommands, r: &Rpg, font: &UiFont) {
         for (f, fc) in FACTIONS[j].iter().enumerate() {
             card(row, JobHit::Fac(f), |c| {
                 c.spawn(Node { column_gap: px(8), align_items: AlignItems::Center, ..default() }).with_children(|t| {
-                    skill_box(t, font, fc.sk, 30.0, true);
+                    skill_box(t, icons, fc.sk, 48.0, true);
                     text(t, font, fc.n, 17.0, theme::INK);
                 });
                 text(c, font, fc.d, 13.0, theme::DIM);
@@ -541,7 +522,7 @@ fn pick_fac(p: &mut ChildSpawnerCommands, r: &Rpg, font: &UiFont) {
     p.spawn(Node::default()).with_children(|b| btn(b, font, "之後再選", JobHit::FacLater, false));
 }
 
-fn job_page(p: &mut ChildSpawnerCommands, inv: &Inv, r: &Rpg, font: &UiFont) {
+fn job_page(p: &mut ChildSpawnerCommands, inv: &Inv, r: &Rpg, icons: &ui::Icons, font: &UiFont) {
     let Some(j) = r.job else { return };
     let jb = &JOBS[j];
     let col = || Node { flex_direction: FlexDirection::Column, row_gap: px(8), width: px(470), ..default() };
@@ -568,7 +549,7 @@ fn job_page(p: &mut ChildSpawnerCommands, inv: &Inv, r: &Rpg, font: &UiFont) {
             for k in list {
                 p.spawn(Node { column_gap: px(10), align_items: AlignItems::Center, width: px(470), ..default() }).with_children(|row| {
                     let lit = r.learn.contains(&k);
-                    skill_box(row, font, k, 36.0, lit);
+                    skill_box(row, icons, k, 48.0, lit);
                     row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(2), flex_grow: 1.0, ..default() }).with_children(|c| {
                         let on = bar.iter().position(|&x| x == k).map_or(String::new(), |i| format!("  [{}]", KEYS[i].name()));
                         text(c, font, format!("{}{on}:{}", SKILLS[k].n, SKILLS[k].d), 14.0, theme::INK);

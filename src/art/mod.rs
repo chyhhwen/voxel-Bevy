@@ -2,4 +2,5 @@
 
 pub mod cropart;
 pub mod icons;
+pub mod skills;
 pub mod textures;

@@ -19,7 +19,7 @@ mod storage;
 mod voxel;
 
 // 短名字:到處都寫 crate::mobs、crate::world,不用管檔案在哪個資料夾。加新檔時這裡也要加
-use art::{cropart, icons, textures};
+use art::{cropart, icons, skills, textures};
 use audio::{sfx, sound};
 use dev::demo;
 use gui::{atlas, bind, bossbar, farmui, hud, minimap, netui, petui, talkui, theme, title, typein, ui, view};
@@ -695,8 +695,7 @@ fn setup(
     let dir = save_dir();
     let pixels = textures::make();
     let mut icon_set = Icons::default();
-    let art = icons::make(&pixels);
-    for (&id, ic) in &art {
+    let mut pic = |ic: &icons::Icon| {
         let mut img = Image::new(
             Extent3d { width: ic.size, height: ic.size, depth_or_array_layers: 1 },
             TextureDimension::D2,
@@ -705,21 +704,13 @@ fn setup(
             RenderAssetUsages::RENDER_WORLD,
         );
         img.sampler = ImageSampler::nearest();
-        icon_set.img.insert(id, images.add(img));
-    }
+        images.add(img)
+    };
+    let art = icons::make(&pixels);
+    icon_set.img = art.iter().map(|(&id, ic)| (id, pic(ic))).collect();
     icon_set.px = art;
-    for k in 0..theme::GLYPH_COUNT {
-        let ic = theme::glyph(k);
-        let mut img = Image::new(
-            Extent3d { width: ic.size, height: ic.size, depth_or_array_layers: 1 },
-            TextureDimension::D2,
-            ic.rgba,
-            TextureFormat::Rgba8UnormSrgb,
-            RenderAssetUsages::RENDER_WORLD,
-        );
-        img.sampler = ImageSampler::nearest();
-        icon_set.glyph.push(images.add(img));
-    }
+    icon_set.glyph = (0..theme::GLYPH_COUNT).map(|k| pic(&theme::glyph(k))).collect();
+    icon_set.skill = rpg::SKILLS.iter().enumerate().map(|(k, s)| pic(&skills::make(k, jobs::JOB_COL[s.job]))).collect();
     commands.insert_resource(icon_set);
     minimap::setup(&mut commands, &mut images, &pixels);
     let tex = images.add(texture_array(&pixels));
