@@ -206,7 +206,7 @@ pub(crate) fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) 
     let mut lots = Vec::new();
     if fresh && dun.is_none() {
         let sq;
-        (sq, lots) = square::build(&mut w, 0, 0, 0, true, block::GRASS, tg.seed);
+        (sq, lots) = sites::raise_village(&mut w, tg, 0, 0, 0);
         for (f, t) in [("homes.txt", build::lots_text(&lots)), ("squares.txt", square::to_text(&[sq]))] {
             if let Err(e) = save::save_text(dir, f, &t) {
                 error!("{f} 存檔失敗: {e}");
@@ -310,6 +310,19 @@ pub(crate) fn net_leave(g: &mut Game, inv: &Inv, why: &str, exit: &mut MessageWr
         error!("回到自己的世界要重開遊戲,但重開失敗,請自己再開一次: {e}");
     }
     exit.write(AppExit::Success);
+}
+
+/// 用做好的世界 tmp 換掉 dir,原本的改名留著。回傳留在哪
+pub(crate) fn swap_in(tmp: &std::path::Path, dir: &std::path::Path) -> std::io::Result<Option<PathBuf>> {
+    let old = put_away(dir)?;
+    if let Err(e) = std::fs::rename(tmp, dir) {
+        // 換不過去就把原本的搬回來,不要留一個沒有 main 的 saves
+        if let Some(b) = &old {
+            let _ = std::fs::rename(b, dir);
+        }
+        return Err(e);
+    }
+    Ok(old)
 }
 
 /// 把世界的資料夾改名留著,回傳新的名字(本來就沒有:None)。背景可能正在讀裡面的檔案,Windows 這時不給改,所以多試幾次

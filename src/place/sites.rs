@@ -244,6 +244,19 @@ pub struct Out {
     pub ms: f32,
 }
 
+/// 在 (x, z) 蓋第 k 個村子:地面照地區;出生點那個一定有塔、鋪草
+pub fn raise_village(w: &mut World, tg: &Gen, x: i32, z: i32, k: usize) -> (square::Square, Vec<build::Lot>) {
+    let top = match tg.region_at_world(x, z) {
+        _ if k == 0 => GRASS,
+        2 => SAND,
+        3 => BASALT,
+        4 => SNOWB,
+        _ => GRASS,
+    };
+    let cell = [x, z].map(|v| (v as f32 / CELL as f32).round() as i32);
+    square::build(w, x, z, k, k == 0 || has_tower(tg.seed, (cell[0], cell[1])), top, tg.seed)
+}
+
 /// 在暫用的世界裡蓋一個地方(背景執行緒用)。dir:存檔資料夾(改過的區塊照存檔);nth:村子的話是第幾個(`village_name` 的編號)
 pub fn make(site: Site, tg: &Gen, dir: &Path, nth: usize) -> Out {
     let t0 = std::time::Instant::now();
@@ -269,14 +282,7 @@ pub fn make(site: Site, tg: &Gen, dir: &Path, nth: usize) -> Out {
     }
     let made = match site.kind {
         Kind::Village => {
-            let r = tg.region_at_world(site.x, site.z);
-            let top = match r {
-                2 => SAND,
-                3 => BASALT,
-                4 => SNOWB,
-                _ => GRASS,
-            };
-            let (sq, lots) = square::build(&mut w, site.x, site.z, nth, has_tower(seed, site.cell), top, seed);
+            let (sq, lots) = raise_village(&mut w, tg, site.x, site.z, nth);
             Made::Village(sq, lots)
         }
         Kind::Dungeon => Made::Dungeon(dungeon::build_near(&mut w, tg, seed, site.x, site.z)),

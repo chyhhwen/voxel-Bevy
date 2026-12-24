@@ -6840,6 +6840,163 @@ fn every_house_has_its_own_people() {
     }
 }
 
+/// 以前蓋的村子重蓋:原本的世界一個檔都沒動,你的東西一件不少收進箱子,舊房子不見,更深和更遠的地方沒動
+#[test]
+fn old_villages_are_rebuilt_and_give_your_things_back() {
+    use crate::{build, folk, rebuild, savegame, shrine, sites, square, village};
+    let top = temp_saves("rebuild");
+    let _ = std::fs::remove_dir_all(&top);
+    let dir = top.join("main");
+    let tg = terrain::Gen::new(crate::SEED);
+    // 以前的樣子:中間空的,房子散在外面(這幾棟是真的舊存檔裡的位置)。第二個村子沒有 homes.txt 的記錄
+    let far = [384, 0];
+    let first = [(3, -24, -20, 2u8), (4, -41, -22, 1), (2, 10, -49, 2), (2, 27, -4, 3), (1, -31, -4, 1)];
+    let mut w = World::default();
+    for [cx, cz] in [[0, 0], far] {
+        for b in -7..=7 {
+            for a in -7..=7 {
+                let cp = (cx / CW + a, cz / CW + b);
+                w.chunks.insert(cp, tg.generate(cp));
+            }
+        }
+    }
+    let ground = |x: i32, z: i32| (1..CH).rev().find(|&y| solid(w.get(x, y, z)) && !leafy(w.get(x, y, z)) && !trunk(w.get(x, y, z))).unwrap();
+    let lots = |[ox, oz]: [i32; 2]| first.map(|(k, x, z, r)| build::Lot { k, x: ox + x, y: ground(ox + x, oz + z) + 1, z: oz + z, r }).to_vec();
+    let (home, other) = (lots([0, 0]), lots(far));
+    for l in home.iter().chain(&other) {
+        build::raise(&mut w, l, tg.seed);
+    }
+    // 你的東西:廣場正中間一間玻璃屋、裡面塞滿的箱子,一床被褥、一扇門、熟的小麥、祠;地下很深的箱子;離村子很遠的箱子
+    let g = 40;
+    let full = |id: Id, g: u32| Box::new([Slot { id, n: if g > 0 { 1 } else { 64 }, g }; items::CHEST_SLOTS]);
+    let mut put = |x: i32, y: i32, z: i32, b: u8, s: Option<Box<[Slot; items::CHEST_SLOTS]>>| {
+        w.set(x, y, z, b);
+        if let (Some(s), Some(c)) = (s, w.chest_mut(x, y, z)) {
+            *c = *s;
+            w.chest_changed(x, y, z);
+        }
+    };
+    for (x, z) in (0..25).map(|i| (i % 5 - 2, i / 5 - 2)) {
+        put(x, g, z, GLASS, None);
+    }
+    put(0, g + 1, 0, CHEST0, Some(full(items::IRON_INGOT, 0)));
+    put(1, g + 1, 0, CHEST0, Some(full(crate::gear::id(2, 0), 7)));
+    put(-1, g + 1, 0, BED, None);
+    put(-1, g + 1, 1, BED_FOOT0, None);
+    put(-2, g + 1, 0, door_id(false, false, false), None);
+    put(-2, g + 2, 0, door_id(false, false, true), None);
+    put(2, g + 1, 0, crop_id(0, 3), None);
+    put(2, g + 1, 2, SHRINE, None);
+    put(0, 4, 0, CHEST0, Some(full(items::COAL_ITEM, 0)));
+    put(75, g, 75, CHEST0, Some(full(items::STICK, 0)));
+    for (cp, c) in w.chunks.iter().filter(|(_, c)| c.dirty) {
+        save::save_chunk(&dir, *cp, c).unwrap();
+    }
+    for (f, t) in [
+        ("player.txt", format!("0.5 {} 0.5 0 0 0 5 0.4 0 20", g + 1)),
+        ("homes.txt", build::lots_text(&home)),
+        ("villages.txt", format!("{} 30 {}\n", far[0], far[1])),
+        ("npcs.txt", "0 30 0\n".into()),
+        ("drops.txt", save::drops_text(&[(Slot::new(items::BAIT0, 5), [1.5, g as f32 + 1.0, 1.5]), (Slot::new(items::BAIT0, 9), [200.0, 40.0, 0.0])])),
+        ("shrines.txt", format!("2 {} 2 草原之祠\n150 40 0 遠遠的祠\n", g + 1)),
+        ("pets.txt", format!("9 1 1 0\n0 0.50 {}.00 0.50 80 0 0 1 200.00 40.00 0.00 1.000 0 小 白\n", g + 1)),
+        ("quests.txt", {
+            let mut q = village::Quests::default();
+            q.folk.extend([(3, 4), (crate::style::GEM0, 5)]);
+            q.to_text()
+        }),
+    ] {
+        save::save_text(&dir, f, &t).unwrap();
+    }
+    let files = |d: &std::path::Path| -> std::collections::BTreeMap<String, Vec<u8>> { std::fs::read_dir(d).unwrap().map(|e| e.unwrap()).map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap())).collect() };
+    let was = files(&dir);
+
+    // 寫不進去(這裡用一個同名的檔擋住):世界照舊,下次再試
+    std::fs::write(top.join("main-new"), "x").unwrap();
+    assert!(rebuild::run(&top).is_some_and(|m| m.contains("沒有重蓋")) && was == files(&dir));
+    std::fs::remove_file(top.join("main-new")).unwrap();
+
+    let msg = rebuild::run(&top).expect("有舊村子");
+    assert!(msg.contains("2 個村子") && msg.contains("main-old-1"), "{msg}");
+    assert!(was == files(&top.join("main-old-1")), "原本的世界一個位元組都不能變");
+    assert!(!top.join("main-new").exists());
+    assert!(rebuild::run(&top).is_none(), "蓋過就不再蓋");
+
+    let sq = square::from_text(&save::load_text(&dir, "squares.txt").unwrap());
+    assert_eq!(sq.iter().map(|s| (s.k, s.x, s.z)).collect::<Vec<_>>(), [(0, 0, 0), (1, far[0], far[1])]);
+    let homes = build::lots_from(&save::load_text(&dir, "homes.txt").unwrap());
+    assert_eq!(homes.len(), 20, "一個村子十棟");
+    assert_eq!(sites::cells_from(&save::load_text(&dir, "villages.txt").unwrap()), [[far[0], sq[1].y, far[1]]]);
+    let mut now = World::default();
+    for &cp in w.chunks.keys() {
+        now.chunks.insert(cp, save::load(&dir, &tg, cp));
+    }
+    // 跟在一塊沒人動過的地上蓋的一樣(多出來的只有箱子)
+    let mut fresh = World::default();
+    for &cp in w.chunks.keys() {
+        fresh.chunks.insert(cp, tg.generate(cp));
+    }
+    for s in &sq {
+        assert_eq!(sites::raise_village(&mut fresh, &tg, s.x, s.z, s.k).0, *s);
+    }
+    let mut bag: std::collections::BTreeMap<(Id, u32), u32> = Default::default();
+    let (mut chests, mut odd) = (0, 0);
+    for (cp, c) in &now.chunks {
+        for (i, (&b, &f)) in c.blocks.iter().zip(&fresh.chunks[cp].blocks).enumerate() {
+            let (lx, y, lz) = Chunk::cell(i);
+            let (x, z) = (cp.0 * CW + lx, cp.1 * CW + lz);
+            if b == f {
+                continue;
+            }
+            if (x, y, z) == (0, 4, 0) || (x, y, z) == (75, g, 75) {
+                assert!(c.chests[&(i as u16)].iter().all(|s| s.n == 64), "沒動到的箱子");
+                continue;
+            }
+            if is_chest(b) {
+                chests += 1;
+                for s in c.chests[&(i as u16)].iter().filter(|s| !s.is_empty()) {
+                    *bag.entry((s.id, s.g)).or_default() += s.n as u32;
+                }
+            } else {
+                odd += 1;
+            }
+        }
+    }
+    assert!(chests >= 3, "{chests}");
+    assert_eq!(odd, 0, "除了箱子都跟新蓋的一樣");
+    let has = |id: Id, g: u32| bag.get(&(id, g)).copied().unwrap_or(0);
+    let iron: u32 = 30 * 64;
+    assert!((iron..iron + 12).contains(&has(items::IRON_INGOT, 0)), "滿箱的鐵錠(多的是舊村子箱子裡的)");
+    assert_eq!(has(crate::gear::id(2, 0), 7), 30, "裝備的屬性要留著");
+    assert_eq!(has(items::BAIT0, 0) % 3, 5 % 3, "地上的魚餌也收進來");
+    for (id, n) in [(items::drop_of(GLASS), 25), (BED as Id, 1), (items::drop_of(SHRINE), 1), (items::drop_of(door_id(false, false, false)), 1), (crate::farm::CROP_ITEM0, 1)] {
+        assert!(has(id, 0) >= n, "{}:{} < {n}", items::info(id).name, has(id, 0));
+    }
+    assert!(has(items::drop_of(ROOF), 0) > 0, "沒有記錄的村子分不出是誰蓋的,方塊也還");
+
+    let p = save::load_player(&dir).unwrap();
+    assert!(p[1] == sq[0].y as f32 && !solid(now.get(p[0].floor() as i32, p[1] as i32, p[2].floor() as i32)), "{p:?}");
+    assert_eq!(p[6], 5.0);
+    assert_eq!(save::load_drops(&dir).len(), 1, "遠遠的那個還在地上");
+    assert_eq!(shrine::from_text(&save::load_text(&dir, "shrines.txt").unwrap()).len(), 1);
+    let pet = save::load_text(&dir, "pets.txt").unwrap();
+    assert!(pet.lines().nth(1).unwrap().ends_with("80 0 0 1 200.00 40.00 0.00 1.000 0 小 白"), "{pet}");
+    let q = village::Quests::from_text(&save::load_text(&dir, "quests.txt").unwrap());
+    assert_eq!(q.folk.into_iter().collect::<Vec<_>>(), [(crate::style::GEM0, 5)]);
+    assert!((0..homes.len() * 2).filter(|&i| folk::who(tg.seed, &homes, i).is_some()).count() >= 20, "兩個村子都有人住");
+    savegame::make_world(&dir, &tg, false);
+    assert_eq!(village::spots_from(&save::load_text(&dir, "npcs.txt").unwrap()).len(), village::NPCS.len());
+
+    // 剛好在換名字的中間當掉:下次接著換
+    std::fs::rename(&dir, top.join("main-new")).unwrap();
+    assert!(rebuild::run(&top).is_some() && dir.join("squares.txt").exists() && rebuild::run(&top).is_none());
+    // 還沒開過的世界不動
+    let new = top.join("new");
+    save::save_text(&new.join("main"), "seed.txt", "7").unwrap();
+    assert!(rebuild::run(&new).is_none());
+    std::fs::remove_dir_all(&top).unwrap();
+}
+
 /// 在真的村子裡過一天:白天出門、傍晚走回家、晚上睡在自己的床上、門都關好
 #[test]
 fn villagers_go_out_by_day_and_sleep_at_home() {

@@ -97,6 +97,12 @@ fn off(x: i32, z: i32) -> f32 {
     dx.max(0.0).hypot(dz.max(0.0)) + dx.max(dz).min(0.0) - CORNER
 }
 
+/// 世界的 (x, z) 在不在整平的那一塊
+pub fn level(sq: &Square, x: i32, z: i32) -> bool {
+    let [x, z] = sq.local(x, z);
+    off(x, z) <= 1.0
+}
+
 /// 祭壇(鎮村之寶)在村子座標的哪裡
 pub const DAIS: [i32; 2] = [0, -6];
 /// 石燈籠

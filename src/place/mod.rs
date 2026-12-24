@@ -5,6 +5,7 @@ pub mod build;
 pub mod decor;
 pub mod dungeon;
 pub mod marks;
+pub mod rebuild;
 pub mod shrine;
 pub mod sites;
 pub mod square;

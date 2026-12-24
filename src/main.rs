@@ -26,7 +26,7 @@ use gui::{atlas, bind, bossbar, farmui, hud, minimap, netui, petui, talkui, them
 use item::{drops, dropview, gear, items, market, tools, wings};
 use mob::{folk, folkview, mobs, mobview, people, pets};
 use net::{mp, rtc};
-use place::{arena, build, decor, dungeon, marks, shrine, sites, square, style, treasure};
+use place::{arena, build, decor, dungeon, marks, rebuild, shrine, sites, square, style, treasure};
 use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
 use sky::{daynight, festival, parade, weather};
 use storage::{crash, save, savegame, websave};
@@ -449,7 +449,10 @@ struct DeadOverlay;
 struct RespawnButton;
 
 /// 開場要跳出來的話:命令列給了網頁版存檔,或換完世界重開
-static START_MSG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+static START_MSG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+fn start_msg(m: String) {
+    START_MSG.lock().unwrap_or_else(|e| e.into_inner()).push(m);
+}
 
 fn main() {
     // 當機時另外開的那一份:只負責跳出說明
@@ -465,7 +468,7 @@ fn main() {
 
 fn play() -> AppExit {
     if let Err(e) = use_data_dir() {
-        let _ = START_MSG.set(e);
+        start_msg(e);
     }
     // 自己重開的(離開朋友的世界、換世界):等前一個收拾完
     let again = ["VOXEL_NET_MSG", "VOXEL_IMPORTED"].iter().any(|k| std::env::var_os(k).is_some());
@@ -478,13 +481,18 @@ fn play() -> AppExit {
         let msg = websave::read_file(std::path::Path::new(&path))
             .and_then(|im| websave::install(&im, &save_dir()).map_err(|e| format!("換世界失敗:{e}")))
             .map_or_else(|e| e, |old| websave::done_msg(old.as_deref()));
-        let _ = START_MSG.set(msg);
+        start_msg(msg);
     } else if let Some(m) = std::env::var_os("VOXEL_NET_MSG") {
-        let _ = START_MSG.set(m.to_string_lossy().into_owned());
+        start_msg(m.to_string_lossy().into_owned());
     }
     if let Some(b) = std::env::var_os("VOXEL_IMPORTED") {
         let b = PathBuf::from(b);
-        let _ = START_MSG.set(websave::done_msg(Some(&b).filter(|b| !b.as_os_str().is_empty()).map(|b| b.as_path())));
+        start_msg(websave::done_msg(Some(&b).filter(|b| !b.as_os_str().is_empty()).map(|b| b.as_path())));
+    }
+    // 以前蓋的村子照新的樣子重蓋
+    if let Some(m) = rebuild::run(std::path::Path::new("saves")) {
+        savegame::daily_backup(std::path::Path::new("saves")); // 新的世界也留一份今天的
+        start_msg(m);
     }
     App::new()
         .insert_resource(crash::gpu_errors())
@@ -819,8 +827,9 @@ fn setup(
     inv0.creative = cre_on;
     inv0.cinv = cinv;
     inv0.cleft = cleft;
-    if let Some(m) = START_MSG.get() {
-        inv0.show_hint(m.clone(), 12.0);
+    let said = std::mem::take(&mut *START_MSG.lock().unwrap_or_else(|e| e.into_inner()));
+    if !said.is_empty() {
+        inv0.show_hint(said.join("\n"), 12.0);
     }
     commands.insert_resource(inv0);
     commands.spawn((

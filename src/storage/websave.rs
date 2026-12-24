@@ -511,14 +511,7 @@ pub fn install(im: &Import, dir: &Path) -> std::io::Result<Option<PathBuf>> {
     for (name, text) in &im.files {
         crate::save::save_text(&tmp, name, text)?;
     }
-    let old = crate::savegame::put_away(dir)?;
-    if let Err(e) = std::fs::rename(&tmp, dir) {
-        // 換不過去就把原本的搬回來,不要留一個沒有 main 的 saves
-        if let Some(b) = &old {
-            let _ = std::fs::rename(b, dir);
-        }
-        return Err(e);
-    }
+    let old = crate::savegame::swap_in(&tmp, dir)?;
     let mine = crate::save::load_text(&top, "achievements.txt").map_or_else(crate::prog::Prog::new, |t| crate::prog::Prog::from_text(&t));
     crate::save::save_text(&top, "achievements.txt", &merge(&mine, &im.prog).to_text())?;
     let tut_mine = match crate::save::load_text(&top, "tut.txt") {

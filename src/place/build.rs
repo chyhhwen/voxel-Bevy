@@ -544,6 +544,16 @@ fn furnish(w: &mut World, lot: &Lot, seed: u32) {
 /// 蓋一個村子時動到離中心多遠(square.rs)、要先載入多大一片。怪物的安全區也差不多這麼大
 pub const VILLAGE_R: i32 = 76;
 
+/// 村子裡的一棟,連家具,每一格是什麼
+pub fn cells_of(lot: &Lot) -> Vec<(i32, i32, i32, u8)> {
+    let mut v = build_plan(lot.k, lot.x, lot.y, lot.z, lot.r).cells;
+    v.extend(furniture(lot.k).iter().map(|&(x, y, z, b)| {
+        let [x, y, z] = lot.at(x, y, z);
+        (x, y, z, turn_block(b, lot.r))
+    }));
+    v
+}
+
 /// 村子裡蓋一棟:放方塊、擺家具。地要先整平、清空
 pub fn raise(w: &mut World, lot: &Lot, seed: u32) {
     let p = build_plan(lot.k, lot.x, lot.y, lot.z, lot.r);
