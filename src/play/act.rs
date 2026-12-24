@@ -174,7 +174,7 @@ pub(crate) fn interact(
             return;
         }
     }
-    if o.is_some() && b == block::BED {
+    if o.is_some() && block::is_bed(b) {
         if once {
             if g.net.guest() {
                 g.net.to_host(&serde_json::json!({"t": "sleep"}));

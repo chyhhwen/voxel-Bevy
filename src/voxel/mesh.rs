@@ -224,7 +224,6 @@ fn model_boxes(b: u8) -> Vec<[u8; 6]> {
         TOURO => vec![[3, 0, 3, 13, 3, 13], [6, 3, 6, 10, 8, 10], [4, 8, 4, 12, 12, 12], [2, 12, 2, 14, 14, 14], [7, 14, 7, 9, 16, 9]],
         // 祠:石頭底座、木頭小屋、朱紅屋頂和屋脊,前面一盞小燈籠
         SHRINE => vec![[2, 0, 2, 14, 3, 14], [4, 3, 4, 12, 10, 11], [7, 3, 12, 9, 6, 14], [1, 10, 2, 15, 12, 14], [3, 12, 4, 13, 14, 12]],
-        BED => vec![[0, 0, 0, 16, 9, 16]],
         SPRINK => vec![[6, 0, 6, 10, 9, 10], [4, 9, 4, 12, 12, 12], [7, 12, 7, 9, 14, 9]],
         SPRINK2 => vec![[6, 0, 6, 10, 9, 10], [3, 9, 3, 13, 12, 13], [7, 12, 7, 9, 15, 9]],
         22..=24 => vec![[5, 0, 5, 11, 2, 11], [4, 2, 4, 12, 7, 12], [5, 7, 5, 11, 10, 11]],
@@ -523,9 +522,53 @@ fn door(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
     }
 }
 
+/// 被褥:枕頭那半是整張材質;腳那半只有被子,用材質下面那截接兩次
+fn bed(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
+    const TOP: f32 = 9.0 / 16.0;
+    let p = cx.p;
+    let two = bed_dir(b, &|dx, dz| p.get(x + dx, y, z + dz));
+    let (head, foot) = (two.unwrap_or(3) as usize, is_bed_foot(b));
+    let flags = flags_for(p, b, x, y, z);
+    // 往枕頭那邊是第幾面:+x、+z、−x、−z
+    let to_head = [0, 4, 1, 5];
+    let seam = two.map(|_| to_head[if foot { head } else { (head + 2) & 3 }]);
+    for d in (0..6).filter(|&d| Some(d) != seam) {
+        let (n, axis, lay) = (NORMALS[d], face_axis(d), layer(b, face_f(d)));
+        if axis != 1 {
+            // 側面:被子、床單、床架
+            let vs = box_face(d, [0.0; 3], [1.0, TOP, 1.0]).map(|q| V { p: q, uv: [face_uv(q, axis, n)[0], TOP - q[1]] });
+            cx.face(false, [x, y, z], &vs, n, lay, flags, [x, y, z], Some(0.85), 0.0);
+            continue;
+        }
+        // 上面和底面,從枕頭那頭量起。腳那半分兩片:第 7–14 列、第 8–15 列(前 7 列是枕頭)
+        let cuts: &[(f32, f32, f32)] = if foot { &[(0.0, 0.5, 7.0 / 16.0), (0.5, 1.0, 0.0)] } else { &[(0.0, 1.0, 0.0)] };
+        for &(a, e, shift) in cuts {
+            let (lo, hi) = match head {
+                0 => ([1.0 - e, 0.0, 0.0], [1.0 - a, TOP, 1.0]),
+                1 => ([0.0, 0.0, 1.0 - e], [1.0, TOP, 1.0 - a]),
+                2 => ([a, 0.0, 0.0], [e, TOP, 1.0]),
+                _ => ([0.0, 0.0, a], [1.0, TOP, e]),
+            };
+            let vs = box_face(d, lo, hi).map(|q| {
+                let (u, v) = match head {
+                    0 => (q[2], 1.0 - q[0]),
+                    1 => (1.0 - q[0], 1.0 - q[2]),
+                    2 => (1.0 - q[2], q[0]),
+                    _ => (q[0], q[2]),
+                };
+                V { p: q, uv: [u, v + shift] }
+            });
+            cx.face(false, [x, y, z], &vs, n, lay, flags, [x, y, z], Some(0.85), 0.0);
+        }
+    }
+}
+
 fn model(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
     if is_door(b) {
         return door(cx, b, x, y, z);
+    }
+    if is_bed(b) {
+        return bed(cx, b, x, y, z);
     }
     let flags = flags_for(cx.p, b, x, y, z);
     let chest = is_chest(b).then(|| b - CHEST0);
@@ -538,11 +581,7 @@ fn model(cx: &mut Ctx, b: u8, x: i32, y: i32, z: i32) {
             let vs: Vec<V> = box_face(d, lo, hi)
                 .iter()
                 .map(|&q| {
-                    let mut uv = face_uv(q, axis, n);
-                    if b == BED && axis != 1 {
-                        uv[1] = 0.5625 - q[1]; // 床的側面:被子、床單、床架
-                    }
-                    V { p: q, uv }
+                    V { p: q, uv: face_uv(q, axis, n) }
                 })
                 .collect();
             let mut lay = layer(b, face_f(d));

@@ -245,7 +245,7 @@ pub fn break_snd(b: u8) -> Snd {
     use crate::items::{self, Tool};
     match b {
         GLASS | ICE | SHOJI | LANTERN => Snd::BreakGlass,
-        _ => match items::info(b as items::Id).tl {
+        _ => match items::of_block(b).tl {
             Some(Tool::Axe) => Snd::BreakWood,
             Some(Tool::Pick) => Snd::BreakStone,
             _ => Snd::BreakSoft,

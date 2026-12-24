@@ -64,8 +64,12 @@ pub const HIHI: u8 = 90;
 /// 拉門:上下兩格高,右鍵開關(edit::toggle_door)。91–98 是同一種門的樣子,見 `door_id`
 pub const DOOR0: u8 = 91;
 pub const DOOR_END: u8 = 99;
+/// 被褥的下半(腳那頭):BED_FOOT0 + 枕頭在哪邊(0 +x、1 +z、2 −x、3 −z)。枕頭那頭是 BED;旁邊沒有下半的 BED 是以前一格的被褥。
+/// 100 以後跟物品的編號重疊,方塊的資料要用 `items::of_block` 查
+pub const BED_FOOT0: u8 = 99;
+pub const BED_END: u8 = 103;
 /// 最後一個方塊編號(之後到作物之前的編號都當空氣)
-pub const LAST: u8 = DOOR_END - 1;
+pub const LAST: u8 = BED_END - 1;
 /// 作物格:128 + 作物*4 + 階段(第 5 段才會用到)
 pub const CROP0: u8 = 128;
 
@@ -129,6 +133,20 @@ pub fn door_upper(b: u8) -> bool {
 pub fn door_along_z(b: u8) -> bool {
     is_door(b) && (b - DOOR0) & 4 != 0
 }
+pub fn is_bed_foot(b: u8) -> bool {
+    (BED_FOOT0..BED_END).contains(&b)
+}
+pub fn is_bed(b: u8) -> bool {
+    b == BED || is_bed_foot(b)
+}
+/// 被褥的枕頭朝哪邊;一格的舊被褥是 None。near(dx, dz) 是旁邊的方塊
+pub fn bed_dir(b: u8, near: &dyn Fn(i32, i32) -> u8) -> Option<u8> {
+    if is_bed_foot(b) {
+        return Some(b - BED_FOOT0);
+    }
+    // 枕頭:下半在 d 的反方向,而且指著這裡
+    [(-1, 0), (0, -1), (1, 0), (0, 1)].iter().zip(0u8..).find(|&(&(dx, dz), d)| b == BED && near(dx, dz) == BED_FOOT0 + d).map(|q| q.1)
+}
 /// 門片的厚度(格子中間這一段)、開著時露在外面的寬度
 const DOOR_T: [f32; 2] = [7.0 / 16.0, 9.0 / 16.0];
 pub const DOOR_REST: f32 = 5.0 / 16.0;
@@ -163,7 +181,7 @@ pub fn solid(b: u8) -> bool {
     if b == AIR || b >= CROP0 {
         return false;
     }
-    !matches!(b, TORCH | WATER | TALL | SUSUKI | SPRINK | SPRINK2 | BED | 22..=24 | LANTERN | LAVA | NAIL) && !door_open(b)
+    !matches!(b, TORCH | WATER | TALL | SUSUKI | SPRINK | SPRINK2 | BED | BED_FOOT0..BED_END | 22..=24 | LANTERN | LAVA | NAIL) && !door_open(b)
 }
 
 /// 方塊只佔一部分:1 斜坡、2 下半磚、3 上半磚、0 整格(或沒有)
@@ -241,7 +259,7 @@ pub fn draw(b: u8) -> Draw {
         WATER | LAVA => Draw::Liquid,
         TALL | SUSUKI => Draw::Cross,
         _ if b >= CROP0 => Draw::Cross,
-        TORCH | NAIL | LANTERN | TOURO | SHRINE | BED | SPRINK | SPRINK2 | 22..=24 => Draw::Model,
+        TORCH | NAIL | LANTERN | TOURO | SHRINE | BED | BED_FOOT0..BED_END | SPRINK | SPRINK2 | 22..=24 => Draw::Model,
         _ if is_chest(b) || is_door(b) => Draw::Model,
         _ if shape(b) != 0 => Draw::Shape,
         _ if b > LAST => Draw::None,
@@ -276,7 +294,7 @@ pub fn name(b: u8) -> &'static str {
         TALL => "雜草",
         SPRINK => "灑水器",
         SPRINK2 => "高級灑水器",
-        BED => "被褥",
+        BED | BED_FOOT0..BED_END => "被褥",
         PLANK => "木板",
         22 => "寵物蛋",
         23 => "稀有寵物蛋",

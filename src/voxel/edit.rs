@@ -34,13 +34,11 @@ pub fn break_block(w: &mut World, [x, y, z]: [i32; 3]) -> u8 {
     if b == AIR || !(Y0 + 1..CH).contains(&y) {
         return AIR; // 最底層挖不掉
     }
+    // 門、被褥的另一半一起拿掉
+    let half = other_half(w, [x, y, z]);
     w.set(x, y, z, AIR);
-    // 門的另一半一起拿掉
-    if let Some(o) = other_half(b, y)
-        && is_door(w.get(x, o, z))
-        && door_upper(w.get(x, o, z)) != door_upper(b)
-    {
-        w.set(x, o, z, AIR);
+    if let Some([x, y, z]) = half {
+        w.set(x, y, z, AIR);
     }
     for k in 0..4 {
         reshape(w, x + DX[k], y, z + DZ[k], Some(((k + 2) & 3) as u8));
@@ -48,9 +46,22 @@ pub fn break_block(w: &mut World, [x, y, z]: [i32; 3]) -> u8 {
     b
 }
 
-/// 門的另一半在哪一層(不是門就 None)
-fn other_half(b: u8, y: i32) -> Option<i32> {
-    is_door(b).then(|| if door_upper(b) { y - 1 } else { y + 1 })
+/// 門、被褥的另一半在哪(不是、或只剩這一半就 None)
+fn other_half(w: &World, [x, y, z]: [i32; 3]) -> Option<[i32; 3]> {
+    let b = w.get(x, y, z);
+    if is_door(b) {
+        let o = if door_upper(b) { y - 1 } else { y + 1 };
+        let q = w.get(x, o, z);
+        return (is_door(q) && door_upper(q) != door_upper(b)).then_some([x, o, z]);
+    }
+    if !is_bed(b) {
+        return None;
+    }
+    let d = bed_dir(b, &|dx, dz| w.get(x + dx, y, z + dz))? as usize;
+    // 下半往枕頭找,枕頭往反方向找
+    let s = if b == BED { -1 } else { 1 };
+    let c = [x + s * DX[d], y, z + s * DZ[d]];
+    is_bed(w.get(c[0], c[1], c[2])).then_some(c)
 }
 
 /// 門的下半在哪(點到哪一半都一樣);不是門就 None
@@ -103,9 +114,24 @@ pub fn place(w: &mut World, p: &Player, o: &RayHit, sel: u8, look: [f32; 3]) -> 
     if is_door(sel) {
         return place_door(w, p, o, look);
     }
+    if sel == BED {
+        return place_bed(w, o, look);
+    }
     let [x, y, z] = o.prev;
     let b = if is_chest(sel) { CHEST0 + ((facing_dir(look) + 2) & 3) } else { sel };
     put_block(w, p, x, y, z, b)
+}
+
+/// 被褥:指到的那格是腳那頭,枕頭在你看過去的那邊;那邊放不下就換個方向。四邊都放不下就不放
+fn place_bed(w: &mut World, o: &RayHit, look: [f32; 3]) -> bool {
+    let [x, y, z] = o.prev;
+    let free = |x: i32, z: i32| {
+        let b = w.get(x, y, z);
+        (Y0..CH).contains(&y) && w.loaded(x, z) && (b == AIR || is_liquid(b) || b == TALL)
+    };
+    let f = facing_dir(look);
+    let Some(d) = [f, (f + 1) & 3, (f + 3) & 3, (f + 2) & 3].into_iter().find(|&d| free(x, z) && free(x + DX[d as usize], z + DZ[d as usize])) else { return false };
+    w.set(x, y, z, BED_FOOT0 + d) && w.set(x + DX[d as usize], y, z + DZ[d as usize], BED)
 }
 
 /// 拉門:上下兩格都要空。點到門洞的上面那格也會落到地上;門片順著兩邊的牆(或旁邊那扇門),看不出來就正對著你

@@ -272,6 +272,8 @@ pub(crate) fn screenshot_and_quit(
                 g.world.set(x, gy + 1, z, block::SPRINK);
                 let (x, z) = at(5, -6);
                 g.world.set(x, gy + 1, z, block::BED);
+                let (x2, z2) = at(6, -6);
+                g.world.set(x2, gy + 1, z2, block::BED_FOOT0 + match (fx, fz) { (1, _) => 2, (-1, _) => 0, (_, 1) => 3, _ => 1 });
                 for w in [-3, -1, 1] {
                     let (x, z) = at(5, w);
                     g.world.set(x, gy + 1, z, block::TALL);

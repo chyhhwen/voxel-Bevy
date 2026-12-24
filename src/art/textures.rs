@@ -87,6 +87,9 @@ pub fn layer(b: u8, f: usize) -> usize {
     if is_door(b) {
         return DOOR_L + door_upper(b) as usize;
     }
+    if is_bed_foot(b) {
+        return base(BED) + f;
+    }
     if b >= CROP0 {
         return PLANT0 + (b - CROP0) as usize;
     }

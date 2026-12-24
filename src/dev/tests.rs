@@ -6502,6 +6502,51 @@ fn a_door_opens_closes_and_breaks_as_one_piece() {
     assert!(crate::icons::make(&tex).contains_key(&(DOOR0 as Id)));
 }
 
+/// 被褥佔兩格:枕頭在你看過去的那頭,放不下就換方向;挖哪一半都整張拿起來,只給一張。以前的一格照舊
+#[test]
+fn a_bed_is_two_cells_long() {
+    use crate::items;
+    let far = Player::new([0.5, 11.0, 6.5]);
+    let on = |x: i32, z: i32| physics::RayHit { block: [x, 10, z], prev: [x, 11, z], n: [0.0, 1.0, 0.0], p: [x as f32 + 0.5, 11.0, z as f32 + 0.5] };
+    for (d, look) in [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]].into_iter().enumerate() {
+        for whole in [true, false] {
+            let mut w = flat_world(1, 10);
+            let bare = quads(&w, (0, 0)).0;
+            assert!(edit::place(&mut w, &far, &on(5, 5), BED, look));
+            let (foot, head) = ([5, 11, 5], [5 + physics::DX[d], 11, 5 + physics::DZ[d]]);
+            assert_eq!([w.get(foot[0], 11, foot[2]), w.get(head[0], 11, head[2])], [BED_FOOT0 + d as u8, BED]);
+            assert_eq!(bed_dir(BED, &|dx, dz| w.get(head[0] + dx, 11, head[2] + dz)), Some(d as u8));
+            // 每一半三個側面,枕頭上下各一片、腳那半各兩片;中間相接的面不畫
+            assert_eq!(quads(&w, (0, 0)).0, bare + 12);
+            assert_eq!(items::drop_of(edit::break_block(&mut w, if whole { foot } else { head })), BED as Id);
+            assert_eq!([w.get(foot[0], 11, foot[2]), w.get(head[0], 11, head[2])], [AIR, AIR]);
+        }
+    }
+    let look = [0.0, 0.0, -1.0];
+    let mut w = flat_world(1, 10);
+    w.set(5, 11, 4, PLANK);
+    assert!(edit::place(&mut w, &far, &on(5, 5), BED, look));
+    assert_eq!([w.get(5, 11, 5), w.get(6, 11, 5)], [BED_FOOT0, BED], "前面有東西:往旁邊放");
+    // 只剩一格的洞放不下
+    let mut w = flat_world(1, 10);
+    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+        w.set(5 + dx, 11, 5 + dz, PLANK);
+    }
+    assert!(!edit::place(&mut w, &far, &on(5, 5), BED, look));
+    assert_eq!(w.get(5, 11, 5), AIR);
+    // 以前放的一格被褥:照樣看得到、挖得起來,旁邊別張被褥不會被它連累
+    w.set(8, 11, 8, BED);
+    w.set(9, 11, 8, BED);
+    w.set(10, 11, 8, BED_FOOT0 + 2);
+    assert_eq!(items::drop_of(edit::break_block(&mut w, [8, 11, 8])), BED as Id);
+    assert_eq!([w.get(9, 11, 8), w.get(10, 11, 8)], [BED, BED_FOOT0 + 2]);
+    // 下半跟物品的編號重疊:查到的要是被褥,不是弓
+    for b in BED_FOOT0..BED_END {
+        assert_eq!((name(b), &*items::of_block(b).name, items::drop_of(b)), ("被褥", "被褥", BED as Id));
+        assert!(!solid(b) && draw(b) == Draw::Model && crate::textures::layer(b, 0) == crate::textures::layer(BED, 0));
+    }
+}
+
 #[test]
 fn doors_follow_the_wall_and_double_doors_part() {
     let look = [0.0, 0.0, -1.0];

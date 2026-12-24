@@ -267,6 +267,10 @@ static NONE: LazyLock<Info> = LazyLock::new(Info::default);
 pub fn info(id: Id) -> &'static Info {
     IT.get(&id).unwrap_or(&NONE)
 }
+/// 方塊 b 的資料(挖多久、掉什麼)。被褥的下半跟物品的編號重疊,用枕頭那半的
+pub fn of_block(b: u8) -> &'static Info {
+    info(if is_bed(b) { BED } else { b } as Id)
+}
 pub fn exists(id: Id) -> bool {
     IT.contains_key(&id)
 }
@@ -304,14 +308,14 @@ pub fn all() -> Vec<Id> {
 /// 拿著 held 挖方塊 b 的速度倍數(對的工具才快)
 pub fn break_speed(b: u8, held: Id) -> f32 {
     let t = info(held);
-    match (t.tool, info(b as Id).tl) {
+    match (t.tool, of_block(b).tl) {
         (Some((k, _)), Some(tl)) if k == tl => t.spd,
         _ => 1.0,
     }
 }
 /// 挖一秒前進多少(到 1 就挖下來)
 pub fn mine_rate(b: u8, held: Id) -> f32 {
-    let hd = match info(b as Id).hd {
+    let hd = match of_block(b).hd {
         h if h > 0.0 => h,
         _ => 0.5,
     };
@@ -319,7 +323,7 @@ pub fn mine_rate(b: u8, held: Id) -> f32 {
 }
 /// 拿的東西等級不夠時的提示,夠的話 None
 pub fn tier_hint(b: u8, held: Id) -> Option<String> {
-    let bi = info(b as Id);
+    let bi = of_block(b);
     let have = info(held).tool.map_or(0, |t| t.1);
     (bi.tr > have).then(|| {
         format!("需要{}質以上的{}", TMAT[bi.tr as usize].0, if bi.tl == Some(Tool::Pick) { "鎬" } else { "工具" })
@@ -327,7 +331,8 @@ pub fn tier_hint(b: u8, held: Id) -> Option<String> {
 }
 /// 挖下方塊 b 拿到什麼
 pub fn drop_of(b: u8) -> Id {
-    match info(b as Id).dp {
+    match of_block(b).dp {
+        _ if is_bed(b) => BED as Id,
         0 => b as Id,
         d => d,
     }
@@ -940,7 +945,7 @@ fn how0(id: Id) -> String {
     let b = id as u8;
     let s = match b {
         TORCH => return format!("拿在手上照亮附近(按 {} 換到左手);右鍵放下,照亮四周", crate::bind::Act::Lamp.name()),
-        BED => "放下後,晚上對被褥右鍵睡到天亮",
+        BED => "佔兩格長,枕頭在遠的那頭。放下後,晚上對被褥右鍵睡到天亮",
         _ if is_chest(b) => "右鍵放下,再對它右鍵打開:可以放 30 格東西;打破箱子時,裡面的東西會掉出來",
         SPRINK => "放在田裡,周圍 3×3 的耕地一直保持濕潤",
         SPRINK2 => "放在田裡,周圍 5×5 的耕地一直保持濕潤",

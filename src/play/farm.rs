@@ -421,7 +421,7 @@ pub fn tip(w: &World, [x, y, z]: [i32; 3], env: &Env) -> Option<String> {
                 };
                 format!("{} · 孵化 {pct}%{more}", name(b))
             }
-            BED => "被褥 · 晚上右鍵睡到天亮".into(),
+            _ if is_bed(b) => "被褥 · 晚上右鍵睡到天亮".into(),
             _ if is_door(b) => format!("拉門 · 右鍵{}", if door_open(b) { "關上" } else { "打開" }),
             SPRINK => "灑水器 · 周圍 3×3的耕地保持濕潤".into(),
             SPRINK2 => "高級灑水器 · 周圍 5×5的耕地保持濕潤".into(),

@@ -259,6 +259,8 @@ fn turn_block(b: u8, r: u8) -> u8 {
         CHEST0 + ((b - CHEST0 + r) & 3)
     } else if is_door(b) {
         door_id(door_along_z(b) != (r & 1 == 1), door_open(b), door_upper(b))
+    } else if is_bed_foot(b) {
+        BED_FOOT0 + ((b - BED_FOOT0 + r) & 3)
     } else {
         b
     }
@@ -464,14 +466,14 @@ pub fn lots_from(t: &str) -> Vec<Lot> {
 /// 村子裡的房子才有的家具(玩家用藍圖蓋的沒有):被褥、矮桌、箱子。箱子朝哪邊用自己的座標
 fn furniture(k: usize) -> &'static [(i32, i32, i32, u8)] {
     match k {
-        HOUSE => &[(2, 1, 4, BED), (2, 1, 2, BED), (8, 1, 2, SLAB_WOOD), (8, 1, 4, CHEST0 + 3)],
-        HALL => &[(3, 2, 15, BED), (7, 2, 15, CHEST0 + 3)],
-        TOWER => &[(4, 1, 6, BED), (6, 1, 6, CHEST0 + 3)],
+        HOUSE => &[(2, 1, 4, BED), (3, 1, 4, BED_FOOT0 + 2), (2, 1, 2, BED), (3, 1, 2, BED_FOOT0 + 2), (8, 1, 2, SLAB_WOOD), (8, 1, 4, CHEST0 + 3)],
+        HALL => &[(3, 2, 15, BED), (3, 2, 14, BED_FOOT0 + 1), (7, 2, 15, CHEST0 + 3)],
+        TOWER => &[(4, 1, 6, BED), (4, 1, 5, BED_FOOT0 + 1), (6, 1, 6, CHEST0 + 3)],
         _ => &[],
     }
 }
 
-/// 有人住的一棟,自己的座標:拉門的下半、每張被褥(一張睡一個人)
+/// 有人住的一棟,自己的座標:拉門的下半、每張被褥的枕頭(一張睡一個人)
 pub struct Rooms {
     pub door: [i32; 3],
     pub beds: &'static [[i32; 3]],
