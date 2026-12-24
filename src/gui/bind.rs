@@ -315,9 +315,9 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, font: &UiFont) {
         let msg = match inv.key_wait {
             _ if !inv.key_msg.is_empty() => inv.key_msg.clone(),
             Some(a) => format!("按一個鍵給「{}」(Esc 取消)", label(a)),
-            None => "點一個動作,再按想用的鍵。已經有人用的鍵會對調".into(),
+            None => "點一個動作,再按想用的鍵".into(),
         };
-        text(c, font, msg, 14.0, theme::GOLD);
+        text(c, font, msg, 16.0, theme::GOLD);
         c.spawn(Node { display: Display::Grid, grid_template_columns: RepeatedGridTrack::flex(2, 1.0), column_gap: px(12), row_gap: px(5), ..default() }).with_children(|g| {
             for (a, _, n, _) in ACTS {
                 let on = inv.key_wait == Some(a);
@@ -325,20 +325,21 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, font: &UiFont) {
                     Node {
                         justify_content: JustifyContent::SpaceBetween,
                         align_items: AlignItems::Center,
-                        padding: UiRect::axes(px(12), px(5)),
-                        border_radius: BorderRadius::all(px(5)),
+                        height: px(34),
+                        padding: UiRect::axes(px(12), px(0)),
+                        border_radius: BorderRadius::all(px(6)),
                         ..default()
                     },
                     BackgroundColor(if on { theme::ACCENT } else { theme::BTN }),
                     Hit::Talk(TalkHit::Key(a)),
                 ))
                 .with_children(|r| {
-                    text(r, font, n, 14.0, theme::INK);
-                    text(r, font, if on { "按一個鍵…" } else { a.name() }, 14.0, theme::INK);
+                    text(r, font, n, 16.0, theme::INK);
+                    text(r, font, if on { "按一個鍵…" } else { a.name() }, 16.0, theme::INK);
                 });
             }
         });
-        text(c, font, "固定的:挖 左鍵 · 放、用 右鍵 · 選格子 1–6 或滾輪 · 背包 Tab · 丟一整組 Shift + 丟東西 · 聊天 Enter · 選單 Esc", 13.0, theme::DIM);
+        text(c, font, "左鍵 挖、打   右鍵 放、用、說話   1–6 或滾輪 換東西   Enter 聊天\n背包:拖曳搬東西,右鍵拖曳搬一半,拖到外面是丟掉", 15.0, theme::DIM);
         c.spawn(Node { column_gap: px(12), ..default() }).with_children(|r| {
             btn(r, font, "回到設定", TalkHit::Menu, false);
             btn(r, font, "全部換回預設", TalkHit::KeysReset, false);

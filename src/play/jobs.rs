@@ -73,7 +73,6 @@ pub enum JobHit {
     Reset,
     Change,
     Cancel,
-    Bag,
 }
 
 // ---- 快捷欄上面的等級、魔力、經驗,和技能按鈕 ----
@@ -105,7 +104,7 @@ pub fn spawn_bar(p: &mut ChildSpawnerCommands, font: &UiFont) {
         r.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(2), width: px(176), ..default() }, crate::ui::HpBar::Box))
             .with_children(|c| {
                 c.spawn((
-                    Node { height: px(14), border_radius: BorderRadius::all(px(4)), overflow: Overflow::clip(), ..default() },
+                    Node { height: px(18), border_radius: BorderRadius::all(px(5)), overflow: Overflow::clip(), ..default() },
                     BackgroundColor(crate::ui::HP_BG),
                     Outline::new(px(1), px(0), Color::srgba(0.0, 0.0, 0.0, 0.5)),
                 ))
@@ -121,7 +120,7 @@ pub fn spawn_bar(p: &mut ChildSpawnerCommands, font: &UiFont) {
                     ));
                     b.spawn((Node { position_type: PositionType::Absolute, width: percent(100), justify_content: JustifyContent::Center, ..default() },))
                         .with_children(|t| {
-                            t.spawn((Text::new(""), font.tf(10.0), TextShadow::default(), crate::ui::HpBar::Text));
+                            t.spawn((Text::new(""), font.tf(12.0), TextShadow::default(), crate::ui::HpBar::Text));
                         });
                 });
             });
@@ -136,7 +135,7 @@ pub fn spawn_bar(p: &mut ChildSpawnerCommands, font: &UiFont) {
             });
             r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(2), width: px(176), ..default() }).with_children(|c| {
                 c.spawn((
-                    Node { height: px(14), border_radius: BorderRadius::all(px(4)), overflow: Overflow::clip(), ..default() },
+                    Node { height: px(18), border_radius: BorderRadius::all(px(5)), overflow: Overflow::clip(), ..default() },
                     BackgroundColor(Color::srgba(0.05, 0.08, 0.2, 0.75)),
                     Outline::new(px(1), px(0), Color::srgba(0.0, 0.0, 0.0, 0.5)),
                 ))
@@ -153,7 +152,7 @@ pub fn spawn_bar(p: &mut ChildSpawnerCommands, font: &UiFont) {
                         Node { position_type: PositionType::Absolute, width: percent(100), justify_content: JustifyContent::Center, ..default() },
                     ))
                     .with_children(|t| {
-                        t.spawn((Text::new(""), font.tf(10.0), TextShadow::default(), HudText::Mp));
+                        t.spawn((Text::new(""), font.tf(12.0), TextShadow::default(), HudText::Mp));
                     });
                 });
                 c.spawn((Node { height: px(3), border_radius: BorderRadius::all(px(2)), overflow: Overflow::clip(), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5))))
@@ -389,14 +388,7 @@ pub fn draw_fx(
 // ---- 面板:選職業、選派系、職業頁 ----
 
 fn btn(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, h: JobHit, on: bool) {
-    p.spawn((
-        Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), flex_shrink: 0.0, ..default() },
-        BackgroundColor(if on { theme::ACCENT } else { theme::BTN }),
-        Hit::Job(h),
-    ))
-    .with_children(|c| {
-        c.spawn((Text::new(label), font.tf(13.0), TextColor(if on { theme::ON_ACCENT } else { theme::DIM })));
-    });
+    theme::button(p, font, label, Hit::Job(h), on);
 }
 
 fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, px_: f32, c: Color) {
@@ -413,36 +405,30 @@ fn skill_box(p: &mut ChildSpawnerCommands, icons: &ui::Icons, k: usize, size: f3
 
 fn card(p: &mut ChildSpawnerCommands, h: JobHit, f: impl FnOnce(&mut ChildSpawnerCommands)) {
     p.spawn((
-        Node { flex_direction: FlexDirection::Column, row_gap: px(5), padding: UiRect::all(px(10)), width: px(210), border_radius: BorderRadius::all(px(8)), ..default() },
-        BackgroundColor(theme::BTN_OFF),
+        Node { flex_direction: FlexDirection::Column, row_gap: px(8), padding: UiRect::all(px(14)), width: px(250), border_radius: BorderRadius::all(px(10)), ..default() },
+        BackgroundColor(theme::BTN),
         Hit::Job(h),
     ))
     .with_children(f);
 }
 
-/// 一招的說明:魔力、冷卻、熟練度、威力;還沒學會就說怎麼學
+/// 一招的說明:魔力、冷卻、熟練度;還沒學會就說怎麼學
 fn skill_line(r: &Rpg, k: usize) -> String {
     let s = &SKILLS[k];
     if !r.learn.contains(&k) {
         if s.fac {
-            return "還沒學會:在派系的技能樹點這一招".into();
+            return "在技能樹點這一招就會了".into();
         }
         let how = items::RECIPES
             .iter()
             .find(|x| x.out.0 == s.book)
             .map(|x| x.ins.iter().map(|&(id, n)| format!("{}×{}", items::name(id), n)).collect::<Vec<_>>().join("+"))
-            .unwrap_or_else(|| "要用小麥做,第 5 段種田才有".into());
-        return format!("還沒學會:讀「{}之卷」({how})", s.n);
+            .unwrap_or_else(|| "小麥做的書".into());
+        return format!("讀「{}之卷」學會({how})", s.n);
     }
     let rank = r.rank(k);
     let next = if rank < 5 { format!(",再用 {} 次升級", rpg::RANK_AT[rank as usize] - r.u[k]) } else { String::new() };
-    format!(
-        "魔力 {} · 冷卻 {:.1} 秒 · 熟練度 {rank} / 5(用了 {} 次{next})· 威力 ×{:.2}",
-        r.sk_mp(k),
-        r.sk_cd(k),
-        r.u[k],
-        r.power(k)
-    )
+    format!("魔力 {} · 冷卻 {:.1} 秒 · 熟練 {rank}/5{next}", r.sk_mp(k), r.sk_cd(k))
 }
 
 /// 面板裡的職業頁(page 不是 Bag 時 ui::draw_panel 呼叫)
@@ -454,42 +440,32 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, r: &Rpg, icons: &ui::Icons
     }
 }
 
+/// 選職業、選派系的一張卡:大圖、名字、一句話、會的招式(圖和名字)
+fn pick_card(p: &mut ChildSpawnerCommands, icons: &ui::Icons, font: &UiFont, h: JobHit, (name, about, now): (&str, &str, bool), skills: &[usize]) {
+    card(p, h, |c| {
+        c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|t| {
+            skill_box(t, icons, skills[0], 64.0, true);
+            text(t, font, name, 22.0, if now { theme::GOLD } else { theme::INK });
+        });
+        text(c, font, about, 16.0, theme::INK);
+        for &k in skills {
+            c.spawn(Node { column_gap: px(8), align_items: AlignItems::Start, ..default() }).with_children(|r| {
+                skill_box(r, icons, k, 32.0, true);
+                r.spawn(Node { flex_direction: FlexDirection::Column, flex_shrink: 1.0, ..default() }).with_children(|x| {
+                    text(x, font, SKILLS[k].n, 16.0, theme::INK);
+                    text(x, font, SKILLS[k].d, 14.0, theme::DIM);
+                });
+            });
+        }
+    });
+}
+
 fn pick_job(p: &mut ChildSpawnerCommands, r: &Rpg, icons: &ui::Icons, font: &UiFont) {
     let change = r.job.is_some();
-    text(p, font, if change { "換職業" } else { "選一個職業" }, 18.0, theme::INK);
-    text(
-        p,
-        font,
-        if change {
-            "等級、經驗、讀過的技能書和熟練度都會留著,換回來還能用;起始裝備不會再給一次。"
-        } else {
-            "每個職業有兩招技能:一招現在就會,另一招讀技能書學。之後可以在職業頁換。"
-        },
-        13.0,
-        theme::DIM,
-    );
+    text(p, font, if change { "換職業,等級和學過的技能都會留著" } else { "選一個職業,之後可以換" }, 18.0, theme::INK);
     p.spawn(Node { column_gap: px(10), ..default() }).with_children(|row| {
         for (j, jb) in JOBS.iter().enumerate() {
-            card(row, JobHit::Pick(j), |c| {
-                c.spawn(Node { column_gap: px(8), align_items: AlignItems::Center, ..default() }).with_children(|t| {
-                    skill_box(t, icons, jb.sk[0], 48.0, true);
-                    text(t, font, jb.n, 17.0, if r.job == Some(j) { theme::GOLD } else { theme::INK });
-                });
-                text(c, font, jb.d, 13.0, theme::DIM);
-                text(c, font, format!("Z「{}」:{}", SKILLS[jb.sk[0]].n, SKILLS[jb.sk[0]].d), 12.0, theme::INK);
-                text(c, font, format!("讀書學「{}」:{}", SKILLS[jb.sk[1]].n, SKILLS[jb.sk[1]].d), 12.0, theme::DIM);
-                let kit: Vec<String> = jb.kit.iter().map(|&(id, n)| if n > 1 { format!("{}×{n}", items::name(id)) } else { items::name(id).to_string() }).collect();
-                let tool = crate::tools::name(j, 0);
-                if !change {
-                    let all: Vec<String> = kit.into_iter().chain([tool]).collect();
-                    text(c, font, format!("起始裝備:{}", all.join("、")), 12.0, theme::GOLD);
-                } else if r.job != Some(j) {
-                    text(c, font, format!("還沒有{}的話,送你一個{tool}", crate::tools::KIND[j]), 12.0, theme::GOLD);
-                }
-                if r.job == Some(j) {
-                    text(c, font, "(現在的職業)", 12.0, theme::GOLD);
-                }
-            });
+            pick_card(row, icons, font, JobHit::Pick(j), (jb.n, jb.d, r.job == Some(j)), &jb.sk);
         }
     });
     if change {
@@ -499,24 +475,10 @@ fn pick_job(p: &mut ChildSpawnerCommands, r: &Rpg, icons: &ui::Icons, font: &UiF
 
 fn pick_fac(p: &mut ChildSpawnerCommands, r: &Rpg, icons: &ui::Icons, font: &UiFont) {
     let Some(j) = r.job else { return };
-    text(p, font, "選一個派系", 18.0, theme::INK);
-    text(
-        p,
-        font,
-        format!("{}到了 Lv {FAC_LV},可以選一個派系。從 Lv {FAC_LV} 起每升一級給 1 點,花在派系的技能樹上;之後想換,在職業頁重選。", JOBS[j].n),
-        13.0,
-        theme::DIM,
-    );
+    text(p, font, "選一個派系,之後每升一級給 1 點", 18.0, theme::INK);
     p.spawn(Node { column_gap: px(10), ..default() }).with_children(|row| {
         for (f, fc) in FACTIONS[j].iter().enumerate() {
-            card(row, JobHit::Fac(f), |c| {
-                c.spawn(Node { column_gap: px(8), align_items: AlignItems::Center, ..default() }).with_children(|t| {
-                    skill_box(t, icons, fc.sk, 48.0, true);
-                    text(t, font, fc.n, 17.0, theme::INK);
-                });
-                text(c, font, fc.d, 13.0, theme::DIM);
-                text(c, font, format!("新招「{}」:{}", SKILLS[fc.sk].n, SKILLS[fc.sk].d), 12.0, theme::INK);
-            });
+            pick_card(row, icons, font, JobHit::Fac(f), (fc.n, fc.d, false), &[fc.sk]);
         }
     });
     p.spawn(Node::default()).with_children(|b| btn(b, font, "之後再選", JobHit::FacLater, false));
@@ -525,90 +487,81 @@ fn pick_fac(p: &mut ChildSpawnerCommands, r: &Rpg, icons: &ui::Icons, font: &UiF
 fn job_page(p: &mut ChildSpawnerCommands, inv: &Inv, r: &Rpg, icons: &ui::Icons, font: &UiFont) {
     let Some(j) = r.job else { return };
     let jb = &JOBS[j];
-    let col = || Node { flex_direction: FlexDirection::Column, row_gap: px(8), width: px(470), ..default() };
-    p.spawn(Node { column_gap: px(24), ..default() }).with_children(|cols| {
-        cols.spawn(col()).with_children(|p| {
-            p.spawn(Node { column_gap: px(14), align_items: AlignItems::Center, ..default() }).with_children(|t| {
-                text(t, font, format!("{} · Lv {}", jb.n, r.lv), 18.0, theme::INK);
-                t.spawn((Node { width: px(200), height: px(6), border_radius: BorderRadius::all(px(3)), overflow: Overflow::clip(), ..default() }, BackgroundColor(theme::WELL)))
+    let col = |w: f32| Node { flex_direction: FlexDirection::Column, row_gap: px(12), width: px(w), ..default() };
+    p.spawn(Node { column_gap: px(28), ..default() }).with_children(|cols| {
+        cols.spawn(col(500.0)).with_children(|p| {
+            // 名字、等級、經驗條、換職業
+            p.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|t| {
+                text(t, font, format!("{} Lv {}", jb.n, r.lv), 22.0, theme::INK);
+                let full = r.lv >= rpg::LV_MAX;
+                t.spawn((Node { flex_grow: 1.0, height: px(12), border_radius: BorderRadius::all(px(6)), overflow: Overflow::clip(), ..default() }, BackgroundColor(theme::WELL)))
                     .with_children(|b| {
-                        let f = if r.lv >= rpg::LV_MAX { 1.0 } else { r.xp as f32 / rpg::xp_need(r.lv) as f32 };
-                        b.spawn((Node { width: percent(100.0 * f.clamp(0.0, 1.0)), height: percent(100), ..default() }, BackgroundColor(theme::GOLD)));
+                        let f = if full { 1.0 } else { r.xp as f32 / rpg::xp_need(r.lv) as f32 };
+                        b.spawn((Node { width: percent(100.0 * f.clamp(0.0, 1.0)), height: percent(100), ..default() }, BackgroundColor(theme::ACCENT)));
                     });
+                text(t, font, if full { "滿級".to_string() } else { format!("{}/{}", r.xp, rpg::xp_need(r.lv)) }, 15.0, theme::DIM);
+                btn(t, font, "換職業", JobHit::Change, false);
             });
-            let xp = if r.lv >= rpg::LV_MAX { "最高等級".to_string() } else { format!("經驗 {} / {}", r.xp, rpg::xp_need(r.lv)) };
-            text(p, font, format!("{xp} · 生命上限 {} · 魔力上限 {}", r.max_hp(), r.max_mp()), 13.0, theme::DIM);
-            text(p, font, jb.d, 13.0, theme::INK);
+            // 每一招:圖、名字、說明,右邊兩顆是放在哪個鍵(亮的是現在的)
             let bar = r.skill_bar();
-            text(p, font, format!("技能按鈕:{}「{}」 {}「{}」", KEYS[0].name(), SKILLS[bar[0]].n, KEYS[1].name(), SKILLS[bar[1]].n), 13.0, theme::GOLD);
-            let mut list = jb.sk.to_vec();
-            if let Some(f) = r.faction() {
-                list.push(f.sk);
-            }
             let all = r.all_skills();
-            for k in list {
-                p.spawn(Node { column_gap: px(10), align_items: AlignItems::Center, width: px(470), ..default() }).with_children(|row| {
+            for k in jb.sk.iter().copied().chain(r.faction().map(|f| f.sk)) {
+                p.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|row| {
                     let lit = r.learn.contains(&k);
-                    skill_box(row, icons, k, 48.0, lit);
-                    row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(2), flex_grow: 1.0, ..default() }).with_children(|c| {
-                        let on = bar.iter().position(|&x| x == k).map_or(String::new(), |i| format!("  [{}]", KEYS[i].name()));
-                        text(c, font, format!("{}{on}:{}", SKILLS[k].n, SKILLS[k].d), 14.0, theme::INK);
-                        text(c, font, skill_line(r, k), 12.0, theme::DIM);
+                    skill_box(row, icons, k, 64.0, lit);
+                    row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(2), flex_grow: 1.0, flex_basis: px(0), ..default() }).with_children(|c| {
+                        text(c, font, SKILLS[k].n, 18.0, theme::INK);
+                        text(c, font, SKILLS[k].d, 15.0, theme::INK);
+                        text(c, font, skill_line(r, k), 14.0, theme::DIM);
                     });
                     if lit && all.contains(&k) {
                         for i in 0..2 {
-                            if bar[i] != k {
-                                btn(row, font, &format!("放到 {}", KEYS[i].name()), JobHit::Bar(k, i), false);
-                            }
+                            btn(row, font, &KEYS[i].name(), JobHit::Bar(k, i), bar[i] == k);
                         }
                     }
                 });
             }
-            text(p, font, "怎麼升級:打倒怪物(召喚的動物打倒的也算) · 每放一次技能 +2 · 讀新的技能書 +60 · 修練卷軸 +40、高級的 +200", 12.0, theme::DIM);
-            p.spawn(Node { column_gap: px(8), ..default() }).with_children(|b| {
-                btn(b, font, "換職業", JobHit::Change, false);
-                btn(b, font, "背包(I)", JobHit::Bag, false);
-            });
         });
-        cols.spawn(col()).with_children(|p| {
+        cols.spawn(col(500.0)).with_children(|p| {
             // 派系
             match r.faction() {
-                None if r.lv < FAC_LV => text(p, font, format!("到 Lv {FAC_LV} 可以選派系(現在 Lv {}),之後每升一級給 1 點技能樹點數", r.lv), 13.0, theme::DIM),
-                None => {
-                    p.spawn(Node { column_gap: px(10), align_items: AlignItems::Center, ..default() }).with_children(|t| {
-                        text(t, font, "還沒選派系", 14.0, theme::INK);
-                        btn(t, font, "選派系", JobHit::OpenFac, true);
-                    });
-                }
+                None if r.lv < FAC_LV => text(p, font, format!("Lv {FAC_LV} 可以選派系"), 18.0, theme::DIM),
+                None => btn(p, font, "選派系", JobHit::OpenFac, true),
                 Some(f) => {
-                    p.spawn(Node { column_gap: px(10), align_items: AlignItems::Center, ..default() }).with_children(|t| {
-                        text(t, font, format!("派系「{}」:{}", f.n, f.d), 14.0, theme::INK);
-                        text(t, font, format!("剩 {} 點", r.points()), 14.0, theme::GOLD);
+                    p.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|t| {
+                        text(t, font, f.n, 22.0, theme::INK);
+                        text(t, font, format!("剩 {} 點", r.points()), 18.0, theme::GOLD);
+                        t.spawn(Node { flex_grow: 1.0, ..default() });
+                        let confirm = inv.clock_now() - inv.confirm_at < 4.0;
+                        let label = if confirm { "再按一次,點數還你".to_string() } else { reset_label(inv.creative) };
+                        btn(t, font, &label, JobHit::Reset, confirm);
                     });
                     for row_ids in TREE_ROWS {
-                        p.spawn(Node { column_gap: px(8), ..default() }).with_children(|row| {
+                        p.spawn(Node { column_gap: px(10), ..default() }).with_children(|row| {
                             for &i in row_ids {
                                 let n = &f.nodes[i];
                                 let have = r.tree[j][i];
                                 let why = r.why_not(i);
+                                // 能點的是金框;不能點的寫為什麼
                                 row.spawn((
-                                    Node { flex_direction: FlexDirection::Column, row_gap: px(2), padding: UiRect::all(px(7)), width: px(230), border_radius: BorderRadius::all(px(6)), ..default() },
+                                    Node { flex_direction: FlexDirection::Column, row_gap: px(4), padding: UiRect::all(px(10)), width: px(245), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(8)), ..default() },
                                     BackgroundColor(if have > 0 { Color::srgba(0.95, 0.78, 0.3, 0.18) } else { theme::BTN_OFF }),
+                                    BorderColor::all(if why.is_empty() { theme::ACCENT } else { Color::NONE }),
                                     Hit::Job(JobHit::Buy(i)),
                                 ))
                                 .with_children(|c| {
-                                    text(c, font, format!("{} {have} / {}", n.n, n.max), 13.0, if have > 0 { theme::GOLD } else { theme::INK });
-                                    text(c, font, n.desc(have.max(1)), 12.0, theme::DIM);
-                                    text(c, font, if why.is_empty() { "點一下 +1".to_string() } else { why }, 11.0, if r.why_not(i).is_empty() { theme::OK } else { theme::FAINT });
+                                    c.spawn(Node { justify_content: JustifyContent::SpaceBetween, ..default() }).with_children(|t| {
+                                        text(t, font, n.n, 17.0, if have > 0 { theme::GOLD } else { theme::INK });
+                                        text(t, font, format!("{have}/{}", n.max), 17.0, if have > 0 { theme::GOLD } else { theme::DIM });
+                                    });
+                                    text(c, font, n.desc(have.max(1)), 14.0, theme::DIM);
+                                    if !why.is_empty() && have < n.max && r.points() > 0 {
+                                        text(c, font, why, 14.0, theme::MISS);
+                                    }
                                 });
                             }
                         });
                     }
-                    let confirm = inv.clock_now() - inv.confirm_at < 4.0;
-                    let label = if confirm { "再按一次:確定重選(點數會還你)".to_string() } else { reset_label(inv.creative) };
-                    p.spawn(Node::default()).with_children(|b| {
-                        btn(b, font, &label, JobHit::Reset, confirm);
-                    });
                 }
             }
         });
@@ -657,7 +610,7 @@ pub fn press(h: JobHit, inv: &mut Inv, g: &mut Game, me: &Me, cursor: &mut Curso
         JobHit::Fac(f) => {
             if g.rpg.pick_fac(f) {
                 let fc = g.rpg.faction().unwrap();
-                inv.toast(format!("你加入了{}!職業頁(J)有技能樹,現在有 {} 點可以花", fc.n, g.rpg.points()));
+                inv.toast(format!("加入{}了!技能樹有 {} 點可以點", fc.n, g.rpg.points()));
                 inv.page = Page::Job;
             }
         }
@@ -691,7 +644,6 @@ pub fn press(h: JobHit, inv: &mut Inv, g: &mut Game, me: &Me, cursor: &mut Curso
         }
         JobHit::Change => inv.page = Page::PickJob,
         JobHit::Cancel => inv.page = Page::Job,
-        JobHit::Bag => inv.page = Page::Bag,
     }
 }
 
@@ -714,5 +666,5 @@ pub fn cast_hand(r: &Rpg) -> Option<(Id, f32, Vec2)> {
 }
 
 fn reset_label(creative: bool) -> String {
-    if creative { "重選派系(創造模式免費)".into() } else { format!("重選派系({} 金幣)", crate::rpg::FAC_RESET) }
+    if creative { "重選".into() } else { format!("重選({} 金幣)", crate::rpg::FAC_RESET) }
 }

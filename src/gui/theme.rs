@@ -33,6 +33,23 @@ pub const CARD: Color = Color::srgba(1.0, 1.0, 1.0, 0.6);
 /// 細線、分隔線
 pub const LINE: Color = Color::srgba(0.2, 0.22, 0.26, 0.35);
 
+/// 介面是照這麼大的視窗排的;視窗比它大、比它小,字、按鈕、面板都跟著變(最小六成)
+pub const BASE: Vec2 = Vec2::new(1280.0, 720.0);
+pub fn scale(win: Vec2) -> f32 {
+    // 一段一段的(每段 5%),拖視窗的邊時字不會每一格都重畫
+    ((win / BASE).min_element() * 20.0).floor().clamp(12.0, 80.0) / 20.0
+}
+pub fn fit(window: Single<&Window, With<bevy::window::PrimaryWindow>>, mut ui: ResMut<UiScale>) {
+    let k = scale(window.size());
+    if ui.0 != k {
+        ui.0 = k;
+    }
+}
+/// 畫面上的一點(world_to_viewport、滑鼠)換成介面的座標
+pub fn on_ui(at: Vec2, win: Option<Vec2>) -> Vec2 {
+    at / scale(win.unwrap_or(BASE))
+}
+
 /// 面板的底:一般是很白的半透明,越亮的地方越灰(bright 0..1)
 pub fn panel(bright: f32) -> Color {
     let k = bright.clamp(0.0, 1.0);
@@ -200,12 +217,12 @@ use crate::ui::{Hit, Icons, UiFont};
 
 /// 旁邊那排的一顆圓形按鈕:圓圈裡一個小圖,下面一行小字。選到的是金色、圖變白
 pub fn round(p: &mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, glyph: usize, label: &str, on: bool, hit: Hit) {
-    p.spawn((Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(3), ..default() }, hit))
+    p.spawn((Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(1), ..default() }, hit))
         .with_children(|c| {
             c.spawn((
                 Node {
-                    width: px(46),
-                    height: px(46),
+                    width: px(44),
+                    height: px(44),
                     border: UiRect::all(px(2)),
                     border_radius: BorderRadius::MAX,
                     justify_content: JustifyContent::Center,
@@ -223,7 +240,7 @@ pub fn round(p: &mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, glyph: 
             });
             c.spawn((
                 Text::new(label),
-                font.tf(11.0),
+                font.tf(14.0),
                 TextColor(if on { Color::WHITE } else { Color::srgba(1.0, 1.0, 1.0, 0.92) }),
                 TextShadow { offset: Vec2::new(1.0, 1.0), color: Color::srgba(0.0, 0.0, 0.0, 0.6) },
             ));
@@ -233,7 +250,7 @@ pub fn round(p: &mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, glyph: 
 /// 面板上方置中的標題和下面一條細線
 pub fn title(p: &mut ChildSpawnerCommands, font: &UiFont, s: &str) {
     p.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(6), ..default() }).with_children(|c| {
-        c.spawn((Text::new(s), font.tf(17.0), TextColor(INK)));
+        c.spawn((Text::new(s), font.tf(20.0), TextColor(INK)));
         c.spawn((Node { width: percent(100), height: px(1), ..default() }, BackgroundColor(LINE)));
     });
 }
@@ -242,19 +259,37 @@ pub fn title(p: &mut ChildSpawnerCommands, font: &UiFont, s: &str) {
 pub fn heading(p: &mut ChildSpawnerCommands, font: &UiFont, s: &str) {
     p.spawn(Node { column_gap: px(6), align_items: AlignItems::Center, ..default() }).with_children(|c| {
         c.spawn((Node { width: px(3), height: px(14), ..default() }, BackgroundColor(ACCENT)));
-        c.spawn((Text::new(s), font.tf(14.0), TextColor(INK)));
+        c.spawn((Text::new(s), font.tf(17.0), TextColor(INK)));
     });
 }
 
 /// 一顆長方形的按鈕。main:金色(主要的),不然是淡灰
 pub fn button(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, hit: Hit, main: bool) {
+    press(p, font, label, hit, if main { ACCENT } else { BTN }, if main { ON_ACCENT } else { INK });
+}
+/// 按了會做事、但現在做不到的時候變淡(材料不夠、錢不夠)
+pub fn go(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, hit: Hit, ok: bool) {
+    press(p, font, label, hit, if ok { ACCENT } else { BTN_OFF }, if ok { ON_ACCENT } else { FAINT });
+}
+/// 按鈕最矮多高、字多大:全部的按鈕都一樣
+pub const BTN_H: f32 = 38.0;
+fn press(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, hit: Hit, bg: Color, ink: Color) {
     p.spawn((
-        Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
-        BackgroundColor(if main { ACCENT } else { BTN }),
+        Node {
+            height: px(BTN_H),
+            min_width: px(BTN_H),
+            padding: UiRect::axes(px(14), px(0)),
+            border_radius: BorderRadius::all(px(8)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            flex_shrink: 0.0,
+            ..default()
+        },
+        BackgroundColor(bg),
         hit,
     ))
     .with_children(|c| {
-        c.spawn((Text::new(label), font.tf(13.0), TextColor(if main { ON_ACCENT } else { INK })));
+        c.spawn((Text::new(label), font.tf(16.0), TextColor(ink)));
     });
 }
 

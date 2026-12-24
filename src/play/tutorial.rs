@@ -22,11 +22,11 @@ pub(crate) fn prog_ctx(g: &Game) -> prog::Ctx {
 fn tut_text(k: usize) -> String {
     match k {
         0 => format!("用 {} 移動", bind::walk_names()),
-        1 => "移動滑鼠看看四周".into(),
-        2 => "對準一個方塊,按住左鍵把它挖掉".into(),
-        3 => "按 1 拿泥土,對著地面按右鍵放下".into(),
-        4 => format!("按 {} 打開背包看看", bind::Act::Bag.name()),
-        _ => "拿鋤頭對草地按右鍵翻土,再拿種子對耕地按右鍵種下".into(),
+        1 => "移動滑鼠看四周".into(),
+        2 => "按住左鍵,挖掉一個方塊".into(),
+        3 => "按 1 拿泥土,右鍵放到地上".into(),
+        4 => format!("按 {} 打開背包", bind::Act::Bag.name()),
+        _ => "拿鋤頭右鍵翻土,再拿種子右鍵種下".into(),
     }
 }
 
@@ -39,7 +39,7 @@ pub(crate) fn tut_mark(g: &mut Game, inv: &mut Inv, k: usize) {
     let v = v | 1 << k;
     if v == 63 {
         g.tut.on = None;
-        inv.toast("新手引導完成!更多玩法在背包的「設定」頁");
+        inv.toast("新手引導完成!按 Esc 看操作和設定");
     } else {
         g.tut.on = Some(v);
         g.tut.ok = 1.4;

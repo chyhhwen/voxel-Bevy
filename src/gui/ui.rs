@@ -365,18 +365,31 @@ pub const HP_BG: Color = Color::srgba(0.2, 0.04, 0.08, 0.75);
 pub const HP_RED: Color = Color::srgb(0.886, 0.271, 0.361);
 
 /// 準心周圍、快捷欄、面板、拖曳中的小圖。setup 時呼叫一次。
+/// 提示、通知有字才顯示底
+pub fn pills(mut q: Query<(&Text, &mut Node), (Changed<Text>, Or<(With<HintText>, With<ToastText>)>)>) {
+    for (t, mut n) in &mut q {
+        n.display = if t.0.is_empty() { Display::None } else { Display::Flex };
+    }
+}
+
+/// 疊在世界上的字的底:深色圓角,什麼背景都看得清楚。沒有字的時候收起來
+pub fn pill() -> (Node, BackgroundColor) {
+    (Node { display: Display::None, padding: UiRect::axes(px(14), px(6)), border_radius: BorderRadius::all(px(10)), ..default() }, BackgroundColor(Color::srgba(0.06, 0.07, 0.1, 0.62)))
+}
+
 pub fn spawn(commands: &mut Commands, font: &UiFont) {
     // 準心下面的提示
     commands
         .spawn(Node {
             position_type: PositionType::Absolute,
             width: percent(100),
-            top: percent(54),
+            top: percent(66),
             justify_content: JustifyContent::Center,
             ..default()
         })
+        .insert(GlobalZIndex(15))
         .with_children(|p| {
-            p.spawn((Text::new(""), font.tf(16.0), TextShadow::default(), HintText));
+            p.spawn((Text::new(""), font.tf(18.0), pill(), HintText));
         });
     // 上方的通知(打 Boss 時 bossbar 會把它往下挪)
     commands
@@ -388,10 +401,11 @@ pub fn spawn(commands: &mut Commands, font: &UiFont) {
                 justify_content: JustifyContent::Center,
                 ..default()
             },
+            GlobalZIndex(15),
             ToastRow,
         ))
         .with_children(|p| {
-            p.spawn((Text::new(""), font.tf(17.0), TextShadow::default(), TextLayout::justify(Justify::Center), ToastText));
+            p.spawn((Text::new(""), font.tf(18.0), pill(), TextLayout::justify(Justify::Center), ToastText));
         });
     // 快捷欄和它上面那行字
     commands
@@ -405,7 +419,7 @@ pub fn spawn(commands: &mut Commands, font: &UiFont) {
             ..default()
         })
         .with_children(|p| {
-            p.spawn((Text::new(""), font.tf(15.0), TextShadow::default(), TextLayout::justify(Justify::Center), HeldText));
+            p.spawn((Text::new(""), font.tf(17.0), TextShadow::default(), TextLayout::justify(Justify::Center), HeldText));
             // 生命條,右邊是等級、魔力、經驗(選了職業才有)
             jobs::spawn_bar(p, font);
             p.spawn(Node { column_gap: px(4), ..default() }).with_children(|row| {
@@ -511,11 +525,11 @@ fn slot_node<'a>(p: &'a mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, 
             if src {
                 im.color = Color::srgba(1.0, 1.0, 1.0, 0.35);
             }
-            c.spawn((im, Node { width: px(32), height: px(32), ..default() }));
+            c.spawn((im, Node { width: px(40), height: px(40), ..default() }));
             if s.n > 1 {
                 c.spawn((
                     Text::new(format!("{}", s.n)),
-                    font.tf(12.0),
+                    font.tf(15.0),
                     TextColor(theme::INK),
                     TextShadow { offset: Vec2::new(1.0, 1.0), color: Color::srgba(1.0, 1.0, 1.0, 0.9) },
                     Node { position_type: PositionType::Absolute, right: px(3), bottom: px(0), ..default() },
@@ -525,10 +539,13 @@ fn slot_node<'a>(p: &'a mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, 
     });
     e
 }
+/// 一格多大、格子之間空多少
+const CELL: f32 = 54.0;
+const GAP: f32 = 4.0;
 fn slot_box() -> Node {
     Node {
-        width: px(46),
-        height: px(46),
+        width: px(CELL),
+        height: px(CELL),
         border: UiRect::all(px(2)),
         border_radius: BorderRadius::all(px(6)),
         justify_content: JustifyContent::Center,
@@ -585,9 +602,9 @@ fn heading(p: &mut ChildSpawnerCommands, font: &UiFont, s: &str) {
 fn grid(p: &mut ChildSpawnerCommands, f: impl FnOnce(&mut ChildSpawnerCommands)) {
     p.spawn(Node {
         display: Display::Grid,
-        grid_template_columns: RepeatedGridTrack::px(6, 46.0),
-        column_gap: px(4),
-        row_gap: px(4),
+        grid_template_columns: RepeatedGridTrack::px(6, CELL),
+        column_gap: px(GAP),
+        row_gap: px(GAP),
         ..default()
     })
     .with_children(f);
@@ -665,7 +682,7 @@ fn pop(p: &mut ChildSpawnerCommands, left: Option<f32>, right: Option<f32>, top:
             flex_direction: FlexDirection::Column,
             row_gap: px(4),
             padding: UiRect::all(px(6)),
-            min_width: px(104),
+            min_width: px(120),
             border: UiRect::all(px(1)),
             border_radius: BorderRadius::all(px(8)),
             ..default()
@@ -682,7 +699,7 @@ fn pop(p: &mut ChildSpawnerCommands, left: Option<f32>, right: Option<f32>, top:
 /// 選單裡的一行:按得到的是按鈕,不然是淡字
 fn pop_row(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, b: Option<Btn>, main: bool) {
     let mut e = p.spawn((
-        Node { padding: UiRect::axes(px(10), px(5)), border_radius: BorderRadius::all(px(5)), ..default() },
+        Node { height: px(theme::BTN_H), padding: UiRect::axes(px(12), px(0)), border_radius: BorderRadius::all(px(6)), align_items: AlignItems::Center, ..default() },
         BackgroundColor(if main && b.is_some() { theme::ACCENT } else if b.is_some() { theme::BTN } else { Color::NONE }),
     ));
     if let Some(b) = b {
@@ -694,7 +711,7 @@ fn pop_row(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, b: Option<B
             Some(_) if main => theme::ON_ACCENT,
             Some(_) => theme::INK,
         };
-        c.spawn((Text::new(label), font.tf(13.0), TextColor(col)));
+        c.spawn((Text::new(label), font.tf(16.0), TextColor(col)));
     });
 }
 
@@ -706,10 +723,9 @@ fn body_pane(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, icons: &Icons, f
     let job = rpg.job.map_or("還沒選職業", |j| crate::rpg::JOBS[j].n);
     p.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::End, width: px(FIG_W), ..default() }).with_children(|h| {
         h.spawn(Node { column_gap: px(8), align_items: AlignItems::End, ..default() }).with_children(|n| {
-            n.spawn((Text::new(name), font.tf(16.0), TextColor(theme::INK)));
-            n.spawn((Text::new(format!("{job} · Lv {}", rpg.lv)), font.tf(12.0), TextColor(theme::DIM)));
+            n.spawn((Text::new(name), font.tf(19.0), TextColor(theme::INK)));
+            n.spawn((Text::new(format!("{job} · Lv {}", rpg.lv)), font.tf(15.0), TextColor(theme::DIM)));
         });
-        h.spawn((Text::new(format!("生命 {} · 魔力 {}", rpg.max_hp(), rpg.max_mp())), font.tf(12.0), TextColor(theme::DIM)));
     });
     // 人物框:淡淡的圓台、腳下的影子、自己,兩邊 9 格和連到身上的細線
     p.spawn((
@@ -756,88 +772,50 @@ fn body_pane(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, icons: &Icons, f
             });
         }
     });
-    // 7 項屬性(沒加到的淡淡的)
-    p.spawn(Node {
-        display: Display::Grid,
-        grid_template_columns: RepeatedGridTrack::flex(2, 1.0),
-        column_gap: px(18),
-        row_gap: px(3),
-        width: px(FIG_W),
-        ..default()
-    })
-    .with_children(|gr| {
-        for &k in gear::STATS.iter() {
-            let st = gear::stat(k);
-            let e = worn.eff(k) as i32;
-            let capped = worn.sum[k as usize] > e;
-            let col = if e == 0 { theme::FAINT } else { theme::INK };
-            gr.spawn(Node { justify_content: JustifyContent::SpaceBetween, ..default() }).with_children(|c| {
-                c.spawn((Text::new(st.n), font.tf(12.0), TextColor(if e == 0 { theme::FAINT } else { theme::DIM })));
-                let v = format!("+{e}{}{}", st.u.trim(), if capped { "(上限)" } else { "" });
-                c.spawn((Text::new(v), font.tf(12.0), TextColor(col)));
-            });
+    // 裝備加了什麼:有加到的才寫。套裝、翅膀、道具的細節點那一件看說明
+    let mut lines: Vec<(String, Color)> = gear::STATS.iter().filter_map(|&k| {
+        let (st, e) = (gear::stat(k), worn.eff(k) as i32);
+        (e != 0).then(|| (format!("{} +{e}{}", st.n, st.u.trim()), theme::INK))
+    }).collect();
+    lines.extend(set_lines(worn).into_iter().map(|(s, on)| (s, if on { theme::GOLD } else { theme::DIM })));
+    p.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: px(6), row_gap: px(6), width: px(FIG_W), ..default() }).with_children(|c| {
+        for (s, col) in lines {
+            c.spawn((Node { padding: UiRect::axes(px(8), px(3)), border_radius: BorderRadius::all(px(6)), ..default() }, BackgroundColor(theme::WELL)))
+                .with_children(|b| {
+                    b.spawn((Text::new(s), font.tf(15.0), TextColor(col)));
+                });
         }
     });
-    for line in set_lines(worn) {
-        p.spawn((Text::new(line.0), font.tf(12.0), TextColor(if line.1 { theme::GOLD } else { theme::DIM }), Node { max_width: px(FIG_W), ..default() }));
-    }
-    if let Some(t) = crate::wings::worn_tier(worn) {
-        let w = &crate::wings::TIERS[t];
-        let up = if w.up > 0.0 { format!("最高離地 {} 格", w.up) } else { "能飛到最高處".into() };
-        p.spawn((Text::new(format!("{}:按 {} 起飛 · 速度 {} · {up}", w.n, Act::Fly.name(), w.speed)), font.tf(12.0), TextColor(theme::BLUE), Node { max_width: px(FIG_W), ..default() }));
-    }
-    if let Some((j, t)) = worn.tool() {
-        let k = &crate::tools::TIERS[t];
-        let jn = crate::rpg::JOBS[j].n;
-        let (line, col) = if rpg.job == Some(j) {
-            (format!("{}:{jn}的技能威力 +{}% · 冷卻 −{}%", crate::tools::name(j, t), k.dmg, k.cd), crate::jobs::job_color(j))
-        } else {
-            (format!("{}:現在不是{jn},沒有效果", crate::tools::name(j, t)), theme::FAINT)
-        };
-        p.spawn((Text::new(line), font.tf(12.0), TextColor(col), Node { max_width: px(FIG_W), ..default() }));
-    }
 }
 
-/// 套裝:穿了 2 件以上的每一套一行(有效果的亮)
+/// 套裝:穿了 2 件以上的每一套(湊到有效果的亮)
 fn set_lines(worn: &gear::Worn) -> Vec<(String, bool)> {
-    let mut out = Vec::new();
-    for (si, set) in gear::SETS.iter().enumerate() {
-        let n = worn.set_count(si);
-        if n < 2 {
-            continue;
-        }
-        let st = gear::stat(set.acc);
-        let three = gear::set_value(si, 3);
-        let five = gear::set_value(si, 5);
-        let s = format!("套裝 {} {n}/5:3 件 {} +{three}{} · 5 件 共 +{five}{}", set.n, st.n, st.u, st.u);
-        out.push((s, n >= gear::SET_FULL[0]));
-    }
-    out
+    (0..gear::SETS.len()).map(|k| (k, worn.set_count(k))).filter(|q| q.1 >= 2).map(|(k, n)| (format!("{}套裝 {n}/5", gear::SETS[k].n), n >= gear::SET_FULL[0])).collect()
 }
 
 /// 裝備的稀有度、部位和屬性(網頁版 gearHTML)
 fn gear_lines(c: &mut ChildSpawnerCommands, font: &UiFont, id: Id, g: u32) {
     if let Some((j, t)) = crate::tools::of(id) {
         let k = &crate::tools::TIERS[t];
-        c.spawn((Text::new(format!("職業道具 · {} · 第 {} 級", crate::rpg::JOBS[j].n, t + 1)), font.tf(13.0), TextColor(crate::jobs::job_color(j))));
-        c.spawn((Text::new(format!("{}的技能威力 +{}% · 冷卻 −{}%", crate::rpg::JOBS[j].n, k.dmg, k.cd)), font.tf(12.0), TextColor(theme::INK)));
+        c.spawn((Text::new(format!("職業道具 · {} · 第 {} 級", crate::rpg::JOBS[j].n, t + 1)), font.tf(15.0), TextColor(crate::jobs::job_color(j))));
+        c.spawn((Text::new(format!("{}的技能威力 +{}% · 冷卻 −{}%", crate::rpg::JOBS[j].n, k.dmg, k.cd)), font.tf(14.0), TextColor(theme::INK)));
         return;
     }
     if let Some(t) = crate::wings::tier_of(id) {
         let w = &crate::wings::TIERS[t];
         let up = if w.up > 0.0 { format!("最高離地 {} 格", w.up) } else { "能飛到最高處".into() };
-        c.spawn((Text::new(format!("翅膀 · 背 · 第 {} 級", t + 1)), font.tf(13.0), TextColor(theme::BLUE)));
-        c.spawn((Text::new(format!("飛行速度 {} · {up}", w.speed)), font.tf(12.0), TextColor(theme::INK)));
+        c.spawn((Text::new(format!("翅膀 · 背 · 第 {} 級", t + 1)), font.tf(15.0), TextColor(theme::BLUE)));
+        c.spawn((Text::new(format!("飛行速度 {} · {up}", w.speed)), font.tf(14.0), TextColor(theme::INK)));
         return;
     }
     let Some((set, part)) = gear::of(id) else { return };
-    c.spawn((Text::new(format!("{} · {}", gear::RARITY[gear::rarity(g)].n, gear::PARTS[part].s)), font.tf(13.0), TextColor(theme::rarity(g))));
+    c.spawn((Text::new(format!("{} · {}", gear::RARITY[gear::rarity(g)].n, gear::PARTS[part].s)), font.tf(15.0), TextColor(theme::rarity(g))));
     let st: Vec<String> = gear::stats(id, g).into_iter().map(gear::stat_text).collect();
-    c.spawn((Text::new(st.join(" · ")), font.tf(12.0), TextColor(theme::INK)));
+    c.spawn((Text::new(st.join(" · ")), font.tf(14.0), TextColor(theme::INK)));
     let k = gear::stat(gear::SETS[set].acc);
     c.spawn((
         Text::new(format!("{}套裝:3 件 {} +{}{} · 5 件 共 +{}{}", gear::SETS[set].n, k.n, gear::set_value(set, 3), k.u, gear::set_value(set, 5), k.u)),
-        font.tf(12.0),
+        font.tf(14.0),
         TextColor(theme::GOLD),
     ));
 }
@@ -859,33 +837,32 @@ fn info_pane(p: &mut ChildSpawnerCommands, inv: &Inv, worn: &gear::Worn, season:
         BorderColor::all(theme::EDGE),
     ))
     .with_children(|bx| {
-        bx.spawn((Text::new("說明"), font.tf(11.0), TextColor(theme::DIM)));
         let (s, on_body) = match inv.eq_sel {
             Some(k) if worn.s[k].id != 0 => (worn.s[k], Some(k)),
             _ => (inv.menu.or(inv.info).map(|i| inv.bag.s[i]).unwrap_or_default(), None),
         };
         if s.is_empty() {
-            bx.spawn((Text::new("滑鼠指著物品看它的用途,點一下會在旁邊出現選單"), font.tf(13.0), TextColor(theme::DIM)));
+            bx.spawn((Text::new("指著物品看用途,點一下選要做什麼"), font.tf(15.0), TextColor(theme::DIM)));
             return;
         }
         bx.spawn(Node { column_gap: px(10), ..default() }).with_children(|r| {
             r.spawn((icon(icons, s.id), Node { width: px(44), height: px(44), flex_shrink: 0.0, ..default() }));
             r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(3), ..default() }).with_children(|c| {
                 let nm = if s.n > 1 { format!("{} ×{}", items::name(s.id), s.n) } else { items::name(s.id).to_string() };
-                c.spawn((Text::new(nm), font.tf(15.0), TextColor(theme::INK)));
+                c.spawn((Text::new(nm), font.tf(18.0), TextColor(theme::INK)));
                 gear_lines(c, font, s.id, s.g);
                 if let Some(k) = on_body {
-                    c.spawn((Text::new(on_text(k)), font.tf(12.0), TextColor(theme::DIM)));
+                    c.spawn((Text::new(on_text(k)), font.tf(14.0), TextColor(theme::DIM)));
                     return;
                 }
                 // 職業道具的效果上面寫過了,這裡只寫怎麼拿到
                 let how = crate::tools::of(s.id).map_or_else(|| items::how(s.id), |(j, t)| crate::tools::source(j, t));
                 if !how.is_empty() {
-                    c.spawn((Text::new(how), font.tf(12.0), TextColor(theme::DIM), Node { max_width: px(290), ..default() }));
+                    c.spawn((Text::new(how), font.tf(14.0), TextColor(theme::DIM), Node { max_width: px(290), ..default() }));
                 }
                 let sell = crate::market::sell_price(s.id, s.g, season);
                 if sell > 0 {
-                    c.spawn((Text::new(format!("市集收購 {sell} 元")), font.tf(12.0), TextColor(theme::GOLD)));
+                    c.spawn((Text::new(format!("市集收購 {sell} 元")), font.tf(14.0), TextColor(theme::GOLD)));
                 }
             });
         });
@@ -899,8 +876,8 @@ fn bag_menu(p: &mut ChildSpawnerCommands, inv: &Inv, font: &UiFont, i: usize) {
         return;
     }
     let (col, row) = ((i % 6) as f32, (i / 6) as f32);
-    let (l, r) = if col < 3.0 { (Some(col * 50.0 + 50.0), None) } else { (None, Some(300.0 - col * 50.0)) };
-    pop(p, l, r, row * 50.0, |m| {
+    let (l, r) = if col < 3.0 { (Some((col + 1.0) * (CELL + GAP)), None) } else { (None, Some((6.0 - col) * (CELL + GAP))) };
+    pop(p, l, r, row * (CELL + GAP), |m| {
         if gear::part_of(s.id).is_some() {
             pop_row(m, font, "穿上", Some(Btn::Equip), true);
         }
@@ -929,8 +906,8 @@ fn craft_list(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiF
         Node {
             flex_direction: FlexDirection::Column,
             row_gap: px(4),
-            width: px(620),
-            height: px(460),
+            width: px(700),
+            height: px(560),
             overflow: Overflow::scroll_y(),
             ..default()
         },
@@ -943,8 +920,8 @@ fn craft_list(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiF
             let r = &RECIPES[ri];
             l.spawn((
                 Node {
-                    column_gap: px(8),
-                    padding: UiRect::all(px(5)),
+                    column_gap: px(12),
+                    padding: UiRect::axes(px(12), px(7)),
                     border_radius: BorderRadius::all(px(6)),
                     align_items: AlignItems::Center,
                     flex_shrink: 0.0,
@@ -953,33 +930,29 @@ fn craft_list(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiF
                 BackgroundColor(if ok { theme::CARD } else { theme::BTN_OFF }),
             ))
             .with_children(|c| {
-                c.spawn((icon(icons, r.out.0), Node { width: px(34), height: px(34), flex_shrink: 0.0, ..default() }));
+                c.spawn((icon(icons, r.out.0), Node { width: px(44), height: px(44), flex_shrink: 0.0, ..default() }));
                 c.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, row_gap: px(2), ..default() }).with_children(|x| {
-                    x.spawn((Text::new(items::recipe_title(r)), font.tf(14.0), TextColor(if ok { theme::INK } else { theme::DIM })));
+                    x.spawn((Text::new(items::recipe_title(r)), font.tf(18.0), TextColor(if ok { theme::INK } else { theme::DIM })));
                     x.spawn(Node { column_gap: px(8), flex_wrap: FlexWrap::Wrap, ..default() }).with_children(|g| {
                         for &(id, k) in &r.ins {
-                            let have = inv.bag.count(id);
-                            g.spawn(Node { column_gap: px(2), align_items: AlignItems::Center, ..default() }).with_children(|q| {
-                                q.spawn((icon(icons, id), Node { width: px(16), height: px(16), ..default() }));
-                                q.spawn((
-                                    Text::new(format!("{} {}/{}", items::name(id), have, k)),
-                                    font.tf(12.0),
-                                    TextColor(if have >= k as u32 { theme::DIM } else { theme::MISS }),
-                                ));
-                            });
+                            need(g, icons, font, inv, id, k);
                         }
                     });
                 });
-                c.spawn((
-                    Node { padding: UiRect::axes(px(12), px(5)), border_radius: BorderRadius::all(px(5)), flex_shrink: 0.0, ..default() },
-                    BackgroundColor(if ok { theme::ACCENT } else { theme::BTN_OFF }),
-                    Hit::Craft(ri),
-                ))
-                .with_children(|b| {
-                    b.spawn((Text::new("做"), font.tf(14.0), TextColor(if ok { theme::ON_ACCENT } else { theme::FAINT })));
-                });
+                theme::go(c, font, "做", Hit::Craft(ri), ok);
             });
         }
+    });
+}
+
+/// 一樣材料:圖和「有幾個/要幾個」;不夠的才寫名字(紅的)
+pub fn need(p: &mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, inv: &Inv, id: Id, k: u16) {
+    let have = inv.bag.count(id);
+    let ok = have >= k as u32;
+    p.spawn(Node { column_gap: px(4), align_items: AlignItems::Center, ..default() }).with_children(|q| {
+        q.spawn((icon(icons, id), Node { width: px(24), height: px(24), ..default() }));
+        let s = if ok { format!("{have}/{k}") } else { format!("{} {have}/{k}", items::name(id)) };
+        q.spawn((Text::new(s), font.tf(15.0), TextColor(if ok { theme::DIM } else { theme::MISS })));
     });
 }
 
@@ -1015,24 +988,23 @@ fn draw_panel(
             Hit::Panel,
         ))
         .with_children(|p| {
-            let (job_title, pets_title) = (format!("職業({})", Act::Job.name()), format!("寵物({})· 點名字可以改名", Act::Pets.name()));
             let title = match (inv.chest.is_some(), inv.page) {
                 (true, _) if inv.reveal.is_some() => "寶箱",
                 (true, _) => "箱子",
-                (false, Page::Bag) if inv.creative => "創造模式 · 全部物品",
+                (false, Page::Bag) if inv.creative => "全部物品",
                 (false, Page::Bag) => "背包",
-                (false, Page::Craft) => "合成 · 材料夠的排在前面",
-                (false, Page::Job | Page::PickJob | Page::PickFac) => &job_title,
+                (false, Page::Craft) => "合成",
+                (false, Page::Job | Page::PickJob | Page::PickFac) => "職業",
                 (false, Page::Cook) => "料理",
                 (false, Page::Tree) => "品種圖",
                 (false, Page::Fish) => "魚圖鑑",
-                (false, Page::Pets) => &pets_title,
+                (false, Page::Pets) => "寵物",
                 (false, Page::Shop) => "市集",
-                (false, Page::Talk(_)) => "村民",
-                (false, Page::Shrine(_)) => "祠 · 傳送",
+                (false, Page::Talk(i)) => crate::talkui::name_of(g, i),
+                (false, Page::Shrine(_)) => "傳送",
                 (false, Page::Map) => "大地圖",
-                (false, Page::Prog | Page::Menu | Page::Keys | Page::Net) if inv.paused => "選單 · 遊戲暫停中",
-                (false, Page::Prog | Page::Menu | Page::Keys | Page::Net) => "選單 · 連線中不會暫停",
+                (false, Page::Prog | Page::Menu | Page::Keys | Page::Net) if inv.paused => "選單",
+                (false, Page::Prog | Page::Menu | Page::Keys | Page::Net) => "選單(連線中不會暫停)",
             };
             theme::title(p, font, title);
             if inv.chest.is_none() && inv.page == Page::Pets {
@@ -1077,7 +1049,7 @@ fn draw_panel(
                         cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(8), ..default() }).with_children(|c| {
                             let used = ch.iter().filter(|q| !q.is_empty()).count();
                             let left = inv.reveal.map_or(0, |r| r.left(ch));
-                            heading(c, font, &if left > 0 { format!("寶箱  還有 {left} 件沒打開") } else { format!("箱子  放了 {used} / {CHEST_SLOTS} 格") });
+                            heading(c, font, &if left > 0 { format!("寶箱  還有 {left} 件") } else { format!("箱子  {used}/{CHEST_SLOTS}") });
                             grid(c, |g| {
                                 for (k, &q) in ch.iter().enumerate() {
                                     let src = src == Some((Area::Chest, k));
@@ -1120,8 +1092,8 @@ fn draw_panel(
                             bag_tools(c, inv, icons, font);
                         });
                     });
-                    let tip = if inv.reveal.is_some_and(|r| r.left(ch) > 0) { "一件一件打開中 · 點一下就全部打開" } else { "點一下:整組搬到另一邊 · 拖曳:放到想要的格子 · 拖到面板外面:丟出去 · 拖到垃圾桶:不要了" };
-                    p.spawn((Text::new(tip), font.tf(13.0), TextColor(theme::DIM)));
+                    let tip = if inv.reveal.is_some_and(|r| r.left(ch) > 0) { "點一下全部打開" } else { "點一下搬到另一邊,拖到外面是丟掉" };
+                    p.spawn((Text::new(tip), font.tf(15.0), TextColor(theme::DIM)));
                 }
                 None => {
                     // 左邊:自己和穿在身上的、說明;右邊:背包(點一下旁邊彈出選單)。合成在「合成」分頁
@@ -1130,11 +1102,11 @@ fn draw_panel(
                             body_pane(c, inv, g, icons, font);
                             info_pane(c, inv, &g.worn, g.season(), icons, font);
                         });
-                        cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(10), width: px(296), ..default() }).with_children(|c| {
+                        cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(10), width: px(6.0 * CELL + 5.0 * GAP), ..default() }).with_children(|c| {
                             c.spawn(Node { justify_content: JustifyContent::SpaceBetween, ..default() }).with_children(|h| {
                                 heading(h, font, "道具");
                                 let used = inv.bag.s.iter().filter(|q| !q.is_empty()).count();
-                                h.spawn((Text::new(format!("{used} / {} 格", inv.bag.s.len())), font.tf(12.0), TextColor(theme::DIM)));
+                                h.spawn((Text::new(format!("{used} / {} 格", inv.bag.s.len())), font.tf(15.0), TextColor(theme::DIM)));
                             });
                             c.spawn(Node { ..default() }).with_children(|gw| {
                                 grid(gw, |g| {
@@ -1149,14 +1121,9 @@ fn draw_panel(
                                 }
                             });
                             c.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|b| {
-                                b.spawn((Text::new(format!("金幣 {}", g.wallet.coins)), font.tf(13.0), TextColor(theme::GOLD)));
+                                b.spawn((Text::new(format!("金幣 {}", g.wallet.coins)), font.tf(17.0), TextColor(theme::GOLD)));
                                 bag_tools(b, inv, icons, font);
                             });
-                            c.spawn((
-                                Text::new(format!("金框那排是快捷欄(1~6)\n點物品:旁邊出現選單\n按住拖曳:搬到別格 · 右鍵拖曳:搬一半\n拖到面板外面:丟出去 · 拖到垃圾桶:不要了\n垃圾桶點一下:拿回最後丟的\n燈籠:拖到「左手」那格,或按 {}", Act::Lamp.name())),
-                                font.tf(12.0),
-                                TextColor(theme::DIM),
-                            ));
                         });
                     });
                 }
@@ -1169,12 +1136,14 @@ fn draw_panel(
             Node {
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
-                row_gap: px(7),
-                padding: UiRect::new(px(6), px(6), px(10), px(8)),
-                max_height: vh(92),
+                row_gap: px(1),
+                padding: UiRect::axes(px(6), px(2)),
+                max_height: percent(99),
+                border_radius: BorderRadius::all(px(12)),
                 overflow: Overflow::scroll_y(),
                 ..default()
             },
+            BackgroundColor(Color::srgba(0.06, 0.07, 0.1, 0.35)),
             ScrollPosition(Vec2::new(0.0, (at * 70.0 - 220.0).max(0.0))),
             Hit::Panel,
             TabCol,
@@ -1184,7 +1153,7 @@ fn draw_panel(
                 crate::farmui::tabs(c, inv, icons, font, rpg.job.is_some());
                 c.spawn((Node { width: px(30), height: px(1), margin: UiRect::axes(px(8), px(2)), ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.6))));
             }
-            let close = if crate::farmui::esc_page(inv.page) { "回到遊戲" } else { "關閉 Esc" };
+            let close = if crate::farmui::esc_page(inv.page) { "回遊戲" } else { "關閉" };
             theme::round(c, icons, font, theme::G_BACK, close, false, Hit::Btn(Btn::Close));
         });
         });
@@ -1897,6 +1866,7 @@ pub fn draw(
     };
     match (gid, window.cursor_position()) {
         (id, Some(c)) if id != 0 => {
+            let c = theme::on_ui(c, Some(window.size()));
             **gim = icon(&icons, id);
             gnode.left = px(c.x - 20.0);
             gnode.top = px(c.y - 20.0);

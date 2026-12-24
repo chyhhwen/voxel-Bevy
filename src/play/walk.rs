@@ -53,7 +53,7 @@ pub(crate) fn movement(
                 me.body.flying = false;
                 inv.show_hint("生存模式", 1.2);
             } else {
-                inv.toast(format!("創造模式:背包裡有全部物品(無限),按 {} 飛行", Act::Fly.name()));
+                inv.toast(format!("創造模式:東西用不完,按 {} 飛行", Act::Fly.name()));
             }
         }
         // 翅膀(生存模式):戴著就能飛,跟創造模式一樣連按兩下空白鍵

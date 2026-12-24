@@ -425,10 +425,9 @@ pub struct Me {
     space_t: f32,
 }
 
-/// 左上面板(座標、任務、操作說明)和小地圖下面那兩行
+/// 左上的任務、料理效果和小地圖下面那幾行
 #[derive(Component, Clone, Copy, PartialEq)]
 enum Hud {
-    Coord,
     /// 任務:0 = 新手引導(主線),1 = 村子的任務
     Quest(u8),
     Extra,
@@ -436,6 +435,11 @@ enum Hud {
 }
 #[derive(Component)]
 struct HudAim;
+/// 準心下面那一條:對著的東西、按鍵、會做什麼(外框 / 三段字)
+#[derive(Component)]
+struct HudPill;
+#[derive(Component)]
+struct HudAct(usize);
 #[derive(Component)]
 struct SkyBox;
 #[derive(Resource)]
@@ -508,6 +512,8 @@ fn play() -> AppExit {
             MaterialPlugin::<decor::VillageMaterial>::default(),
         ))
         .insert_resource(ClearColor(Color::srgb(0.55, 0.7, 0.9)))
+        .add_systems(PreUpdate, theme::fit)
+        .add_systems(PostUpdate, ui::pills.before(bevy::ui::UiSystems::Layout))
         .insert_resource(AutoSave(Timer::from_seconds(5.0, TimerMode::Repeating)))
         .insert_resource(Stage::first())
         .add_plugins((sfx::plugin, view::plugin, bind::plugin, savegame::plugin))
@@ -862,28 +868,33 @@ fn setup(
                 Outline::new(px(1), px(0), Color::srgba(0.0, 0.0, 0.0, 0.45)),
             ));
         });
-    // 左上:半透明面板,一行座標、金色的任務、淡色的操作說明
+    // 左上:任務(小字是哪一種,大字是要做什麼)、料理效果
+    let card = || (Node { display: Display::None, max_width: px(420), padding: UiRect::axes(px(12), px(7)), border_radius: BorderRadius::all(px(8)), ..default() }, BackgroundColor(Color::srgba(0.06, 0.07, 0.1, 0.55)));
     commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(10),
-                top: px(10),
-                flex_direction: FlexDirection::Column,
-                row_gap: px(3),
-                padding: UiRect::axes(px(12), px(8)),
-                border_radius: BorderRadius::all(px(6)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.06, 0.07, 0.1, 0.55)),
-        ))
+        .spawn(Node { position_type: PositionType::Absolute, left: px(10), top: px(10), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, row_gap: px(6), ..default() })
         .with_children(|p| {
-            p.spawn((Text::new(""), tf(16.0), TextShadow::default(), Hud::Coord));
             for k in 0..2 {
-                p.spawn((Text::new(""), tf(16.0), TextColor(theme::GOLD), TextShadow::default(), Node { display: Display::None, ..default() }, Hud::Quest(k)))
-                    .with_child((TextSpan::new(""), tf(16.0), TextColor(Color::WHITE)));
+                p.spawn((Text::new(""), tf(14.0), TextColor(theme::ACCENT), card(), Hud::Quest(k))).with_child((TextSpan::new(""), tf(19.0), TextColor(Color::WHITE)));
             }
-            p.spawn((Text::new(""), tf(13.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.72)), TextShadow::default(), Node { display: Display::None, max_width: px(460), ..default() }, Hud::Extra));
+            p.spawn((Text::new(""), tf(16.0), card(), Hud::Extra));
+        });
+    // 準心下面:對著的東西能做什麼
+    commands
+        .spawn(Node { position_type: PositionType::Absolute, width: percent(100), top: percent(60), justify_content: JustifyContent::Center, ..default() })
+        .with_children(|p| {
+            p.spawn((
+                Node { display: Display::None, column_gap: px(8), align_items: AlignItems::Center, padding: UiRect::axes(px(12), px(6)), border_radius: BorderRadius::all(px(8)), ..default() },
+                BackgroundColor(Color::srgba(0.06, 0.07, 0.1, 0.55)),
+                HudPill,
+            ))
+            .with_children(|p| {
+                p.spawn((Text::new(""), tf(18.0), HudAct(0)));
+                p.spawn((Node { padding: UiRect::axes(px(8), px(1)), border_radius: BorderRadius::all(px(5)), ..default() }, BackgroundColor(Color::WHITE)))
+                    .with_children(|k| {
+                        k.spawn((Text::new("右鍵"), tf(15.0), TextColor(theme::INK)));
+                    });
+                p.spawn((Text::new(""), tf(18.0), HudAct(1)));
+            });
         });
     // 小地圖下面:日子、季節、時間、天氣、金幣,下一行地區
     commands.spawn((
@@ -973,12 +984,12 @@ fn grab_cursor(
     }
 }
 
-fn look(cursor: Single<&CursorOptions, With<PrimaryWindow>>, motion: Res<AccumulatedMouseMotion>, mut me: Single<&mut Me>) {
+fn look(cursor: Single<&CursorOptions, With<PrimaryWindow>>, motion: Res<AccumulatedMouseMotion>, view: Res<view::View>, mut me: Single<&mut Me>) {
     if !grabbed(&cursor) {
         return;
     }
-    let d = motion.delta;
-    me.yaw -= d.x * MOUSE_SENS;
-    me.pitch = (me.pitch - d.y * MOUSE_SENS).clamp(-1.55, 1.55);
+    let d = motion.delta * MOUSE_SENS * view.sens as f32 / 100.0;
+    me.yaw -= d.x;
+    me.pitch = (me.pitch - d.y).clamp(-1.55, 1.55);
 }
 

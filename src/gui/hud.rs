@@ -12,6 +12,7 @@ pub(crate) fn hud(
     (mut params, mut buffers): (ResMut<VoxelParams>, ResMut<Assets<ShaderBuffer>>),
     (mut parts, mut spans): (Query<(&Hud, &mut Text, &mut Node, Option<&Children>), Without<HudAim>>, Query<&mut TextSpan>),
     mut aim: Single<(&mut Text, &mut Node), (With<HudAim>, Without<Hud>)>,
+    (mut pill, mut acts): (Single<&mut Node, (With<HudPill>, Without<Hud>, Without<HudAim>)>, Query<(&HudAct, &mut Text), (Without<Hud>, Without<HudAim>)>),
 ) {
     let (me, tf) = me.into_inner();
     let p = me.body.pos;
@@ -26,44 +27,24 @@ pub(crate) fn hud(
         _ => "",
     };
     let mins = (clock.tod * 24.0 * 60.0) as u32;
-    let help = if inv.open {
-        String::new()
-    } else if grabbed(&cursor) {
-        use bind::Act::*;
-        let [run, jump, use_, bag, toss, lamp, time, fly, cre] = [Run, Jump, Use, Bag, Drop, Lamp, Time, Fly, Creative].map(bind::Act::name);
-        format!(
-            "{} 走  {run} 跑  {jump} 跳  左鍵 按住挖  右鍵/{use_} 放、用  1–6 換  {bag} 背包  {toss} 丟  {lamp} 左手提燈  {time} 快轉  {fly} 起飛/降落  {cre} 創造模式  Esc 放開滑鼠",
-            bind::walk_names()
-        )
-    } else {
-        "點一下畫面開始玩".to_string()
-    };
+    let help = if inv.open || grabbed(&cursor) { "" } else { "點一下畫面開始玩" };
     let info = format!(
-        "第 {} 天  {}  {:02}:{:02}  {}  金幣 {}\n{}{village}{omen}",
+        "第 {} 天  {}  {:02}:{:02}  {}\n{}{village}{omen}\nX {wx}  Y {:.0}  Z {wz}\n金幣 {}{}",
         clock.day,
         SEASONS[clock.season()],
         mins / 60,
         mins % 60,
         weather::NAMES[clock.weather as usize],
-        wallet.coins,
         region,
-    );
-    let coord = format!(
-        "座標: X: {:.0}  Y: {:.0}  Z: {:.0}{}",
-        p[0],
         p[1],
-        p[2],
-        match (inv.creative, me.body.flying) {
-            (true, true) => "  創造模式 · 飛行中",
-            (true, false) => "  創造模式",
-            _ => "",
-        }
+        wallet.coins,
+        if inv.creative { "  創造模式" } else { "" },
     );
     // 任務:新手引導是主線,村子的任務排在下面
     let tq = tut_line(&tut);
     let qline = quests.hud(&|id| inv.bag.count(id));
     let vq = (!qline.is_empty() && !inv.creative).then(|| ("任務".to_string(), qline.trim_start_matches("任務:").to_string()));
-    let mut extra = help;
+    let mut extra = help.to_string();
     let buffs = farm::buff_text(&farm);
     if !buffs.is_empty() {
         extra = if extra.is_empty() { format!("料理效果:{buffs}") } else { format!("料理效果:{buffs}\n{extra}") };
@@ -71,8 +52,7 @@ pub(crate) fn hud(
     let map = (minimap::SIZE * minimap::PX) as f32;
     for (part, mut t, mut node, kids) in &mut parts {
         let (main, rest, show) = match *part {
-            Hud::Coord => (coord.clone(), None, true),
-            Hud::Extra => (extra.clone(), None, !extra.is_empty()),
+            Hud::Extra => (extra.clone(), None, !extra.is_empty() && !inv.open),
             Hud::Info => {
                 if node.top != px(map + 14.0) {
                     node.top = px(map + 14.0);
@@ -81,7 +61,7 @@ pub(crate) fn hud(
                 (info.clone(), None, !inv.open)
             }
             Hud::Quest(k) => match if k == 0 { tq.clone() } else { vq.clone() } {
-                Some((l, w)) => (l, Some(format!("  ·  {w}")), true),
+                Some((l, w)) => (l, Some(format!("\n{w}")), !inv.open),
                 None => (String::new(), None, false),
             },
         };
@@ -100,7 +80,7 @@ pub(crate) fn hud(
             sp.0 = r;
         }
     }
-    let aim_top = px(map + 62.0);
+    let aim_top = px(map + 100.0);
     if aim.1.top != aim_top {
         aim.1.top = aim_top;
     }
@@ -120,7 +100,7 @@ pub(crate) fn hud(
     let look = tf.forward().to_array();
     let eye = tf.translation.to_array();
     let block_d = physics::target(&world, eye, look, false).map_or(f32::INFINITY, |h| dist3(eye, h.block));
-    aim.0.0 = if let Some(i) = people::pick(&people::spots(&story, &npcs), eye, look, block_d) {
+    let line = if let Some(i) = people::pick(&people::spots(&story, &npcs), eye, look, block_d) {
         format!("{} · 右鍵說話", village::NPCS[i].n)
     } else if let Some(q) = folk::pick(&folks, terrain.0.seed, &story.homes, eye, look, block_d).and_then(|i| folk::who(terrain.0.seed, &story.homes, i)) {
         format!("{} · {}", q.n, if q.job == folk::Job::Vendor { "右鍵買賣" } else { "右鍵說話" })
@@ -166,6 +146,22 @@ pub(crate) fn hud(
             None => String::new(),
         }
     };
+    // 能按右鍵的寫在準心下面(東西 [右鍵] 做什麼),只是名字的留在小地圖下面
+    let (what, act) = line.split_once("右鍵").filter(|_| !inv.open).unwrap_or(("", ""));
+    let d = if act.is_empty() { Display::None } else { Display::Flex };
+    if pill.display != d {
+        pill.display = d;
+    }
+    for (k, mut t) in &mut acts {
+        let s = [what.trim_end_matches([' ', '·']), act.trim()][k.0];
+        if t.0 != s {
+            t.0 = s.into();
+        }
+    }
+    let name = if act.is_empty() && !inv.open { line.as_str() } else { "" };
+    if aim.0.0 != name {
+        aim.0.0 = name.into();
+    }
 }
 
 /// 血量的心、受傷變紅、被擊倒的畫面;按重生(或 R)回出生點

@@ -368,10 +368,6 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, me: [f32; 3], fo
     let text = |c: &mut ChildSpawnerCommands, s: String, size: f32, col: Color| {
         c.spawn((Text::new(s), font.tf(size), TextColor(col)));
     };
-    let btn = |c: &mut ChildSpawnerCommands, s: &str, bg: Color, h: Hit| {
-        c.spawn((Node { padding: UiRect::axes(px(12), px(5)), border_radius: BorderRadius::all(px(5)), flex_shrink: 0.0, ..default() }, BackgroundColor(bg), h))
-            .with_children(|b| text(b, s.into(), 14.0, theme::INK));
-    };
     let a = &g.atlas;
     p.spawn((Node { width: vw(78), height: vh(74), overflow: Overflow::clip(), ..default() }, ImageNode::new(a.img.clone()).with_mode(NodeImageMode::Stretch), MapNode)).with_children(|c| {
         let flags = a.marks.iter().enumerate().map(|(k, m)| (Pick::Flag(k), &m.n));
@@ -383,10 +379,10 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, me: [f32; 3], fo
                 vis,
                 MapName(k),
             ))
-            .with_children(|c| text(c, n.clone(), 13.0, Color::WHITE));
+            .with_children(|c| text(c, n.clone(), 15.0, Color::WHITE));
         }
     });
-    p.spawn(Node { width: vw(78), height: px(30), align_items: AlignItems::Center, column_gap: px(12), ..default() }).with_children(|r| {
+    p.spawn(Node { width: vw(78), height: px(theme::BTN_H), align_items: AlignItems::Center, column_gap: px(12), ..default() }).with_children(|r| {
         let far = |x: i32, z: i32| {
             let (dx, dz) = (x as f32 - me[0], z as f32 - me[2]);
             format!("往{}約 {} 格", crate::arena::dir8(dx, dz), dx.hypot(dz).round() as i32)
@@ -394,9 +390,9 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, me: [f32; 3], fo
         if let Some(Pick::Shrine(p)) = a.sel
             && let Some(s) = g.story.shrines.iter().find(|s| s.p == p)
         {
-            text(r, s.n.clone(), 16.0, theme::INK);
-            text(r, format!("{} · {} 點魔力,被打之後 {} 秒內不行", far(p[0], p[2]), shrine::COST as i32, shrine::CALM as i32), 13.0, theme::DIM);
-            btn(r, "傳過去", theme::ACCENT, Hit::Talk(TalkHit::Warp(p)));
+            text(r, s.n.clone(), 18.0, theme::INK);
+            text(r, format!("{},{} 點魔力", far(p[0], p[2]), shrine::COST as i32), 16.0, theme::DIM);
+            theme::button(r, font, "傳過去", Hit::Talk(TalkHit::Warp(p)), true);
         } else if let Some(Pick::Flag(k)) = a.sel
             && let Some(m) = a.marks.get(k)
         {
@@ -409,17 +405,17 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, me: [f32; 3], fo
                 Hit::Map(MapHit::Rename),
             ));
             let (s, col) = edit.map_or((m.n.clone(), theme::INK), |(_, s)| (shown(s, &inv.pre), theme::GOLD));
-            name.with_children(|n| text(n, s, 16.0, col));
+            name.with_children(|n| text(n, s, 18.0, col));
             if edit.is_some() {
                 name.insert(TypeSpot);
             }
-            let tip = if edit.is_some() { "打名字,Enter 存".into() } else { format!("{} · 點名字可以改", far(m.x, m.z)) };
-            text(r, tip, 13.0, theme::DIM);
-            btn(r, "刪掉這支旗子", theme::BTN, Hit::Map(MapHit::Del));
+            let tip = if edit.is_some() { "打名字,Enter 存".into() } else { format!("{},點名字可以改", far(m.x, m.z)) };
+            text(r, tip, 16.0, theme::DIM);
+            theme::button(r, font, "刪掉旗子", Hit::Map(MapHit::Del), false);
         } else {
-            text(r, format!("點一下插旗子 · 點旗子改名、刪掉 · 點祠傳過去 · 拖著看別的地方 · 滾輪放大縮小 · 旗子 {} / {MAX}", a.marks.len()), 13.0, theme::DIM);
+            text(r, format!("點一下插旗子,拖著移動,滾輪放大   旗子 {}/{MAX}", a.marks.len()), 16.0, theme::DIM);
         }
         r.spawn(Node { flex_grow: 1.0, ..default() });
-        btn(r, "回到我這裡", theme::BTN, Hit::Map(MapHit::Home));
+        theme::button(r, font, "回到我這裡", Hit::Map(MapHit::Home), false);
     });
 }

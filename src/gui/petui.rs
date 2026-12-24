@@ -28,8 +28,6 @@ pub enum Named {
     Mark(usize),
 }
 
-const OK: Color = Color::srgb(0.55, 0.9, 0.55);
-
 /// 寵物頁上按得到的東西
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum PetHit {
@@ -52,13 +50,8 @@ pub struct EggRow {
 fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size: f32, c: Color) {
     p.spawn((Text::new(s), font.tf(size), TextColor(c)));
 }
-fn btn(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, h: PetHit, warn: bool) {
-    p.spawn((
-        Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
-        BackgroundColor(if warn { Color::srgba(0.85, 0.3, 0.3, 0.9) } else { theme::BTN }),
-        Hit::Pet(h),
-    ))
-    .with_children(|c| text(c, font, label, 12.0, if warn { theme::ON_ACCENT } else { theme::DIM }));
+fn btn(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, h: PetHit, on: bool) {
+    theme::button(p, font, label, Hit::Pet(h), on);
 }
 
 pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, pets: &pets::PetsMut, day: u32, eggs: &[EggRow], icons: &Icons, font: &UiFont) {
@@ -68,8 +61,8 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, pets: &pets::PetsMut, day:
         text(
             r,
             font,
-            format!("我的寵物 {} / {PET_MAX} · 圖鑑 {} / {}(馴服過 {} 種)", mine.len(), pets.seen_n(), PETS.len(), pets.tamed_n()),
-            13.0,
+            format!("我的寵物 {}/{PET_MAX}", mine.len()),
+            17.0,
             theme::DIM,
         );
         if !mine.is_empty() {
@@ -78,14 +71,14 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, pets: &pets::PetsMut, day:
     });
     p.spawn(Node { column_gap: px(14), ..default() }).with_children(|row| {
         // 左邊:我的寵物、孵蛋中
-        row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), width: px(470), height: px(470), overflow: Overflow::scroll_y(), ..default() })
+        row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), width: px(500), height: px(530), overflow: Overflow::scroll_y(), ..default() })
             .with_children(|l| {
                 if mine.is_empty() {
                     text(
                         l,
                         font,
-                        "還沒有寵物。拿著野生動物最愛的食物對牠右鍵(有時要多餵幾次),牠就會跟你走。草叢、稀有作物和礦石裡偶爾藏著寵物蛋,放在地上就會孵化。",
-                        13.0,
+                        "拿野生動物最愛的食物對牠按右鍵,多餵幾次,牠就會跟你走。",
+                        18.0,
                         theme::DIM,
                     );
                 }
@@ -93,55 +86,49 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, pets: &pets::PetsMut, day:
                     pet_row(l, inv, q, day, icons, font);
                 }
                 if !eggs.is_empty() {
-                    text(l, font, "孵蛋中", 14.0, theme::INK);
+                    text(l, font, "孵蛋中", 17.0, theme::INK);
                     for e in eggs {
                         l.spawn(Node { column_gap: px(8), align_items: AlignItems::Center, flex_shrink: 0.0, ..default() }).with_children(|r| {
-                            r.spawn((icon(icons, e.egg as items::Id), Node { width: px(22), height: px(22), ..default() }));
-                            let warm = if e.warm { " · 竹燈籠保暖" } else { "" };
-                            text(r, font, format!("{} · ({}, {}){warm}", crate::block::name(e.egg), e.x, e.z), 12.0, theme::DIM);
-                            text(r, font, format!("{}%", e.pct), 12.0, theme::INK);
+                            r.spawn((icon(icons, e.egg as items::Id), Node { width: px(32), height: px(32), ..default() }));
+                            let warm = if e.warm { ",有保暖" } else { "" };
+                            text(r, font, format!("{} 在 X {} Z {}{warm}", crate::block::name(e.egg), e.x, e.z), 15.0, theme::DIM);
+                            text(r, font, format!("{}%", e.pct), 17.0, theme::INK);
                         });
                     }
                 }
             });
         // 右邊:圖鑑
-        row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(4), width: px(290), height: px(470), overflow: Overflow::scroll_y(), ..default() })
+        row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(4), width: px(400), height: px(530), overflow: Overflow::scroll_y(), ..default() })
             .with_children(|r| {
-                text(r, font, "圖鑑", 14.0, theme::INK);
+                text(r, font, format!("圖鑑 {}/{}", pets.seen_n(), PETS.len()), 17.0, theme::INK);
                 for (k, d) in PETS.iter().enumerate() {
                     let seen = pets.seen >> k & 1 != 0;
                     let tamed = pets.tamed >> k & 1 != 0;
                     r.spawn((
-                        Node { column_gap: px(8), padding: UiRect::all(px(4)), border_radius: BorderRadius::all(px(5)), flex_shrink: 0.0, ..default() },
+                        Node { column_gap: px(10), align_items: AlignItems::Center, padding: UiRect::axes(px(8), px(5)), border_radius: BorderRadius::all(px(5)), flex_shrink: 0.0, ..default() },
                         BackgroundColor(if tamed { Color::srgba(0.4, 0.8, 0.4, 0.12) } else { theme::BTN_OFF }),
                     ))
                     .with_children(|c| {
                         if seen {
-                            c.spawn((icon(icons, PET_ICON0 + k as items::Id), Node { width: px(32), height: px(32), flex_shrink: 0.0, ..default() }));
+                            c.spawn((icon(icons, PET_ICON0 + k as items::Id), Node { width: px(40), height: px(40), flex_shrink: 0.0, ..default() }));
                         } else {
-                            c.spawn(Node { width: px(32), height: px(32), justify_content: JustifyContent::Center, align_items: AlignItems::Center, flex_shrink: 0.0, ..default() })
+                            c.spawn(Node { width: px(40), height: px(40), justify_content: JustifyContent::Center, align_items: AlignItems::Center, flex_shrink: 0.0, ..default() })
                                 .with_children(|q| text(q, font, "?", 18.0, theme::DIM));
                         }
-                        c.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|x| {
-                            x.spawn(Node { column_gap: px(6), ..default() }).with_children(|t| {
-                                text(t, font, if seen { d.n } else { "???" }, 13.0, theme::INK);
-                                if tamed {
-                                    text(t, font, "✓ 馴服過", 11.0, OK);
-                                } else if seen {
-                                    text(t, font, "見過", 11.0, theme::DIM);
-                                }
-                            });
+                        c.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, flex_basis: px(0), ..default() }).with_children(|x| {
+                            text(x, font, if seen { d.n } else { "???" }, 17.0, if tamed { theme::OK } else { theme::INK });
                             let wh = if d.w > 0.0 {
                                 let habs: Vec<&str> = d.hab.iter().map(|&h| pets::hab_name(h)).collect();
                                 format!("{} · {} · {}天", habs.join("、"), pets::time_name(d.time), season_text(d.sea))
                             } else {
                                 "只能從龍蛋孵出來".into()
                             };
-                            text(x, font, wh, 11.0, theme::DIM);
-                            if seen {
-                                text(x, font, format!("最愛:{}", items::name(d.food)), 11.0, theme::DIM);
-                            }
+                            text(x, font, wh, 14.0, theme::DIM);
                         });
+                        // 最愛的食物
+                        if seen {
+                            c.spawn((icon(icons, d.food), Node { width: px(32), height: px(32), flex_shrink: 0.0, ..default() }));
+                        }
                     });
                 }
             });
@@ -155,7 +142,7 @@ fn pet_row(p: &mut ChildSpawnerCommands, inv: &Inv, q: &pets::Pet, day: u32, ico
         BackgroundColor(theme::BTN_OFF),
     ))
     .with_children(|c| {
-        c.spawn((icon(icons, PET_ICON0 + q.s as items::Id), Node { width: px(44), height: px(44), flex_shrink: 0.0, ..default() }));
+        c.spawn((icon(icons, PET_ICON0 + q.s as items::Id), Node { width: px(56), height: px(56), flex_shrink: 0.0, ..default() }));
         c.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(2), flex_grow: 1.0, ..default() }).with_children(|x| {
             x.spawn(Node { column_gap: px(6), align_items: AlignItems::Center, ..default() }).with_children(|t| {
                 // 名字:點一下改名(正在改的顯示輸入中的字和游標)
@@ -173,28 +160,29 @@ fn pet_row(p: &mut ChildSpawnerCommands, inv: &Inv, q: &pets::Pet, day: u32, ico
                     BackgroundColor(if editing.is_some() { theme::WELL } else { Color::NONE }),
                     Hit::Pet(PetHit::Rename(q.id)),
                 ));
-                name.with_children(|n| text(n, font, label, 15.0, col));
+                name.with_children(|n| text(n, font, label, 18.0, col));
                 if editing.is_some() {
                     name.insert(TypeSpot);
                 }
                 let baby = if q.grown < 1.0 { format!("寶寶 {}%", (q.grown * 100.0).round()) } else { String::new() };
-                text(t, font, format!("{}{baby}", d.n), 12.0, theme::DIM);
-                text(t, font, q.hearts(), 13.0, PINK);
+                text(t, font, format!("{} {baby}", d.n), 15.0, theme::DIM);
+                text(t, font, q.hearts(), 16.0, PINK);
             });
-            text(x, font, d.text, 12.0, theme::BLUE);
-            let at = if q.mode == 1 { format!("待在 ({}, {})", q.hx.floor(), q.hz.floor()) } else { "跟著你".into() };
-            text(
-                x,
-                font,
-                format!(
-                    "最愛:{} · {} · {} · {at}",
-                    items::name(d.food),
-                    if q.fed == day { "今天餵過了" } else { "今天還沒餵" },
-                    if q.pat == day { "摸過了" } else { "還沒摸" }
-                ),
-                11.0,
-                theme::DIM,
-            );
+            text(x, font, d.text, 15.0, theme::BLUE);
+            // 今天還能做的事、牠在哪;都做過了、跟著你就不寫
+            let mut now: Vec<String> = Vec::new();
+            if q.fed != day {
+                now.push(format!("餵{}", items::name(d.food)));
+            }
+            if q.pat != day {
+                now.push("摸摸牠".into());
+            }
+            if q.mode == 1 {
+                now.push(format!("待在 X {} Z {}", q.hx.floor(), q.hz.floor()));
+            }
+            if !now.is_empty() {
+                text(x, font, now.join(" · "), 15.0, theme::DIM);
+            }
             x.spawn(Node { column_gap: px(6), margin: UiRect::top(px(2)), ..default() }).with_children(|b| {
                 btn(b, font, if q.mode == 1 { "跟我走" } else { "待在這裡" }, PetHit::Mode(q.id), false);
                 btn(b, font, "叫過來", PetHit::Call(q.id), false);
@@ -348,6 +336,7 @@ pub fn name_tags(
             continue;
         }
         let Ok(sp) = camera.world_to_viewport(ctf, top) else { continue };
+        let sp = crate::theme::on_ui(sp, camera.logical_viewport_size());
         // Boss 頭上的名字跑到畫面最上面時,不要壓在上方的 Boss 血條上(血條已經寫了名字)
         if c == BOSS_TAG && sp.y < crate::bossbar::TOP_H {
             continue;

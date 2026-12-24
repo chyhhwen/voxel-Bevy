@@ -225,7 +225,7 @@ pub(crate) fn read(g: &mut Game, inv: &mut Inv, me: [f32; 3]) {
     });
     match at {
         Some(at) => inv.show_hint(way(at, me), 3.0),
-        None => inv.show_hint("這附近沒有藏東西的地方,換個地方再看看", 2.5),
+        None => inv.show_hint("附近沒有寶藏,換個地方再看", 2.5),
     }
 }
 

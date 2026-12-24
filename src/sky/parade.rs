@@ -72,8 +72,8 @@ pub(crate) fn tick(time: Res<Time>, mut clock: ResMut<Clock>, story: Res<Story>,
             if late {
                 seen.warned = clock.day;
             }
-            inv.toast_for(if late { "天快黑了,今晚是百鬼夜行" } else { "今天晚上是百鬼夜行:妖怪變多,掉的東西也更好" }, 6.0);
-            inv.toast_for("不想碰上的話,待在村子裡,或上床睡到天亮", 6.0);
+            inv.toast_for(if late { "天快黑了,今晚是百鬼夜行" } else { "今晚百鬼夜行:妖怪變多,東西也更好" }, 6.0);
+            inv.toast_for("不想打就待在村子,或睡到天亮", 6.0);
         }
         Parade::Now if was != p => {
             inv.toast_for("百鬼夜行開始了!", 5.0);

@@ -1,6 +1,6 @@
-//! 視野角度(FOV)和可視距離:設定頁調,存在 saves/fov.txt、saves/view.txt(跟音量一樣,換世界也不變)。
+//! 視野角度(FOV)、可視距離、滑鼠靈敏度:設定頁調,存在 saves/fov.txt、saves/view.txt、saves/mouse.txt(跟音量一樣,換世界也不變)。
 //! 角度是垂直的,左右看多寬跟著視窗的比例。
-//! 設定頁的刻度條(音量、視野角度、可視距離)也在這裡拖。
+//! 設定頁的刻度條也在這裡拖。
 
 use std::path::{Path, PathBuf};
 
@@ -21,8 +21,14 @@ pub const FOV_STEP: i32 = 5;
 pub const DIST_MIN: i32 = 5;
 pub const DIST_MAX: i32 = 12;
 
+/// 滑鼠靈敏度(原本速度的百分之幾)
+pub const SENS_MIN: i32 = 20;
+pub const SENS_MAX: i32 = 240;
+pub const SENS_STEP: i32 = 20;
+
 #[derive(Resource)]
 pub struct View {
+    pub sens: i32,
     /// 度
     pub fov: i32,
     /// 設定的可視距離(區塊半徑);要用的時候問 `range`
@@ -32,13 +38,13 @@ pub struct View {
 }
 impl Default for View {
     fn default() -> Self {
-        View { fov: FOV0, dist: VIEW, dir: None }
+        View { sens: 100, fov: FOV0, dist: VIEW, dir: None }
     }
 }
 impl View {
     pub fn load(dir: &Path) -> View {
         let num = |f| crate::save::load_text(dir, f).and_then(|t| t.trim().parse::<i32>().ok());
-        View { fov: num("fov.txt").map_or(FOV0, snap), dist: num("view.txt").map_or(VIEW, |d| d.clamp(DIST_MIN, DIST_MAX)), dir: Some(dir.into()) }
+        View { sens: num("mouse.txt").map_or(100, snap_sens), fov: num("fov.txt").map_or(FOV0, snap), dist: num("view.txt").map_or(VIEW, |d| d.clamp(DIST_MIN, DIST_MAX)), dir: Some(dir.into()) }
     }
     /// 設定頁的 − +:馬上換,也存起來
     pub fn set(&mut self, v: i32) {
@@ -49,6 +55,10 @@ impl View {
         self.dist = d.clamp(DIST_MIN, DIST_MAX);
         self.save();
     }
+    pub fn set_sens(&mut self, s: i32) {
+        self.sens = snap_sens(s);
+        self.save();
+    }
     /// 真的畫多遠。在朋友的世界最遠到 VIEW:區塊是房主載入、送來的,不讓客人加重房主的負擔
     pub fn range(&self, net: &crate::mp::Net) -> i32 {
         if net.guest() { self.dist.min(VIEW) } else { self.dist }
@@ -57,6 +67,7 @@ impl View {
         if let Some(dir) = &self.dir {
             crate::save::text_later(dir, "fov.txt", self.fov.to_string());
             crate::save::text_later(dir, "view.txt", self.dist.to_string());
+            crate::save::text_later(dir, "mouse.txt", self.sens.to_string());
         }
     }
 }
@@ -66,10 +77,15 @@ fn snap(v: i32) -> i32 {
     (v.clamp(FOV_MIN, FOV_MAX) as f32 / FOV_STEP as f32).round() as i32 * FOV_STEP
 }
 
+fn snap_sens(v: i32) -> i32 {
+    v.clamp(SENS_MIN, SENS_MAX) / SENS_STEP * SENS_STEP
+}
+
 /// 設定頁的刻度條(整條)
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub enum Bar {
     Vol,
+    Sens,
     Fov,
     Dist,
 }
@@ -78,6 +94,7 @@ impl Bar {
     pub fn n(self) -> i32 {
         match self {
             Bar::Vol => VOL_MAX + 1,
+            Bar::Sens => (SENS_MAX - SENS_MIN) / SENS_STEP + 1,
             Bar::Fov => (FOV_MAX - FOV_MIN) / FOV_STEP + 1,
             Bar::Dist => DIST_MAX - DIST_MIN + 1,
         }
@@ -86,6 +103,7 @@ impl Bar {
     pub fn now(self, sfx: &Sfx, view: &View) -> i32 {
         match self {
             Bar::Vol => sfx.vol_step(),
+            Bar::Sens => (view.sens - SENS_MIN) / SENS_STEP,
             Bar::Fov => (view.fov - FOV_MIN) / FOV_STEP,
             Bar::Dist => view.dist - DIST_MIN,
         }
@@ -113,7 +131,7 @@ pub fn drag(
         *on = None;
         match b {
             Bar::Vol => sfx.save_vol(),
-            Bar::Fov | Bar::Dist => view.save(),
+            Bar::Sens | Bar::Fov | Bar::Dist => view.save(),
         }
     }
     let Some(p) = window.physical_cursor_position().filter(|_| inv.open) else { return };
@@ -131,6 +149,7 @@ pub fn drag(
                 // 每換一格響一下,聽得出現在多大聲
                 sfx.play(crate::sound::Snd::Click);
             }
+            Bar::Sens => view.sens = SENS_MIN + i * SENS_STEP,
             Bar::Fov => view.fov = FOV_MIN + i * FOV_STEP,
             Bar::Dist => view.dist = DIST_MIN + i,
         }

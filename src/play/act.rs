@@ -138,7 +138,7 @@ pub(crate) fn interact(
                 ui::set_open(&mut inv, &mut cursor, true);
                 inv.page = jobs::Page::Shop;
             } else {
-                inv.toast("老闆不在攤位上,白天沒下雨的時候再來");
+                inv.toast("老闆不在,白天沒下雨時再來");
             }
         }
         return;
@@ -659,7 +659,7 @@ pub(crate) fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::
             }
             if yomi && !r.open {
                 r.open = true;
-                inv.toast("強化 Boss 開放了:再叫任何一隻 Boss 都會更強,會掉神話裝備。設定裡可以關掉");
+                inv.toast("強化 Boss 開放了!打贏會掉神話裝備,設定裡可以關");
             }
         }
     }

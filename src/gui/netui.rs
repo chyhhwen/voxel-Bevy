@@ -34,12 +34,7 @@ fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size:
 }
 
 fn btn(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, h: NetHit, on: bool) {
-    p.spawn((
-        Node { padding: UiRect::axes(px(12), px(5)), border_radius: BorderRadius::all(px(5)), flex_shrink: 0.0, ..default() },
-        BackgroundColor(if on { theme::ACCENT } else { theme::BTN }),
-        Hit::Net(h),
-    ))
-    .with_children(|c| text(c, font, label, 14.0, theme::INK));
+    theme::button(p, font, label, Hit::Net(h), on);
 }
 
 fn shirt(c: usize) -> Color {
@@ -82,11 +77,11 @@ pub fn panel(p: &mut ChildSpawnerCommands, g: &Game, pre: &str, font: &UiFont) {
         c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
             match &n.typing {
                 Some(Typing::Name(s)) => {
-                    r.spawn((Text::new(format!("你的名字:{}", shown(s, pre))), font.tf(16.0), TextColor(theme::GOLD), TypeSpot));
-                    text(r, font, "Enter 存 · Esc 取消 · Ctrl+V 貼上(最多 10 個字)", 13.0, theme::DIM);
+                    r.spawn((Text::new(format!("你的名字:{}", shown(s, pre))), font.tf(18.0), TextColor(theme::GOLD), TypeSpot));
+                    text(r, font, "最多 10 個字,Enter 存", 15.0, theme::DIM);
                 }
                 _ => {
-                    text(r, font, format!("你的名字:{}", n.name), 16.0, theme::INK);
+                    text(r, font, format!("你的名字:{}", n.name), 18.0, theme::INK);
                     if !n.on() && n.code.is_none() {
                         btn(r, font, "改名字", NetHit::Name, false);
                     }
@@ -96,9 +91,9 @@ pub fn panel(p: &mut ChildSpawnerCommands, g: &Game, pre: &str, font: &UiFont) {
         match n.role {
             Role::Alone => {
                 if n.making || n.code.is_some() {
-                    text(c, font, "回覆碼(已經複製了)傳給房主,房主貼上就連得上。連上之後會自動進到房主的世界。", 14.0, theme::INK);
+                    text(c, font, "回覆碼複製好了,傳給房主。房主貼上就會連上", 17.0, theme::INK);
                     if let Some(code) = &n.code {
-                        text(c, font, short(code), 13.0, theme::DIM);
+                        text(c, font, short(code), 14.0, theme::DIM);
                     }
                     c.spawn(Node { column_gap: px(12), ..default() }).with_children(|r| {
                         if n.code.is_some() {
@@ -107,24 +102,24 @@ pub fn panel(p: &mut ChildSpawnerCommands, g: &Game, pre: &str, font: &UiFont) {
                         btn(r, font, "取消", NetHit::Leave, false);
                     });
                 } else {
-                    text(c, font, "跟朋友一起玩(兩邊都要用電腦版)", 16.0, theme::GOLD);
+                    text(c, font, "跟朋友一起玩", 20.0, theme::GOLD);
                     c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
                         btn(r, font, "開房間", NetHit::Open, true);
-                        text(r, font, "你當房主,朋友來你的世界", 13.0, theme::DIM);
+                        text(r, font, "朋友來你的世界", 16.0, theme::DIM);
                     });
                     c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
                         btn(r, font, "貼上邀請碼", NetHit::Join, false);
-                        text(r, font, "先複製房主給你的邀請碼,再按這裡", 13.0, theme::DIM);
+                        text(r, font, "去朋友的世界", 16.0, theme::DIM);
                     });
                 }
             }
             Role::Host => {
-                text(c, font, format!("你的房間({} / {MAX} 人)", g.player_q.iter().count() + 1), 16.0, theme::GOLD);
+                text(c, font, format!("你的房間({} / {MAX} 人)", g.player_q.iter().count() + 1), 20.0, theme::GOLD);
                 if n.making {
-                    text(c, font, "正在做邀請碼…", 14.0, theme::DIM);
+                    text(c, font, "正在做邀請碼…", 17.0, theme::DIM);
                 } else if let Some(code) = &n.code {
-                    text(c, font, "邀請碼已經複製了:傳給朋友,朋友貼上後會給你一段回覆碼,複製回覆碼再按「貼上回覆碼」。", 14.0, theme::INK);
-                    text(c, font, short(code), 13.0, theme::DIM);
+                    text(c, font, "1. 邀請碼複製好了,傳給朋友\n2. 複製朋友回的那段碼,按「貼上回覆碼」", 17.0, theme::INK);
+                    text(c, font, short(code), 14.0, theme::DIM);
                 }
                 c.spawn(Node { column_gap: px(12), ..default() }).with_children(|r| {
                     btn(r, font, "產生邀請碼", NetHit::Invite, n.code.is_none() && !n.making);
@@ -134,35 +129,34 @@ pub fn panel(p: &mut ChildSpawnerCommands, g: &Game, pre: &str, font: &UiFont) {
                     }
                     btn(r, font, "關房間", NetHit::Close, false);
                 });
-                text(c, font, "一個邀請碼只能給一個人;每多邀一個人,按一次「產生邀請碼」。一起玩的世界跟一個人玩一樣大。", 13.0, theme::DIM);
+                text(c, font, "一個邀請碼只能給一個人", 15.0, theme::DIM);
                 c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-                    btn(r, font, if n.pvp { "玩家互打:開著" } else { "玩家互打:關著" }, NetHit::Pvp, n.pvp);
-                    text(r, font, "開著時,大家揮劍可以打到彼此", 13.0, theme::DIM);
+                    btn(r, font, if n.pvp { "玩家互打:開" } else { "玩家互打:關" }, NetHit::Pvp, n.pvp);
                 });
             }
             Role::Guest => {
                 let host = n.links.first().map(|h| h.name.clone()).unwrap_or_default();
-                text(c, font, format!("在 {host} 的世界"), 16.0, theme::GOLD);
-                text(c, font, "背包、金幣、職業、裝備跟著你;這個世界是房主的,離開後回到自己的世界(自己的世界沒有動過)。", 13.0, theme::DIM);
-                text(c, font, if n.pvp { "⚔ 房主開著玩家互打:揮劍可以打到彼此" } else { "🕊 玩家互打關著(房主決定)" }, 13.0, theme::DIM);
+                text(c, font, format!("在 {host} 的世界"), 20.0, theme::GOLD);
+                text(c, font, "背包、金幣、職業跟著你,離開就回到自己的世界", 16.0, theme::DIM);
+                text(c, font, if n.pvp { "⚔ 玩家互打:開" } else { "🕊 玩家互打:關" }, 16.0, theme::DIM);
                 c.spawn(Node { column_gap: px(12), ..default() }).with_children(|r| btn(r, font, "離開", NetHit::Leave, false));
             }
         }
         if n.on() {
             c.spawn(Node { column_gap: px(14), flex_wrap: FlexWrap::Wrap, ..default() }).with_children(|r| {
                 for (name, col, me) in people_here(g) {
-                    text(r, font, if me { format!("● {name}(你)") } else { format!("● {name}") }, 14.0, shirt(col));
+                    text(r, font, if me { format!("● {name}(你)") } else { format!("● {name}") }, 17.0, shirt(col));
                 }
             });
         }
         if !n.status.is_empty() {
-            text(c, font, n.status.clone(), 14.0, if n.bad { theme::MISS } else { theme::OK });
+            text(c, font, n.status.clone(), 17.0, if n.bad { theme::MISS } else { theme::OK });
         }
-        text(c, font, "連上之後按 Enter 聊天。兩台電腦的網路要能直接互通(大部分家裡、手機熱點都可以;有些公司、學校的網路會擋)。", 13.0, theme::DIM);
-        text(c, font, RULES, 13.0, theme::DIM);
+        text(c, font, "按 Enter 聊天。連不上時換成家裡的網路或手機熱點", 15.0, theme::DIM);
+        text(c, font, RULES, 14.0, theme::DIM);
         c.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
             btn(r, font, "檢舉", NetHit::Report, false);
-            text(r, font, "複製最近的聊天,打開回報的網頁", 13.0, theme::DIM);
+            text(r, font, "複製最近的聊天,打開回報的網頁", 15.0, theme::DIM);
         });
     });
 }
@@ -275,13 +269,13 @@ pub fn chat_hud(mut commands: Commands, net: Res<crate::mp::Net>, inv: Res<Inv>,
         .collect();
     lines.reverse();
     if let Some(s) = typing {
-        lines.push(format!("說:{}(Enter 送出 · Esc 取消 · Ctrl+V 貼上)", shown(s, &inv.pre)));
+        lines.push(format!("說:{}", shown(s, &inv.pre)));
     }
     let s = lines.join("\n");
     if hud.is_empty() {
         commands.spawn((
             Text::new(""),
-            font.tf(15.0),
+            font.tf(17.0),
             TextColor(Color::WHITE),
             Node { position_type: PositionType::Absolute, left: px(12), bottom: px(96), max_width: px(560), padding: UiRect::all(px(6)), ..default() },
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
@@ -460,6 +454,7 @@ pub fn draw_players(
             *vis = Visibility::Hidden;
             continue;
         };
+        let sp = crate::theme::on_ui(sp, camera.logical_viewport_size());
         let s = if q.j >= 0 && q.lv > 0 { format!("{} · Lv {}", q.name, q.lv) } else { q.name.clone() };
         if txt.0 != s {
             txt.0 = s;

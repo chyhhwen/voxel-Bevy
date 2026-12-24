@@ -786,6 +786,7 @@ pub fn draw(
             *vis = Visibility::Hidden;
             continue;
         };
+        let sp = crate::theme::on_ui(sp, camera.logical_viewport_size());
         let m = if inv.creative { ' ' } else { quests.mark(tag.0, &w, &count) };
         let s = match m {
             '✓' => format!("✓ {}", NPCS[tag.0].n),

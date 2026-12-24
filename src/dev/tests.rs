@@ -2535,6 +2535,17 @@ fn boss_only_comes_out_at_its_altar() {
     assert_eq!(crate::arena::dir8(-1.0, 0.0), "西");
 }
 
+/// 介面跟著視窗放大、縮小:寬和高看比較小的那個;畫面上的點換得回來
+#[test]
+fn the_interface_grows_with_the_window() {
+    use crate::theme::{on_ui, scale};
+    use bevy::math::Vec2;
+    for (w, h, want) in [(1280.0, 720.0, 1.0), (1024.0, 640.0, 0.8), (400.0, 300.0, 0.6), (1920.0, 1080.0, 1.5), (2560.0, 1080.0, 1.5), (2560.0, 1440.0, 2.0), (3840.0, 2160.0, 3.0), (1366.0, 768.0, 1.05)] {
+        assert_eq!(scale(Vec2::new(w, h)), want, "{w}×{h}");
+    }
+    assert_eq!(on_ui(Vec2::new(960.0, 540.0), Some(Vec2::new(1920.0, 1080.0))), Vec2::new(640.0, 360.0));
+}
+
 /// 視野角度:存了再讀一樣;超出範圍、壞掉的檔也不會壞;改了相機馬上跟著變
 #[test]
 fn fov_saves_and_reaches_the_camera() {
@@ -2556,6 +2567,13 @@ fn fov_saves_and_reaches_the_camera() {
         v.set_dist(set);
         save::flush();
         assert_eq!((v.dist, View::load(&dir).dist, v.range(&crate::mp::Net::default())), (want, want, want));
+    }
+    // 滑鼠靈敏度也一樣
+    assert_eq!(View::load(&dir).sens, 100);
+    for (set, want) in [(60, 60), (999, view::SENS_MAX), (0, view::SENS_MIN), (75, 60)] {
+        v.set_sens(set);
+        save::flush();
+        assert_eq!((v.sens, View::load(&dir).sens), (want, want));
     }
     std::fs::remove_dir_all(&dir).unwrap();
 
@@ -7766,7 +7784,7 @@ fn the_parade_is_announced_and_can_be_slept_through() {
     };
     assert_eq!(at(&mut w, 6, 0.9), (Parade::No, String::new()));
     let (p, s) = at(&mut w, 7, 0.4);
-    assert!(p == Parade::Tonight && s.contains("今天晚上是百鬼夜行") && s.contains("上床睡到天亮"), "{s}");
+    assert!(p == Parade::Tonight && s.contains("今晚百鬼夜行") && s.contains("睡到天亮"), "{s}");
     assert_eq!(at(&mut w, 7, 0.5), (Parade::Tonight, String::new()));
     assert!(at(&mut w, 7, 0.72).1.contains("天快黑了"));
     assert_eq!(at(&mut w, 7, 0.73).1, "");

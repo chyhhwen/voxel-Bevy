@@ -78,12 +78,12 @@ pub fn from_text(t: &str) -> (bool, [Id; 6], Id) {
 /// 背包頁(創造模式):上面是創造快捷欄,下面是全部物品
 pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFont) {
     p.spawn(Node { column_gap: px(4), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-        r.spawn((Text::new("快捷欄"), font.tf(13.0), TextColor(theme::DIM), Node { margin: UiRect::right(px(6)), ..default() }));
+        r.spawn((Text::new("快捷欄"), font.tf(16.0), TextColor(theme::DIM), Node { margin: UiRect::right(px(6)), ..default() }));
         for (i, &id) in inv.cinv.iter().enumerate() {
             r.spawn((
                 Node {
-                    width: px(46),
-                    height: px(46),
+                    width: px(54),
+                    height: px(54),
                     border: UiRect::all(px(2)),
                     border_radius: BorderRadius::all(px(5)),
                     justify_content: JustifyContent::Center,
@@ -96,26 +96,26 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFo
             ))
             .with_children(|c| {
                 if id != 0 {
-                    c.spawn((icon(icons, id), Node { width: px(32), height: px(32), ..default() }));
+                    c.spawn((icon(icons, id), Node { width: px(40), height: px(40), ..default() }));
                 }
             });
         }
     });
     p.spawn((
-        Node { flex_direction: FlexDirection::Column, row_gap: px(6), width: px(720), height: px(420), overflow: Overflow::scroll_y(), ..default() },
+        Node { flex_direction: FlexDirection::Column, row_gap: px(6), width: px(900), height: px(470), overflow: Overflow::scroll_y(), ..default() },
         ScrollPosition(Vec2::new(0.0, inv.craft_scroll)),
         crate::ui::CraftScroll,
         Hit::CraftList,
     ))
     .with_children(|l| {
         for (h, ids) in catalog() {
-            l.spawn((Text::new(format!("{h}  {}", ids.len())), font.tf(14.0), TextColor(theme::INK), Node { flex_shrink: 0.0, ..default() }));
+            l.spawn((Text::new(format!("{h}  {}", ids.len())), font.tf(17.0), TextColor(theme::INK), Node { flex_shrink: 0.0, ..default() }));
             l.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: px(3), row_gap: px(3), flex_shrink: 0.0, ..default() }).with_children(|g| {
                 for id in ids {
                     g.spawn((
                         Node {
-                            width: px(40),
-                            height: px(40),
+                            width: px(50),
+                            height: px(50),
                             border_radius: BorderRadius::all(px(4)),
                             justify_content: JustifyContent::Center,
                             align_items: AlignItems::Center,
@@ -125,7 +125,7 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFo
                         Hit::Cat(false, id),
                     ))
                     .with_children(|c| {
-                        c.spawn((icon(icons, id), Node { width: px(30), height: px(30), ..default() }));
+                        c.spawn((icon(icons, id), Node { width: px(38), height: px(38), ..default() }));
                     });
                 }
             });
@@ -135,9 +135,9 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFo
         let how = items::how(inv.info_id);
         if how.is_empty() { items::name(inv.info_id).to_string() } else { format!("{}:{how}", items::name(inv.info_id)) }
     } else {
-        "點一個物品放進選中的快捷欄格子(1–6 換格子),全部無限;生存背包原封不動".to_string()
+        "點一個物品放進快捷欄,1–6 換格子".to_string()
     };
-    p.spawn((Text::new(s), font.tf(13.0), TextColor(theme::DIM), Node { max_width: px(720), ..default() }));
+    p.spawn((Text::new(s), font.tf(16.0), TextColor(theme::DIM), Node { max_width: px(900), ..default() }));
 }
 
 /// 按目錄裡的東西:放進選中的快捷欄格子;按快捷欄:選那格

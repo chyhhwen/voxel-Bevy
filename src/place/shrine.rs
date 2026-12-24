@@ -129,8 +129,8 @@ pub fn panel(p: &mut ChildSpawnerCommands, at: [i32; 3], g: &Game, font: &UiFont
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(8), width: px(520), ..default() }).with_children(|c| {
         let list = &g.story.shrines;
         let here = list.iter().find(|s| s.p == at).map_or("祠".to_string(), |s| s.n.clone());
-        text(c, here, 18.0, theme::GOLD);
-        text(c, format!("選一座祠傳過去:每次 {} 點魔力,被打之後 {} 秒內不行。最多 {} 座,現在 {} 座。", COST as i32, CALM as i32, MAX, list.len()), 13.0, theme::DIM);
+        text(c, here, 20.0, theme::GOLD);
+        text(c, format!("傳過去要 {} 點魔力,剛被打的 {} 秒內不行", COST as i32, CALM as i32), 16.0, theme::DIM);
         for s in list {
             c.spawn((
                 Node { align_items: AlignItems::Center, column_gap: px(10), padding: UiRect::axes(px(10), px(6)), border_radius: BorderRadius::all(px(6)), ..default() },
@@ -138,22 +138,17 @@ pub fn panel(p: &mut ChildSpawnerCommands, at: [i32; 3], g: &Game, font: &UiFont
             ))
             .with_children(|r| {
                 let d = ((s.p[0] - at[0]) as f32).hypot((s.p[2] - at[2]) as f32).round() as i32;
-                r.spawn(Node { flex_grow: 1.0, ..default() }).with_children(|n| text(n, s.n.clone(), 15.0, theme::INK));
+                r.spawn(Node { flex_grow: 1.0, ..default() }).with_children(|n| text(n, s.n.clone(), 18.0, theme::INK));
                 if s.p == at {
-                    text(r, "這裡".into(), 13.0, theme::DIM);
+                    text(r, "這裡".into(), 16.0, theme::DIM);
                 } else {
-                    text(r, format!("約 {d} 格"), 13.0, theme::DIM);
-                    r.spawn((
-                        Node { padding: UiRect::axes(px(12), px(5)), border_radius: BorderRadius::all(px(5)), flex_shrink: 0.0, ..default() },
-                        BackgroundColor(theme::ACCENT),
-                        Hit::Talk(TalkHit::Warp(s.p)),
-                    ))
-                    .with_children(|b| text(b, "傳過去".into(), 14.0, theme::INK));
+                    text(r, format!("{d} 格"), 16.0, theme::DIM);
+                    theme::button(r, font, "傳過去", Hit::Talk(TalkHit::Warp(s.p)), true);
                 }
             });
         }
         if list.len() <= 1 {
-            text(c, "再放一座祠,就能在兩座之間傳送。".into(), 13.0, theme::DIM);
+            text(c, "再放一座祠就能傳送".into(), 16.0, theme::DIM);
         }
     });
 }

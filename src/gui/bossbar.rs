@@ -128,6 +128,7 @@ pub fn update(
     mut fill: Single<(&mut Node, &mut BackgroundColor), (With<BossFill>, Without<BossFrame>)>,
     mut frame: Single<&mut BorderColor, With<BossFrame>>,
     mut toast: Single<&mut Node, (With<crate::ui::ToastRow>, Without<BossFill>)>,
+    inv: Res<crate::ui::Inv>,
 ) {
     let mut list: Vec<&Mob> = mob_q.iter().collect();
     list.sort_by_key(|m| m.id);
@@ -135,8 +136,8 @@ pub fn update(
     let boss = mobs::boss_near(list.iter().copied(), p, NEAR);
     let glow = seen.step(boss.map(|m| (m.id, m.hp)), time.delta_secs());
     let show = boss.is_some();
-    // 上方的通知往下挪,不要壓在血條上
-    let top = if show { px(TOP_H) } else { px(14) };
+    // 上方的通知往下挪,不要壓在血條上;面板開著時放到下面,不擋標題
+    let top = if inv.open { percent(80) } else if show { px(TOP_H) } else { px(14) };
     if toast.top != top {
         toast.top = top;
     }
