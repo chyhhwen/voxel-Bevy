@@ -7854,6 +7854,82 @@ fn skill_icons_are_all_different() {
 }
 
 /// 玩家的動作:每一招都真的有動作、手上都有東西;做完會回到原來的樣子;連線傳來的怪數字不會出事
+/// 種子袋印著作物,兩兩看得出來;只有甜椒和柚子本來就長得像
+#[test]
+fn seed_bags_look_different() {
+    use crate::farm::{CROPS, SEED0};
+    let icons = crate::icons::make(&crate::textures::make());
+    let px = |k: usize| &icons[&(SEED0 + k as crate::items::Id)].rgba;
+    for i in 0..CROPS.len() {
+        for j in 0..i {
+            let far = px(i).chunks(4).zip(px(j).chunks(4)).filter(|(a, b)| (0..3).map(|k| (a[k] as i32 - b[k] as i32).abs()).sum::<i32>() > 60).count();
+            let (a, b) = (CROPS[i].n, CROPS[j].n);
+            assert!(far >= 10 || matches!((a, b), ("甜椒", "柚子") | ("柚子", "甜椒")), "{a} 和 {b} 太像:{far} 點");
+        }
+    }
+    let dish = |n: &str| (1..1000).find(|&id| items::exists(id) && items::name(id) == n).unwrap();
+    assert_ne!(icons[&dish("飯糰")].rgba, icons[&dish("鮭魚飯糰")].rgba);
+}
+
+/// 跳起來和掉下去才算離地:走路、走半磚和樓梯、飛、游泳都不算;倒下的人躺一下才消失
+#[test]
+fn hopping_is_seen_from_where_the_feet_are() {
+    use crate::gesture::{Hop, knocked};
+    use crate::physics::{jump, step};
+    let mut w = flat_world(2, 10);
+    let air = |w: &World, p: [f32; 3]| Hop::airborne(w, p, false);
+    // 一階一階往 +x 高半格的階梯
+    let half = (1..=255u8).find(|&b| crate::block::solid(b) && (crate::block::span_hi(b, 0.0, 1.0, 0.0, 1.0) - 0.5).abs() < 1e-3 && crate::block::span_lo(b) == 0.0).expect("有半磚");
+    for x in 0..5 {
+        for z in 7..10 {
+            for y in 11..11 + x / 2 {
+                w.set(12 + x, y, z, crate::block::STONE);
+            }
+            if x % 2 == 0 {
+                w.set(12 + x, 11 + x / 2, z, half);
+            } else {
+                w.set(12 + x, 11 + x / 2, z, crate::block::STONE);
+            }
+        }
+    }
+    let mut p = Player::new([8.5, 11.0, 8.5]);
+    let mut far = 0;
+    for _ in 0..240 {
+        step(&w, &mut p, 1.0 / 60.0, std::f32::consts::FRAC_PI_2, 0.0, 1.0, 4.3, 0.0);
+        far += air(&w, p.pos) as i32;
+        if p.pos[0] > 16.5 {
+            break;
+        }
+    }
+    assert!(p.pos[0] > 16.0 && p.pos[1] > 12.9, "走上去了 {:?}", p.pos);
+    assert_eq!(far, 0, "走樓梯不算跳");
+    // 原地跳一下
+    let mut p = Player::new([8.5, 11.0, 8.5]);
+    step(&w, &mut p, 1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    jump(&w, &mut p);
+    let mut hop = Hop::default();
+    let (mut up, mut tuck, mut dip) = (0, 0.0f32, 0.0f32);
+    for _ in 0..90 {
+        step(&w, &mut p, 1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let a = air(&w, p.pos);
+        up += a as i32;
+        hop.step(a, 1.0 / 60.0);
+        let mut q = crate::people::Pose::default();
+        dip = dip.max(hop.legs(&mut q));
+        tuck = tuck.max(-q.legs[0]);
+    }
+    assert!((10..60).contains(&up), "離地 {up} 步");
+    assert!(tuck > 0.4 && dip > 0.05, "縮腳 {tuck}、落地蹲 {dip}");
+    assert!(!Hop::airborne(&w, [8.5, 15.0, 8.5], true), "飛不算");
+    for y in 11..16 {
+        w.set(4, y, 4, crate::block::WATER);
+    }
+    assert!(!air(&w, [4.5, 13.0, 4.5]), "游泳不算");
+    assert!(air(&w, [8.5, 15.0, 8.5]));
+    assert_eq!(knocked(0.0), (0.0, 0.0, true));
+    assert!(knocked(0.8).0 < -1.5 && knocked(0.8).2 && !knocked(1.3).2);
+}
+
 #[test]
 fn maps_and_bows_face_the_holder() {
     use crate::gesture::{self, Gest};
@@ -7904,7 +7980,7 @@ fn every_skill_moves_the_body() {
             far = far.max((0..2).map(|i| (0..2).map(|j| (a[i][j] - base.arms[i][j]).abs()).sum::<f32>()).sum());
             assert!(s.turn.is_finite() && s.prop.is_none_or(|p| p.1.is_finite()));
             if i == 8 {
-                assert!(s.prop.is_some(), "{} 手上有武器", SKILLS[k].n);
+                assert_eq!(s.prop.is_some(), k != rpg::FOX, "{} 手上有武器(比狐狸耳朵時空著手)", SKILLS[k].n);
                 seen.push([a[0][0], a[0][1], a[1][0], a[1][1], l[0], s.drop]);
             }
         }
@@ -7912,12 +7988,11 @@ fn every_skill_moves_the_body() {
         let end = g.show(&base, 0);
         assert!(end.pose == base && end.turn == bevy::prelude::Quat::IDENTITY && end.prop.is_none() && g.code == 0, "{} 做完站好", SKILLS[k].n);
     }
-    // 不同職業的招看起來不一樣(三種地面召喚共用一套)
+    // 十六招兩兩不一樣
     for i in 0..seen.len() {
         for j in 0..i {
-            let pets = |k: usize| matches!(k, rpg::DOG | rpg::FOX | rpg::PACK);
             let d: f32 = (0..6).map(|n| (seen[i][n] - seen[j][n]).abs()).sum();
-            assert!(d > 0.15 || (pets(i) && pets(j)), "{} 和 {} 太像:{d}", SKILLS[i].n, SKILLS[j].n);
+            assert!(d > 0.15, "{} 和 {} 太像:{d}", SKILLS[i].n, SKILLS[j].n);
         }
     }
     // 看地圖:一直捧著,關掉就放下;挖東西:手一直揮

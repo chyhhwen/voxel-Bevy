@@ -1456,10 +1456,31 @@ fn seed_icon(cr: &crate::farm::Crop) -> Icon {
             s.set(x as f32, 4.0, [150.0, 118.0, 76.0]);
             s.set(x as f32, 3.0, [200.0, 170.0, 120.0]);
         }
-        for y in 8..13 {
-            for x in 6..10 {
-                if (x as f32 - 7.5).powi(2) + (y as f32 - 10.2).powi(2) < 5.0 {
-                    s.set(x as f32, y as f32, cr.f);
+        // 袋子上印著作物:小圖縮成一半。平均的時候不算黑框(細的作物會變一團黑),只剩黑框的格子畫成袋子的暗色
+        if cr.ic == "ear" {
+            // 麥穗太細,縮小就看不出來:直接畫三支
+            for (x, top) in [(5, 8), (7, 6), (9, 8)] {
+                for y in top..13 {
+                    let c = if y < top + 4 { [246.0, 196.0, 52.0] } else { [128.0, 104.0, 44.0] };
+                    s.set(x as f32, y as f32, c);
+                    if y > top && y < top + 4 {
+                        s.set((x + 1) as f32, y as f32, [150.0, 100.0, 30.0]);
+                    }
+                }
+            }
+            return;
+        }
+        let p = produce_icon(cr).rgba;
+        for y in 0..8 {
+            for x in 0..8 {
+                let four = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(a, b)| ((y * 2 + b) * 16 + x * 2 + a) * 4);
+                let on = four.iter().filter(|&&i| p[i + 3] > 127).count();
+                let col: Vec<[f32; 3]> = four.iter().filter(|&&i| p[i + 3] > 127).map(|&i| [0, 1, 2].map(|k| p[i + k] as f32)).filter(|c| *c != PX_OUTLINE.map(f32::round)).collect();
+                if on >= 2 {
+                    let c = if col.is_empty() { [118.0, 86.0, 54.0] } else { [0, 1, 2].map(|k| col.iter().map(|c| c[k]).sum::<f32>() / col.len() as f32) };
+                    // 跟袋子差不多顏色的(馬鈴薯)畫深一點
+                    let near = (0..3).map(|k| (c[k] - [200.0, 170.0, 120.0][k]).abs()).sum::<f32>() < 90.0;
+                    s.set((x + 4) as f32, (y + 6) as f32, if near { c.map(|v| v * 0.72) } else { c });
                 }
             }
         }
@@ -1551,7 +1572,7 @@ fn dish_icon(d: &crate::farm::Dish) -> Icon {
                 for x in 2..14 {
                     let (xf, yf) = (x as f32, y as f32);
                     if (xf - 7.5).abs() <= (yf - 2.0) * 0.6 {
-                        s.set(xf, yf, if y > 10 && (xf - 7.5).abs() < 3.0 { [30.0, 44.0, 34.0] } else { w });
+                        s.set(xf, yf, if y > 10 && (xf - 7.5).abs() < 3.0 { [30.0, 44.0, 34.0] } else if (4..8).contains(&y) && d.col[2] < 200.0 { c } else { w });
                     }
                 }
             }

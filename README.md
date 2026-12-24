@@ -191,7 +191,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 <details>
 <summary><b>🛠️ 開發:改之前要知道的</b></summary>
 
-- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 93 個檔、56,208 行,`cargo test` 216 個測試(其中 5 個是匯出、量速度、檢查地圖用的,要加 `--ignored` 才跑)。推到 main 時 GitHub Actions 會在 Windows 上自動跑一遍(`.github/workflows/test.yml`),只改文件和圖片的不跑。
+- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 93 個檔、56,406 行,`cargo test` 218 個測試(其中 5 個是匯出、量速度、檢查地圖用的,要加 `--ignored` 才跑)。推到 main 時 GitHub Actions 會在 Windows 上自動跑一遍(`.github/workflows/test.yml`),只改文件和圖片的不跑。
 - **`src/` 一個資料夾一類**(下面的表)。程式裡還是寫短名字(`crate::mobs`),由 `main.rs` 轉出。加新檔要改兩個地方:那個資料夾的 `mod.rs` 加 `pub mod`,`main.rs` 的 `use` 加名字。
 
 | 資料夾 | 放什麼 |
@@ -250,7 +250,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **村子的每一棟是一個 `build::Lot`**(`place/build.rs`),記在 `homes.txt`;家具、箱子裡的東西照種子和位置算。1.4.0 以前蓋好的村子沒有記,重蓋時照樣子找出來拆。自己用藍圖蓋的只有拉門。
 - **拉門是方塊 91–98**(兩格高,上下各一塊,四個方向,開和關):`edit::door_foot` 找下半格,`physics::door_at` 是關著、開著時擋住的那一片。
 - **怪物和 Boss 的動作在 `mob/moves.rs`**:只管畫面,傷害和打到的時間在 `mobs.rs`。規則那邊給的只有蓄力 `wu`、哪一招 `cs`、出招剩幾秒 `ca`(連線一起傳)。加新怪物時,頭和特別的部分從第幾個方塊開始要寫進 `special`,轉軸寫進 `pivot`,不然會整隻一起動;`KINDS` 裡的方塊順序改了,`special` 也要跟著改。
-- **玩家的動作在 `mob/gesture.rs`**:連線只傳一個數字(`code`:0 沒有、1–7 揮手到看書、16 加第幾招),動作各自在自己的畫面上演。加新的一招要在 `cast` 加一段;手上的東西是照小圖的像素做的一片,不用另外做模型。
+- **玩家的動作在 `mob/gesture.rs`**:連線只傳一個數字(`code`:0 沒有、1–7 揮手到看書、16 加第幾招),動作各自在自己的畫面上演。跳起來(`Hop`,看腳下 0.55 格內有沒有東西踩)和被打倒(`knocked`)不用傳。加新的一招要在 `cast` 加一段;手上的東西是照小圖的像素做的一片,不用另外做模型。
 - **住戶在 `mob/folk.rs`**(規則)和 `mob/folkview.rs`(畫):是誰、幾點出門、每天要什麼都從種子算,不存檔;只有「哪天幫過他」記在 `quests.txt`。住的村子附近沒有人就不動。房主送位置給客人。
 - **村子的安全區**:`World::safe`(每個村子的中心)和 `mobs::SAFE_R`(72 格),只算地面上;不生怪物,怪物走不進來,也不理裡面的人。
 - **寶藏在 `place/treasure.rs`**:藏寶圖(物品 822)指的位置存在那一格的 `Slot.g`(x、z 各 16 位元,0 = 還沒看過);箱子挖到時才放進世界。還沒有人開過的寶箱記在 `Story::sealed` 和 `sealed.txt`,一件一件打開的節奏是 `treasure::Reveal`。

@@ -156,6 +156,17 @@ fn snap_down(w: &World, p: &mut Player) {
 fn cell(v: f32) -> i32 {
     v.floor() as i32
 }
+/// 站在 pos 的人腳下 gap 格內有沒有東西踩(看別人是不是跳起來了用)
+pub fn floor_near(w: &World, pos: [f32; 3], gap: f32) -> bool {
+    let [x, y, z] = pos;
+    let mut hit = false;
+    for_overlaps(w, (x - 0.3, x + 0.3, y - gap, y + 0.05, z - 0.3, z + 0.3), |_, _, _, _, _, _| {
+        hit = true;
+        false
+    });
+    hit
+}
+
 /// 泡在水裡或岩漿裡(岩漿也能游)
 pub fn in_water(w: &World, p: &Player) -> bool {
     let [x, y, z] = p.pos;

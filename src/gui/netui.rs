@@ -310,6 +310,8 @@ pub struct Buddies {
     mats: HashMap<u32, Handle<crate::mobview::CharMaterial>>,
     /// 每個人現在的擺法,和慢慢變的「拿著東西」「在飛」(0..1)
     poses: HashMap<u32, (Pose, f32, f32)>,
+    /// 跳起來沒有、倒下幾秒了
+    hops: HashMap<u32, (gesture::Hop, f32)>,
     /// 每個人的身體是照哪個樣子(翅膀、盔甲)做的;樣子變了就重做
     baked: HashMap<u32, (u16, crate::items::Id)>,
 }
@@ -351,6 +353,7 @@ pub fn draw_players(
     for id in gone {
         b.mats.remove(&id);
         b.poses.remove(&id);
+        b.hops.remove(&id);
         b.baked.remove(&id);
     }
     // 身體:第一次、或翅膀和盔甲換了,重做
@@ -375,7 +378,8 @@ pub fn draw_players(
     let eye = ctf.translation();
     let t = time.elapsed_secs() % 3600.0;
     let k = (time.delta_secs() * 8.0).min(1.0);
-    let Buddies { mats: bm, poses, .. } = &mut *b;
+    let dt = time.delta_secs().min(0.1);
+    let Buddies { mats: bm, poses, hops, .. } = &mut *b;
     for (_, q, mut tf, mut vis) in &mut bodies {
         // 走路:腳前後、手反著擺;站著:呼吸、手輕輕晃;拿著東西:右手舉在前面;飛:腳往後、手張開;被打:往後仰
         let st = poses.entry(q.id).or_insert((Pose::default(), 0.0, 0.0));
@@ -407,8 +411,15 @@ pub fn draw_players(
         p.arms[0][1] += 0.5 * hurt;
         p.arms[1][1] += 0.5 * hurt;
         // 挖、放技能、看地圖…(gesture.rs),加上手上的東西
+        let hop = hops.entry(q.id).or_insert((gesture::Hop::default(), if q.dead { 9.0 } else { 0.0 }));
+        hop.0.step(!q.dead && gesture::Hop::airborne(&world, q.p, q.fly), dt);
+        hop.0.arms(&mut p);
         let sh = q.gest.show(&p, q.held);
-        let p = sh.pose;
+        let mut p = sh.pose;
+        let low = hop.0.legs(&mut p);
+        // 被打倒:往後倒下,躺一下才消失
+        hop.1 = if q.dead { hop.1 + dt } else { 0.0 };
+        let (back, lift, seen) = gesture::knocked(hop.1);
         if let Some(x) = sh.prop {
             props.now.insert(q.id, x);
         }
@@ -416,9 +427,9 @@ pub fn draw_players(
         // 腳張開的時候身體低一點(腳才踩在地上);飛的時候上下飄
         let drop = 0.72 * (1.0 - p.legs[0].cos());
         let float = (t * 2.2 + ph).sin() * 0.05 * fly;
-        tf.translation = Vec3::from_array(q.p) + Vec3::Y * (float - drop - sh.drop);
-        tf.rotation = Quat::from_rotation_y(q.a) * sh.turn * Quat::from_rotation_x(-0.35 * hurt);
-        *vis = if q.dead { Visibility::Hidden } else { Visibility::Visible };
+        tf.translation = Vec3::from_array(q.p) + Vec3::Y * (float - drop - sh.drop - low + lift);
+        tf.rotation = Quat::from_rotation_y(q.a) * sh.turn * Quat::from_rotation_x(if q.dead { back } else { -0.35 * hurt });
+        *vis = if seen { Visibility::Visible } else { Visibility::Hidden };
         if let Some(h) = bm.get(&q.id) {
             // 被打:不管天光火把,直接紅(火把加 1,亮度就是 1)
             let u = if q.ht > 0.0 {

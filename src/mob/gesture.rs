@@ -156,6 +156,8 @@ impl Gest {
                 MAP => MAP_PROP,
                 BOOK => BOOK_PROP,
                 RUMMAGE => 0,
+                // 比狐狸耳朵的時候兩手空空
+                c if c == CAST0 + rpg::FOX as u8 => 0,
                 c if c >= CAST0 => weapon((c - CAST0) as usize, held),
                 _ => held,
             };
@@ -381,7 +383,28 @@ fn cast(k: usize, q: f32, t: f32, p: &mut Pose, x: &mut Extra) {
             x.lean = (-0.22 + 0.42 * throw) * back;
             x.wrist = along * throw;
         }
-        // 其他的召喚:左手在胸前結印,右手的杖往前一點
+        // 狐狸:兩手舉到頭上比成耳朵,歪一下頭,再一起往前甩
+        rpg::FOX => {
+            let ears = ramp(q, 0.0, 0.18);
+            let throw = ramp(q, 0.5, 0.68);
+            let tilt = (ramp(q, 0.15, 0.3) - ramp(q, 0.42, 0.52)) * 0.32;
+            let up = -2.95 * ears + 1.45 * throw;
+            p.arms = [[up, -0.2 + 0.1 * throw], [up, -0.2 + 0.1 * throw]];
+            p.head = [0.0, -0.2 * throw, tilt];
+            p.legs = [0.28 * throw, -0.28 * throw];
+            x.lean = 0.2 * throw * back;
+        }
+        // 狗群:左手放嘴邊吹口哨,右手的杖由下往上掃一大圈
+        rpg::PACK => {
+            let sweep = ramp(q, 0.15, 0.65);
+            p.arms = [[0.7 - 3.3 * sweep, 0.75], [-1.88, -0.68]];
+            p.head[1] = 0.22;
+            p.legs = [-0.3, 0.3];
+            x.yaw = (0.45 - 0.8 * sweep) * back;
+            x.lean = -0.08 * back;
+            x.wrist = along * 0.8;
+        }
+        // 狗:左手在胸前結印,右手的杖往前一點
         _ => {
             let point = ramp(q, 0.12, 0.32);
             p.arms = [[-2.6 + 1.35 * point, 0.05], [-1.25, -0.6]];
@@ -392,6 +415,58 @@ fn cast(k: usize, q: f32, t: f32, p: &mut Pose, x: &mut Extra) {
             x.wrist = along * point * 0.8;
         }
     }
+}
+
+/// 跳起來、往下掉的樣子(連線沒有傳,看腳下有沒有東西就知道)
+#[derive(Clone, Copy, Default)]
+pub struct Hop {
+    /// 離地幾秒
+    t: f32,
+    /// 縮腳縮到幾分、剛落地蹲下幾分
+    k: f32,
+    land: f32,
+}
+impl Hop {
+    /// 上半格、走樓梯、飛和游泳不算
+    pub fn airborne(w: &crate::world::World, pos: [f32; 3], fly: bool) -> bool {
+        use crate::physics::{Player, floor_near, in_water};
+        !fly && !floor_near(w, pos, 0.55) && !in_water(w, &Player::new(pos))
+    }
+    pub fn step(&mut self, air: bool, dt: f32) {
+        if air {
+            self.t += dt;
+        } else {
+            if self.t > 0.1 {
+                self.land = 1.0;
+            }
+            self.t = 0.0;
+        }
+        self.land = (self.land - dt * 4.0).max(0.0);
+        self.k += ((self.t > 0.1) as u8 as f32 - self.k) * (dt * 14.0).min(1.0);
+    }
+    /// 兩手張開一點(手上有動作的話,動作會蓋過去)
+    pub(crate) fn arms(&self, p: &mut Pose) {
+        for a in &mut p.arms {
+            a[0] -= 0.35 * self.k;
+            a[1] += 0.5 * self.k;
+        }
+    }
+    /// 縮腳;回傳身體要低多少
+    pub(crate) fn legs(&self, p: &mut Pose) -> f32 {
+        let crouch = self.land * (1.0 - 0.6 * self.k);
+        for (l, up) in p.legs.iter_mut().zip([-0.75, 0.5]) {
+            *l += (up - *l) * self.k;
+            *l += up * 0.5 * crouch;
+        }
+        0.1 * crouch
+    }
+}
+
+/// 被打倒:往後倒下、躺平,再消失。t:倒下幾秒。回傳(往後轉多少、抬高多少、還看不看得到)
+pub fn knocked(t: f32) -> (f32, f32, bool) {
+    let k = (t / 0.5).clamp(0.0, 1.0);
+    let k = k * k;
+    (-FRAC_PI_2 * k, 0.17 * k, t < 1.2)
 }
 
 // ---- 手上的東西:16×16 的小圖,每個像素變成一小塊,薄薄一片 ----

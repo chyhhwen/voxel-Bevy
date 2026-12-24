@@ -351,6 +351,7 @@ pub struct SelfLook {
     mat: Option<Handle<crate::mobview::CharMaterial>>,
     pose: Pose,
     gest: gesture::Gest,
+    hop: gesture::Hop,
     t: f32,
 }
 
@@ -363,7 +364,7 @@ pub fn self_body(
     cam: Res<Cam3>,
     worn: Res<Worn>,
     inv: Res<crate::ui::Inv>,
-    (net, rpg, mut props): (Res<crate::mp::Net>, Res<crate::rpg::Rpg>, ResMut<gesture::Props>),
+    (net, rpg, world, mut props): (Res<crate::mp::Net>, Res<crate::rpg::Rpg>, Res<crate::world::World>, ResMut<gesture::Props>),
     mut st: ResMut<SelfLook>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<crate::mobview::CharMaterial>>,
@@ -420,7 +421,11 @@ pub fn self_body(
     }
     st.pose.toward(&p, (dt * 8.0).min(1.0));
     st.gest.step(gesture::code(&inv, &rpg), dt);
-    let sh = st.gest.show(&st.pose, inv.held());
+    st.hop.step(gesture::Hop::airborne(&world, me.body.pos, fly), dt);
+    let mut base = st.pose;
+    st.hop.arms(&mut base);
+    let mut sh = st.gest.show(&base, inv.held());
+    sh.drop += st.hop.legs(&mut sh.pose);
     if let Some(x) = sh.prop {
         props.now.insert(gesture::ME, x);
     }
