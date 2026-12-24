@@ -130,7 +130,9 @@ powershell -ExecutionPolicy Bypass -File msix\build.ps1
 py trailer/make.py
 ```
 
-商店頁的預告片、縮圖、主視覺圖都在 `msix/store/`,由 `trailer/` 裡的程式做出來:開遊戲照腳本錄影,再配樂、上字幕、編碼。要裝什麼、只改字幕或某個鏡頭怎麼做,見 [`trailer/README.md`](trailer/README.md)。
+`trailer/` 裡的程式開遊戲照腳本錄影,再配樂、上字幕、編碼,做出 12 月 19 日那支 60 秒的預告片、縮圖和主視覺圖。要裝什麼、只改字幕或某個鏡頭怎麼做,見 [`trailer/README.md`](trailer/README.md)。
+
+要放上商店頁的是另一支 39 秒的(`msix/store/voxel-trailer-adventure*`),不是這裡做的,見 [`msix/store/README.md`](msix/store/README.md)。
 
 </details>
 
@@ -206,7 +208,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 <details>
 <summary><b>🛠️ 開發:改之前要知道的</b></summary>
 
-- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 96 個檔、58,172 行,`cargo test` 231 個測試(其中 6 個是匯出、量速度、檢查地圖用的,要加 `--ignored` 才跑)。推到 main 時 GitHub Actions 會在 Windows 上自動跑一遍(`.github/workflows/test.yml`),只改文件和圖片的不跑。
+- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 96 個檔、58,231 行,`cargo test` 232 個測試(其中 6 個是匯出、量速度、檢查地圖用的,要加 `--ignored` 才跑)。推到 main 時 GitHub Actions 會在 Windows 上自動跑一遍(`.github/workflows/test.yml`),只改文件和圖片的不跑。
 - **`src/` 一個資料夾一類**(下面的表)。程式裡還是寫短名字(`crate::mobs`),由 `main.rs` 轉出。加新檔要改兩個地方:那個資料夾的 `mod.rs` 加 `pub mod`,`main.rs` 的 `use` 加名字。
 
 | 資料夾 | 放什麼 |
@@ -295,6 +297,9 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 每一次改動一行,新的在上面。
 
+- 版本升到 1.6.0,重新打包商店版。
+- 修問題:村子外圍有些樹整地後只剩樹幹,現在留下來的都是完整的;背包和合成頁右邊最下面的「關閉」被切掉一半;村長送雛翼時寫錯戴在哪一格(是「背」那一格)。
+- 修問題:用手把時切到別的視窗,滑鼠不會再被拉回遊戲裡;在朋友的世界按「沒有怪物」,會說難度由房主決定。
 - 修問題:創造模式會把地上的東西撿進生存背包、被擊倒時還能丟東西、背包滿了一次做五件裝備屬性會變一樣、開選單時提示不會消失、手把取消不了改名;存檔或朋友傳來的數字壞掉也不會出事。
 - 修介面:字放大後「離開遊戲」跑出畫面、通知擋到按鈕、名字蓋到小地圖、雪地上看不清楚手上東西的名字、光盾開著時等級擠成兩行。
 - 合成頁重做:分類、一格一格排,材料夠的一打開就看得到,右邊寫要什麼材料,可以一次做 5 次。配方沒有變。

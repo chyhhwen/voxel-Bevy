@@ -7,6 +7,7 @@ use crate::build::{self, GARDEN, HALL, HOUSE, Lot, STALL, TOWER};
 use crate::style::{Plot, Tree};
 use crate::terrain::WATER_LVL;
 use crate::world::{CH, World};
+use std::collections::HashMap;
 
 /// 一個村子的廣場:中心 (x, z)、站在廣場上的腳的高度 y、大門朝哪邊(轉幾次,0 = +z)、是第幾個村子(sites::village_name)
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -197,31 +198,39 @@ fn choose(w: &World, ox: i32, oz: i32, k: usize) -> Square {
     (0..4).map(|r| Square { x: ox, y: level + 1, z: oz, r, k }).min_by_key(cost).unwrap()
 }
 
-/// 整成一塊平地,外圍慢慢接回原本的高度(水邊照舊)
+/// 整成一塊平地,外圍慢慢接回原本的高度(水邊照舊)。外圍的地沒動到的話,那裡的樹整棵留著
 fn terrace(w: &mut World, sq: &Square, level: i32, top: u8) {
-    let b = BLEND as i32;
+    // 多看兩格:外面的樹,樹冠會伸進來
+    let b = BLEND as i32 + 2;
     let mut cols = Vec::new();
+    let mut near: Near = HashMap::new();
     for z in FLAT[1] - b..=FLAT[3] + b {
         for x in FLAT[0] - b..=FLAT[2] + b {
             let d = off(x, z);
             let [wx, wz] = sq.at(x, z);
             let (g, wet) = ground(w, wx, wz);
-            if d >= BLEND || (wet && d > 0.0) {
-                continue;
-            }
             let t = (d.max(0.0) / BLEND).clamp(0.0, 1.0);
             let goal = level + ((g - level) as f32 * t * t * (3.0 - 2.0 * t)).round() as i32;
-            if d <= 1.0 || goal != g {
+            let tree = w.get(wx, g + 1, wz) == WOOD;
+            // 離平地三格以內的樹,樹冠會伸進村子、擋到大門:也砍掉
+            if (d <= 1.0 || goal != g || tree && d <= 3.0) && !(wet && d > 0.0) {
                 cols.push((wx, wz, g, goal, if d <= 0.0 { top } else { w.get(wx, g, wz) }));
+            } else if tree {
+                for i in 0..25 {
+                    let (dx, dz) = (i % 5 - 2, i / 5 - 2);
+                    let far = near.entry((wx + dx, wz + dz)).or_insert(2);
+                    *far = dx.abs().max(dz.abs()).min(*far);
+                }
             }
         }
     }
     for &(x, z, g, ..) in &cols {
-        fell(w, x, g, z);
+        fell(w, x, g, z, &near);
     }
     for (x, z, g, goal, b) in cols {
         for y in goal + 1..CH {
-            if w.get(x, y, z) != AIR {
+            let old = w.get(x, y, z);
+            if old != AIR && !kept(&near, old, x, z) {
                 w.set(x, y, z, AIR);
             }
         }
@@ -237,8 +246,15 @@ fn terrace(w: &mut World, sq: &Square, level: i32, top: u8) {
     }
 }
 
+/// 留著的樹旁邊兩格以內的每一欄 → 離樹幹幾格
+type Near = HashMap<(i32, i32), i32>;
+/// 這一欄的這塊葉子是留著的樹的(圓樹冠半徑 1,杉木 2)
+fn kept(near: &Near, b: u8, x: i32, z: i32) -> bool {
+    leafy(b) && near.get(&(x, z)).is_some_and(|&d| d < 2 || b == SUGI)
+}
+
 /// 把長在這一欄(地面 g)的樹砍掉:樹幹和旁邊的樹葉
-fn fell(w: &mut World, x: i32, g: i32, z: i32) {
+fn fell(w: &mut World, x: i32, g: i32, z: i32, near: &Near) {
     if !trunk(w.get(x, g + 1, z)) {
         return;
     }
@@ -248,7 +264,8 @@ fn fell(w: &mut World, x: i32, g: i32, z: i32) {
         }
         for i in 0..25 {
             let (xx, zz) = (x - 2 + i % 5, z - 2 + i / 5);
-            if leafy(w.get(xx, y, zz)) {
+            let b = w.get(xx, y, zz);
+            if leafy(b) && !kept(near, b, xx, zz) {
                 w.set(xx, y, zz, AIR);
             }
         }

@@ -14,7 +14,7 @@ Product identity 的三個值已經填進 `../AppxManifest.xml` 了(Name 是 `ch
 - 遊戲的標題畫面(`src/gui/title.rs`)和視窗標題(`src/main.rs`)
 - `../RULES.md` 的標題、這一頁的隱私權政策和 Notes for certification
 - `poster-1440x2160.png`、`box-2160.png` 上的字
-- 預告片的標題:`trailer/cut.py`,改完照 [`trailer/README.md`](../../trailer/README.md) 重做
+- 預告片片尾和縮圖上的標題(`voxel-trailer-adventure.mp4` 要重做)
 
 ## 2. Pricing and availability
 
@@ -81,7 +81,7 @@ Last updated: December 20, 2026
 | 會問到的 | 這個遊戲 |
 | --- | --- |
 | 類型 | 遊戲 |
-| 暴力 | 有:用刀、弓箭、法術打妖怪和 Boss。方塊造型,被打會閃紅光,倒下後縮小消失,沒有血,也沒有斷手斷腳 |
+| 暴力 | 有:用刀、弓箭、法術打妖怪和 Boss。方塊造型,被打會閃紅光,倒下後縮小消失;石燈籠守衛、骨武者、餓者髑髏是石頭和骨頭做的,倒下時散成一塊一塊。沒有血,人和動物不會斷手斷腳 |
 | 打人形的角色 | 有:房主打開「玩家互打」時,可以用刀打一起玩的人(預設關著)。村民打不到 |
 | 恐怖 | 有妖怪、幽靈和骷髏,方塊造型,沒有血腥畫面 |
 | 色情、裸露、粗話、菸酒、毒品 | 沒有 |
@@ -92,11 +92,11 @@ Last updated: December 20, 2026
 
 ## 5. Packages
 
-上傳 `target\msix\VOXEL_1.5.0.0_x64.msix`。Product identity 的值已經填好了。每次重新送審,版本號都要比上一次高。
+上傳 `target\msix\VOXEL_1.6.0.0_x64.msix`。Product identity 的值已經填好了。每次重新送審,版本號都要比上一次高。
 
 ## 6. Store listings(繁體中文)
 
-Description、What's new、Product features 每次都要重新貼。1.3.0 那次只換了 What's new,商店上的介紹還是更早的(沒有釣魚和地底)。
+Description、What's new、Product features 每次都要重新貼,舊的整個刪掉再貼。1.5.0 那次 Product features 沒有換乾淨:商店上還寫著 33 道料理,地城和村子列了兩次,少了釣魚、地底和百鬼夜行。
 
 **Description**
 
@@ -113,7 +113,9 @@ Description、What's new、Product features 每次都要重新貼。1.3.0 那次
 13 種魚,看季節、晚上、下雨出現,有幾種只有地底湖才釣得到。找水邊的漁夫幫忙,可以把釣竿一級一級升上去。
 
 【逛村子】
-散在世界各處的村子有人住。拉開門就能進屋,住戶白天出門、天黑回家,會跟你聊天、送你東西,也會請你幫忙。村子裡沒有怪物,累了就在這裡歇一晚。
+一開始就在村子的廣場上,往外走還有更多村子,一共 25 種樣子:有的滿村櫻花,有的屋頂積雪,有的晚上有螢火蟲。白天可以在大街的攤位買賣,住戶會跟你聊天、送你東西,也會請你幫忙。廣場上的鎮村之寶一天可以摸一次,得到 5 分鐘的小加成。
+
+每 7 天有一個晚上是祭典,廣場掛滿彩色燈籠,還會放煙火。村子裡沒有怪物,累了就在這裡歇一晚。
 
 【打妖怪】
 從武士、弓手、陰陽師、式神使裡挑一個職業,一共 16 招技能。每個地區有自己的妖怪,還有一隻 Boss 等你拿召喚石去挑戰。
@@ -137,39 +139,40 @@ Description、What's new、Product features 每次都要重新貼。1.3.0 那次
 
 【還有】
 ・四季,和晴、雨、雪、雷雨、霧、火山灰六種天氣
-・散在世界各處的地城、村子
+・散在世界各處的地城
 ・大地圖:看過的地方會記住,可以插旗子、取名字
 ・35 個成就
 ・用鋼琴演奏的音效
-・難度可以選簡單、普通、困難;不想打怪的時候,還有怪物不出現的和平模式
+・難度可以選簡單、普通、困難,不想打怪也可以選「沒有怪物」
 ・世界每天自動備份一次
 
 【玩之前請先知道】
-・需要鍵盤和滑鼠,不支援手把和觸控。
+・用鍵盤和滑鼠玩,也可以接手把。打字、創造模式和時間快轉還是要用鍵盤。不支援觸控。
 ・只有繁體中文。
 ・連線時兩邊都要用電腦版、版本相同,而且兩台電腦的網路要能直接互通。有些公司、學校的網路會擋。
 ・存檔在「Saved Games\VOXEL」資料夾,解除安裝後會留著。不要的話可以自己刪掉。
 ・沒有廣告,也沒有內購。
 ```
 
-**What's new in this version**:只寫商店上那一版之後的改動。商店上是 1.3.0,1.4.0 沒有送,所以這一段是 1.3.0 到 1.5.0 的:
+**What's new in this version**:只寫商店上那一版之後的改動。商店上是 1.5.0,所以這一段是 1.5.0 到 1.6.0 的:
 
 ```
-・每個新世界的地圖都不一樣了。主畫面多了「開新世界」,原本的世界會留在電腦裡。
-・按 M 打開大地圖:看過的地方會記住,可以插旗子、取名字,點祠就能傳過去。
-・村子有人住了:房子有拉門、家具和放著食物的箱子。住戶白天出門、天黑回家,可以聊天,每天會送你東西,或請你幫忙。
-・村子裡不會再有怪物。難度可以選簡單、普通、困難。
-・尋寶:地城和釣魚會拿到藏寶圖,照著走就挖得到寶箱。
-・百鬼夜行:每 7 天有一個晚上,妖怪特別多,掉的東西也特別好。待在村子裡,或睡到天亮,就不會碰上。
-・強化 Boss:打倒黃泉的 Boss 之後,每一隻 Boss 都能再挑戰,一輪比一輪強,最多 5 輪,會掉新的「神話」裝備。也多了 4 個成就。
-・背包和箱子可以一鍵整理,還多了垃圾桶。設定裡可以調看得多遠,會卡就調近一點。
-・世界每天自動備份一次,存檔壞掉時會自動補回來。按右上角的 X 關遊戲,也會先存檔。
-・遊戲意外關掉時,會說明原因和可以怎麼辦。
-・以前的世界可以接著玩,地圖不變;已經去過的村子和地城也照舊。
+・村子重新設計:一開始就在村子的廣場上,大街有攤位可以買賣,住戶變成 10 個。一共 25 種樣子,各有自己的鎮村之寶,一天可以摸一次,得到 5 分鐘的小加成。
+・以前的世界第一次打開時,村子會照新的樣子重蓋。原本放在村子裡的東西收在廣場旁邊的箱子;在村子範圍裡自己蓋的房子會拆成方塊,也放進箱子。原本的世界整份留在「Saved Games\VOXEL\saves」的 main-old-1(已經有就是 2、3…)。
+・祭典:每 7 天有一個晚上,廣場掛滿彩色燈籠,還會放煙火。
+・可以用手把玩了,畫面上的按鍵名字會跟著手把換。
+・介面重新設計:字和按鈕變大,也會跟著視窗放大。設定裡可以調介面大小和滑鼠靈敏度。
+・合成頁重做:分類排好,材料夠的一打開就看得到,可以一次做 5 次。
+・角色、怪物和 Boss 都有動作了,快要出手時看得出來。「衝鋒」改成真的衝過去,撞到才打。
+・16 招技能和物品都換了新的小圖。
+・技能樹到 Lv 30 剛好點滿,點滿的強度跟以前一樣,只有盾牆縮短成最長 6 秒。
+・被褥變成兩格長,以前放的照樣能用。
+・跟朋友一起打倒 Boss,在旁邊的人主線都會前進。
+・設定裡的「存檔並離開」改成「回到主畫面」,「和平模式」變成難度裡的「沒有怪物」。
 ・連線時,兩邊都要更新到這一版。
 ```
 
-**Product features**(一行一項)
+**Product features**(一行一項,最多 20 項)
 
 ```
 32 種作物、37 道料理,還能雜交出新品種
@@ -184,11 +187,14 @@ Description、What's new、Product features 每次都要重新貼。1.3.0 那次
 四季和六種天氣
 每個新世界的地圖都不一樣
 大地圖:看過的地方會記住,可以插旗子、取名字
-散在世界各處的地城,和有人住的村子
-照著藏寶圖走,挖出寶箱
+25 種樣子的村子,有住戶、攤位和鎮村之寶
+每 7 天一次的祭典,晚上會放煙火
 每 7 天一次的百鬼夜行
+散在世界各處的地城
+照著藏寶圖走,挖出寶箱
 最多 8 人連線,傳邀請碼給朋友就能連上
-三種難度,還有怪物不出現的和平模式
+可以用手把玩
+三種難度,也可以選沒有怪物
 ```
 
 **Screenshots**(Desktop,照這個順序放;說明貼在每張圖的 Caption)
@@ -215,12 +221,20 @@ Description、What's new、Product features 每次都要重新貼。1.3.0 那次
 
 | 欄位 | 檔案 |
 | --- | --- |
-| Trailers | `trailer.mp4`(60 秒、381 MB) |
-| 預告片的縮圖 | `trailer-1920x1080.png` |
+| Trailers | `voxel-trailer-adventure-store.mp4`(39 秒、238 MB) |
+| 預告片的縮圖 | `voxel-trailer-adventure-thumbnail.png` |
 | 預告片的標題 | `VOXEL 櫻與妖怪 預告片` |
-| 16:9 Super hero art | `hero-3840x2160.png` |
+| 16:9 Super hero art | `voxel-trailer-adventure-hero.png` |
 
-Super hero art 一定要放,不然預告片不會出現在商店頁最上面。`trailer.mp4` 太大,不在 git 裡,換了電腦要照 [`trailer/README.md`](../../trailer/README.md) 重做。
+1. Trailers 按 Upload,選影片,等它傳完。
+2. 同一格再傳縮圖,按鉛筆貼上標題。
+3. 往下找 Windows 10 or Windows 11 and Xbox image,傳 Super hero art。這張一定要放,不然預告片不會出現在商店頁最上面。
+
+2026-12-24 看線上那一頁,預告片和 Super hero art 都還沒有放。
+
+影片太大,不在 git 裡,只在做它的那台電腦上。`voxel-trailer-adventure.mp4` 是原檔;`-store` 是同一支,照[商店的規格](https://learn.microsoft.com/windows/apps/publish/publish-your-app/msix/screenshots-and-images)轉的(50 Mbps、每半秒一個關鍵格、聲音 384 kbps)。縮圖和大圖都是影片裡的一格,大圖不能有字。
+
+12 月 19 日那支 60 秒的拍的是舊村子,不要再用;`trailer-1920x1080.png` 和 `hero-3840x2160.png` 是跟它一套的。
 
 **Short description**(寫成完整的句子,不要列關鍵字)
 
@@ -247,13 +261,13 @@ Win32 game written in Rust with the Bevy engine, packaged as MSIX, not UWP. Full
 **Notes for certification**
 
 ```
-VOXEL 櫻與妖怪 is a first-person voxel game. The interface is in Traditional Chinese. There is no account or sign-in. The game opens on a title screen: choose "進入遊戲" (or press Enter) to start, "開新世界" (press twice) to start over on a new random map, or "離開遊戲" to quit. If nearby terrain is still loading, a progress bar is shown and the game starts by itself when it is done. The first time, the game asks the player to pick one of four jobs.
+VOXEL 櫻與妖怪 is a first-person voxel game. The interface is in Traditional Chinese. There is no account or sign-in. On the title screen choose "進入遊戲" (or press Enter) to start, "開新世界" (press twice) for a new random map, or "離開遊戲" to quit. If terrain is still loading, a progress bar is shown first. The first time, the game asks for one of four jobs.
 
-Controls: the mouse is captured while playing; if it is free, click the window to capture it again. WASD to move, mouse to look, Space to jump, left-click to mine or attack, right-click or E to place, use or talk, I or Tab for the bag, Esc to release the mouse and open the menu (settings, achievements, multiplayer). These are the default keys; they can be changed in the settings page under "設定按鍵". "存檔並離開" in the settings page saves and quits.
+Controls: the mouse is captured while playing; click the window if it is free. WASD to move, mouse to look, Space to jump, left-click to mine or attack, right-click or E to place, use or talk, I or Tab for the bag, Esc to release the mouse and open the menu (settings, achievements, multiplayer). Keys can be changed in the settings page under "按鍵和操作". A gamepad works too but is not needed. "回到主畫面" in the settings page saves and returns to the title screen (the window closes and opens again by itself). Closing the window also saves.
 
-The game needs a graphics device with Direct3D 12 or Vulkan. Without one it shows a message in Chinese that explains this, and closes. Difficulty (簡單, 普通, 困難) and a peaceful mode without monsters are in the settings page.
+The game needs a graphics device with Direct3D 12 or Vulkan. Without one it explains this in Chinese and closes. Difficulty (簡單, 普通, 困難, or 沒有怪物 for no monsters) is in the settings page.
 
-Multiplayer is optional and needs two computers. In the Esc menu open "連線" and choose "開房間"; the game copies an invite code to the clipboard, which the player sends to a friend outside the game. The friend chooses "貼上邀請碼" and sends back the reply code. There are no public rooms and no matchmaking. The game uses the network only for this: it asks a public STUN server (stun.l.google.com) for this computer's public address, then connects directly to the friend's computer.
+Multiplayer is optional and needs two computers. In the Esc menu open "連線" and choose "開房間"; the game copies an invite code to the clipboard, to be sent to a friend outside the game. The friend chooses "貼上邀請碼" and sends back the reply code. There are no public rooms and no matchmaking. The game uses the network only for this: it asks a public STUN server (stun.l.google.com) for this computer's public address, then connects directly to the friend's computer.
 
 Players in the same room can send each other text chat. The content rules and a "檢舉" (Report) button are on the same "連線" page and can be checked with one computer. The button copies the recent chat to the clipboard and opens the developer's report page in the web browser. The full rules, in Chinese and English: https://github.com/chyhhwen/voxel-Bevy/blob/main/msix/RULES.md
 

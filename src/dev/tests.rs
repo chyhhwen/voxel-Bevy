@@ -2679,7 +2679,15 @@ fn pad_buttons_become_keys_and_clicks() {
     // 切到別的視窗、拔掉手把:都放開
     w.get_mut::<Window>(win).unwrap().focused = false;
     assert_eq!(go(&mut w, &[], &[]), none);
+    // 面板開著時切出去:滑鼠離開遊戲就讓它走,切回來才接著用
+    w.resource_mut::<crate::ui::Inv>().open = true;
+    w.get_mut::<Window>(win).unwrap().set_physical_cursor_position(None);
+    go(&mut w, &[], &[]);
+    assert!(w.resource::<Pad>().on && w.get::<Window>(win).unwrap().physical_cursor_position().is_none(), "滑鼠被拉回遊戲裡");
     w.get_mut::<Window>(win).unwrap().focused = true;
+    go(&mut w, &[], &[]);
+    assert!(w.get::<Window>(win).unwrap().physical_cursor_position().is_some());
+    w.resource_mut::<crate::ui::Inv>().open = false;
     go(&mut w, &[], &[B::South, B::RightTrigger]);
     go(&mut w, &[B::West], &[]);
     w.despawn(pad);
@@ -4702,6 +4710,7 @@ fn chief_gives_the_gift_once() {
     assert_eq!(say, STORY);
     assert_eq!(cards.len(), 1);
     assert_eq!((cards[0].id.as_str(), cards[0].act), (GIFT, 'o'));
+    assert!(cards[0].steps[0].contains("戴在「背」那一格"), "{}", cards[0].steps[0]);
     let (_, c) = talk(&q, 0, &w, true, false, &none, &hint);
     assert!(c.iter().all(|c| c.id != GIFT), "創造模式不送");
     q.gift = true;
@@ -7100,6 +7109,42 @@ fn village_square_street_and_gate_connect() {
         let faces: usize = all.iter().map(|p| p.kit.faces()).sum();
         assert!(all.iter().all(|p| p.kit.faces() > 0) && faces < 110_000, "{} 件 {faces} 面", all.len());
     }
+}
+
+/// 村子外圍留著的樹是完整的:整地不會把葉子清掉,只剩樹幹;樹冠也不會擋住大門
+#[test]
+fn trees_left_around_a_village_keep_their_leaves() {
+    use crate::{build, sites, square};
+    let mut whole = 0;
+    for seed in [SEED, crate::SEED, 7] {
+        let g = terrain::Gen::new(seed);
+        let far = sites::near(seed, &[None; 5], 0.0, 0.0, 800.0).into_iter().filter(|s| matches!(s.kind, sites::Kind::Village)).map(|s| (s.x, s.z));
+        for (k, (x, z)) in std::iter::once((0, 0)).chain(far.take(5)).enumerate() {
+            let old = area(&g, x, z, build::VILLAGE_R + 16);
+            let mut w = World::default();
+            w.chunks = old.chunks.clone();
+            let (sq, _) = sites::raise_village(&mut w, &g, x, z, k);
+            for i in 0..30 {
+                let [a, b] = sq.at(i % 5 - 2, 31 + i / 5 % 2);
+                assert_eq!(w.get(a, sq.y + i / 10, b), AIR, "種子 {seed} 第 {k} 個村子:大門外的路被擋住");
+            }
+            let r = build::VILLAGE_R;
+            // 整平的那塊地上是村子自己種的樹
+            for (tx, tz) in (z - r..=z + r).flat_map(|b| (x - r..=x + r).map(move |a| (a, b))).filter(|&(a, b)| !square::level(&sq, a, b)) {
+                // 樹幹還在的樹(圓樹冠半徑 1,杉木 2)
+                let Some(top) = (1..CH).rev().find(|&y| old.get(tx, y, tz) == WOOD && w.get(tx, y, tz) == WOOD) else { continue };
+                whole += 1;
+                for (dx, dz) in (-2..=2i32).flat_map(|b| (-2..=2i32).map(move |a| (a, b))) {
+                    for y in top - 6..(top + 3).min(CH) {
+                        let b = old.get(tx + dx, y, tz + dz);
+                        let its = b == SUGI || b == LEAF && dx.abs().max(dz.abs()) < 2;
+                        assert!(!its || w.get(tx + dx, y, tz + dz) != AIR, "種子 {seed} 第 {k} 個村子:({tx}, {tz}) 的樹少了葉子 ({dx}, {}, {dz})", y - top);
+                    }
+                }
+            }
+        }
+    }
+    assert!(whole > 100, "看了 {whole} 棵");
 }
 
 // ---- 村子裡的住戶(folk.rs) ----

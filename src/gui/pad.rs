@@ -322,8 +322,10 @@ pub fn tick(
     }
 
     // ---- 面板、主畫面:移動滑鼠 ----
+    // 切到別的視窗時不動它,不然滑鼠一離開遊戲就被拉回來
+    let point = ui && pad.on && live;
     // 每一顆在哪,和剛打開時先選哪個:背包第一格最先,旁邊那排分頁不選
-    let all: Vec<(Rect, u8)> = if ui && pad.on {
+    let all: Vec<(Rect, u8)> = if point {
         spots
             .iter()
             .filter(|(n, tf, clip, h)| !matches!(h, Some(Hit::Panel | Hit::CraftList)) && n.size.min_element() > 0.0 && clip.is_none_or(|c| c.contains_point(tf.translation)))
@@ -352,7 +354,7 @@ pub fn tick(
         }
     }
     let at = window.physical_cursor_position();
-    if ui && pad.on {
+    if point {
         let size = Vec2::new(window.physical_width() as f32, window.physical_height() as f32);
         let mut p = at.unwrap_or(size / 2.0);
         p += Vec2::new(left.x, -left.y) * left.length() * size.y * 1.3 * dt;
@@ -379,7 +381,7 @@ pub fn tick(
         }
     }
     // 滑鼠底下的那顆畫一個框
-    let over = window.physical_cursor_position().filter(|_| ui && pad.on).and_then(|p| at_of(p, &rects));
+    let over = window.physical_cursor_position().filter(|_| point).and_then(|p| at_of(p, &rects));
     let k = spots.iter().next().map_or(1.0, |x| x.0.inverse_scale_factor);
     match over {
         Some(r) => {

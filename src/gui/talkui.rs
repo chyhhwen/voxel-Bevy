@@ -411,6 +411,7 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
             }
         }
         TalkHit::Bye => crate::ui::set_open(inv, cursor, false),
+        TalkHit::Peace | TalkHit::Level(_) if g.net.guest() => inv.toast("難度由房主決定"),
         TalkHit::Peace => {
             g.story.peace = !g.story.peace;
             if g.story.peace {
@@ -421,7 +422,6 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
             }
         }
         TalkHit::Strong => g.story.rounds.off = !g.story.rounds.off,
-        TalkHit::Level(_) if g.net.guest() => inv.toast("難度由房主決定"),
         TalkHit::Level(k) => {
             (g.story.level, g.story.peace) = (k, false);
             g.herd().trim(feet, LEVELS[k].max);

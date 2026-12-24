@@ -5,9 +5,9 @@
 //! ```
 //!
 //! voxel-wiki 要放在這個專案旁邊(同一層資料夾);放別的地方就用環境變數 `VOXEL_WIKI` 指到它。
-//! 會蓋掉 data.js(所有表格)、icons.png(物品和技能的圖示)、figures.png(怪物、寵物、村民、鎮村之寶的樣子)、
-//! poses.png(怪物快要出手的樣子)。
-//! 版面和說明文字在 index.html、wiki.css、wiki.js,是手寫的,不會被蓋掉。
+//! 會蓋掉 plugins/data.js(所有表格)、img/icons.png(物品和技能的圖示)、img/figures.png(怪物、寵物、村民、鎮村之寶的樣子)、
+//! img/poses.png(怪物快要出手的樣子)。
+//! 版面和說明文字在 index.html、plugins/wiki.css、plugins/wiki.js,是手寫的,不會被蓋掉。
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::Image;
@@ -34,19 +34,19 @@ const ALT: [u8; 6] = [2, 1, 2, 1, 3, 2];
 #[ignore]
 fn export_wiki() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(std::env::var("VOXEL_WIKI").unwrap_or("../voxel-wiki".into()));
-    assert!(dir.join("wiki.js").exists(), "找不到 wiki 的資料夾 {},把 voxel-wiki 放到這個專案旁邊", dir.display());
+    assert!(dir.join("plugins/wiki.js").exists(), "找不到 wiki 的資料夾 {},把 voxel-wiki 放到這個專案旁邊", dir.display());
 
     let art = icons::make(&textures::make());
     let mut small: Vec<(usize, Vec<u8>)> = art.iter().filter(|(_, i)| i.size as usize == ICON).map(|(&k, i)| (k as usize, i.rgba.clone())).collect();
     small.extend(rpg::SKILLS.iter().enumerate().map(|(k, s)| (SKILL_ICON + k, skills::make(k, crate::jobs::JOB_COL[s.job]).rgba)));
     small.sort_by_key(|q| q.0);
-    sheet(&dir.join("icons.png"), ICON, ICON_ROW, small.iter().map(|q| &q.1[..]));
+    sheet(&dir.join("img/icons.png"), ICON, ICON_ROW, small.iter().map(|q| &q.1[..]));
 
     let figs = figures();
-    sheet(&dir.join("figures.png"), FIG, FIG_ROW, figs.iter().map(|v| &v[..]));
+    sheet(&dir.join("img/figures.png"), FIG, FIG_ROW, figs.iter().map(|v| &v[..]));
     // 一種怪物兩格:一般怪物是輪流用的兩種打法,Boss 是原本的招和剩一半血以後多的那招
     let tells: Vec<Vec<u8>> = (0..mobs::KINDS.len()).flat_map(tell).collect();
-    sheet(&dir.join("poses.png"), FIG, FIG_ROW, tells.iter().map(|v| &v[..]));
+    sheet(&dir.join("img/poses.png"), FIG, FIG_ROW, tells.iter().map(|v| &v[..]));
 
     let mut d = data();
     d.push(("icon", json!({ "row": ICON_ROW, "ids": small.iter().map(|q| q.0).collect::<Vec<_>>() })));
@@ -60,7 +60,7 @@ fn export_wiki() {
             v => format!("{k:?}: {v},\n"),
         };
     }
-    std::fs::write(dir.join("data.js"), out + "};\n").unwrap();
+    std::fs::write(dir.join("plugins/data.js"), out + "};\n").unwrap();
 }
 
 /// 一格一格排成一張 PNG

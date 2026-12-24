@@ -1109,22 +1109,17 @@ fn draw_panel(
                 }
             }
         });
-        // 旁邊一排圓形按鈕:分頁和回去
-        // 視窗太矮放不下時這排可以捲,捲到選到的那顆看得到(放得下時會被夾回 0)
-        let at = crate::farmui::tab_index(inv.page).filter(|_| inv.chest.is_none()).unwrap_or(0) as f32;
+        // 旁邊一排圓形按鈕:分頁和回去(視窗矮的時候整個介面一起縮小,見 theme::fit)
         row.spawn((
             Node {
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 row_gap: px(1),
                 padding: UiRect::axes(px(6), px(2)),
-                max_height: percent(99),
                 border_radius: BorderRadius::all(px(12)),
-                overflow: Overflow::scroll_y(),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.06, 0.07, 0.1, 0.35)),
-            ScrollPosition(Vec2::new(0.0, (at * 70.0 - 220.0).max(0.0))),
             Hit::Panel,
             TabCol,
         ))
