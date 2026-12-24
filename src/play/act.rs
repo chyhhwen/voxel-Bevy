@@ -737,6 +737,10 @@ pub(crate) fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f
     let prog = prog + dt * items::mine_rate(b, held) * fast;
     if prog < 1.0 {
         g.mining.at = Some((c, prog));
+        // 還在挖:一下接一下揮
+        if inv.swing <= 0.0 {
+            inv.swing = 0.18;
+        }
         return;
     }
     g.mining.at = None;

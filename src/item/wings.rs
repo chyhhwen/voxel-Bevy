@@ -6,6 +6,7 @@
 use bevy::prelude::*;
 
 use crate::gear::{self, Worn};
+use crate::gesture;
 use crate::items::{DARK_CORE, Id, MAT0};
 use crate::people::{self, Pose};
 use crate::world::World;
@@ -349,6 +350,7 @@ pub struct SelfLook {
     baked: Option<(u16, usize, Id)>,
     mat: Option<Handle<crate::mobview::CharMaterial>>,
     pose: Pose,
+    gest: gesture::Gest,
     t: f32,
 }
 
@@ -361,7 +363,7 @@ pub fn self_body(
     cam: Res<Cam3>,
     worn: Res<Worn>,
     inv: Res<crate::ui::Inv>,
-    net: Res<crate::mp::Net>,
+    (net, rpg, mut props): (Res<crate::mp::Net>, Res<crate::rpg::Rpg>, ResMut<gesture::Props>),
     mut st: ResMut<SelfLook>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<crate::mobview::CharMaterial>>,
@@ -396,6 +398,7 @@ pub fn self_body(
                     c.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), Transform::default(), MeLimb(g)));
                 }
             }
+            c.spawn(gesture::Prop::new(gesture::ME, mat.clone()));
         });
         st.baked = Some((v, col, left));
     }
@@ -416,14 +419,19 @@ pub fn self_body(
         p.wing = flapping(t, look_wing(v).unwrap_or(0));
     }
     st.pose.toward(&p, (dt * 8.0).min(1.0));
+    st.gest.step(gesture::code(&inv, &rpg), dt);
+    let sh = st.gest.show(&st.pose, inv.held());
+    if let Some(x) = sh.prop {
+        props.now.insert(gesture::ME, x);
+    }
     if let Ok((_, mut tf, mut vis)) = body.get_mut(root) {
         let b = me.body.pos;
-        tf.translation = Vec3::new(b[0], b[1] + if fly { (t * 2.2).sin() * 0.04 } else { 0.0 }, b[2]);
-        tf.rotation = Quat::from_rotation_y(me.yaw + std::f32::consts::PI) * Quat::from_rotation_x(if fly { 0.18 } else { 0.0 });
+        tf.translation = Vec3::new(b[0], b[1] + if fly { (t * 2.2).sin() * 0.04 } else { 0.0 } - sh.drop, b[2]);
+        tf.rotation = Quat::from_rotation_y(me.yaw + std::f32::consts::PI) * sh.turn * Quat::from_rotation_x(if fly { 0.18 } else { 0.0 });
         *vis = if cam.k > 0.15 { Visibility::Visible } else { Visibility::Hidden };
     }
     for (l, mut tf) in &mut limbs {
-        *tf = st.pose.tf(l.0);
+        *tf = sh.pose.tf(l.0);
     }
     let b = me.body.pos;
     if let Some(h) = st.mat.as_ref() {

@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
+use crate::gesture;
 use crate::mp::{MAX, Other, RULES, Role, Typing};
 use crate::people::{PLAYER, Pose, SHIRT, bake};
 use crate::ui::{Hit, Inv, UiFont};
@@ -322,7 +323,7 @@ pub fn draw_players(
     font: Res<UiFont>,
     mut b: ResMut<Buddies>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut mats: ResMut<Assets<crate::mobview::CharMaterial>>,
+    (mut mats, mut props): (ResMut<Assets<crate::mobview::CharMaterial>>, ResMut<gesture::Props>),
     cam: Single<(&Camera, &GlobalTransform), With<Me>>,
     fresh: Query<(Entity, &Other), Added<Other>>,
     all: Query<&Other>,
@@ -366,6 +367,7 @@ pub fn draw_players(
                     c.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), Transform::default(), BuddyLimb(q.id, k)));
                 }
             }
+            c.spawn(gesture::Prop::new(q.id, mat.clone()));
         });
         b.baked.insert(q.id, (q.lk, q.left));
     }
@@ -404,12 +406,18 @@ pub fn draw_players(
         let hurt = (q.ht / 0.25).clamp(0.0, 1.0);
         p.arms[0][1] += 0.5 * hurt;
         p.arms[1][1] += 0.5 * hurt;
+        // 挖、放技能、看地圖…(gesture.rs),加上手上的東西
+        let sh = q.gest.show(&p, q.held);
+        let p = sh.pose;
+        if let Some(x) = sh.prop {
+            props.now.insert(q.id, x);
+        }
         st.0 = p;
         // 腳張開的時候身體低一點(腳才踩在地上);飛的時候上下飄
         let drop = 0.72 * (1.0 - p.legs[0].cos());
         let float = (t * 2.2 + ph).sin() * 0.05 * fly;
-        tf.translation = Vec3::from_array(q.p) + Vec3::Y * (float - drop);
-        tf.rotation = Quat::from_rotation_y(q.a) * Quat::from_rotation_x(-0.35 * hurt);
+        tf.translation = Vec3::from_array(q.p) + Vec3::Y * (float - drop - sh.drop);
+        tf.rotation = Quat::from_rotation_y(q.a) * sh.turn * Quat::from_rotation_x(-0.35 * hurt);
         *vis = if q.dead { Visibility::Hidden } else { Visibility::Visible };
         if let Some(h) = bm.get(&q.id) {
             // 被打:不管天光火把,直接紅(火把加 1,亮度就是 1)

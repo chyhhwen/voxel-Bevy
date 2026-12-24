@@ -191,7 +191,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 <details>
 <summary><b>🛠️ 開發:改之前要知道的</b></summary>
 
-- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 90 個檔、53,664 行,`cargo test` 206 個測試(其中 5 個是匯出、量速度、檢查地圖用的,要加 `--ignored` 才跑)。推到 main 時 GitHub Actions 會在 Windows 上自動跑一遍(`.github/workflows/test.yml`),只改文件和圖片的不跑。
+- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 91 個檔、54,411 行,`cargo test` 208 個測試(其中 5 個是匯出、量速度、檢查地圖用的,要加 `--ignored` 才跑)。推到 main 時 GitHub Actions 會在 Windows 上自動跑一遍(`.github/workflows/test.yml`),只改文件和圖片的不跑。
 - **`src/` 一個資料夾一類**(下面的表)。程式裡還是寫短名字(`crate::mobs`),由 `main.rs` 轉出。加新檔要改兩個地方:那個資料夾的 `mod.rs` 加 `pub mod`,`main.rs` 的 `use` 加名字。
 
 | 資料夾 | 放什麼 |
@@ -249,6 +249,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **重蓋舊村子(`place/rebuild.rs`)在讀存檔之前做**:整個世界抄到 `main-new`、改好、`squares.txt` 最後寫,再跟 `main` 換名字,所以中途當掉也不會壞掉原本的。之後村子的樣子再改,已經蓋好的不會跟著變(有 `Square` 就不重蓋)。
 - **村子的每一棟是一個 `build::Lot`**(`place/build.rs`),記在 `homes.txt`;家具、箱子裡的東西照種子和位置算。1.4.0 以前蓋好的村子沒有記,重蓋時照樣子找出來拆。自己用藍圖蓋的只有拉門。
 - **拉門是方塊 91–98**(兩格高,上下各一塊,四個方向,開和關):`edit::door_foot` 找下半格,`physics::door_at` 是關著、開著時擋住的那一片。
+- **玩家的動作在 `mob/gesture.rs`**:連線只傳一個數字(`code`:0 沒有、1–7 揮手到看書、16 加第幾招),動作各自在自己的畫面上演。加新的一招要在 `cast` 加一段;手上的東西是照小圖的像素做的一片,不用另外做模型。
 - **住戶在 `mob/folk.rs`**(規則)和 `mob/folkview.rs`(畫):是誰、幾點出門、每天要什麼都從種子算,不存檔;只有「哪天幫過他」記在 `quests.txt`。住的村子附近沒有人就不動。房主送位置給客人。
 - **村子的安全區**:`World::safe`(每個村子的中心)和 `mobs::SAFE_R`(72 格),只算地面上;不生怪物,怪物走不進來,也不理裡面的人。
 - **寶藏在 `place/treasure.rs`**:藏寶圖(物品 822)指的位置存在那一格的 `Slot.g`(x、z 各 16 位元,0 = 還沒看過);箱子挖到時才放進世界。還沒有人開過的寶箱記在 `Story::sealed` 和 `sealed.txt`,一件一件打開的節奏是 `treasure::Reveal`。
@@ -268,7 +269,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **連線測試**:兩個電腦版各在自己的資料夾跑,設 `VOXEL_NET_TEST=資料夾`:碼寫到裡面的 `out.txt`、從 `in.txt` 讀對方的碼,放一個空檔 `open` 就開房間。
 - **查卡頓**:`VOXEL_FPS=1 cargo run`,主控台每秒印一行幀數、平均、最慢一幀、超過 33 ms 的幀數。啟動時 `AdapterInfo` 那行是用哪張顯示卡、哪種繪圖介面。
 - **按鍵在 `gui/bind.rs`**:遊戲裡問按了沒用 `Act::Jump.down(&keys)`、`.hit(&keys)`,提示裡的鍵名用 `.name()`,不要直接寫 `KeyCode`。新動作加在 `Act` 和 `ACTS`。
-- **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`title` 主畫面、`loading` 載入中、`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`、`wall`、`flank`、`roar`、`boss`、`petplay`、`shots`、`fly`、`wings`、`blocks`、`shrine`、`shrines`、`nails`、`fish`、`fishbite`、`deep`、`hole`、`cave`、`lake`、`fisher`、`yomi`、`yomigate`、`yomiboss`、`menu`、`keys`、`lot`(配 `VOXEL_LOT`)、`folk`(配 `VOXEL_FOLK`)、`hoard`、`dig`…),`VOXEL_WX=0..5` 指定天氣,`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午,`VOXEL_DAY=7` 是第幾天,`VOXEL_BAG=822:1` 背包前幾格放什麼,`VOXEL_USE_AT=6` 第幾秒按右鍵,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。拍怪物用 `VOXEL_TOD=0.268`,太陽太高會把怪物曬死。
+- **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`title` 主畫面、`loading` 載入中、`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`、`wall`、`flank`、`roar`、`boss`、`petplay`、`shots`、`fly`、`wings`、`blocks`、`shrine`、`shrines`、`nails`、`fish`、`fishbite`、`deep`、`hole`、`cave`、`lake`、`fisher`、`yomi`、`yomigate`、`yomiboss`、`menu`、`keys`、`lot`(配 `VOXEL_LOT`)、`folk`(配 `VOXEL_FOLK`)、`acts`(一排人各做一個動作,配 `VOXEL_ACTS`)、`hoard`、`dig`…),`VOXEL_WX=0..5` 指定天氣,`VOXEL_NPC=0..3` 站到村民面前,`VOXEL_TOD=0.5` 是中午,`VOXEL_DAY=7` 是第幾天,`VOXEL_BAG=822:1` 背包前幾格放什麼,`VOXEL_USE_AT=6` 第幾秒按右鍵,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。拍怪物用 `VOXEL_TOD=0.268`,太陽太高會把怪物曬死。
 
 </details>
 
@@ -276,6 +277,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 每一次改動一行,新的在上面。
 
+- 玩家有動作了:16 招技能各一套,挖東西會揮手,拿的東西看得到,看地圖、翻背包、看書也各有姿勢,一起玩的人都看得到。「衝鋒」改成真的衝過去,撞到才打。
 - 以前的世界第一次用這版開,村子會照新的樣子重蓋;原本的世界整份留著,村子裡的東西收進廣場旁邊的箱子。
 - 二十五個村子各有特色和自己的鎮村之寶,每個村子一天可以摸一次寶物,得到 5 分鐘的小加成。
 - 大街多了四個能買賣的攤位和四個攤主;每 7 天有一個晚上是祭典,大家晚點回家,廣場掛彩色燈籠、放煙火。

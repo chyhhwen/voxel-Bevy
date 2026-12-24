@@ -309,6 +309,7 @@ pub fn tick(
 ) {
     let (me, tf) = me.into_inner();
     let pull = std::mem::take(&mut fishing.pull);
+    inv.line = fishing.line.is_some();
     let rod = rod_of(inv.held());
     let Some(rod) = rod.filter(|_| !health.dead && me.ready) else {
         fishing.line = None;

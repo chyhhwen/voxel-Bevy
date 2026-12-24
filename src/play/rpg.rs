@@ -297,6 +297,18 @@ pub enum News {
 }
 
 /// 一個玩家的職業資料
+/// 衝鋒:衝幾格、幾秒衝完
+const DASH: f32 = 6.0;
+const DASH_T: f32 = 0.3;
+/// 衝到一半的衝鋒:方向、還剩幾格、傷害、撞過的怪(一隻只撞一次)
+#[derive(Clone, Debug)]
+pub struct Dash {
+    dir: [f32; 2],
+    left: f32,
+    d: i32,
+    hit: Vec<u32>,
+}
+
 #[derive(Clone, Debug)]
 #[derive(bevy::prelude::Resource)]
 pub struct Rpg {
@@ -321,6 +333,8 @@ pub struct Rpg {
     /// 正在放的技能和剩下的時間(手上武器的動畫)
     pub cast_k: usize,
     pub cast_t: f32,
+    /// 正在衝鋒
+    pub dash: Option<Dash>,
     pub news: Vec<News>,
     /// 穿的裝備加起來(有上限的已經取上限),順序照 gear::STATS;main.rs 換裝備時設
     pub gear: [f32; 7],
@@ -345,6 +359,7 @@ impl Default for Rpg {
             tree: [[0; 5]; 4],
             cast_k: 0,
             cast_t: 0.0,
+            dash: None,
             news: Vec::new(),
             gear: [0.0; 7],
             tool: None,
@@ -646,6 +661,35 @@ impl Rpg {
         }
     }
 
+    /// 正在衝鋒:往前衝一小步,撞到牆就停;回傳 true 表示這一小步不用走路、不會往下掉
+    pub fn run_dash(&mut self, w: &World, me: &mut Player, mobs: &mut mobs::Herd, h: f32, out: &mut Out) -> bool {
+        let Some(s) = &mut self.dash else { return false };
+        let [fx, fz] = s.dir;
+        let [x0, y, z0] = me.pos;
+        let mut go = (DASH / DASH_T * h).min(s.left);
+        s.left -= go;
+        while go > 1e-4 {
+            let k = go.min(0.25);
+            let (nx, nz) = (me.pos[0] + fx * k, me.pos[2] + fz * k);
+            let (hx, hz) = (nx + fx * 0.35, nz + fz * 0.35);
+            if outside(w, hx, y + 0.3, hz) || solid_at(w, hx, y + 0.3, hz) || solid_at(w, hx, y + 1.5, hz) {
+                s.left = 0.0;
+                break;
+            }
+            me.pos[0] = nx;
+            me.pos[2] = nz;
+            go -= k;
+        }
+        me.g = 0.0;
+        mobs.charge([x0, z0], [me.pos[0], me.pos[2]], y, s.d, &mut s.hit, out);
+        if s.left <= 1e-4 {
+            let q = me.pos;
+            out.puffs.push(Puff::new([q[0], q[1] + 0.3, q[2]], 0xd8c8a8, 10, 0.8, 1.5));
+            self.dash = None;
+        }
+        true
+    }
+
     /// 戰吼(狂暴)和怒氣的倍數
     pub fn roar_mul(&self) -> f32 {
         let r = if self.roar > 0.0 { if self.eff(Rx) > 0.0 { 2.0 } else { 1.5 } } else { 1.0 };
@@ -719,24 +763,11 @@ impl Rpg {
                 c.out.puffs.push(Puff::new([p[0], p[1] + 0.9, p[2]], 0xe8f4ff, 8, 3.0, 1.0));
             }
             CHARGE => {
-                let (x0, z0) = (p[0], p[2]);
+                // 接下來每一小步往前衝(run_dash),路上的怪撞到才打
                 let d = ((8 + self.lv / 3) as f32 * pw * self.roar_mul()).round() as i32;
-                let mut t = 0.0;
-                while t < 6.0 {
-                    let [x, y, z] = c.me.pos;
-                    let (nx, nz) = (x + fx * 0.25, z + fz * 0.25);
-                    let (hx, hz) = (nx + fx * 0.35, nz + fz * 0.35);
-                    if outside(w, hx, y + 0.3, hz) || solid_at(w, hx, y + 0.3, hz) || solid_at(w, hx, y + 1.5, hz) {
-                        break;
-                    }
-                    c.me.pos[0] = nx;
-                    c.me.pos[2] = nz;
-                    t += 0.25;
-                }
-                let q = c.me.pos;
-                c.mobs.charge(x0, z0, q[0], q[2], q[1], d, c.out);
-                ring(c, "charge", q);
-                c.out.puffs.push(Puff::new([q[0], q[1] + 0.3, q[2]], 0xd8c8a8, 10, 0.8, 1.5));
+                self.dash = Some(Dash { dir: [fx, fz], left: DASH, d, hit: Vec::new() });
+                ring(c, "charge", p);
+                c.out.puffs.push(Puff::new([p[0], p[1] + 0.3, p[2]], 0xd8c8a8, 10, 0.8, 1.5));
             }
             TRI => {
                 let d = (self.arrow_dmg((c.rnd)()) as f32 * pw).round() as i32;

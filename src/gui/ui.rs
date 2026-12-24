@@ -24,6 +24,8 @@ use crate::{Game, Me, gear, theme};
 #[derive(Resource, Default)]
 pub struct Icons {
     pub img: HashMap<Id, Handle<Image>>,
+    /// 同一批小圖的像素(手上的東西照這個做成一片,gesture.rs)
+    pub px: HashMap<Id, crate::icons::Icon>,
     /// 圓形按鈕上的小圖(theme::glyph)
     pub glyph: Vec<Handle<Image>>,
 }
@@ -68,6 +70,8 @@ pub struct Inv {
     pick: (Id, u32, f32),
     /// 揮手的動畫(秒)
     pub swing: f32,
+    /// 釣魚的線在外面(fish.rs 每幀設)
+    pub line: bool,
     clock: f32,
     pub craft_scroll: f32,
     pub scroll2: f32,
@@ -147,6 +151,7 @@ impl Inv {
             held_id: 0,
             pick: (0, 0, -9.0),
             swing: 0.0,
+            line: false,
             clock: 0.0,
             craft_scroll: 0.0,
             scroll2: 0.0,

@@ -7694,3 +7694,107 @@ fn the_parade_is_announced_and_can_be_slept_through() {
     w.resource_mut::<crate::ui::Inv>().creative = true;
     assert_eq!(at(&mut w, 28, 0.8), (Parade::Now, String::new()));
 }
+
+/// 衝鋒:0.3 秒內一小步一小步衝 6 格(不是一下子跳過去),路上的怪撞到才打、一隻只打一次,前面是牆就停
+#[test]
+fn charge_runs_there_and_hits_on_the_way() {
+    let mut w = flat_world(2, 10);
+    let k = melee_kind();
+    let mut hp = Health::default();
+    let run = |w: &World, hp: &mut Health| {
+        let mut me = Player::new([4.5, 11.0, 8.5]);
+        let mut mm = Mobs::new(3);
+        let mut m = mobs::Herd::alone(&mut mm);
+        m.add(k, [9.0, 11.0, 8.5]);
+        m.list[0].hp = 500;
+        let mut r = job(0, 30);
+        r.pick_fac(0);
+        for i in (0..5).cycle().take(30) {
+            r.buy(i);
+        }
+        assert!(r.bar_put(rpg::CHARGE, 0), "修羅學得會衝鋒");
+        let (res, _) = cast_at(&mut r, 0, w, &mut me, &mut m, hp, [1.0, 0.0, 0.0]);
+        assert_eq!(res, Ok(rpg::CHARGE));
+        assert_eq!((me.pos[0], m.list[0].hp), (4.5, 500), "按下去的那一刻還在原地");
+        let (mut out, mut xs, mut hps) = (Out::default(), vec![me.pos[0]], vec![500]);
+        while r.run_dash(w, &mut me, &mut m, 0.02, &mut out) {
+            xs.push(me.pos[0]);
+            hps.push(m.list[0].hp);
+            assert!(xs.len() < 40, "會停");
+        }
+        (xs, hps)
+    };
+    let (xs, hps) = run(&w, &mut hp);
+    assert!((xs.last().unwrap() - 10.5).abs() < 0.01, "衝了 6 格:{xs:?}");
+    assert!(xs.windows(2).all(|q| q[1] - q[0] < 0.5), "沒有一下子跳過去");
+    assert!((14..=17).contains(&xs.len()), "大約 0.3 秒:{}", xs.len());
+    assert_eq!(hps[2], 500, "還沒撞到");
+    let mut steps = hps.clone();
+    steps.dedup();
+    assert_eq!(steps.len(), 2, "只打一次:{steps:?}");
+    // 第 7 格是牆
+    for y in 11..14 {
+        w.set(7, y, 8, crate::block::STONE);
+    }
+    let (xs, _) = run(&w, &mut hp);
+    assert!((6.2..6.7).contains(xs.last().unwrap()), "停在牆前面:{xs:?}");
+}
+
+/// 玩家的動作:每一招都真的有動作、手上都有東西;做完會回到原來的樣子;連線傳來的怪數字不會出事
+#[test]
+fn every_skill_moves_the_body() {
+    use crate::gesture::{self, Gest};
+    use crate::people::Pose;
+    let base = Pose::default();
+    let mut seen: Vec<[f32; 6]> = Vec::new();
+    for k in 0..SKILLS.len() {
+        let mut g = Gest::default();
+        let mut far = 0.0f32;
+        for i in 0..90 {
+            // 技能的動畫 0.45 秒就停,身體把整套做完
+            g.step(if i < 14 { gesture::CAST0 + k as u8 } else { 0 }, 1.0 / 30.0);
+            let s = g.show(&base, 0);
+            let (a, l) = (s.pose.arms, s.pose.legs);
+            far = far.max((0..2).map(|i| (0..2).map(|j| (a[i][j] - base.arms[i][j]).abs()).sum::<f32>()).sum());
+            assert!(s.turn.is_finite() && s.prop.is_none_or(|p| p.1.is_finite()));
+            if i == 8 {
+                assert!(s.prop.is_some(), "{} 手上有武器", SKILLS[k].n);
+                seen.push([a[0][0], a[0][1], a[1][0], a[1][1], l[0], s.drop]);
+            }
+        }
+        assert!(far > 0.8, "{} 手有動:{far}", SKILLS[k].n);
+        let end = g.show(&base, 0);
+        assert!(end.pose == base && end.turn == bevy::prelude::Quat::IDENTITY && end.prop.is_none() && g.code == 0, "{} 做完站好", SKILLS[k].n);
+    }
+    // 不同職業的招看起來不一樣(三種地面召喚共用一套)
+    for i in 0..seen.len() {
+        for j in 0..i {
+            let pets = |k: usize| matches!(k, rpg::DOG | rpg::FOX | rpg::PACK);
+            let d: f32 = (0..6).map(|n| (seen[i][n] - seen[j][n]).abs()).sum();
+            assert!(d > 0.15 || (pets(i) && pets(j)), "{} 和 {} 太像:{d}", SKILLS[i].n, SKILLS[j].n);
+        }
+    }
+    // 看地圖:一直捧著,關掉就放下;挖東西:手一直揮
+    let mut g = Gest::default();
+    for _ in 0..60 {
+        g.step(gesture::MAP, 0.05);
+    }
+    let s = g.show(&base, items::STAFF);
+    assert!(s.pose.arms[0][0] < -0.9 && s.pose.arms[1][0] < -0.9 && s.pose.head[1] < -0.4);
+    assert_ne!(s.prop.unwrap().0, items::STAFF, "手上是地圖");
+    for _ in 0..30 {
+        g.step(0, 0.05);
+    }
+    assert_eq!(g.show(&base, items::STAFF).prop.unwrap().0, items::STAFF);
+    let mut hand: Vec<f32> = Vec::new();
+    for _ in 0..60 {
+        g.step(gesture::SWING, 0.02);
+        hand.push(g.show(&base, 110).pose.arms[0][0]);
+    }
+    let ups = hand.windows(3).filter(|q| q[1] < q[0] && q[1] <= q[2] && q[1] < -1.5).count();
+    assert!((3..=4).contains(&ups), "1.2 秒揮三四下:{ups}");
+    for v in [-1, 8, 15, 32, 255, 256, i64::MAX] {
+        assert_eq!(gesture::known(v), 0);
+    }
+    assert_eq!(gesture::known(31), 31);
+}

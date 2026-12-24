@@ -92,6 +92,9 @@ pub struct Other {
     pub lv: i32,
     /// 樣子:翅膀和盔甲(wings::look)
     pub lk: u16,
+    /// 正在做什麼動作(gesture::code)、演到哪裡
+    pub act: u8,
+    pub gest: crate::gesture::Gest,
     /// 正在跟哪個住戶說話(房主讓他站著等)
     pub talk: Option<usize>,
     /// 他要看多遠(區塊):房主只送這個範圍
@@ -107,7 +110,7 @@ impl Other {
     }
 
     pub(crate) fn new(id: u32, name: &str, col: usize, p: [f32; 3]) -> Other {
-        Other { id, name: name.into(), col, p, a: 0.0, b: 0.0, to: p, ta: 0.0, tb: 0.0, amp: 0.0, t: 0.0, fly: false, dead: false, held: 0, left: 0, ht: 0.0, cr: false, j: -1, lv: 0, lk: 0, talk: None, view: crate::VIEW }
+        Other { id, name: name.into(), col, p, a: 0.0, b: 0.0, to: p, ta: 0.0, tb: 0.0, amp: 0.0, t: 0.0, fly: false, dead: false, held: 0, left: 0, ht: 0.0, cr: false, j: -1, lv: 0, lk: 0, act: 0, gest: default(), talk: None, view: crate::VIEW }
     }
 }
 
@@ -962,7 +965,7 @@ pub fn run(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, wip
 fn me_row(g: &Game, inv: &Inv, me: &Me) -> Value {
     let p = me.body.pos;
     json!([1, r2(p[0]), r2(p[1]), r2(p[2]), r2(me.yaw + std::f32::consts::PI), r2(me.pitch), me.body.flying as u8, g.health.dead as u8,
-           inv.held(), (g.health.hurt_t > 0.0) as u8, inv.creative as u8, g.rpg.job.map_or(-1, |j| j as i64), g.rpg.lv, crate::wings::look(&g.worn), inv.left(&g.worn)])
+           inv.held(), (g.health.hurt_t > 0.0) as u8, inv.creative as u8, g.rpg.job.map_or(-1, |j| j as i64), g.rpg.lv, crate::wings::look(&g.worn), inv.left(&g.worn), crate::gesture::code(inv, &g.rpg)])
 }
 
 /// 跟上次傳出去的比:每塊改了的格子([x, y, z, 方塊, …]),順便更新影子;客人改過的(touched)一定送
@@ -1398,7 +1401,7 @@ fn entities(net: &Net, g: &Game, l: &Link, at: [f32; 3], me_row: &Value) -> Valu
         }).collect();
     let mut pl = vec![me_row.clone()];
     for q in net.players.iter().filter(|q| q.id != l.id) {
-        pl.push(json!([q.id, r2(q.p[0]), r2(q.p[1]), r2(q.p[2]), r2(q.a), r2(q.b), q.fly as u8, q.dead as u8, q.held, (q.ht > 0.0) as u8, q.cr as u8, q.j, q.lv, q.lk, q.left]));
+        pl.push(json!([q.id, r2(q.p[0]), r2(q.p[1]), r2(q.p[2]), r2(q.a), r2(q.b), q.fly as u8, q.dead as u8, q.held, (q.ht > 0.0) as u8, q.cr as u8, q.j, q.lv, q.lk, q.left, q.act]));
     }
     // 村子裡的住戶:[編號, x, y, z, 面向, 坐著]
     let fo: Vec<Value> = g.folks.list.iter().filter(|d| near(d.p[0], d.p[2])).map(|d| json!([d.id, r2(d.p[0]), r2(d.p[1]), r2(d.p[2]), r2(d.a), d.sit as u8])).collect();
@@ -1498,6 +1501,7 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             q.lv = int(&m["l"]) as i32;
             q.lk = int(&m["lk"]).clamp(0, u16::MAX as i64) as u16;
             q.left = int(&m["lh"]).clamp(0, u16::MAX as i64) as Id;
+            q.act = crate::gesture::known(int(&m["ac"]));
             q.talk = usize::try_from(int(&m["tk"]) - 1).ok();
             // 調近的少送一點;沒說的(舊版)、調遠的都照預設
             if m["vd"].is_i64() {
@@ -1894,7 +1898,7 @@ fn guest_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, 
         let p = me.body.pos;
         send(h, &json!({"t": "me", "x": r2(p[0]), "y": r2(p[1]), "z": r2(p[2]), "a": r2(me.yaw + std::f32::consts::PI), "b": r2(me.pitch),
                         "f": me.body.flying as u8, "d": g.health.dead as u8, "h": inv.held(), "cr": inv.creative as u8, "hu": (g.health.hurt_t > 0.0) as u8,
-                        "j": g.rpg.job.map_or(-1, |j| j as i64), "l": g.rpg.lv, "lk": crate::wings::look(&g.worn), "lh": inv.left(&g.worn),
+                        "j": g.rpg.job.map_or(-1, |j| j as i64), "l": g.rpg.lv, "lk": crate::wings::look(&g.worn), "lh": inv.left(&g.worn), "ac": crate::gesture::code(inv, &g.rpg),
                         "tk": inv.dweller().map_or(0, |i| i + 1), "vd": g.view.range(net)}), true);
     }
     // 自己打到的怪物(房主算血)
@@ -2549,6 +2553,7 @@ fn ent(net: &mut Net, g: &mut Game, m: &Value) {
         q.lv = int(&r[12]) as i32;
         q.lk = r.get(13).map_or(0, |v| int(v).clamp(0, u16::MAX as i64) as u16);
         q.left = r.get(14).map_or(0, |v| int(v).clamp(0, u16::MAX as i64) as Id);
+        q.act = r.get(15).map_or(0, |v| crate::gesture::known(int(v)));
     }
 }
 
@@ -2687,6 +2692,7 @@ fn smooth(net: &mut Net, g: &mut Game, dt: f32) {
         q.amp += ((if mv > dt * 0.6 && !q.fly { 1.0 } else { 0.0 }) - q.amp) * (dt * 8.0).min(1.0);
         q.t = (q.t + mv * 4.5) % 6283.185;
         q.ht = (q.ht - dt).max(0.0);
+        q.gest.step(q.act, dt);
     }
     // 別人叫出來的動物(房主、客人都有)
     if !net.ally_to.is_empty() {

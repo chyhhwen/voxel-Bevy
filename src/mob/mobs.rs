@@ -1568,9 +1568,8 @@ impl<'a> Herd<'a> {
         }
     }
 
-    /// 衝鋒:從 (x0, z0) 衝到 (x1, z1),路上的都打
-    #[allow(clippy::too_many_arguments)]
-    pub fn charge(&mut self, x0: f32, z0: f32, x1: f32, z1: f32, y: f32, d: i32, out: &mut Out) {
+    /// 衝鋒的一小步:從 (x0, z0) 到 (x1, z1),碰到的都打,hit 記住打過的
+    pub fn charge(&mut self, [x0, z0]: [f32; 2], [x1, z1]: [f32; 2], y: f32, d: i32, hit: &mut Vec<u32>, out: &mut Out) {
         let (dx, dz) = (x1 - x0, z1 - z0);
         let l2 = (dx * dx + dz * dz).max(1e-6);
         let mut i = self.list.len();
@@ -1579,7 +1578,8 @@ impl<'a> Herd<'a> {
             let m = &self.list[i];
             let t = (((m.x - x0) * dx + (m.z - z0) * dz) / l2).clamp(0.0, 1.0);
             let dist = (m.x - (x0 + dx * t)).hypot(m.z - (z0 + dz * t));
-            if dist <= 0.9 + 0.45 * m.kind().sx && (m.y - y).abs() <= 2.2 {
+            if dist <= 0.9 + 0.45 * m.kind().sx && (m.y - y).abs() <= 2.2 && !hit.contains(&m.id) {
+                hit.push(m.id);
                 self.hurt(i, d, x0, z0, out);
             }
         }

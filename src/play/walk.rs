@@ -195,7 +195,10 @@ pub(crate) fn movement(
         for step in 0..steps {
             let Me { body, .. } = &mut *me;
             let creative = inv.creative;
-            let fell = physics::step(world, body, h, a, -mu, mv, speed, lift);
+            if health.dead {
+                rpg.dash = None;
+            }
+            let fell = if rpg.run_dash(world, body, &mut herd, h, &mut out) { 0 } else { physics::step(world, body, h, a, -mu, mv, speed, lift) };
             health.hurt(fell, None, body, creative);
             health.lava(world, body, h, creative);
             let strikes = if step == 0 { &strikes[..] } else { &[] };

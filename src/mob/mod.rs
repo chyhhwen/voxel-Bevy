@@ -3,6 +3,7 @@
 
 pub mod folk;
 pub mod folkview;
+pub mod gesture;
 pub mod mobs;
 pub mod mobview;
 pub mod people;

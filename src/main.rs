@@ -24,7 +24,7 @@ use audio::{sfx, sound};
 use dev::demo;
 use gui::{atlas, bind, bossbar, farmui, hud, minimap, netui, petui, talkui, theme, title, typein, ui, view};
 use item::{drops, dropview, gear, items, market, tools, wings};
-use mob::{folk, folkview, mobs, mobview, people, pets};
+use mob::{folk, folkview, gesture, mobs, mobview, people, pets};
 use net::{mp, rtc};
 use place::{arena, build, decor, dungeon, marks, rebuild, shrine, sites, square, style, treasure};
 use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
@@ -522,6 +522,7 @@ fn play() -> AppExit {
         .add_systems(PostUpdate, typein::ime_spot.after(bevy::ui::UiSystems::Layout))
         .init_resource::<HandLamps>()
         .init_resource::<fish::Fishing>()
+        .init_resource::<gesture::Props>()
         .add_systems(PreUpdate, wings::cam_restore)
         .add_systems(PostUpdate, wings::cam_apply.before(bevy::transform::TransformSystems::Propagate))
         .add_systems(Startup, crash::note_gpu)
@@ -554,6 +555,7 @@ fn play() -> AppExit {
                     weather::update,
                     autosave,
                     netui::draw_players,
+                    gesture::draw,
                     netui::chat_hud,
                 )
                     .chain()
@@ -693,17 +695,19 @@ fn setup(
     let dir = save_dir();
     let pixels = textures::make();
     let mut icon_set = Icons::default();
-    for (id, ic) in icons::make(&pixels) {
+    let art = icons::make(&pixels);
+    for (&id, ic) in &art {
         let mut img = Image::new(
             Extent3d { width: ic.size, height: ic.size, depth_or_array_layers: 1 },
             TextureDimension::D2,
-            ic.rgba,
+            ic.rgba.clone(),
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::RENDER_WORLD,
         );
         img.sampler = ImageSampler::nearest();
         icon_set.img.insert(id, images.add(img));
     }
+    icon_set.px = art;
     for k in 0..theme::GLYPH_COUNT {
         let ic = theme::glyph(k);
         let mut img = Image::new(

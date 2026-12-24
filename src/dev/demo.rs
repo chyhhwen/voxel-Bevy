@@ -1027,6 +1027,29 @@ pub(crate) fn screenshot_and_quit(
                 o.lk = (k as u16 + 1) | (a << 4) | (a << 8) | (a << 12);
             }
         }
+        // acts:一排玩家各做一個動作。VOXEL_ACTS=動作(gesture::code):手上的東西,…
+        if want.split(',').any(|x| x == "acts") {
+            let v = std::env::var("VOXEL_ACTS").unwrap_or_else(|_| "1:110,2:100,4:165,5:0,6:0,7:0,16:120,20:0".into());
+            let list: Vec<(u8, Id)> = v.split(',').filter_map(|x| x.split_once(':')).filter_map(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).collect();
+            let (c, _, right, yaw) = *crowd.get_or_insert_with(|| {
+                let f = Vec3::new(-me.yaw.sin(), 0.0, -me.yaw.cos());
+                let p = Vec3::from_array(me.body.pos);
+                (Vec3::new(p.x, p.y.floor(), p.z) + f * 5.5, f, Vec3::new(me.yaw.cos(), 0.0, -me.yaw.sin()), me.yaw)
+            });
+            let at = |k: usize| c + right * (k as f32 - (list.len() as f32 - 1.0) / 2.0) * 1.5;
+            if g.player_q.is_empty() {
+                for k in 0..list.len() {
+                    commands.spawn((Transform::from_translation(at(k)), Visibility::Hidden, mp::Other::new(100 + k as u32, "", k, at(k).to_array())));
+                }
+            }
+            for (_, mut o) in g.player_q.iter_mut() {
+                let k = o.id.wrapping_sub(100) as usize;
+                let Some(&(a, held)) = list.get(k) else { continue };
+                o.steer(at(k).to_array(), yaw + 0.5, 0.0);
+                // 技能一秒多放一次
+                (o.act, o.held) = (if a >= crate::gesture::CAST0 && t % 1.3 > 0.45 { 0 } else { a }, held);
+            }
+        }
         if want.split(',').any(|x| x == "crowd") {
             let (c, fwd, right, yaw) = *crowd.get_or_insert_with(|| {
                 let f = Vec3::new(-me.yaw.sin(), 0.0, -me.yaw.cos());
