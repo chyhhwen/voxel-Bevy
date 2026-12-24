@@ -247,14 +247,21 @@ impl Act {
         let k = now().key(self);
         keys.just_pressed(k) || keys.just_pressed(twin(k))
     }
-    /// 現在的鍵叫什麼
+    /// 現在的鍵叫什麼(在用手把就是手把的按鈕)
     pub fn name(self) -> &'static str {
+        crate::pad::name(self).filter(|_| crate::pad::on()).unwrap_or(self.key())
+    }
+    /// 鍵盤上的鍵叫什麼
+    pub fn key(self) -> &'static str {
         key_name(now().key(self)).unwrap_or("?")
     }
 }
 
 /// 走路的四個鍵:「WASD」,鍵名不是一個字的中間空開
 pub fn walk_names() -> String {
+    if crate::pad::on() {
+        return "左搖桿".into();
+    }
     let v = [Act::Fwd, Act::Left, Act::Back, Act::Right].map(Act::name);
     v.join(if v.iter().all(|s| s.chars().count() == 1) { "" } else { " " })
 }
@@ -292,8 +299,8 @@ pub fn capture(mut keys: ResMut<ButtonInput<KeyCode>>, mut inv: ResMut<Inv>) {
             put(b);
             inv.key_wait = None;
             inv.key_msg = match other {
-                Some(o) => format!("「{}」改成 {},「{}」換成 {}", label(a), a.name(), label(o), o.name()),
-                None => format!("「{}」改成 {}", label(a), a.name()),
+                Some(o) => format!("「{}」改成 {},「{}」換成 {}", label(a), a.key(), label(o), o.key()),
+                None => format!("「{}」改成 {}", label(a), a.key()),
             };
         }
         Err(()) => inv.key_msg = "這個鍵不能用,換一個(Esc 取消)".into(),
@@ -335,11 +342,14 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, font: &UiFont) {
                 ))
                 .with_children(|r| {
                     text(r, font, n, 16.0, theme::INK);
-                    text(r, font, if on { "按一個鍵…" } else { a.name() }, 16.0, theme::INK);
+                    text(r, font, if on { "按一個鍵…" } else { a.key() }, 16.0, theme::INK);
                 });
             }
         });
         text(c, font, "左鍵 挖、打   右鍵 放、用、說話   1–6 或滾輪 換東西   Enter 聊天\n背包:拖曳搬東西,右鍵拖曳搬一半,拖到外面是丟掉", 15.0, theme::DIM);
+        if crate::pad::here() {
+            text(c, font, crate::pad::HELP, 15.0, theme::INK);
+        }
         c.spawn(Node { column_gap: px(12), ..default() }).with_children(|r| {
             btn(r, font, "回到設定", TalkHit::Menu, false);
             btn(r, font, "全部換回預設", TalkHit::KeysReset, false);

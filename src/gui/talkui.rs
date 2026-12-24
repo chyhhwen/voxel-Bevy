@@ -14,7 +14,7 @@ use crate::prog::{ACH, CATS, Ev};
 use crate::ui::{Hit, Inv, UiFont};
 use crate::theme;
 use crate::sfx::VOL_MAX;
-use crate::view::{Bar, FOV_STEP, SENS_STEP};
+use crate::view::{Bar, FOV_STEP, SENS_STEP, SIZE_STEP};
 use crate::village::{self, NPCS, Now};
 use crate::Game;
 
@@ -32,6 +32,10 @@ pub enum TalkHit {
     Vol(i8),
     /// 滑鼠靈敏度換成百分之幾
     Sens(i32),
+    /// 手把靈敏度
+    PadSens(i32),
+    /// 介面大小
+    Size(i32),
     /// 視野角度換成幾度
     Fov(i32),
     Dist(i32),
@@ -42,7 +46,8 @@ pub enum TalkHit {
     Key(Act),
     KeysReset,
     Tut,
-    Quit,
+    /// 回到主畫面
+    Home,
     /// 換成拖進來的網頁版世界 / 不換
     Import,
     NoImport,
@@ -332,13 +337,18 @@ pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
         }
         let v = g.sfx.vol_step();
         let vol = if v == 0 { "靜音".to_string() } else { format!("{}%", v * 100 / VOL_MAX) };
-        let (sens, fov, d) = (g.view.sens, g.view.fov, g.view.dist);
+        let (sens, stick, size, fov, d) = (g.view.sens, g.view.pad, g.view.size, g.view.fov, g.view.dist);
         for (name, b, less, more, now) in [
             ("音量", Bar::Vol, TalkHit::Vol(-1), TalkHit::Vol(1), vol),
+            ("介面大小", Bar::Size, TalkHit::Size(size - SIZE_STEP), TalkHit::Size(size + SIZE_STEP), format!("{size}%")),
             ("滑鼠靈敏度", Bar::Sens, TalkHit::Sens(sens - SENS_STEP), TalkHit::Sens(sens + SENS_STEP), format!("{sens}%")),
+            ("手把靈敏度", Bar::Pad, TalkHit::PadSens(stick - SENS_STEP), TalkHit::PadSens(stick + SENS_STEP), format!("{stick}%")),
             ("視野角度", Bar::Fov, TalkHit::Fov(fov - FOV_STEP), TalkHit::Fov(fov + FOV_STEP), format!("{fov}°")),
             ("看多遠", Bar::Dist, TalkHit::Dist(d - 1), TalkHit::Dist(d + 1), format!("{} 格", d * crate::world::CW)),
         ] {
+            if b == Bar::Pad && !crate::pad::here() {
+                continue;
+            }
             line(c, font, name, |r| {
                 btn(r, font, "−", less, false);
                 bar(r, b, g);
@@ -353,7 +363,7 @@ pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
             btn(r, font, "按鍵和操作", TalkHit::Keys, false);
             btn(r, font, "新手引導", TalkHit::Tut, false);
             r.spawn(Node { flex_grow: 1.0, ..default() });
-            btn(r, font, "存檔並離開", TalkHit::Quit, true);
+            btn(r, font, "回到主畫面", TalkHit::Home, true);
         });
     });
 }
@@ -413,6 +423,8 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
             g.sfx.save_vol();
         }
         TalkHit::Sens(s) => g.view.set_sens(s),
+        TalkHit::PadSens(s) => g.view.set_pad(s),
+        TalkHit::Size(s) => g.view.set_size(s),
         TalkHit::Fov(v) => g.view.set(v),
         TalkHit::Dist(d) => g.view.set_dist(d),
         TalkHit::Keys => inv.page = Page::Keys,
@@ -426,9 +438,7 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
             g.tut.on = Some(0);
             crate::ui::set_open(inv, cursor, false);
         }
-        TalkHit::Quit => {
-            exit.write(AppExit::Success);
-        }
+        TalkHit::Home => crate::savegame::home(inv, exit),
         TalkHit::Import => g.saves.import_go = g.saves.import.is_some(),
         TalkHit::NoImport => g.saves.import = None,
         TalkHit::Warp(p) => crate::shrine::go(p, inv, g, cursor),

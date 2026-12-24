@@ -2535,15 +2535,124 @@ fn boss_only_comes_out_at_its_altar() {
     assert_eq!(crate::arena::dir8(-1.0, 0.0), "西");
 }
 
-/// 介面跟著視窗放大、縮小:寬和高看比較小的那個;畫面上的點換得回來
+/// 手把:搖桿中間不算;十字鍵跳到那個方向最近的一格,那邊沒有就不動
+#[test]
+fn pad_sticks_and_steps() {
+    use crate::pad::{dead, next};
+    use bevy::math::{Rect, Vec2};
+    assert_eq!(dead(Vec2::new(0.15, 0.1)), Vec2::ZERO);
+    assert!((dead(Vec2::new(0.0, 1.0)) - Vec2::Y).length() < 1e-5 && (dead(Vec2::ONE).length() - 1.0).abs() < 1e-5);
+    let slow = dead(Vec2::new(0.6, 0.0));
+    assert!(slow.x > 0.3 && slow.x < 0.7, "推一半走一半 {slow}");
+    // 3×3 格,每格 50,右邊再一顆遠遠的
+    let mut all: Vec<Rect> = (0..9).map(|k| Rect::from_center_size(Vec2::new(100.0 + 58.0 * (k % 3) as f32, 100.0 + 58.0 * (k / 3) as f32), Vec2::splat(50.0))).collect();
+    all.push(Rect::from_center_size(Vec2::new(500.0, 120.0), Vec2::new(90.0, 38.0)));
+    let mid = all[4].center();
+    for (d, k) in [(Vec2::X, 5), (-Vec2::X, 3), (Vec2::Y, 7), (-Vec2::Y, 1)] {
+        assert_eq!(next(mid + Vec2::splat(9.0), d, &all), Some(all[k]), "{d}");
+    }
+    assert_eq!(next(all[2].center(), Vec2::X, &all), Some(all[9]));
+    assert_eq!(next(all[0].center(), -Vec2::X, &all), None);
+    // 設定頁:同一排的比較遠,也先跳過去,不會歪到上一排
+    let menu = [Rect::new(80.0, 40.0, 150.0, 78.0), Rect::new(190.0, 0.0, 228.0, 38.0), Rect::new(400.0, 40.0, 500.0, 78.0)];
+    assert_eq!(next(menu[0].center(), Vec2::X, &menu), Some(menu[2]));
+    assert_eq!(next(menu[2].center(), -Vec2::Y, &menu), Some(menu[1]));
+    // 市集:一列也按得到,裡面又有兩顆按鈕;從第一顆往右是第二顆
+    let row = [Rect::new(0.0, 0.0, 400.0, 40.0), Rect::new(300.0, 0.0, 345.0, 38.0), Rect::new(350.0, 0.0, 398.0, 38.0)];
+    assert_eq!(next(row[1].center(), Vec2::X, &row), Some(row[2]));
+    assert_eq!(next(row[2].center(), -Vec2::X, &row), Some(row[1]));
+}
+
+/// 手把翻成鍵盤滑鼠:遊戲中 A 是跳、RT 是左鍵、B 是技能;面板裡 A 是點一下、B 關掉;
+/// 按著時開了面板、或手把拔掉,按著的都放得開
+#[test]
+fn pad_buttons_become_keys_and_clicks() {
+    use crate::pad::{Pad, Ring, tick};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
+    use bevy::prelude::*;
+    use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+    use GamepadButton as B;
+    let mut w = World::new();
+    w.init_resource::<Time<Real>>();
+    w.init_resource::<ButtonInput<KeyCode>>();
+    w.init_resource::<ButtonInput<MouseButton>>();
+    w.init_resource::<AccumulatedMouseMotion>();
+    w.init_resource::<AccumulatedMouseScroll>();
+    w.init_resource::<Pad>();
+    w.insert_resource(crate::title::Stage::Play);
+    w.insert_resource(crate::mobs::Health::default());
+    w.insert_resource(crate::rpg::Rpg::default());
+    w.insert_resource(crate::view::View::default());
+    w.insert_resource(crate::ui::Inv::new(Bag::default(), 0));
+    w.spawn((Node::default(), Ring));
+    let win = w.spawn((Window { focused: true, ..default() }, CursorOptions { grab_mode: CursorGrabMode::Locked, ..default() }, PrimaryWindow)).id();
+    let pad = w.spawn(Gamepad::default()).id();
+    // 按一下(或放開)這些按鈕,跑一格,回傳(按著的鍵, 按著的滑鼠)
+    let go = |w: &mut World, press: &[B], release: &[B]| {
+        w.resource_mut::<ButtonInput<KeyCode>>().clear();
+        w.resource_mut::<ButtonInput<MouseButton>>().clear();
+        if let Some(mut g) = w.get_mut::<Gamepad>(pad) {
+            g.digital_mut().clear();
+            press.iter().for_each(|&b| g.digital_mut().press(b));
+            release.iter().for_each(|&b| g.digital_mut().release(b));
+        }
+        w.run_system_once(tick).unwrap();
+        let mut k: Vec<KeyCode> = w.resource::<ButtonInput<KeyCode>>().get_pressed().copied().collect();
+        k.sort();
+        (k, w.resource::<ButtonInput<MouseButton>>().get_pressed().copied().collect::<Vec<_>>())
+    };
+    let none = (vec![], vec![]);
+    assert_eq!(go(&mut w, &[], &[]), none);
+    assert!(w.resource::<Pad>().here && !w.resource::<Pad>().on);
+    assert_eq!(go(&mut w, &[B::South, B::RightTrigger2], &[]), (vec![KeyCode::Space], vec![MouseButton::Left]));
+    assert!(w.resource::<Pad>().on, "換成手把的按鈕名字");
+    assert_eq!(go(&mut w, &[B::East], &[B::South]), (vec![KeyCode::KeyV], vec![MouseButton::Left]));
+    // 按著 RT 開了面板:放開時一樣放得開
+    w.resource_mut::<crate::ui::Inv>().open = true;
+    assert_eq!(go(&mut w, &[], &[B::RightTrigger2, B::East]), none);
+    assert_eq!(go(&mut w, &[B::South], &[]), (vec![], vec![MouseButton::Left]));
+    assert_eq!(go(&mut w, &[B::East], &[B::South]), (vec![KeyCode::Escape], vec![]));
+    assert_eq!(go(&mut w, &[], &[B::East]), none);
+    // 換頁
+    go(&mut w, &[B::RightTrigger], &[]);
+    assert_eq!(w.resource::<crate::ui::Inv>().page, crate::jobs::Page::Craft);
+    // 被擊倒:A 是重生
+    w.resource_mut::<crate::ui::Inv>().open = false;
+    w.resource_mut::<crate::mobs::Health>().dead = true;
+    assert_eq!(go(&mut w, &[B::South], &[]).0, vec![KeyCode::Enter]);
+    w.resource_mut::<crate::mobs::Health>().dead = false;
+    // 切到別的視窗、拔掉手把:都放開
+    w.get_mut::<Window>(win).unwrap().focused = false;
+    assert_eq!(go(&mut w, &[], &[]), none);
+    w.get_mut::<Window>(win).unwrap().focused = true;
+    go(&mut w, &[], &[B::South, B::RightTrigger]);
+    go(&mut w, &[B::West], &[]);
+    w.despawn(pad);
+    assert_eq!(go(&mut w, &[], &[]), none);
+    assert!(!w.resource::<Pad>().here && !w.resource::<Pad>().on);
+    // 插著手把也能用鍵盤:換回鍵盤的名字,按著的鍵不會被放開
+    w.spawn(Gamepad::default());
+    w.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyW);
+    w.resource_mut::<Pad>().on = true;
+    w.run_system_once(tick).unwrap();
+    assert!(w.resource::<Pad>().here && !w.resource::<Pad>().on && w.resource::<ButtonInput<KeyCode>>().pressed(KeyCode::KeyW));
+    // 按鍵改過:手把跟著動作走,不是跟著鍵
+    assert_eq!(crate::pad::name(crate::bind::Act::Skill1), Some("X"));
+}
+
+/// 介面跟著視窗放大、縮小:寬和高看比較小的那個;再乘上自己調的大小,但打開的面板一定放得下
 #[test]
 fn the_interface_grows_with_the_window() {
-    use crate::theme::{on_ui, scale};
+    use crate::theme::{scale, sized};
     use bevy::math::Vec2;
     for (w, h, want) in [(1280.0, 720.0, 1.0), (1024.0, 640.0, 0.8), (400.0, 300.0, 0.6), (1920.0, 1080.0, 1.5), (2560.0, 1080.0, 1.5), (2560.0, 1440.0, 2.0), (3840.0, 2160.0, 3.0), (1366.0, 768.0, 1.05)] {
         assert_eq!(scale(Vec2::new(w, h)), want, "{w}×{h}");
     }
-    assert_eq!(on_ui(Vec2::new(960.0, 540.0), Some(Vec2::new(1920.0, 1080.0))), Vec2::new(640.0, 360.0));
+    let (hd, none) = (Vec2::new(1920.0, 1080.0), Vec2::ZERO);
+    for (size, need, want) in [(100, none, 1.5), (120, none, 1.8), (70, none, 1.05), (150, none, 2.25), (150, Vec2::new(700.0, 588.0), 1.8), (150, Vec2::new(1268.0, 400.0), 1.5), (70, Vec2::new(700.0, 588.0), 1.05), (150, Vec2::new(900.0, 900.0), 1.5)] {
+        assert_eq!(sized(hd, size, need), want, "{size}% {need}");
+    }
 }
 
 /// 視野角度:存了再讀一樣;超出範圍、壞掉的檔也不會壞;改了相機馬上跟著變
@@ -2573,7 +2682,16 @@ fn fov_saves_and_reaches_the_camera() {
     for (set, want) in [(60, 60), (999, view::SENS_MAX), (0, view::SENS_MIN), (75, 60)] {
         v.set_sens(set);
         save::flush();
-        assert_eq!((v.sens, View::load(&dir).sens), (want, want));
+        v.set_pad(set);
+        save::flush();
+        assert_eq!((v.sens, View::load(&dir).sens, View::load(&dir).pad), (want, want, want));
+    }
+    // 介面大小
+    assert_eq!(View::load(&dir).size, 100);
+    for (set, want) in [(120, 120), (999, view::SIZE_MAX), (0, view::SIZE_MIN), (95, 90)] {
+        v.set_size(set);
+        save::flush();
+        assert_eq!((v.size, View::load(&dir).size), (want, want));
     }
     std::fs::remove_dir_all(&dir).unwrap();
 

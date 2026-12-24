@@ -454,7 +454,7 @@ pub fn draw_players(
             *vis = Visibility::Hidden;
             continue;
         };
-        let sp = crate::theme::on_ui(sp, camera.logical_viewport_size());
+        let sp = crate::theme::on_ui(sp);
         let s = if q.j >= 0 && q.lv > 0 { format!("{} · Lv {}", q.name, q.lv) } else { q.name.clone() };
         if txt.0 != s {
             txt.0 = s;

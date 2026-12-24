@@ -22,7 +22,7 @@ mod voxel;
 use art::{cropart, icons, skills, textures};
 use audio::{sfx, sound};
 use dev::demo;
-use gui::{atlas, bind, bossbar, farmui, hud, minimap, netui, petui, talkui, theme, title, typein, ui, view};
+use gui::{atlas, bind, bossbar, farmui, hud, minimap, netui, pad, petui, talkui, theme, title, typein, ui, view};
 use item::{drops, dropview, gear, items, market, tools, wings};
 use mob::{folk, folkview, gesture, mobs, mobview, moves, people, pets};
 use net::{mp, rtc};
@@ -435,7 +435,7 @@ enum Hud {
 }
 #[derive(Component)]
 struct HudAim;
-/// 準心下面那一條:對著的東西、按鍵、會做什麼(外框 / 三段字)
+/// 準心下面那一條:對著的東西、按鍵、會做什麼(外框 / 東西、做什麼、按鍵三段字)
 #[derive(Component)]
 struct HudPill;
 #[derive(Component)]
@@ -476,8 +476,8 @@ fn play() -> AppExit {
     if let Err(e) = use_data_dir() {
         start_msg(e);
     }
-    // 自己重開的(離開朋友的世界、換世界):等前一個收拾完
-    let again = ["VOXEL_NET_MSG", "VOXEL_IMPORTED"].iter().any(|k| std::env::var_os(k).is_some());
+    // 自己重開的(離開朋友的世界、換世界、回到主畫面):等前一個收拾完
+    let again = ["VOXEL_NET_MSG", "VOXEL_IMPORTED", "VOXEL_HOME"].iter().any(|k| std::env::var_os(k).is_some());
     let Ok(_lock) = savegame::lock_saves(std::path::Path::new("saves"), std::time::Duration::from_secs(if again { 15 } else { 3 })) else {
         crash::tell("VOXEL 已經開著了。\n\n同一份存檔一次只能開一個,不然兩邊會互相蓋掉。請先關掉原本那個。");
         return AppExit::Success;
@@ -516,7 +516,7 @@ fn play() -> AppExit {
         .add_systems(PostUpdate, ui::pills.before(bevy::ui::UiSystems::Layout))
         .insert_resource(AutoSave(Timer::from_seconds(5.0, TimerMode::Repeating)))
         .insert_resource(Stage::first())
-        .add_plugins((sfx::plugin, view::plugin, bind::plugin, savegame::plugin))
+        .add_plugins((sfx::plugin, view::plugin, bind::plugin, pad::plugin, savegame::plugin))
         .init_resource::<people::People>()
         .init_resource::<folk::Folks>()
         .init_resource::<folkview::Looks>()
@@ -891,7 +891,7 @@ fn setup(
                 p.spawn((Text::new(""), tf(18.0), HudAct(0)));
                 p.spawn((Node { padding: UiRect::axes(px(8), px(1)), border_radius: BorderRadius::all(px(5)), ..default() }, BackgroundColor(Color::WHITE)))
                     .with_children(|k| {
-                        k.spawn((Text::new("右鍵"), tf(15.0), TextColor(theme::INK)));
+                        k.spawn((Text::new("右鍵"), tf(15.0), TextColor(theme::INK), HudAct(2)));
                     });
                 p.spawn((Text::new(""), tf(18.0), HudAct(1)));
             });
@@ -954,7 +954,7 @@ fn setup(
                     RespawnButton,
                 ))
                 .with_children(|b| {
-                    b.spawn((Text::new("重生(R)"), tf(16.0)));
+                    b.spawn((Text::new("重生"), tf(16.0)));
                 });
             });
         });

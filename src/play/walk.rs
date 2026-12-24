@@ -16,6 +16,7 @@ pub(crate) fn movement(
     mut inv: ResMut<Inv>,
     me: Single<(&mut Me, &mut Transform)>,
     precip: Res<weather::Precip>,
+    pad: Option<Res<pad::Pad>>,
 ) {
     let (mut me, mut tf) = me.into_inner();
     let dt = time.delta_secs().min(0.1);
@@ -36,6 +37,10 @@ pub(crate) fn movement(
             if Act::Left.down(&keys) {
                 mu -= 1.0;
             }
+        }
+        // 手把的搖桿:推多少走多快
+        if let Some(p) = pad.as_ref().filter(|p| p.mv != Vec2::ZERO && !dead) {
+            (mu, mv) = (p.mv.x, p.mv.y);
         }
         let l: f32 = (mu * mu + mv * mv) as f32;
         if l > 1.0 {

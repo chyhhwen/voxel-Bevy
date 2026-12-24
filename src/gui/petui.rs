@@ -336,7 +336,7 @@ pub fn name_tags(
             continue;
         }
         let Ok(sp) = camera.world_to_viewport(ctf, top) else { continue };
-        let sp = crate::theme::on_ui(sp, camera.logical_viewport_size());
+        let sp = crate::theme::on_ui(sp);
         // Boss 頭上的名字跑到畫面最上面時,不要壓在上方的 Boss 血條上(血條已經寫了名字)
         if c == BOSS_TAG && sp.y < crate::bossbar::TOP_H {
             continue;

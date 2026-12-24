@@ -7,6 +7,7 @@ pub mod farmui;
 pub mod hud;
 pub mod minimap;
 pub mod netui;
+pub mod pad;
 pub mod petui;
 pub mod talkui;
 pub mod theme;

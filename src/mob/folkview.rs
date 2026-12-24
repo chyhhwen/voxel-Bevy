@@ -547,7 +547,7 @@ pub fn draw(
         let top = Vec3::new(d.p[0], d.p[1] + 2.08 * q.size + 0.05, d.p[2]);
         let far = top.distance(eye);
         let hide = inv.open || *stage != Stage::Play || far > 12.0 || crate::mobs::line_blocked(&world, eye.to_array(), top.to_array());
-        let sp = if hide { None } else { camera.world_to_viewport(ctf, top).ok().map(|p| crate::theme::on_ui(p, camera.logical_viewport_size())) };
+        let sp = if hide { None } else { camera.world_to_viewport(ctf, top).ok().map(|p| crate::theme::on_ui(p)) };
         let Some(sp) = sp else {
             *vis = Visibility::Hidden;
             continue;

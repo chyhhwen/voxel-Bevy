@@ -312,6 +312,18 @@ pub(crate) fn net_leave(g: &mut Game, inv: &Inv, why: &str, exit: &mut MessageWr
     exit.write(AppExit::Success);
 }
 
+/// 回到主畫面:重開遊戲,從主畫面開始。存檔和跟朋友說再見跟平常關遊戲一樣(save_on_exit),新開的那個等這邊收拾完
+pub(crate) fn home(inv: &mut Inv, exit: &mut MessageWriter<AppExit>) {
+    let mut c = std::process::Command::new(std::env::current_exe().unwrap_or_default());
+    for k in ["VOXEL_NET_MSG", "VOXEL_IMPORTED", "VOXEL_DROP", "VOXEL_NET_TEST", "VOXEL_NEW"] {
+        c.env_remove(k);
+    }
+    match c.env("VOXEL_HOME", "1").spawn() {
+        Ok(_) => _ = exit.write(AppExit::Success),
+        Err(e) => inv.toast(format!("回不了主畫面:{e}")),
+    }
+}
+
 /// 用做好的世界 tmp 換掉 dir,原本的改名留著。回傳留在哪
 pub(crate) fn swap_in(tmp: &std::path::Path, dir: &std::path::Path) -> std::io::Result<Option<PathBuf>> {
     let old = put_away(dir)?;

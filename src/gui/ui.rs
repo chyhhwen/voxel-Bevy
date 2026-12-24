@@ -858,7 +858,7 @@ fn info_pane(p: &mut ChildSpawnerCommands, inv: &Inv, worn: &gear::Worn, season:
                 // 職業道具的效果上面寫過了,這裡只寫怎麼拿到
                 let how = crate::tools::of(s.id).map_or_else(|| items::how(s.id), |(j, t)| crate::tools::source(j, t));
                 if !how.is_empty() {
-                    c.spawn((Text::new(how), font.tf(14.0), TextColor(theme::DIM), Node { max_width: px(290), ..default() }));
+                    c.spawn((Text::new(crate::pad::say(&how)), font.tf(14.0), TextColor(theme::DIM), Node { max_width: px(290), ..default() }));
                 }
                 let sell = crate::market::sell_price(s.id, s.g, season);
                 if sell > 0 {
@@ -972,7 +972,7 @@ fn draw_panel(
     commands.entity(root).despawn_children();
     let src = inv.press.as_ref().filter(|p| p.moved).map(|p| (p.area, p.k));
     commands.entity(root).with_children(|r| {
-        r.spawn(Node { column_gap: px(14), align_items: AlignItems::FlexStart, ..default() }).with_children(|row| {
+        r.spawn(Node { column_gap: px(14), align_items: AlignItems::FlexStart, flex_shrink: 0.0, ..default() }).with_children(|row| {
         row.spawn((
             Node {
                 flex_direction: FlexDirection::Column,
@@ -1833,7 +1833,7 @@ pub fn draw(
     inv.held_t -= dt;
     let line = if inv.held_t > 0.0 && h != 0 && !inv.open {
         let how = items::how(h);
-        if how.is_empty() { items::name(h).to_string() } else { format!("{}\n{}", items::name(h), how) }
+        if how.is_empty() { items::name(h).to_string() } else { crate::pad::say(&format!("{}\n{}", items::name(h), how)) }
     } else {
         String::new()
     };
@@ -1843,7 +1843,7 @@ pub fn draw(
 
     // 提示和通知
     inv.hint_t -= dt;
-    let hs = if inv.hint_t > 0.0 { inv.hint.clone() } else { String::new() };
+    let hs = if inv.hint_t > 0.0 { crate::pad::say(&inv.hint) } else { String::new() };
     if hint.0 != hs {
         hint.0 = hs;
     }
@@ -1851,7 +1851,7 @@ pub fn draw(
         t.1 -= dt;
     }
     inv.toasts.retain(|t| t.1 > 0.0);
-    let ts = inv.toasts.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join("\n");
+    let ts = crate::pad::say(&inv.toasts.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join("\n"));
     if toast.0 != ts {
         toast.0 = ts;
     }
@@ -1866,7 +1866,7 @@ pub fn draw(
     };
     match (gid, window.cursor_position()) {
         (id, Some(c)) if id != 0 => {
-            let c = theme::on_ui(c, Some(window.size()));
+            let c = theme::on_ui(c);
             **gim = icon(&icons, id);
             gnode.left = px(c.x - 20.0);
             gnode.top = px(c.y - 20.0);

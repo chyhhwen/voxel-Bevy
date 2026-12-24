@@ -22,9 +22,9 @@ pub(crate) fn prog_ctx(g: &Game) -> prog::Ctx {
 fn tut_text(k: usize) -> String {
     match k {
         0 => format!("用 {} 移動", bind::walk_names()),
-        1 => "移動滑鼠看四周".into(),
+        1 => if pad::on() { "推右搖桿看四周" } else { "移動滑鼠看四周" }.into(),
         2 => "按住左鍵,挖掉一個方塊".into(),
-        3 => "按 1 拿泥土,右鍵放到地上".into(),
+        3 => "拿第 1 格的泥土,右鍵放到地上".into(),
         4 => format!("按 {} 打開背包", bind::Act::Bag.name()),
         _ => "拿鋤頭右鍵翻土,再拿種子右鍵種下".into(),
     }
@@ -78,7 +78,7 @@ pub(crate) fn tut_line(t: &Tut) -> Option<(String, String)> {
         return Some((format!("新手引導 ({n}/6)"), "✓ 做得好!".to_string()));
     }
     let k = (0..6).find(|k| v >> k & 1 == 0)?;
-    Some((format!("新手引導 ({}/6)", n + 1), tut_text(k)))
+    Some((format!("新手引導 ({}/6)", n + 1), pad::say(&tut_text(k))))
 }
 
 /// 成就和任務:把這一格發生的事算進去;每 2 秒看地區、地城寶箱房、穿的裝備,看有沒有新成就

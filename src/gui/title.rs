@@ -5,7 +5,7 @@
 
 use crate::*;
 
-/// 現在在哪。只會往後走,進去了就不會回來(離開遊戲再開一次才會)
+/// 現在在哪。只會往後走,進去了就不會回來(「回到主畫面」是重開遊戲)
 #[derive(Resource, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Stage {
     Title,

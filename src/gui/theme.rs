@@ -2,6 +2,8 @@
 //! 面板裡的顏色都從這裡拿;站在雪地、沙地這種很亮的地方,面板和背景會稍微變灰,字才看得清楚。
 //! 準心、快捷欄、血量這些疊在世界上的字不在面板裡,還是原本的深色樣子。
 
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
 use bevy::prelude::*;
 
 /// 主要的字
@@ -39,15 +41,36 @@ pub fn scale(win: Vec2) -> f32 {
     // 一段一段的(每段 5%),拖視窗的邊時字不會每一格都重畫
     ((win / BASE).min_element() * 20.0).floor().clamp(12.0, 80.0) / 20.0
 }
-pub fn fit(window: Single<&Window, With<bevy::window::PrimaryWindow>>, mut ui: ResMut<UiScale>) {
-    let k = scale(window.size());
+static NOW: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0
+/// 照視窗的大小乘上設定頁的「介面大小」。調得比較大、打開的面板放不下時,那一頁縮到剛好放得下。
+/// 按著滑鼠時先不變:正在拖「介面大小」那條,條自己不能跑掉
+pub fn fit(
+    window: Single<&Window, With<bevy::window::PrimaryWindow>>,
+    (view, inv, mouse): (Res<crate::view::View>, Res<crate::ui::Inv>, Res<ButtonInput<MouseButton>>),
+    root: Query<&Children, With<crate::ui::PanelRoot>>,
+    nodes: Query<&ComputedNode>,
+    mut ui: ResMut<UiScale>,
+) {
+    if inv.open && mouse.pressed(MouseButton::Left) {
+        return;
+    }
+    let win = window.size();
+    let need = root.iter().flatten().filter(|_| inv.open).find_map(|&e| nodes.get(e).ok()).map_or(Vec2::ZERO, |n| n.size * n.inverse_scale_factor);
+    let k = sized(win, view.size, need);
     if ui.0 != k {
         ui.0 = k;
     }
+    NOW.store(k.to_bits(), Relaxed);
+}
+/// size:設定頁的百分比;need:打開的面板多大(沒開是 0)
+pub fn sized(win: Vec2, size: i32, need: Vec2) -> f32 {
+    let base = scale(win);
+    let most = if need.min_element() > 0.0 { (win / (need + 12.0)).min_element().max(base) } else { f32::MAX };
+    ((base * size as f32 / 100.0).min(most) * 20.0 + 0.001).floor().max(10.0) / 20.0
 }
 /// 畫面上的一點(world_to_viewport、滑鼠)換成介面的座標
-pub fn on_ui(at: Vec2, win: Option<Vec2>) -> Vec2 {
-    at / scale(win.unwrap_or(BASE))
+pub fn on_ui(at: Vec2) -> Vec2 {
+    at / f32::from_bits(NOW.load(Relaxed))
 }
 
 /// 面板的底:一般是很白的半透明,越亮的地方越灰(bright 0..1)
