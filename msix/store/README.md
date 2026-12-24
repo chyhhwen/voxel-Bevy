@@ -96,7 +96,7 @@ Last updated: December 20, 2026
 
 ## 6. Store listings(繁體中文)
 
-Description、What's new、Product features 每次都要重新貼,舊的整個刪掉再貼。1.5.0 那次 Product features 沒有換乾淨:商店上還寫著 33 道料理,地城和村子列了兩次,少了釣魚、地底和百鬼夜行。
+Description、What's new、Product features 每次都要重新貼,舊的整個刪掉再貼。2026-12-24 看線上那一頁,Description 是新的,Product features 還是舊的 15 條:寫著 33 道料理,地城列了兩次,少了釣魚、地底、祭典、百鬼夜行和手把。
 
 **Description**
 
@@ -211,6 +211,8 @@ Description、What's new、Product features 每次都要重新貼,舊的整個�
 | `07-volcano.png` | 飛到遠方的火山 |
 | `08-bag.png` | 穿上的盔甲、翅膀和左手的燈籠,會出現在角色身上 |
 
+8 張都是 2026-12-24 用 1.6.1 的程式重拍的,1920×1080。人物、怪物和動物先擺好位置再拍,畫面就是遊戲裡的樣子。
+
 **Store logos**
 
 | 欄位 | 檔案 |
@@ -231,7 +233,7 @@ Description、What's new、Product features 每次都要重新貼,舊的整個�
 2. 同一格再傳縮圖,按鉛筆貼上標題。
 3. 往下找 Windows 10 or Windows 11 and Xbox image,傳 Super hero art。這張一定要放,不然預告片不會出現在商店頁最上面。
 
-2026-12-24 看線上那一頁,預告片和 Super hero art 都還沒有放。
+2026-12-24 晚上看線上那一頁,預告片、縮圖和 Super hero art 都在了。之後送審不用重傳,換了影片才要。
 
 影片太大,不在 git 裡,只在做它的那台電腦上。`voxel-trailer-adventure.mp4` 是原檔;`-store` 是同一支,照[商店的規格](https://learn.microsoft.com/windows/apps/publish/publish-your-app/msix/screenshots-and-images)轉的(50 Mbps、每半秒一個關鍵格、聲音 384 kbps)。縮圖和大圖都是影片裡的一格,大圖不能有字。
 
