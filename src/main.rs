@@ -26,7 +26,7 @@ use gui::{atlas, bind, bossbar, farmui, hud, minimap, netui, petui, talkui, them
 use item::{drops, dropview, gear, items, market, tools, wings};
 use mob::{folk, folkview, mobs, mobview, people, pets};
 use net::{mp, rtc};
-use place::{arena, build, decor, dungeon, marks, shrine, sites, square, treasure};
+use place::{arena, build, decor, dungeon, marks, shrine, sites, square, style, treasure};
 use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
 use sky::{daynight, festival, parade, weather};
 use storage::{crash, save, savegame, websave};

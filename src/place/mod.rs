@@ -8,4 +8,5 @@ pub mod marks;
 pub mod shrine;
 pub mod sites;
 pub mod square;
+pub mod style;
 pub mod treasure;

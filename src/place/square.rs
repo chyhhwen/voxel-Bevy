@@ -4,6 +4,7 @@
 
 use crate::block::*;
 use crate::build::{self, GARDEN, HALL, HOUSE, Lot, STALL, TOWER};
+use crate::style::{Plot, Tree};
 use crate::terrain::WATER_LVL;
 use crate::world::{CH, World};
 
@@ -44,6 +45,29 @@ impl Square {
     }
 }
 
+/// 準心指著的鎮村之寶(4.5 格內,比方塊近;指著它的台子也算):第幾個廣場
+pub fn gem_at(l: &[Square], eye: [f32; 3], look: [f32; 3], block: f32) -> Option<Square> {
+    l.iter()
+        .find(|q| {
+            let [x, z] = q.at(DAIS[0], DAIS[1]);
+            let (x, y, z) = (x as f32 + 0.5, q.y as f32, z as f32 + 0.5);
+            (x - eye[0]).hypot(z - eye[2]) < 7.0 && crate::pets::ray_box(eye, look, [x - 1.5, y, z - 1.5], [x + 1.5, y + 4.0, z + 1.5]) < 4.5f32.min(block + 0.6)
+        })
+        .copied()
+}
+/// 這一格是不是鎮村之寶的台子(挖不掉)
+pub fn dais(l: &[Square], c: [i32; 3]) -> bool {
+    l.iter().any(|q| {
+        let [x, z] = q.local(c[0], c[2]);
+        c[1] == q.y && (x - DAIS[0]).abs() <= 1 && (z - DAIS[1]).abs() <= 1
+    })
+}
+
+/// 腳在這一格 = 踩在寶物的台子上(村民不會站上去)
+pub fn on_dais(l: &[Square], c: [i32; 3]) -> bool {
+    dais(l, [c[0], c[1] - 1, c[2]])
+}
+
 /// squares.txt:一行一個「第幾個村子 x y z 大門朝哪」
 pub fn to_text(l: &[Square]) -> String {
     l.iter().map(|s| format!("{} {} {} {} {}\n", s.k, s.x, s.y, s.z, s.r)).collect()
@@ -81,25 +105,32 @@ const LAMPS: [[i32; 2]; 19] = [
     [-10, -14], [9, -15], [15, 12], [-16, 12],
 ];
 /// 樹:村子座標和高度
-const TREES: [[i32; 3]; 9] = [[-10, 8, 5], [-9, -11, 4], [9, -11, 5], [-20, 9, 5], [19, 9, 4], [-7, 28, 5], [7, 28, 5], [-21, -10, 4], [22, -11, 5]];
+pub const TREES: [[i32; 3]; 9] = [[-10, 8, 5], [-9, -11, 4], [9, -11, 5], [-20, 9, 5], [19, 9, 4], [-7, 28, 5], [7, 28, 5], [-21, -10, 4], [22, -11, 5]];
 /// 水井中間
 const WELL: [i32; 2] = [11, 8];
-/// 田:村子座標 x0, z0, x1, z1
+/// 塔後面那塊地(style::Plot):村子座標 x0, z0, x1, z1
 const FIELD: [i32; 4] = [10, -26, 20, -16];
+/// 那塊地的中間
+pub const MIDDLE: [i32; 2] = [15, -21];
 
 /// 每一欄的地面高度(樹和雜草看穿)和那格是不是水
 fn ground(w: &World, x: i32, z: i32) -> (i32, bool) {
     let mut y = CH - 1;
-    while y > 0 && matches!(w.get(x, y, z), AIR | WOOD | LEAF | TALL | SUSUKI | SUGI | BAMBOO) {
+    while y > 0 && {
+        let b = w.get(x, y, z);
+        trunk(b) || leafy(b) || matches!(b, AIR | TALL | SUSUKI)
+    } {
         y -= 1;
     }
     (y, matches!(w.get(x, y, z), WATER | LAVA | ICE))
 }
 
-/// 在 (ox, oz) 蓋第 k 個村子:tower 要不要五重塔(不要就是庭園;地太高塔會頂到天,也改成庭園),top 地面鋪什麼,
+/// 在 (ox, oz) 蓋第 k 個村子(特色照它的名字,見 style.rs):tower 要不要五重塔(不要就是庭園;地太高塔會頂到天,也改成庭園),top 地面鋪什麼,
 /// seed 決定箱子裡放什麼。w 要有 (ox, oz) 周圍 build::VILLAGE_R 格的區塊
 pub fn build(w: &mut World, ox: i32, oz: i32, k: usize, tower: bool, top: u8, seed: u32) -> (Square, Vec<Lot>) {
-    let mut sq = choose(w, ox, oz, k);
+    let st = crate::sites::style(seed, k);
+    let top = if st.snow { SNOWB } else { top };
+    let sq = choose(w, ox, oz, k);
     let level = sq.y - 1;
     let tower = tower && sq.y + build::builds()[TOWER].h < CH - 1;
     terrace(w, &sq, level, top);
@@ -120,11 +151,10 @@ pub fn build(w: &mut World, ox: i32, oz: i32, k: usize, tower: bool, top: u8, se
         put(w, &sq, [x, 0, z], TOURO);
     }
     well(w, &sq);
-    field(w, &sq);
+    plot(w, &sq, st.plot, st.tree);
     for [x, z, h] in TREES {
-        tree(w, &sq, x, z, h);
+        plant(w, &sq, st.tree, x, z, h);
     }
-    sq.k = k;
     (sq, lots)
 }
 
@@ -268,41 +298,165 @@ fn well(w: &mut World, sq: &Square) {
     }
 }
 
-/// 一塊田:中間一條水渠,兩邊一畦一畦,種著四種快熟的菜
-fn field(w: &mut World, sq: &Square) {
+/// 塔後面那塊地:每個村子不一樣
+fn plot(w: &mut World, sq: &Square, kind: Plot, tree: Tree) {
     let [x0, z0, x1, z1] = FIELD;
-    let mid = (x0 + x1) / 2;
+    let [mx, mz] = MIDDLE;
+    let own = w.get(sq.at(x0, z0)[0], sq.y - 1, sq.at(x0, z0)[1]);
     for z in z0..=z1 {
         for x in x0..=x1 {
-            let edge = x == x0 || x == x1 || z == z0 || z == z1;
-            if edge {
-                put(w, sq, [x, -1, z], GRAVEL);
-            } else if x == mid {
-                put(w, sq, [x, -2, z], DIRT);
-                put(w, sq, [x, -1, z], WATER);
-            } else {
-                let c = [0, 1, 5, 12][((z - z0 - 1) / 3).clamp(0, 3) as usize];
-                put(w, sq, [x, -1, z], FARM_W);
-                put(w, sq, [x, 0, z], crop_id(c, 2 + ((x * 7 + z * 3) & 1) as u8));
+            let (dx, dz) = (x - mx, z - mz);
+            let edge = dx.abs() == 5 || dz.abs() == 5;
+            let r = (dx as f32).hypot(dz as f32);
+            let mut set = |y: i32, b: u8| put(w, sq, [x, y, z], b);
+            match kind {
+                Plot::Crops | Plot::Wheat => {
+                    if edge {
+                        set(-1, GRAVEL);
+                    } else if dx == 0 {
+                        set(-2, DIRT);
+                        set(-1, WATER);
+                    } else {
+                        let c = if kind == Plot::Wheat { 0 } else { [0, 1, 5, 12][((z - z0 - 1) / 3).clamp(0, 3) as usize] };
+                        set(-1, FARM_W);
+                        set(0, crop_id(c, if kind == Plot::Wheat { 3 } else { 2 + ((x * 7 + z * 3) & 1) as u8 }));
+                    }
+                }
+                Plot::Flowers(_) | Plot::Mats(_) => set(-1, if edge { GRAVEL } else { GRASS }),
+                Plot::Tea => {
+                    set(-1, if dz % 2 == 0 && !edge { GRASS } else { GRAVEL });
+                    if dz % 2 == 0 && !edge && dx != 0 {
+                        set(0, SUGI); // 四季都綠
+                    }
+                }
+                Plot::Paddy => {
+                    set(-2, DIRT);
+                    set(-1, if edge || dx == 0 || dz == 0 { DIRT } else { WATER });
+                }
+                Plot::Cranes | Plot::Reeds | Plot::Spring => {
+                    // 圓池子,一圈石頭
+                    if r < 4.4 {
+                        set(-3, STONE);
+                        set(-2, if r < 2.6 { WATER } else { SAND });
+                        set(-1, WATER);
+                    } else if r < 5.6 {
+                        set(-1, if kind == Plot::Spring { PAVING } else { own });
+                        if kind == Plot::Spring && r > 4.8 || (dx * 5 + dz * 3).rem_euclid(4) == 0 {
+                            set(0, if kind == Plot::Reeds { TALL } else { SLAB_ROOF });
+                        }
+                    }
+                }
+                Plot::Canal => {
+                    if dx.abs() <= 1 {
+                        set(-3, STONE);
+                        set(-2, WATER);
+                        set(-1, WATER);
+                    } else {
+                        set(-1, if dx.abs() == 2 { STONE } else if edge { GRAVEL } else { GRASS });
+                    }
+                    if dx.abs() == 2 && dz == 0 {
+                        set(0, STONE);
+                        set(1, STONE);
+                    }
+                }
+                Plot::Grove => {}
+                Plot::Deck(_) => {
+                    if !edge {
+                        set(0, if dx.abs() == 4 || dz.abs() == 4 { SLAB_WOOD } else { PLANK });
+                    } else if dx.abs() == 5 && dz.abs() == 5 {
+                        set(0, TOURO);
+                    } else if dz == -5 || dx.abs() == 5 {
+                        set(0, SUSUKI);
+                    }
+                }
+                Plot::Dye | Plot::Birds => set(-1, if edge { GRAVEL } else { GRASS }),
+                Plot::Lamps => {
+                    set(-1, GRAVEL);
+                    if dx % 2 == 0 && dz % 3 == 0 && dx != 0 {
+                        set(0, TOURO);
+                    }
+                }
             }
+        }
+    }
+    if kind == Plot::Grove {
+        for (i, (dx, dz)) in [(-4, -3), (0, -4), (4, -3), (-2, 1), (3, 1), (-4, 4), (1, 4)].into_iter().enumerate() {
+            plant(w, sq, tree, mx + dx, mz + dz, 4 + i as i32 % 3);
         }
     }
 }
 
-/// 一棵闊葉樹(春天是櫻花):樹幹 h 格,上面一團葉子
-fn tree(w: &mut World, sq: &Square, x: i32, z: i32, h: i32) {
-    for y in 0..h {
-        put(w, sq, [x, y, z], WOOD);
-    }
-    for dy in -2..=2i32 {
-        for dz in -2..=2i32 {
-            for dx in -2..=2i32 {
-                let d = dx * dx + dz * dz + dy * dy + (dy < 0) as i32 * 2;
-                let [wx, wz] = sq.at(x + dx, z + dz);
-                if d <= 6 && w.get(wx, sq.y + h + dy, wz) == AIR {
-                    w.set(wx, sq.y + h + dy, wz, LEAF);
+/// 種一棵(一叢)樹,樹幹大約 h 格高
+fn plant(w: &mut World, sq: &Square, kind: Tree, x: i32, z: i32, h: i32) {
+    // 只放在空的地方,不蓋掉房子
+    let leaf = |w: &mut World, dx: i32, y: i32, dz: i32, b: u8| {
+        let [wx, wz] = sq.at(x + dx, z + dz);
+        if w.get(wx, sq.y + y, wz) == AIR {
+            w.set(wx, sq.y + y, wz, b);
+        }
+    };
+    match kind {
+        Tree::Round(b) => {
+            for y in 0..h {
+                put(w, sq, [x, y, z], WOOD);
+            }
+            // 花樹的樹冠比一般的大
+            let big = if b == LEAF { 6 } else { 9 };
+            for dy in -2..=2i32 {
+                for dz in -3..=3i32 {
+                    for dx in -3..=3i32 {
+                        let d = dx * dx + dz * dz + dy * dy * 2 + (dy < 0) as i32 * 2;
+                        if d <= big {
+                            leaf(w, dx, h + dy, dz, b);
+                        }
+                    }
                 }
             }
+        }
+        Tree::Bamboo => {
+            for (i, (dx, dz)) in [(0, 0), (1, 1), (-1, 1), (1, -1), (-1, 0)].into_iter().enumerate() {
+                let top = h + 1 + [3, 1, 2, 0, 1][i];
+                for y in 0..top {
+                    leaf(w, dx, y, dz, BAMBOO);
+                }
+                for (ax, az) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    leaf(w, dx + ax, top - 1 - (i as i32 & 1), dz + az, LEAF);
+                }
+                leaf(w, dx, top, dz, LEAF);
+            }
+        }
+        Tree::Cedar => {
+            let top = h + 4;
+            for y in 0..top {
+                put(w, sq, [x, y, z], WOOD);
+            }
+            for y in 2..=top {
+                let r = ((top - y) as f32 * 0.45 + ((top - y) % 2) as f32 * 0.8).min(2.6);
+                for dz in -2..=2i32 {
+                    for dx in -2..=2i32 {
+                        if (dx as f32).hypot(dz as f32) <= r {
+                            leaf(w, dx, y, dz, SUGI);
+                        }
+                    }
+                }
+            }
+        }
+        Tree::Pine => {
+            // 往廣場那邊歪
+            let lean = if x > 0 { -1 } else { 1 };
+            for y in 0..h {
+                put(w, sq, [x + if y >= h / 2 { lean } else { 0 }, y, z], WOOD);
+            }
+            for (cx, cy, r) in [(lean, h, 2.3f32), (lean * 2, h - 2, 1.6), (-lean, h - 1, 1.6)] {
+                for dz in -2..=2i32 {
+                    for dx in -2..=2i32 {
+                        if (dx as f32).hypot(dz as f32) <= r {
+                            leaf(w, cx + dx, cy, dz, SUGI);
+                        }
+                    }
+                }
+            }
+            leaf(w, lean, h + 1, 0, SUGI);
         }
     }
 }

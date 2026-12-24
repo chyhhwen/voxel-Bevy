@@ -124,6 +124,8 @@ pub(crate) fn hud(
         format!("{} · 右鍵說話", village::NPCS[i].n)
     } else if let Some(q) = folk::pick(&folks, terrain.0.seed, &story.homes, eye, look, block_d).and_then(|i| folk::who(terrain.0.seed, &story.homes, i)) {
         format!("{} · {}", q.n, if q.job == folk::Job::Vendor { "右鍵買賣" } else { "右鍵說話" })
+    } else if let Some(q) = crate::square::gem_at(&story.squares, eye, look, block_d) {
+        format!("{} · 右鍵摸一摸(一天一次)", crate::sites::style(terrain.0.seed, q.k).gem.0)
     } else if let Some(i) = pets.view().pick(eye, look, block_d) {
         pets.view().tip(i, inv.held(), clock.day)
     } else if let Some(i) = mobs::under_aim(mob_list.iter().copied(), me.body.pos, look) {

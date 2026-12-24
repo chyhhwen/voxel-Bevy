@@ -24,7 +24,7 @@ struct Voxel {
 
 struct Village {
     tint: vec4<f32>, // 薄膜的顏色;擺設的 x 是還剩幾成(煙火慢慢散掉);w 擺設那格火把加的亮度
-    dome: vec4<f32>, // 薄膜:xyz 村子中間的地面,w 半徑(0 = 這是擺設)
+    dome: vec4<f32>, // 薄膜:xyz 村子中間的地面,w 半徑(0 = 這是擺設,z 是 1 的話半透明)
 };
 
 @group(3) @binding(0) var<storage, read> u: Voxel;
@@ -95,7 +95,7 @@ fn fragment(in: In) -> @location(0) vec4<f32> {
         return membrane(wp, in.world_normal);
     }
     // 煙火快散了:一點一點不見
-    if (v.tint.x < 1.0 && fract(sin(dot(floor(in.frag.xy), vec2<f32>(12.9898, 78.233))) * 43758.5453) > v.tint.x) {
+    if (v.tint.x < 1.0 && v.dome.z == 0.0 && fract(sin(dot(floor(in.frag.xy), vec2<f32>(12.9898, 78.233))) * 43758.5453) > v.tint.x) {
         discard;
     }
     let n = normalize(in.world_normal);
@@ -120,5 +120,5 @@ fn fragment(in: In) -> @location(0) vec4<f32> {
     var c = pow(clamp(in.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2)) * k;
     let dist = distance(u.eye.xyz, wp);
     c = mix(c, horizon((wp - u.eye.xyz) / max(dist, 0.001)), clamp((dist - u.fog.x) * u.fog.y, 0.0, 1.0) * u.fog.z);
-    return vec4<f32>(pow(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2)), 1.0);
+    return vec4<f32>(pow(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2)), select(1.0, v.tint.x, v.dome.z > 0.0));
 }

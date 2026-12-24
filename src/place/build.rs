@@ -324,7 +324,7 @@ pub fn build_plan(k: usize, ax: i32, ay: i32, az: i32, r: u8) -> Plan {
 /// 其他東西(別人蓋的、農田、蛋…)擋住藍圖,不會拆掉蓋好的東西
 fn natural(w: &World, x: i32, y: i32, z: i32) -> bool {
     let b = w.get(x, y, z);
-    if matches!(b, AIR | GRASS | DIRT | SAND | STONE | COAL | IRON | DIAMOND | LEAF | SUGI | TALL | SUSUKI | WATER) {
+    if matches!(b, AIR | GRASS | DIRT | SAND | STONE | COAL | IRON | DIAMOND | LEAF | SUGI | BLOOM0..BLOOM_END | TALL | SUSUKI | WATER) {
         return true;
     }
     if !trunk(b) {

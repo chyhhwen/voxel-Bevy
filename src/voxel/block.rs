@@ -68,8 +68,14 @@ pub const DOOR_END: u8 = 99;
 /// 100 以後跟物品的編號重疊,方塊的資料要用 `items::of_block` 查
 pub const BED_FOOT0: u8 = 99;
 pub const BED_END: u8 = 103;
+/// 一年四季都開著的樹葉(有特色的村子種的):0 櫻花、1 楓葉(橘)、2 紅葉、3 藤花、4 梅花。挖下來是一般的樹葉
+pub const BLOOM0: u8 = 103;
+pub const BLOOM_END: u8 = 108;
+pub fn is_bloom(b: u8) -> bool {
+    (BLOOM0..BLOOM_END).contains(&b)
+}
 /// 最後一個方塊編號(之後到作物之前的編號都當空氣)
-pub const LAST: u8 = BED_END - 1;
+pub const LAST: u8 = BLOOM_END - 1;
 /// 作物格:128 + 作物*4 + 階段(第 5 段才會用到)
 pub const CROP0: u8 = 128;
 
@@ -219,7 +225,7 @@ pub fn emit(b: u8) -> u8 {
 
 /// 樹葉(闊葉和杉葉):看得穿、天光穿過會暗一點、砍樹時一起清掉
 pub fn leafy(b: u8) -> bool {
-    b == LEAF || b == SUGI
+    b == LEAF || b == SUGI || is_bloom(b)
 }
 /// 樹幹(木頭和竹子)
 pub fn trunk(b: u8) -> bool {
@@ -254,7 +260,7 @@ pub enum Draw {
 pub fn draw(b: u8) -> Draw {
     match b {
         AIR => Draw::None,
-        LEAF | SUGI | BAMBOO => Draw::Holey,
+        LEAF | SUGI | BAMBOO | BLOOM0..BLOOM_END => Draw::Holey,
         GLASS | SHOJI => Draw::Glass,
         WATER | LAVA => Draw::Liquid,
         TALL | SUSUKI => Draw::Cross,
@@ -278,7 +284,7 @@ pub fn name(b: u8) -> &'static str {
         SAND => "沙土",
         DIRT => "泥土",
         WOOD => "木頭",
-        LEAF => "樹葉",
+        LEAF | BLOOM0..BLOOM_END => "樹葉",
         GLASS => "玻璃",
         TORCH => "竹燈籠",
         STONE => "石頭",

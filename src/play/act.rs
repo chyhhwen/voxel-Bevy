@@ -152,6 +152,13 @@ pub(crate) fn interact(
         }
         return;
     }
+    // 鎮村之寶:每個村子一天一次,給你一點加成
+    if let Some(q) = square::gem_at(&g.story.squares, eye, look, block_d) {
+        if once {
+            pray(&mut g, &mut inv, &q);
+        }
+        return;
+    }
     if let Some(i) = g.pets.view().pick(eye, look, block_d) {
         // 在朋友的世界:動物是房主的,點了請房主算(結果房主回給我們)
         if g.net.guest() {
@@ -656,6 +663,21 @@ pub(crate) fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::
 }
 
 /// 挖一下(按住每幀呼叫):對的工具挖得快,等級不夠挖不動,雜草一下就掉;挖下來的東西放進背包
+/// 摸摸鎮村之寶。哪天摸過記在 Quests.folk(跟住戶同一份,編號從 GEM0 開始),客人在別人的世界也各記各的
+fn pray(g: &mut Game, inv: &mut Inv, q: &square::Square) {
+    let (name, fx, _) = sites::style(g.terrain.0.seed, q.k).gem;
+    let (key, day) = (style::GEM0 + q.k as u32, g.clock.day);
+    if g.quests.folk.insert(key, day) == Some(day) {
+        inv.show_hint(format!("今天摸過{name}了,明天再來"), 2.0);
+        return;
+    }
+    let left = &mut g.farm.buffs[fx as usize];
+    *left = left.max(style::GEM_T);
+    g.sfx.play(sound::Snd::Chime);
+    inv.swing = 0.18;
+    inv.toast(format!("{name}:{} {} 分鐘", farm::fx_name(fx), (style::GEM_T / 60.0) as i32));
+}
+
 pub(crate) fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f32; 3], dt: f32) {
     let Some(hit) = physics::target(&g.world, eye, look, false) else {
         g.mining.at = None;
@@ -670,6 +692,11 @@ pub(crate) fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f
     if arena::locked(&g.story.arenas, c) {
         g.mining.at = None;
         inv.show_hint("祭壇挖不壞", 1.2);
+        return;
+    }
+    if square::dais(&g.story.squares, c) {
+        g.mining.at = None;
+        inv.show_hint("這是鎮村之寶的台子,挖不動", 1.2);
         return;
     }
     if inv.creative {

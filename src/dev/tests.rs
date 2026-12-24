@@ -6632,6 +6632,89 @@ fn village_buildings_have_doors_furniture_and_full_chests() {
     }
 }
 
+/// 二十五個村子:名字和特色對得上,每件寶物都看得到、不會大到穿過台子,擺設都畫得動
+#[test]
+fn every_village_has_its_own_look_and_treasure() {
+    use crate::sites::{style, style_no, village_name};
+    use crate::style::STYLES;
+    use crate::{build, decor, square};
+    // 每張地圖:前 25 個村子剛好各一種,名字和那一列對得上
+    for seed in [SEED, crate::SEED, 7, 99, 240] {
+        let nos: std::collections::HashSet<usize> = (0..25).map(|k| style_no(seed, k)).collect();
+        assert_eq!(nos.len(), 25);
+        for k in 0..60 {
+            let (n, g) = (village_name(seed, k), style(seed, k).gem.0);
+            let want = [
+                ("櫻花", "千年櫻"), ("朝霧", "霧中銅鏡"), ("夕暮", "夕陽石"), ("月見", "滿月石"), ("花見", "大花車"), ("楓葉", "金楓葉"), ("竹音", "大竹笛"), ("雪見", "不融冰晶"), ("螢火", "螢光壺"),
+                ("青葉", "大茶壺"), ("石燈", "巨石燈籠"), ("鶴舞", "銅鶴像"), ("風鈴", "大風鈴"), ("白鷺", "白鷺石像"), ("水車", "黃金水車"), ("松風", "千年盆松"), ("藤花", "紫藤神木"), ("梅香", "梅花大瓶"),
+                ("桔梗", "桔梗大旗"), ("紅葉", "紅葉屏風"), ("千鳥", "千羽紙鶴"), ("夜雨", "巨大紙傘"), ("星見", "墜星石"), ("麥浪", "黃金麥穗"), ("柿子", "金柿子"),
+            ];
+            let (_, gem) = want.iter().find(|w| n.starts_with(w.0)).unwrap_or_else(|| panic!("{n}"));
+            assert_eq!(*gem, g, "{n}");
+        }
+    }
+    let g = terrain::Gen::new(SEED);
+    let plain = area(&g, 0, 0, build::VILLAGE_R + 16);
+    for t in 0..25 {
+        // 種子 240 + t − 1 的第一個村子是第 t 種
+        let (seed, k) = if t == 0 { (240, 0) } else { (239 + t as u32, 1) };
+        assert_eq!(style_no(seed, k), t);
+        let st = &STYLES[t];
+        let mut w = World::default();
+        w.chunks = plain.chunks.clone();
+        let (sq, homes) = square::build(&mut w, 0, 0, k, true, GRASS, seed);
+        // 寶物:夠大、站在台子上、四面留在台子上方
+        let mut dots = 0;
+        let mut top = 0.0f32;
+        for y in 0..40 {
+            for z in -20..20 {
+                for x in -20..20 {
+                    let p = bevy::prelude::Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5) / 12.0;
+                    if (st.gem.2)(p).is_some() {
+                        dots += 1;
+                        top = top.max(p.y);
+                    }
+                }
+            }
+        }
+        assert!(dots > 700 && top > 1.4, "{}:{dots} 點,高 {top}", st.gem.0);
+        let all = decor::pieces(&sq, st, &homes);
+        let faces: usize = all.iter().map(|p| p.kit.faces()).sum();
+        println!("{t} {} {} 件 {faces} 面,寶物 {dots} 點高 {top:.1}", st.gem.0, all.len());
+        assert!(all.iter().all(|p| p.kit.faces() > 0) && faces < 140_000);
+        // 指著它、指著台子都算;站太遠、隔著東西不算
+        let [x, z] = sq.at(square::DAIS[0], square::DAIS[1] + 4);
+        let [bx, bz] = sq.at(square::DAIS[0], square::DAIS[1]);
+        let eye = [x as f32 + 0.5, sq.y as f32 + 1.62, z as f32 + 0.5];
+        let look = [(bx - x) as f32 / 4.0, 0.0, (bz - z) as f32 / 4.0];
+        assert_eq!(square::gem_at(&[sq], eye, look, f32::INFINITY), Some(sq));
+        assert_eq!(square::gem_at(&[sq], eye, look, 0.5), None);
+        assert_eq!(square::gem_at(&[sq], eye, look.map(|v| -v), f32::INFINITY), None);
+        assert!(square::dais(&[sq], [bx, sq.y, bz]) && !square::dais(&[sq], [x, sq.y, z]));
+    }
+}
+
+/// 四季都開的花葉:挖下來是一般的樹葉,拿不到、放不出來,跟編號重疊的物品分得開
+#[test]
+fn blossom_leaves_are_just_leaves_to_pick_up() {
+    use crate::{items, textures};
+    let tex = textures::make();
+    let mut seen = std::collections::HashSet::new();
+    for b in BLOOM0..BLOOM_END {
+        assert!(leafy(b) && solid(b) && draw(b) == Draw::Holey);
+        assert_eq!((name(b), &*items::of_block(b).name, items::drop_of(b)), ("樹葉", "樹葉", LEAF as Id));
+        assert!(!items::placeable(b as Id));
+        let l = textures::layer(b, 0);
+        assert!(l < textures::LAYERS);
+        let px = &tex[l * 1024..(l + 1) * 1024];
+        assert!(px.chunks_exact(4).filter(|p| p[3] > 0).count() > 100);
+        seen.insert(px.to_vec());
+    }
+    assert_eq!(seen.len(), 5, "五種顏色都不一樣");
+    // 圖示清單裡同編號的還是原本的物品
+    assert!(crate::icons::make(&tex).contains_key(&(BLOOM0 as Id)) == items::exists(BLOOM0 as Id));
+}
+
 /// 祭典:每 7 天一次、跟百鬼夜行錯開;那天晚上大家逛到散場才回家,半夜都睡了
 #[test]
 fn festival_nights_keep_everyone_out_late() {
@@ -6694,7 +6777,7 @@ fn village_square_street_and_gate_connect() {
         let d = cell(DAIS[0], DAIS[1]);
         assert_eq!((w.get(d[0], d[1], d[2]), w.get(d[0], d[1] + 1, d[2])), (PAVING, AIR));
         // 擺設:每件都有東西,面數在一般電腦畫得動的範圍
-        let all = crate::decor::pieces(&sq);
+        let all = crate::decor::pieces(&sq, crate::sites::style(seed, 0), &homes);
         let faces: usize = all.iter().map(|p| p.kit.faces()).sum();
         assert!(all.iter().all(|p| p.kit.faces() > 0) && faces < 110_000, "{} 件 {faces} 面", all.len());
     }
@@ -6784,6 +6867,7 @@ fn villagers_go_out_by_day_and_sleep_at_home() {
                     assert!((o[1] - d.p[1]).abs() < 1.7, "種子 {seed}:住戶 {} 從 {o:?} 到 {:?}", d.id, d.p);
                 }
                 let c = d.p.map(|v| v.floor() as i32);
+                assert!(!crate::square::on_dais(&sq, [c[0], (d.p[1] + 0.1).floor() as i32, c[2]]), "種子 {seed}:住戶 {} 踩到寶物的台子上", d.id);
                 if !d.sit {
                     let head = w.get(c[0], (d.p[1] + 1.05).floor() as i32, c[2]);
                     assert!(!solid(head) || is_door(head), "種子 {seed}:住戶 {} 在 {:?} 的 {} 裡面", d.id, d.p, name(head));

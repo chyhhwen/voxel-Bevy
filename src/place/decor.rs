@@ -3,7 +3,7 @@
 //! 每件擺設用一小格一小格的點堆出來(1/16 格),烤成一個網格,走近村子才做。著色器在 assets/shaders/village.wesl。
 
 use std::collections::HashMap;
-use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
@@ -16,12 +16,13 @@ use bevy::shader::ShaderRef;
 
 use crate::mobs::SAFE_R;
 use crate::square::Square;
+use crate::style::{Hang, Plot, Style, Tree};
 
 #[derive(ShaderType, Clone, Copy, Default, Debug, PartialEq)]
 pub struct VillageUniform {
     /// 薄膜的顏色;擺設的 x 是還剩幾成(煙火散掉);w 擺設那格火把加的亮度
     tint: Vec4,
-    /// 薄膜:村子中間的地面,w 半徑(0 = 這是擺設)
+    /// 薄膜:村子中間的地面,w 半徑(0 = 這是擺設,z 是 1 的話半透明:霧、熱氣)
     dome: Vec4,
 }
 
@@ -39,7 +40,7 @@ impl Material for VillageMaterial {
         "shaders/village.wesl".into()
     }
     fn alpha_mode(&self) -> AlphaMode {
-        if self.u.dome.w > 0.0 { AlphaMode::Blend } else { AlphaMode::Opaque }
+        if self.u.dome.w > 0.0 || self.u.dome.z > 0.0 { AlphaMode::Blend } else { AlphaMode::Opaque }
     }
     fn enable_prepass() -> bool {
         false
@@ -63,7 +64,7 @@ pub struct Dot(pub [f32; 3], pub bool);
 pub fn hex(v: u32) -> [f32; 3] {
     [(v >> 16 & 255) as f32 / 255.0, (v >> 8 & 255) as f32 / 255.0, (v & 255) as f32 / 255.0]
 }
-fn hash(x: i32, y: i32, z: i32) -> f32 {
+pub(crate) fn hash(x: i32, y: i32, z: i32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f);
     h = (h ^ (h >> 13)).wrapping_mul(0x5bd1_e995);
     ((h ^ (h >> 15)) & 0xffff) as f32 / 65_536.0
@@ -129,7 +130,7 @@ impl Kit {
         self.idx.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
     }
     /// 一個方盒子(一點 px 大)
-    pub fn block(&mut self, lo: Vec3, hi: Vec3, px: f32, f: &dyn Fn(Vec3) -> Dot) {
+    pub fn cuboid(&mut self, lo: Vec3, hi: Vec3, px: f32, f: &dyn Fn(Vec3) -> Dot) {
         let n = ((hi - lo) / px).round().max(Vec3::ONE).as_ivec3();
         self.dots(lo, px, n.to_array(), &|p| Some(f(p)));
     }
@@ -149,6 +150,22 @@ impl Kit {
             }
             self.idx.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
         }
+    }
+    /// 一片平躺在地上的小方塊(只有上面)
+    fn flat(&mut self, p: Vec3, s: f32, c: u32) {
+        let lin = Color::srgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8).to_linear();
+        let i = self.pos.len() as u32;
+        for v in [p, p + Vec3::Z * s, p + Vec3::new(s, 0.0, s), p + Vec3::X * s] {
+            self.pos.push(v.to_array());
+            self.nrm.push([0.0, 1.0, 0.0]);
+            self.col.push([lin.red, lin.green, lin.blue, 1.0]);
+        }
+        self.idx.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
+    }
+    /// 把另一份縮成 k 倍、移到 at 放進來
+    fn put(&mut self, mut o: Kit, at: Vec3, k: f32) {
+        o.pos.iter_mut().for_each(|p| *p = (Vec3::from_array(*p) * Vec3::new(k, 1.0, k) + at).to_array());
+        self.add(o);
     }
     fn add(&mut self, o: Kit) {
         let n = self.pos.len() as u32;
@@ -197,16 +214,19 @@ fn lantern(k: &mut Kit, top: Vec3, paper: u32) {
 /// 一根立著的木柱(中心 x, z),頂上蓋一塊
 fn pole(k: &mut Kit, x: f32, z: f32, h: f32) {
     let r = 0.0625;
-    k.block(Vec3::new(x - r, 0.0, z - r), Vec3::new(x + r, h, z + r), PX, &|_| Dot(hex(POLE), false));
-    k.block(Vec3::new(x - 0.125, h, z - 0.125), Vec3::new(x + 0.125, h + PX, z + 0.125), PX, &|_| Dot(hex(CAP), false));
+    k.cuboid(Vec3::new(x - r, 0.0, z - r), Vec3::new(x + r, h, z + r), PX, &|_| Dot(hex(POLE), false));
+    k.cuboid(Vec3::new(x - 0.125, h, z - 0.125), Vec3::new(x + 0.125, h + PX, z + 0.125), PX, &|_| Dot(hex(CAP), false));
 }
 
-/// 怎麼動:不動 · 繞著 x 軸輕輕晃(燈籠串)· 繞著自己的柱子飄(旗子)
+/// 怎麼動:不動 · 繞著 x 軸輕輕晃(燈籠串)· 繞著自己的柱子飄(旗子)· 繞著 z 軸轉(水車)· 慢慢往上散掉(熱氣)· 晚上到處飄(螢火蟲)
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Sway {
     Still,
     Swing,
     Flap,
+    Spin,
+    Rise,
+    Drift,
 }
 
 /// 一件擺設:原點在村子座標的哪裡(y 從廣場的地面算)、原點自己再轉多少、怎麼動
@@ -214,11 +234,15 @@ pub struct Piece {
     pub at: Vec3,
     pub turn: f32,
     pub sway: Sway,
+    /// 看得到幾成(霧、熱氣是稀稀的)
+    pub thick: f32,
+    /// 貼在地上、屋頂上的:不投影子
+    pub flat: bool,
     pub kit: Kit,
 }
 
-/// 一串燈籠:從原點往 +x 拉 len 格,中間垂下來,n 個燈籠
-fn string(len: f32, n: usize, paper: u32) -> Kit {
+/// 一串:從原點往 +x 拉 len 格的繩子,中間垂下來,掛 n 個
+fn string(len: f32, n: usize, hang: Hang, paper: u32) -> Kit {
     let mut k = Kit::default();
     let sag = len * 0.06;
     let y = |x: f32| -sag * 4.0 * (x / len) * (1.0 - x / len);
@@ -228,16 +252,75 @@ fn string(len: f32, n: usize, paper: u32) -> Kit {
     }
     for i in 0..n {
         let x = len * (i as f32 + 0.5) / n as f32;
-        lantern(&mut k, Vec3::new(x, y(x), 0.0), paper);
+        dangle(&mut k, Vec3::new(x, y(x), 0.0), hang, paper, i);
     }
     k
+}
+
+/// 繩子上掛的一個,頂在 top
+fn dangle(k: &mut Kit, top: Vec3, hang: Hang, paper: u32, i: usize) {
+    let bit = |c: u32| Some(Dot(hex(c), false));
+    match hang {
+        Hang::Lantern => lantern(k, top, paper),
+        Hang::Bell => {
+            // 玻璃風鈴:倒扣的小碗,下面一條紙籤
+            let c = top - Vec3::Y * 0.3;
+            k.rod(top, top - Vec3::Y * 0.75, 0.01, 0xf2efe4);
+            k.dots(c - Vec3::new(0.25, 0.1875, 0.25), PX, [8, 7, 8], &|p| {
+                let q = p - c;
+                (q.y > -0.12 && q.length() < 0.24 && q.length() > 0.14).then_some(Dot(hex(if q.y < -0.05 { 0x4fa8c8 } else { [0xa4dff0, 0xf2b8c4, 0xd2f0a8][i % 3] }), true))
+            });
+            k.dots(top - Vec3::new(0.09375, 1.125, 0.03125), PX, [3, 8, 1], &|_| bit([0xfff6dc, 0xf7c8d0, 0xcfe8f4][i % 3]));
+        }
+        Hang::Umbrella => {
+            let c = [0xc8402f, 0x3f6fa8, 0xe0a83a, 0x5f8a5a, 0x8a5fa8][i % 5];
+            // 紙透光,當成自己會亮
+            let o = top - Vec3::Y * 0.95;
+            k.dots(o - Vec3::new(0.75, 0.0, 0.75), 1.5 * PX, [16, 11, 16], &|p| crate::style::umbrella(p - o, 0.72, 0.92, c).map(|q| Dot(q.0, true)));
+        }
+        Hang::Crane => {
+            // 三隻紙鶴串在一起
+            k.rod(top, top - Vec3::Y * 1.05, 0.01, 0xf2efe4);
+            for j in 0..3 {
+                let c = top - Vec3::Y * (0.3 + j as f32 * 0.34);
+                let col = [0xe2493f, 0xf7c84a, 0x3f9fd0, 0x6ab04a, 0xf28ab0, 0xffffff][(i * 2 + j) % 6];
+                k.dots(c - Vec3::new(0.25, 0.125, 0.1875), PX, [8, 5, 6], &|p| {
+                    let q = p - c;
+                    let wing = (q.y - q.x.abs() * 0.5 + 0.02).abs() < 0.045 && q.z.abs() < 0.13 - q.x.abs() * 0.35;
+                    let body = q.x.abs() < 0.04 && (q.y - q.z.abs() * 0.6 + 0.04).abs() < 0.05;
+                    (wing || body).then_some(Dot(hex(col), false))
+                });
+            }
+        }
+        Hang::Persimmon => {
+            // 曬柿餅:一條繩子四顆
+            k.rod(top, top - Vec3::Y * 1.2, 0.012, 0xd9bb84);
+            for j in 0..4 {
+                let c = top - Vec3::Y * (0.25 + j as f32 * 0.28);
+                k.dots(c - Vec3::new(0.15625, 0.125, 0.15625), PX, [5, 5, 5], &|p| {
+                    ball(p, c, Vec3::new(0.15, 0.12, 0.15)).then_some(Dot(hex(if p.y - c.y > 0.07 { 0x6a8f3a } else if (i + j) % 3 == 0 { 0xd8641c } else { 0xf0862c }), false))
+                });
+            }
+        }
+        Hang::Wisteria => {
+            // 一串藤花,上面寬、下面尖
+            let len = 0.8 + 0.35 * hash(i as i32, 3, 7);
+            k.dots(top - Vec3::new(0.21875, len, 0.21875), PX, [7, (len / PX) as i32, 7], &|p| {
+                let t = (top.y - p.y) / len;
+                let r = 0.2 * (1.0 - t).powf(0.7);
+                let q = p - top;
+                (q.x.hypot(q.z) < r && hash((p.x * 16.0) as i32, (p.y * 16.0) as i32, (p.z * 16.0) as i32 + i as i32) < 0.82)
+                    .then_some(Dot(hex(if t > 0.75 { 0xe9dcfa } else if hash((p.x * 16.0) as i32, (p.y * 12.0) as i32, 3) < 0.4 { 0x8f6fd0 } else { 0xb79be8 }), false))
+            });
+        }
+    }
 }
 
 /// 直立的長旗:柱子在原點,布往 +x
 fn flag(cloth: u32, mark: u32) -> Kit {
     let mut k = Kit::default();
     pole(&mut k, 0.0, 0.0, 3.6);
-    k.block(Vec3::new(0.0, 3.4375, -0.03125), Vec3::new(0.75, 3.5, 0.03125), PX, &|_| Dot(hex(POLE), false));
+    k.cuboid(Vec3::new(0.0, 3.4375, -0.03125), Vec3::new(0.75, 3.5, 0.03125), PX, &|_| Dot(hex(POLE), false));
     k.dots(Vec3::new(0.0625, 0.9, -0.03125), PX, [11, 40, 1], &|p| {
         let (x, y) = (p.x - 0.0625 - 5.5 * PX, p.y - 0.9);
         // 上下一條邊,中間三個圓點
@@ -309,7 +392,7 @@ fn goods(k: &mut Kit, g: Goods) {
         }
         Goods::Sticks(c) => {
             for x in three {
-                k.block(Vec3::new(x - 0.375, top, -0.3125), Vec3::new(x + 0.375, top + PX, 0.3125), PX, &|_| Dot(hex(0xe9e2d3), false));
+                k.cuboid(Vec3::new(x - 0.375, top, -0.3125), Vec3::new(x + 0.375, top + PX, 0.3125), PX, &|_| Dot(hex(0xe9e2d3), false));
                 for (i, dz) in [-0.2f32, 0.0, 0.2].into_iter().enumerate() {
                     let y = top + 0.14 + if i == 1 { 0.03 } else { 0.0 };
                     k.rod(Vec3::new(x - 0.36, y, dz), Vec3::new(x + 0.3, y, dz), 0.015, 0xd9bb84);
@@ -415,7 +498,7 @@ fn basket(k: &mut Kit, o: Vec3, r: f32, h: f32) {
     });
 }
 /// 一把茶壺(中心在原點,大約 0.85 寬)
-fn teapot(q: Vec3, c: u32) -> Option<Dot> {
+pub(crate) fn teapot(q: Vec3, c: u32) -> Option<Dot> {
     let body = ball(q, Vec3::ZERO, Vec3::new(0.24, 0.19, 0.24));
     let lid = q.y > 0.15 && q.y < 0.21 && q.x.hypot(q.z) < 0.13 || q.y >= 0.21 && q.y < 0.28 && q.x.hypot(q.z) < 0.05;
     let spout = q.z.abs() < 0.05 && q.x > 0.18 && q.x < 0.4 && (q.y - (q.x - 0.2) * 0.9).abs() < 0.06;
@@ -448,7 +531,7 @@ fn stall(cloth: u32, g: Goods) -> Kit {
         let r = p.x.hypot(p.y - 0.6);
         Some(Dot(hex(if r < 0.24 && r > 0.15 || r < 0.07 { 0xfff4dc } else { cloth }).map(|v| v * if p.y < 0.26 { 0.8 } else { 1.0 }), false))
     });
-    k.block(Vec3::new(-1.5625, 1.0, -0.5625), Vec3::new(1.5625, 1.0625, 0.5625), PX, &|p| Dot(hex(0x8a6440).map(|v| v * if (p.z * 5.0).fract().abs() < 0.12 { 0.82 } else { 1.0 }), false));
+    k.cuboid(Vec3::new(-1.5625, 1.0, -0.5625), Vec3::new(1.5625, 1.0625, 0.5625), PX, &|p| Dot(hex(0x8a6440).map(|v| v * if (p.z * 5.0).fract().abs() < 0.12 { 0.82 } else { 1.0 }), false));
     let mut top = Kit::default();
     goods(&mut top, g);
     for p in &mut top.pos {
@@ -492,42 +575,330 @@ pub fn festive() -> Vec<Piece> {
     let len = CORNER * 2.0 * std::f32::consts::SQRT_2;
     let mut out = Vec::new();
     for (x, turn, c) in [(-CORNER, FRAC_PI_4, 0xf2b632), (CORNER, 3.0 * FRAC_PI_4, 0x3f8fd0)] {
-        out.push(Piece { at: Vec3::new(x, STRUNG, CORNER), turn, sway: Sway::Swing, kit: string(len, 10, c) });
+        out.push(Piece { at: Vec3::new(x, STRUNG, CORNER), turn, sway: Sway::Swing, thick: 1.0, flat: false, kit: string(len, 10, Hang::Lantern, c) });
     }
     for (x, turn) in [(-3.2, 0.4), (3.2, -0.4)] {
-        out.push(Piece { at: Vec3::new(x, 0.0, -6.0), turn, sway: Sway::Still, kit: drum() });
+        out.push(Piece { at: Vec3::new(x, 0.0, -6.0), turn, sway: Sway::Still, thick: 1.0, flat: false, kit: drum() });
     }
     for z in ROWS {
-        out.push(Piece { at: Vec3::new(-STREET, STRUNG - 0.9, z + 2.5), turn: 0.0, sway: Sway::Swing, kit: string(2.0 * STREET, 3, 0xf2b632) });
+        out.push(Piece { at: Vec3::new(-STREET, STRUNG - 0.9, z + 2.5), turn: 0.0, sway: Sway::Swing, thick: 1.0, flat: false, kit: string(2.0 * STREET, 3, Hang::Lantern, 0xf2b632) });
     }
     out
 }
 
-/// 這個村子的擺設
-pub fn pieces(sq: &Square) -> Vec<Piece> {
-    let (paper, cloth, mark) = (0xe2492f, 0xb8322c, 0xfff1cf);
+/// 灑在地上的花瓣、落葉:(村子座標) 方塊頂上薄薄的小片。only:那格能不能灑
+fn petals(c: [u32; 2], near: impl Fn(i32, i32) -> f32) -> Kit {
+    let mut k = Kit::default();
+    for z in -20..=30i32 {
+        for x in -20..=22i32 {
+            for i in 0..3 {
+                if hash(x, z, i) < near(x, z) {
+                    let (u, v) = (hash(x, i, z + 50), hash(z, i + 9, x));
+                    let p = Vec3::new(x as f32 - 0.5 + u * 0.85, 0.005 + 0.004 * i as f32, z as f32 - 0.5 + v * 0.85);
+                    k.flat(p, 0.09 + 0.07 * hash(x, z, i + 20), c[(hash(z, x, i) * 2.0) as usize % 2]);
+                }
+            }
+        }
+    }
+    k
+}
+
+/// 塔後面那塊地上不是方塊的東西。原點在那塊地的中間、地面上
+fn yard(kind: Plot) -> Vec<(Vec3, f32, Sway, f32, Kit)> {
+    let mut k = Kit::default();
+    let mut more = Vec::new();
+    let flowers = |k: &mut Kit, c: [u32; 3], skip: &dyn Fn(f32, f32) -> bool| {
+        for i in 0..150 {
+            let (x, z) = (hash(i, 1, 0) * 9.0 - 4.5, hash(i, 2, 0) * 9.0 - 4.5);
+            if skip(x, z) {
+                continue;
+            }
+            let h = 0.3 + 0.3 * hash(i, 3, 0);
+            // 一條一條種同一個顏色
+            let col = c[(((x + 4.5) / 3.0) as usize).min(2)];
+            k.rod(Vec3::new(x, 0.0, z), Vec3::new(x, h, z), 0.02, 0x4f8a3a);
+            let o = Vec3::new(x, h, z);
+            k.dots(o - Vec3::new(0.15625, 0.0625, 0.15625), PX, [5, 2, 5], &|p| {
+                let q = p - o;
+                (q.x.abs() + q.z.abs() < 0.2).then_some(Dot(hex(if q.x.hypot(q.z) < 0.05 { 0xf2d060 } else { col }), false))
+            });
+        }
+    };
+    let puff = |s: f32, c: u32| {
+        let mut k = Kit::default();
+        k.dots(Vec3::splat(-0.5) * s, 0.125, [(8.0 * s) as i32; 3], &|p| (p.length() < 0.45 * s).then_some(Dot(hex(c), true)));
+        k
+    };
+    match kind {
+        Plot::Flowers(c) => flowers(&mut k, c, &|_, _| false),
+        Plot::Mats(c) => {
+            flowers(&mut k, c, &|x, z| x.abs() < 2.6 && z.abs() < 2.6);
+            for (x, z) in [(-1.2, -1.0), (1.3, 0.9)] {
+                k.cuboid(Vec3::new(x - 1.1, 0.0, z - 0.8), Vec3::new(x + 1.1, 0.0625, z + 0.8), PX, &|p| Dot(hex(if (p.x - x).abs() > 1.0 || (p.z - z).abs() > 0.7 { 0xf0dcb0 } else { 0xc0322c }), false));
+                let mut g = Kit::default();
+                goods(&mut g, Goods::Sticks([0xf2a7bd, 0xfdf6e8, 0x8fbf6a]));
+                k.put(g, Vec3::new(x, -0.94, z), 0.7);
+            }
+        }
+        Plot::Paddy => {
+            for z in -4..=4i32 {
+                for x in -4..=4i32 {
+                    if x != 0 && z != 0 {
+                        for (a, b) in [(-0.25, -0.25), (0.25, 0.25)] {
+                            let o = Vec3::new(x as f32 + a, -0.2, z as f32 + b);
+                            for t in [-0.12f32, 0.0, 0.12] {
+                                k.rod(o, o + Vec3::new(t, 0.62, t * 0.5), 0.022, 0x7fb84a);
+                            }
+                        }
+                    }
+                }
+            }
+            for (x, z, t) in [(-2.5, 1.6, 0.7), (2.2, -2.4, 2.4), (3.3, 2.7, 4.0)] {
+                more.push((Vec3::new(x, -0.15, z), t, Sway::Still, 1.0, heron(0xf6f8f4, 0xe8b84a)));
+            }
+        }
+        Plot::Cranes => {
+            for (x, z, t) in [(-1.6, 1.2, 0.5), (1.9, -0.9, 3.6), (4.9, 3.4, 4.2)] {
+                more.push((Vec3::new(x, -0.12, z), t, Sway::Still, 1.0, heron(0xf6f8f4, 0xc8342c)));
+            }
+            lilies(&mut k);
+        }
+        Plot::Reeds => {
+            lilies(&mut k);
+            for i in 0..46 {
+                let a = i as f32 * 2.4;
+                let r = 3.9 + 1.2 * hash(i, 1, 1);
+                let o = Vec3::new(a.cos() * r, -0.1, a.sin() * r);
+                let t = Vec3::new(0.12 * a.sin(), 1.0 + 0.5 * hash(i, 2, 1), 0.12 * a.cos());
+                k.rod(o, o + t, 0.022, 0x5f9a48);
+                if i % 3 == 0 {
+                    k.rod(o + t * 0.82, o + t * 1.05, 0.06, 0x7a4a2c);
+                }
+            }
+        }
+        Plot::Canal => {
+            // 水車:架在水渠兩邊的石頭上
+            let mut m = Kit::default();
+            m.dots(Vec3::new(-1.75, -1.75, -0.4375), 0.125, [28, 28, 7], &|p| {
+                let (r, a) = (p.x.hypot(p.y), (p.y.atan2(p.x) / TAU + 1.0) * 12.0);
+                let rim = (1.3..1.5).contains(&r) && p.z.abs() > 0.25;
+                let spoke = r < 1.35 && p.z.abs() > 0.25 && (a * 0.5).fract() < 0.13 / r.max(0.2);
+                let paddle = (1.2..1.74).contains(&r) && a.fract() < 0.18;
+                (rim || spoke || paddle || r < 0.2).then_some(Dot(hex(if paddle { 0x9a7446 } else { 0x6f4c30 }), false))
+            });
+            more.push((Vec3::new(0.0, 1.0, 0.0), 0.0, Sway::Spin, 1.0, m));
+            k.rod(Vec3::new(0.0, 1.0, -0.9), Vec3::new(0.0, 1.0, 0.9), 0.07, POLE);
+            for z in [-0.8, 0.8] {
+                for x in [-0.7, 0.7] {
+                    k.rod(Vec3::new(x, -0.9, z), Vec3::new(0.0, 1.05, z), 0.07, POLE);
+                }
+            }
+        }
+        Plot::Spring => {
+            // 熱氣、浮在水上的木盆
+            for i in 0..6 {
+                let (x, z) = (hash(i, 1, 5) * 5.0 - 2.5, hash(i, 2, 5) * 5.0 - 2.5);
+                more.push((Vec3::new(x, 0.2, z), 0.0, Sway::Rise, 0.16, puff(1.5 + hash(i, 3, 5), 0xffffff)));
+            }
+            for (x, z) in [(1.4, 1.0), (-1.7, -1.2)] {
+                let o = Vec3::new(x, -0.14, z);
+                k.dots(o - Vec3::new(0.3125, 0.0, 0.3125), PX, [10, 4, 10], &|p| {
+                    let q = (p.x - o.x).hypot(p.z - o.z);
+                    (q < 0.3 && (q > 0.23 || p.y - o.y < 0.07)).then_some(Dot(hex(if ((p.y - o.y) / PX) as i32 == 2 { 0x6a4a2c } else { 0xd2a868 }), false))
+                });
+            }
+        }
+        Plot::Deck(stars) => {
+            let o = Vec3::new(0.0, 1.0, 0.0);
+            if stars {
+                // 渾天儀:三個圈和一根望遠筒
+                k.dots(o - Vec3::new(1.125, 0.0, 1.125), 1.0 / 12.0, [27, 28, 27], &|p| {
+                    let q = p - o - Vec3::new(0.0, 1.25, 0.0);
+                    let r = q.length();
+                    let ring = (r - 0.95).abs() < 0.07 && (q.y.abs() < 0.06 || q.x.abs() < 0.06 || (q.y - q.z).abs() < 0.08);
+                    let foot = p.y - o.y < 0.3 && q.x.hypot(q.z) < 0.5 - (p.y - o.y) || q.x.hypot(q.z) < 0.08 && q.y < -0.85;
+                    let tube = (q - Vec3::new(0.0, 0.7, 0.7) * q.dot(Vec3::new(0.0, 0.7, 0.7))).length() < 0.1 && r < 0.9;
+                    if r < 0.2 {
+                        return Some(Dot(hex(0x9fd0ff), true));
+                    }
+                    (ring || foot || tube).then_some(Dot(hex(if tube { 0x7a5a2c } else { 0xc8a04a }), false))
+                });
+            } else {
+                // 供桌上一疊月見糰子和芒草瓶
+                k.cuboid(o + Vec3::new(-0.625, 0.375, -0.375), o + Vec3::new(0.625, 0.5, 0.375), PX, &|_| Dot(hex(0xd2a868), false));
+                for (x, z) in [(-0.5, -0.3), (0.5, -0.3), (-0.5, 0.3), (0.5, 0.3)] {
+                    k.rod(o + Vec3::new(x, 0.0, z), o + Vec3::new(x, 0.4, z), 0.05, 0xa87a44);
+                }
+                for (i, (y, n)) in [(0.6, 3), (0.78, 2), (0.96, 1)].into_iter().enumerate() {
+                    for a in 0..n * n {
+                        let q = Vec3::new(((a % n) as f32 - (n - 1) as f32 / 2.0) * 0.2 - 0.2, y, ((a / n) as f32 - (n - 1) as f32 / 2.0) * 0.2);
+                        let c = o + q;
+                        k.dots(c - Vec3::splat(0.125), PX, [4, 4, 4], &|p| ball(p, c, Vec3::splat(0.11)).then_some(Dot(hex(if i == 2 { 0xf7e08a } else { 0xfdf8ea }), false)));
+                    }
+                }
+                for i in 0..6 {
+                    let b = o + Vec3::new(0.38, 0.5, 0.0);
+                    let t = Vec3::new((i as f32 - 2.5) * 0.12, 0.8 + 0.1 * (i % 3) as f32, 0.1 * ((i % 3) as f32 - 1.0));
+                    k.rod(b, b + t, 0.015, 0xb8a86a);
+                    k.rod(b + t * 0.75, b + t * 1.15, 0.045, 0xf2e8c8);
+                }
+            }
+        }
+        Plot::Dye => {
+            for (i, z) in [-3.6f32, -1.2, 1.2, 3.6].into_iter().enumerate() {
+                for x in [-4.2, 4.2] {
+                    k.rod(Vec3::new(x, 0.0, z), Vec3::new(x, 2.7, z), 0.06, POLE);
+                }
+                k.rod(Vec3::new(-4.4, 2.6, z), Vec3::new(4.4, 2.6, z), 0.04, 0xb89a5a);
+                for j in 0..3 {
+                    let c = [0x4a3f9a, 0x7a6fd8, 0xf2f0ff, 0x3f5fa8, 0xb8a8f0][(i * 2 + j) % 5];
+                    let x = -2.7 + j as f32 * 2.7;
+                    let mut m = Kit::default();
+                    m.dots(Vec3::new(-1.0, -2.1, -0.0625), 0.125, [16, 17, 1], &|p| {
+                        // 絞染的一圈一圈
+                        let r = ((p.x * 1.5).fract().abs() - 0.5).hypot((p.y * 1.2).fract().abs() - 0.5);
+                        Some(Dot(hex(if (0.22..0.36).contains(&r) { 0xf6f4ff } else { c }), false))
+                    });
+                    more.push((Vec3::new(x, 2.6, z), 0.0, Sway::Swing, 1.0, m));
+                }
+            }
+        }
+        Plot::Birds => {
+            for (i, (x, z, h)) in [(-3.0f32, -2.5f32, 2.6f32), (0.5, 0.5, 3.4), (3.2, -1.5, 2.2), (-2.2, 3.0, 2.0), (3.0, 3.2, 2.9)].into_iter().enumerate() {
+                k.rod(Vec3::new(x, 0.0, z), Vec3::new(x, h, z), 0.07, POLE);
+                let o = Vec3::new(x, h, z);
+                let c = [0xc8402f, 0x3f6fa8, 0xe0a83a, 0x5f8a5a, 0xd8d0c0][i];
+                k.dots(o - Vec3::new(0.5, 0.0, 0.5), PX, [16, 17, 16], &|p| {
+                    let q = p - o;
+                    if q.y < 0.55 {
+                        let hole = q.z > 0.2 && q.x.hypot(q.y - 0.32) < 0.12;
+                        return (q.x.abs() < 0.31 && q.z.abs() < 0.31).then_some(Dot(hex(if hole { 0x1f1712 } else { 0xc79a62 }), false));
+                    }
+                    (q.x.abs() < 0.48 - (q.y - 0.55) * 0.95 && q.z.abs() < 0.42).then_some(Dot(hex(c), false))
+                });
+                // 停在屋頂上的小鳥
+                let b = o + Vec3::new(0.0, 1.08, 0.0);
+                k.dots(b - Vec3::new(0.125, 0.125, 0.1875), PX, [4, 5, 6], &|p| {
+                    let q = p - b;
+                    (ball(p, b, Vec3::new(0.1, 0.1, 0.15)) || ball(p, b + Vec3::new(0.0, 0.1, 0.1), Vec3::splat(0.075))).then_some(Dot(hex(if q.y < 0.0 { 0xf6f2e8 } else { 0x5a7a98 }), false))
+                });
+            }
+        }
+        Plot::Crops | Plot::Wheat | Plot::Tea | Plot::Grove | Plot::Lamps => {}
+    }
+    more.push((Vec3::ZERO, 0.0, Sway::Still, 1.0, k));
+    more.retain(|m| !m.4.idx.is_empty());
+    more
+}
+
+/// 站在水裡的白鳥(crown:頭頂的顏色)
+fn heron(body: u32, crown: u32) -> Kit {
+    let mut k = Kit::default();
+    for x in [-0.07, 0.07] {
+        k.rod(Vec3::new(x, 0.0, 0.0), Vec3::new(x, 0.62, 0.0), 0.022, 0x3a3a34);
+    }
+    let o = Vec3::new(0.0, 0.8, 0.0);
+    k.dots(o - Vec3::new(0.1875, 0.25, 0.5), PX, [6, 17, 16], &|p| {
+        let q = p - o;
+        let c = |v: u32| Some(Dot(hex(v), false));
+        if ball(q, Vec3::new(0.0, 0.0, -0.05), Vec3::new(0.17, 0.17, 0.32)) {
+            return c(if q.z < -0.25 { 0x2b2b30 } else { body });
+        }
+        let neck = q.x.abs() < 0.05 && q.y > 0.05 && q.y < 0.62 && (q.z - 0.2 - 0.08 * (q.y * 7.0).sin()).abs() < 0.06;
+        if neck {
+            return c(body);
+        }
+        if ball(q, Vec3::new(0.0, 0.66, 0.22), Vec3::new(0.08, 0.08, 0.1)) {
+            return c(if q.y > 0.68 { crown } else { body });
+        }
+        (q.x.abs() < 0.03 && (q.y - 0.64).abs() < 0.03 && (0.3..0.5).contains(&q.z)).then_some(Dot(hex(0xd8a83a), false))
+    });
+    k
+}
+/// 浮在池子上的荷葉和荷花
+fn lilies(k: &mut Kit) {
+    for i in 0..9 {
+        let a = i as f32 * 2.4;
+        let r = 0.9 + 2.5 * hash(i, 4, 4);
+        let o = Vec3::new(a.cos() * r, -0.11, a.sin() * r);
+        k.dots(o - Vec3::new(0.375, 0.0, 0.375), PX, [12, 1, 12], &|p| {
+            let q = p - o;
+            (q.x.hypot(q.z) < 0.34 && !(q.z.abs() < 0.05 && q.x > 0.0)).then_some(Dot(hex(0x4f9a4a), false))
+        });
+        if i % 3 == 0 {
+            let b = o + Vec3::new(0.05, 0.12, 0.0);
+            k.dots(b - Vec3::splat(0.125), PX, [4, 4, 4], &|p| ball(p, b, Vec3::new(0.13, 0.1, 0.13)).then_some(Dot(hex(if p.y > b.y + 0.03 { 0xfff0f4 } else { 0xf29ab4 }), false)));
+        }
+    }
+}
+
+/// 屋頂上的積雪:每一格屋頂最上面那塊的表面鋪薄薄一層
+fn snow(sq: &Square, lots: &[crate::build::Lot]) -> Kit {
+    use crate::block::{shape, slope_top, solid};
+    let mut k = Kit::default();
+    for l in lots {
+        let mut top: HashMap<(i32, i32), (i32, u8)> = HashMap::new();
+        for (x, y, z, b) in crate::build::build_plan(l.k, l.x, l.y, l.z, l.r).cells {
+            if solid(b) && top.get(&(x, z)).is_none_or(|t| y > t.0) {
+                top.insert((x, z), (y, b));
+            }
+        }
+        for ((x, z), (y, b)) in top {
+            // 只有屋頂那麼高的才積雪
+            if y < l.y + 3 {
+                continue;
+            }
+            for i in 0..4 {
+                for j in 0..4 {
+                    let (fx, fz) = ((i as f32 + 0.5) / 4.0, (j as f32 + 0.5) / 4.0);
+                    let h = match shape(b) {
+                        1 => slope_top(b, fx, fz),
+                        2 => 0.5,
+                        _ => 1.0,
+                    };
+                    // 世界的格子換成村子的座標
+                    let w = Vec3::new(x as f32 + fx - sq.x as f32 - 0.5, y as f32 + h - sq.y as f32, z as f32 + fz - sq.z as f32 - 0.5);
+                    let p = facing(sq).inverse() * w;
+                    k.dots(p - Vec3::new(0.125, 0.17, 0.125), 0.25, [1; 3], &|_| Some(Dot(hex(0xf4f8fc), false)));
+                }
+            }
+        }
+    }
+    k
+}
+
+/// 這個村子的擺設(st:它的特色;lots:村子裡的每一棟)
+pub fn pieces(sq: &Square, st: &Style, lots: &[crate::build::Lot]) -> Vec<Piece> {
     let mut out = Vec::new();
-    let mut add = |x: f32, y: f32, z: f32, turn: f32, sway: Sway, kit: Kit| out.push(Piece { at: Vec3::new(x, y, z), turn, sway, kit });
+    let mut ground = Vec::new();
+    let mut add = |x: f32, y: f32, z: f32, turn: f32, sway: Sway, kit: Kit| out.push(Piece { at: Vec3::new(x, y, z), turn, sway, thick: 1.0, flat: false, kit });
     let one = |h: f32| {
         let mut k = Kit::default();
         pole(&mut k, 0.0, 0.0, h);
         k
     };
     let c = CORNER;
+    let (hang, paper) = (st.hang, st.paper);
     for (x, z) in [(-c, -c), (c, -c), (-c, c), (c, c)] {
         add(x, 0.0, z, 0.0, Sway::Still, one(STRUNG));
     }
-    add(-c, STRUNG, -c, 0.0, Sway::Swing, string(2.0 * c, 7, paper));
-    add(-c, STRUNG, c, 0.0, Sway::Swing, string(2.0 * c, 7, paper));
-    add(-c, STRUNG, c, FRAC_PI_2, Sway::Swing, string(2.0 * c, 7, paper));
-    add(c, STRUNG, c, FRAC_PI_2, Sway::Swing, string(2.0 * c, 7, paper));
+    add(-c, STRUNG, -c, 0.0, Sway::Swing, string(2.0 * c, 7, hang, paper));
+    add(-c, STRUNG, c, 0.0, Sway::Swing, string(2.0 * c, 7, hang, paper));
+    add(-c, STRUNG, c, FRAC_PI_2, Sway::Swing, string(2.0 * c, 7, hang, paper));
+    add(c, STRUNG, c, FRAC_PI_2, Sway::Swing, string(2.0 * c, 7, hang, paper));
     for z in ROWS {
         for x in [-STREET, STREET] {
             add(x, 0.0, z, 0.0, Sway::Still, one(STRUNG));
         }
-        add(-STREET, STRUNG, z, 0.0, Sway::Swing, string(2.0 * STREET, 4, paper));
+        add(-STREET, STRUNG, z, 0.0, Sway::Swing, string(2.0 * STREET, 4, hang, paper));
     }
-    // 攤位:檯子的位置跟 square::build 的 STALL 一樣
+    // 藤花、柿子、紙傘這些不會亮,晚上靠兩排燈籠
+    if hang != Hang::Lantern {
+        for z in [12.5, 22.5] {
+            add(-STREET, STRUNG - 0.4, z, 0.0, Sway::Swing, string(2.0 * STREET, 2, Hang::Lantern, paper));
+        }
+    }
+    // 攤位:檯子的位置跟 square::build 的 STALL 一樣。第一個是這個村子的招牌,其他的輪著來
     let all = [
         Goods::Fruit([0xd8452e, 0xf0a030, 0x6aa544]),
         Goods::Sticks([0xf2a7bd, 0xfdf6e8, 0x8fbf6a]),
@@ -540,13 +911,64 @@ pub fn pieces(sq: &Square) -> Vec<Piece> {
         Goods::Bonsai,
         Goods::Kites([0xd8452e, 0x3f8fd0, 0xe0a030]),
     ];
+    let rest: Vec<Goods> = all.into_iter().filter(|g| std::mem::discriminant(g) != std::mem::discriminant(&st.goods)).collect();
     for (i, (x, z)) in [(4.0, 12.0), (-4.0, 12.0), (4.0, 22.0), (-4.0, 22.0)].into_iter().enumerate() {
         // −z 那面轉向大街
-        add(x, 0.0, z, if x > 0.0 { FRAC_PI_2 } else { -FRAC_PI_2 }, Sway::Still, stall([0xc8402f, 0x2f6f9f, 0x3d7f56, 0xd08a2c][i], all[(sq.k * 3 + i) % all.len()]));
+        let (cloth, g) = if i == 0 { (st.cloth, st.goods) } else { ([0x2f6f9f, 0x3d7f56, 0xd08a2c][i - 1], rest[(sq.k * 3 + i) % rest.len()]) };
+        add(x, 0.0, z, if x > 0.0 { FRAC_PI_2 } else { -FRAC_PI_2 }, Sway::Still, stall(cloth, g));
     }
     for z in [27.0, 30.0, 33.0] {
-        add(3.5, 0.0, z, 0.0, Sway::Flap, flag(cloth, mark));
-        add(-3.5, 0.0, z, TAU / 2.0, Sway::Flap, flag(cloth, mark));
+        add(3.5, 0.0, z, 0.0, Sway::Flap, flag(st.cloth, 0xfff1cf));
+        add(-3.5, 0.0, z, TAU / 2.0, Sway::Flap, flag(st.cloth, 0xfff1cf));
+    }
+    // 鎮村之寶
+    let mut k = Kit::default();
+    k.dots(Vec3::new(-1.5, 0.0, -1.5), 1.0 / 12.0, [36, 40, 36], &st.gem.2);
+    let [gx, gz] = crate::square::DAIS;
+    add(gx as f32, 1.0, gz as f32, 0.0, Sway::Still, k);
+    if let Some(f) = st.floor {
+        // 廣場和大街旁邊的草地上多,路上少
+        let kit = petals(f, |x, z| if x.abs() <= 2 && z >= 8 || x * x + z * z < 81 { 0.1 } else { 0.42 });
+        ground.push(kit);
+    }
+    if st.snow {
+        ground.push(snow(sq, lots));
+    }
+    if st.tree == Tree::Round(crate::block::LEAF) && hang == Hang::Persimmon {
+        let mut k = Kit::default();
+        for [x, z, h] in crate::square::TREES {
+            for i in 0..14 {
+                let (a, y) = (i as f32 * 2.4, h as f32 - 1.0 + 2.2 * hash(i, x, z));
+                let r = 2.35 - (y - h as f32).abs() * 0.5;
+                let o = Vec3::new(x as f32 + a.cos() * r, y, z as f32 + a.sin() * r);
+                k.dots(o - Vec3::splat(0.1875), PX, [6, 6, 6], &|p| ball(p, o, Vec3::new(0.18, 0.15, 0.18)).then_some(Dot(hex(if p.y - o.y > 0.1 { 0x5a7a30 } else { 0xf0862c }), false)));
+            }
+        }
+        add(0.0, 0.0, 0.0, 0.0, Sway::Still, k);
+    }
+    out.extend(ground.into_iter().map(|kit| Piece { at: Vec3::ZERO, turn: 0.0, sway: Sway::Still, thick: 1.0, flat: true, kit }));
+    let [mx, mz] = crate::square::MIDDLE;
+    for (at, turn, sway, thick, kit) in yard(st.plot) {
+        out.push(Piece { at: at + Vec3::new(mx as f32, 0.0, mz as f32), turn, sway, thick, flat: false, kit });
+    }
+    // 晚上的螢火蟲:草叢邊、廣場上都有
+    if st.plot == Plot::Reeds {
+        for i in 0..26 {
+            let (x, z) = if i < 14 { (mx as f32 + 9.0 * hash(i, 1, 2) - 4.5, mz as f32 + 9.0 * hash(i, 2, 2) - 4.5) } else { (30.0 * hash(i, 1, 2) - 15.0, 40.0 * hash(i, 2, 2) - 12.0) };
+            let mut k = Kit::default();
+            k.dots(Vec3::splat(-0.035), 0.07, [1; 3], &|_| Some(Dot(hex(0xdcff6a), true)));
+            out.push(Piece { at: Vec3::new(x, 1.2, z), turn: 0.0, sway: Sway::Drift, thick: 1.0, flat: false, kit: k });
+        }
+    }
+    if st.mist {
+        // 一片一片貼著地面的霧
+        for i in 0..14 {
+            let (x, z) = (36.0 * hash(i, 1, 8) - 18.0, 50.0 * hash(i, 2, 8) - 24.0);
+            let r = Vec3::new(2.5 + 2.5 * hash(i, 3, 8), 0.45, 2.0 + 2.0 * hash(i, 4, 8));
+            let mut k = Kit::default();
+            k.dots(-r, 0.25, (r * 8.0).ceil().as_ivec3().to_array(), &|p| (ball(p, Vec3::ZERO, r)).then_some(Dot(hex(0xf2f6f8), false)));
+            out.push(Piece { at: Vec3::new(x, 0.8 + 0.6 * hash(i, 5, 8), z), turn: 0.0, sway: Sway::Flap, thick: 0.1, flat: false, kit: k });
+        }
     }
     out
 }
@@ -563,6 +985,7 @@ const DOME_LOW: f32 = 26.0;
 #[derive(Component)]
 pub struct Decor {
     sway: Sway,
+    at: Vec3,
     base: Quat,
     ph: f32,
 }
@@ -635,12 +1058,12 @@ fn ground(world: &crate::world::World, story: &crate::Story, k: usize) -> Option
 pub fn draw(
     mut commands: Commands,
     time: Res<Time>,
-    (world, story, chunks, params, clock): (Res<crate::world::World>, Res<crate::Story>, Res<crate::Chunks>, Res<crate::VoxelParams>, Res<crate::Clock>),
+    (world, story, chunks, params, clock, terrain): (Res<crate::world::World>, Res<crate::Story>, Res<crate::Chunks>, Res<crate::VoxelParams>, Res<crate::Clock>, Res<crate::Terrain>),
     me: Single<&crate::Me>,
     mut shown: ResMut<Shown>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<VillageMaterial>>,
-    mut all: Query<(&Decor, &mut Transform)>,
+    mut all: Query<(&Decor, &mut Transform, &mut Visibility)>,
 ) {
     let shown = &mut *shown;
     let p = me.body.pos;
@@ -658,7 +1081,7 @@ pub fn draw(
     for f in [false, true].into_iter().filter(|f| fest || !f) {
         if let Some(sq) = story.squares.iter().find(|s| !shown.towns.contains_key(&(s.k, f)) && far(s.x as f32, s.z as f32) < NEAR) {
             shown.towns.insert((sq.k, f), (*sq, Vec::new()));
-            shown.todo.extend(if f { festive() } else { pieces(sq) }.into_iter().map(|q| ((sq.k, f), q)));
+            shown.todo.extend(if f { festive() } else { pieces(sq, crate::sites::style(terrain.0.seed, sq.k), &story.homes.iter().filter(|l| (l.x - sq.x).abs().max((l.z - sq.z).abs()) < 60).copied().collect::<Vec<_>>()) }.into_iter().map(|q| ((sq.k, f), q)));
         }
     }
     // 一幀做兩件
@@ -669,22 +1092,42 @@ pub fn draw(
         let at = Vec3::new(sq.x as f32 + 0.5, sq.y as f32, sq.z as f32 + 0.5) + rot * q.at;
         let torch = crate::mobview::torch_add(&chunks, at.x.floor() as i32, (at.y + 1.0).floor() as i32, at.z.floor() as i32);
         let base = rot * Quat::from_rotation_y(q.turn);
-        let mat = mats.add(VillageMaterial { sky: params.buf.clone(), u: VillageUniform { tint: Vec4::new(1.0, 1.0, 1.0, torch), dome: Vec4::ZERO } });
+        let mat = mats.add(VillageMaterial { sky: params.buf.clone(), u: VillageUniform { tint: Vec4::new(q.thick, 1.0, 1.0, torch), dome: Vec4::new(0.0, 0.0, (q.thick < 1.0) as u8 as f32, 0.0) } });
         let e = commands.spawn((
             Mesh3d(meshes.add(q.kit.mesh())),
             MeshMaterial3d(mat),
             Transform::from_translation(at).with_rotation(base),
-            Decor { sway: q.sway, base, ph: at.x * 0.7 + at.z * 1.3 },
-        ));
-        list.push(e.id());
+            Decor { sway: q.sway, at, base, ph: at.x * 0.7 + at.z * 1.3 },
+        ))
+        .id();
+        // 花瓣、霧、熱氣、螢火蟲不用投影子
+        if q.thick < 1.0 || q.sway == Sway::Drift || q.flat {
+            commands.entity(e).insert(NotShadowCaster);
+        }
+        list.push(e);
     }
     let t = time.elapsed_secs() % 3600.0;
-    for (d, mut tf) in &mut all {
-        tf.rotation = match d.sway {
-            Sway::Still => continue,
-            Sway::Swing => d.base * Quat::from_rotation_x((t * 1.1 + d.ph).sin() * 0.09),
-            Sway::Flap => d.base * Quat::from_rotation_y((t * 1.7 + d.ph).sin() * 0.12 + (t * 3.9 + d.ph * 2.0).sin() * 0.05),
-        };
+    let night = !(0.26..0.76).contains(&clock.tod);
+    for (d, mut tf, mut vis) in &mut all {
+        match d.sway {
+            Sway::Still => {}
+            Sway::Swing => tf.rotation = d.base * Quat::from_rotation_x((t * 1.1 + d.ph).sin() * 0.09),
+            Sway::Flap => tf.rotation = d.base * Quat::from_rotation_y((t * 1.7 + d.ph).sin() * 0.12 + (t * 3.9 + d.ph * 2.0).sin() * 0.05),
+            Sway::Spin => tf.rotation = d.base * Quat::from_rotation_z(-t * 0.7),
+            Sway::Rise => {
+                // 往上飄、先變大再縮掉,一直重來
+                let k = (t * 0.22 + d.ph * 0.37).fract();
+                tf.translation = d.at + Vec3::new((t * 0.5 + d.ph).sin() * 0.3, k * 2.6, 0.0);
+                tf.scale = Vec3::splat((k * PI).sin().max(0.01));
+            }
+            Sway::Drift => {
+                let w = |a: f32, b: f32| (t * a + d.ph * b).sin();
+                tf.translation = d.at + Vec3::new(w(0.31, 1.0) * 1.8, w(0.53, 1.7) * 0.7, w(0.37, 2.3) * 1.8);
+                // 一閃一閃
+                tf.scale = Vec3::splat((w(1.4, 3.1) * 1.3).clamp(0.05, 1.0));
+                vis.set_if_neq(if night { Visibility::Inherited } else { Visibility::Hidden });
+            }
+        }
     }
     // ---- 結界薄膜 ----
     let spots: Vec<(usize, Vec3)> = world
@@ -704,7 +1147,7 @@ pub fn draw(
     for (k, c) in spots {
         shown.domes.entry(k).or_insert_with(|| {
             let mesh = shown.dome.get_or_insert_with(|| meshes.add(dome_mesh())).clone();
-            let u = VillageUniform { tint: Vec4::new(0.55, 0.86, 1.0, 0.0), dome: c.extend(SAFE_R) };
+            let u = VillageUniform { tint: Vec3::from_array(hex(crate::sites::style(terrain.0.seed, k).dome)).extend(0.0), dome: c.extend(SAFE_R) };
             let mat = mats.add(VillageMaterial { sky: params.buf.clone(), u });
             (c, commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat), Transform::from_translation(c), NotShadowCaster, NotShadowReceiver)).id())
         });

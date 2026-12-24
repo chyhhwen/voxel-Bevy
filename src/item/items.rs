@@ -269,7 +269,7 @@ pub fn info(id: Id) -> &'static Info {
 }
 /// 方塊 b 的資料(挖多久、掉什麼)。被褥的下半跟物品的編號重疊,用枕頭那半的
 pub fn of_block(b: u8) -> &'static Info {
-    info(if is_bed(b) { BED } else { b } as Id)
+    info(if is_bed(b) { BED } else if is_bloom(b) { LEAF } else { b } as Id)
 }
 pub fn exists(id: Id) -> bool {
     IT.contains_key(&id)
@@ -333,6 +333,7 @@ pub fn tier_hint(b: u8, held: Id) -> Option<String> {
 pub fn drop_of(b: u8) -> Id {
     match of_block(b).dp {
         _ if is_bed(b) => BED as Id,
+        _ if is_bloom(b) => LEAF as Id,
         0 => b as Id,
         d => d,
     }

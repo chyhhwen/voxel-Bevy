@@ -179,12 +179,20 @@ const NAMES: [&str; 24] = [
 /// 村子的名字:k = 0 是起始村子,其他照蓋好的順序(villages.txt;房主送給客人的清單也是這個順序)。
 /// 每張地圖的順序不同,用完 24 個才會重複(後面加號碼)
 pub fn village_name(seed: u32, k: usize) -> String {
-    let Some(i) = k.checked_sub(1) else { return HOME_NAME.into() };
+    let Some(t) = style_no(seed, k).checked_sub(1) else { return HOME_NAME.into() };
+    let again = (k - 1) / NAMES.len();
+    if again == 0 { format!("{}村", NAMES[t]) } else { format!("{}村 {}", NAMES[t], again + 1) }
+}
+/// 第 k 個村子是哪一種(style::STYLES 的第幾列:0 櫻花,其他是 NAMES 的順序 + 1)
+pub fn style_no(seed: u32, k: usize) -> usize {
+    let Some(i) = k.checked_sub(1) else { return 0 };
     let n = NAMES.len();
     // 跟 24 互質的間隔:24 個剛好各輪到一次
     let step = [1, 5, 7, 11, 13, 17, 19, 23][(seed as usize / n) % 8];
-    let name = NAMES[(seed as usize % n + i % n * step) % n];
-    if i < n { format!("{name}村") } else { format!("{name}村 {}", i / n + 1) }
+    1 + (seed as usize % n + i % n * step) % n
+}
+pub fn style(seed: u32, k: usize) -> &'static crate::style::Style {
+    &crate::style::STYLES[style_no(seed, k)]
 }
 
 /// 村子的安全區跟著村子的清單走(客人的清單是房主送的);走進村子時說出名字

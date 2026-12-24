@@ -654,7 +654,7 @@ fn sprinkler(col: C) -> Icon {
 /// 所有物品的小圖。tex 是 `textures::make()` 的材質。
 pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
     let mut m: HashMap<Id, Icon> = HashMap::new();
-    for id in 1..=LAST {
+    for id in 1..BLOOM0 {
         if let Some(ic) = block_icon(tex, id) {
             m.insert(id as Id, ic);
         }
@@ -953,7 +953,7 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
     m.insert(TALL as Id, flat(tex, textures::TALL_L));
     m.insert(SUSUKI as Id, flat(tex, textures::layer(SUSUKI, 0)));
     // 同一樣東西的其他方向、上下半(拿不到,只有圖示清單會問):跟掉下來的那個一樣
-    for b in 1..=LAST {
+    for b in 1..BLOOM0 {
         if !m.contains_key(&(b as Id))
             && let Some(ic) = m.get(&items::drop_of(b))
         {

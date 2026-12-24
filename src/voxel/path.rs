@@ -68,14 +68,15 @@ fn h(a: [i32; 3], b: [i32; 3]) -> f32 {
 
 /// 從 a 走到 b 的路(不含 a;最後一格是 b,走不到就是離 b 最近的那格)。None:a 站不住。at 見 `warded`
 pub fn find(w: &World, a: [i32; 3], b: [i32; 3], at: Option<[f32; 2]>) -> Option<Vec<[i32; 3]>> {
-    search(w, a, b, at, false)
+    search(w, a, b, at, None)
 }
-/// 村民走的路:不管結界,不下水,盡量不踩田,一次只上下一格(去得了就回得來)
-pub fn find_dry(w: &World, a: [i32; 3], b: [i32; 3]) -> Option<Vec<[i32; 3]>> {
-    search(w, a, b, None, true)
+/// 村民走的路:不管結界,不下水,盡量不踩田,一次只上下一格(去得了就回得來)。no:不能踩的格子
+pub fn find_dry(w: &World, a: [i32; 3], b: [i32; 3], no: &dyn Fn([i32; 3]) -> bool) -> Option<Vec<[i32; 3]>> {
+    search(w, a, b, None, Some(no))
 }
 
-fn search(w: &World, a: [i32; 3], b: [i32; 3], at: Option<[f32; 2]>, dry: bool) -> Option<Vec<[i32; 3]>> {
+fn search(w: &World, a: [i32; 3], b: [i32; 3], at: Option<[f32; 2]>, no: Option<&dyn Fn([i32; 3]) -> bool>) -> Option<Vec<[i32; 3]>> {
+    let dry = no.is_some();
     if !stand(w, a[0], a[1], a[2]) {
         return None;
     }
@@ -116,7 +117,7 @@ fn search(w: &World, a: [i32; 3], b: [i32; 3], at: Option<[f32; 2]>, dry: bool) 
                 }
             };
             let nc = [nx, ny, nz];
-            if warded(w, at, a, c, nc) || dry && ny < c[1] - 1 {
+            if warded(w, at, a, c, nc) || dry && ny < c[1] - 1 || no.is_some_and(|f| f(nc)) {
                 continue;
             }
             let mut cost = if dx != 0 && dz != 0 { 1.414 } else { 1.0 };

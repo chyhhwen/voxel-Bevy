@@ -1,10 +1,10 @@
 //! 16×16 像素材質,照網頁版 makeTextures / pxTextures 一筆一筆搬過來(同樣的亂數種子,同樣的圖)。
-//! 268 層(262、263 是祠,264 是結界釘,265 是緋緋色金礦,266、267 是拉門):第 L 層在 data[L*1024 ..],每格 RGBA。哪個方塊哪一面用哪一層見 `layer()`。
+//! 273 層(262、263 是祠,264 是結界釘,265 是緋緋色金礦,266、267 是拉門,268–272 是四季都開的花葉):第 L 層在 data[L*1024 ..],每格 RGBA。哪個方塊哪一面用哪一層見 `layer()`。
 
 use crate::block::*;
 
 pub const TEX: usize = 16;
-pub const LAYERS: usize = 268;
+pub const LAYERS: usize = 273;
 /// 竹子(上下、側)、杉葉:256 層之後新加的
 pub const BAMBOO_L: usize = 256;
 /// 杉葉:258 上、260 側、261 下(259 是竹子下面)
@@ -17,6 +17,8 @@ pub const NAIL_L: usize = 264;
 pub const HIHI_L: usize = 265;
 /// 拉門:下半、上半(每一面都一樣)
 pub const DOOR_L: usize = 266;
+/// 四季都開的花葉(block::BLOOM0 開始,每種一層)
+pub const BLOOM_L: usize = 268;
 pub const CRACK0: usize = 96;
 pub const TALL_L: usize = 240;
 pub const EGG_L: usize = 241;
@@ -86,6 +88,9 @@ pub fn layer(b: u8, f: usize) -> usize {
     }
     if is_door(b) {
         return DOOR_L + door_upper(b) as usize;
+    }
+    if is_bloom(b) {
+        return BLOOM_L + (b - BLOOM0) as usize;
     }
     if is_bed_foot(b) {
         return base(BED) + f;
@@ -336,6 +341,7 @@ pub fn make() -> Vec<u8> {
     make_forest(&mut t);
     pixel_look(&mut t);
     apply_art(&mut t);
+    make_bloom(&mut t);
     t.data
 }
 
@@ -364,6 +370,30 @@ pub fn hihi_px(px: &mut [u8]) {
                 p[k] = c[k].min(255.0) as u8;
             }
         }
+    }
+}
+
+/// 四季都開的花葉:樹葉那張圖,暗的地方到亮的地方換成花的顏色
+fn make_bloom(t: &mut Tex) {
+    const RAMP: [[Px; 3]; 5] = [
+        [[176., 92., 128., 0.], [240., 164., 192., 0.], [255., 222., 232., 0.]],
+        [[156., 70., 22., 0.], [226., 124., 36., 0.], [250., 184., 72., 0.]],
+        [[112., 20., 24., 0.], [190., 40., 36., 0.], [232., 92., 60., 0.]],
+        [[92., 62., 140., 0.], [150., 112., 204., 0.], [212., 186., 240., 0.]],
+        [[178., 84., 108., 0.], [244., 200., 210., 0.], [255., 244., 246., 0.]],
+    ];
+    let n = TEX * TEX * 4;
+    let from = LEAF as usize * 3 * n;
+    let src = t.data[from..from + n].to_vec();
+    let lum = |p: &[u8]| (p[0] as f32 * 0.3 + p[1] as f32 * 0.55 + p[2] as f32 * 0.15) / 255.0;
+    let (lo, hi) = src.chunks_exact(4).filter(|p| p[3] > 0).map(lum).fold((1.0f32, 0.0f32), |(a, b), l| (a.min(l), b.max(l)));
+    for (k, ramp) in RAMP.iter().enumerate() {
+        t.paint(BLOOM_L + k, |x, y| {
+            let p = &src[(y * TEX + x) * 4..][..4];
+            let l = (lum(p) - lo) / (hi - lo).max(0.01) * 2.0;
+            let (a, b, f) = if l < 1.0 { (ramp[0], ramp[1], l) } else { (ramp[1], ramp[2], l - 1.0) };
+            [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, p[3] as f32]
+        });
     }
 }
 

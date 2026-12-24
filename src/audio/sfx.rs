@@ -236,7 +236,7 @@ pub fn voice(s: usize) -> Snd {
 /// 腳下是軟的(草、泥土、沙、雪、葉子、榻榻米)還是硬的
 pub fn soft_ground(b: u8) -> bool {
     use crate::block::*;
-    matches!(b, SAND | DIRT | LEAF | SUGI | GRASS | TALL | SUSUKI | SNOWB | TATAMI | GRAVEL) || is_farm(b)
+    leafy(b) || matches!(b, SAND | DIRT | GRASS | TALL | SUSUKI | SNOWB | TATAMI | GRAVEL) || is_farm(b)
 }
 
 /// 挖掉方塊 b 的聲音

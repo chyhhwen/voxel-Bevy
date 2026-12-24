@@ -12,7 +12,7 @@ use crate::build::{self, HALL, HOUSE, Lot, STALL, TOWER};
 use crate::farm::{CROP_ITEM0, CROPS, DISH0, SEED0};
 use crate::items::{self, Id};
 use crate::mobs::{Eye, in_sight};
-use crate::square::Square;
+use crate::square::{self, Square};
 use crate::village::{Card, Quests, reward_text};
 use crate::world::{World, Y0};
 use crate::{edit, fish, path, physics, village};
@@ -405,7 +405,7 @@ impl Folks {
                 [(self.rnd() * 5.0) as i32 - 2, 9 + (r2 * 20.0) as i32]
             };
             let [x, z] = q.at(x, z);
-            return village::stand(w, x, z).map(|y| [x, y, z]);
+            return village::stand(w, x, z).map(|y| [x, y, z]).filter(|&c| !square::on_dais(t.squares, c));
         }
         let front = |l: &Lot, n: i32| l.at(build::builds()[l.k].w / 2, 0, -n);
         // 同一個村子的其他房子
@@ -508,7 +508,7 @@ impl Folks {
             d.wait = 4.0;
             d.inside = false;
             if let Some(c) = self.stroll(w, t, id) {
-                self.go(w, i, at, c);
+                self.go(w, t, i, at, c);
             }
             return;
         };
@@ -520,7 +520,7 @@ impl Folks {
             (false, false) => {
                 let r = self.rnd();
                 match self.stroll(w, t, id) {
-                    Some(c) => self.go(w, i, at, c),
+                    Some(c) => self.go(w, t, i, at, c),
                     None => return,
                 }
                 self.list[i].wait = match q.job {
@@ -545,7 +545,7 @@ impl Folks {
             return;
         }
         let was = flat(d.p, mid(goal));
-        self.go(w, i, at, goal);
+        self.go(w, t, i, at, goal);
         let d = &mut self.list[i];
         // 這次走完還是沒有比較近:走不到。幾次之後,沒人看到就直接回家
         if d.path.last().is_none_or(|c| *c != goal && flat(mid(*c), mid(goal)) > was - 2.0) {
@@ -558,8 +558,8 @@ impl Folks {
         }
     }
 
-    fn go(&mut self, w: &World, i: usize, from: [i32; 3], to: [i32; 3]) {
-        self.list[i].path = path::find_dry(w, from, to).unwrap_or_default();
+    fn go(&mut self, w: &World, t: &Town, i: usize, from: [i32; 3], to: [i32; 3]) {
+        self.list[i].path = path::find_dry(w, from, to, &|c| square::on_dais(t.squares, c)).unwrap_or_default();
     }
 
     /// 走不回去:兩邊都沒人看到的時候,直接出現在家裡
