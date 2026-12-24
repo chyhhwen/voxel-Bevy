@@ -81,7 +81,7 @@
 | F 或連按兩下空白鍵 | 起飛 / 降落(要戴翅膀,創造模式不用);飛的時候空白鍵往上、Shift 往下 |
 | Enter | 主畫面進入遊戲 · 連線時聊天 |
 
-手把(照 Xbox 的名字;PS 的 ✕ 是 A、○ 是 B、□ 是 X、△ 是 Y)插上就能用,跟鍵盤滑鼠混著用也可以,畫面上的按鍵提示會跟著換:
+手把接上就能用,跟鍵盤滑鼠混著用也可以。畫面上的按鍵提示會跟著換,名字照手把的廠牌(Xbox、Switch、PS);認錯了可以在設定的「手把按鈕」選。下面照 Xbox 的寫,其他家看同一個位置的那顆:
 
 | 手把 | 遊戲中 | 面板裡 |
 | --- | --- | --- |
@@ -92,7 +92,9 @@
 | 十字鍵 上 · 下 · 左 · 右 | 起飛降落 · 丟東西 · 寵物 · 提燈 | 跳到旁邊那顆按鈕 |
 | 右搖桿按下 · Select · Start | 飛的時候往下 · 大地圖 · 選單 | Start 關掉 |
 
-打字、創造模式、時間快轉還是要用鍵盤;手把的按鈕不能改。
+Switch 的手把在面板裡照它自己的習慣:A(右邊那顆)是點,B(下面那顆)是關掉。
+
+打字、創造模式、時間快轉還是要用鍵盤;手把的按鈕不能改。Switch Pro 手把在 Windows 上請用藍牙接,插 USB 線可能沒反應(從 Steam 開遊戲通常可以)。單支的 Joy-Con 沒有右搖桿,不能玩。
 
 上面是預設的按鍵。Esc → 設定 → 「按鍵和操作」可以換成別的(Esc、Enter、Tab、1–6 和滑鼠不能換);音量也在設定裡調。
 
@@ -204,7 +206,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 <details>
 <summary><b>🛠️ 開發:改之前要知道的</b></summary>
 
-- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 94 個檔、56,847 行,`cargo test` 221 個測試(其中 5 個是匯出、量速度、檢查地圖用的,要加 `--ignored` 才跑)。推到 main 時 GitHub Actions 會在 Windows 上自動跑一遍(`.github/workflows/test.yml`),只改文件和圖片的不跑。
+- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 95 個檔、57,174 行,`cargo test` 223 個測試(其中 5 個是匯出、量速度、檢查地圖用的,要加 `--ignored` 才跑)。推到 main 時 GitHub Actions 會在 Windows 上自動跑一遍(`.github/workflows/test.yml`),只改文件和圖片的不跑。
 - **`src/` 一個資料夾一類**(下面的表)。程式裡還是寫短名字(`crate::mobs`),由 `main.rs` 轉出。加新檔要改兩個地方:那個資料夾的 `mod.rs` 加 `pub mod`,`main.rs` 的 `use` 加名字。
 
 | 資料夾 | 放什麼 |
@@ -283,7 +285,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **連線測試**:兩個電腦版各在自己的資料夾跑,設 `VOXEL_NET_TEST=資料夾`:碼寫到裡面的 `out.txt`、從 `in.txt` 讀對方的碼,放一個空檔 `open` 就開房間。
 - **查卡頓**:`VOXEL_FPS=1 cargo run`,主控台每秒印一行幀數、平均、最慢一幀、超過 33 ms 的幀數。啟動時 `AdapterInfo` 那行是用哪張顯示卡、哪種繪圖介面。
 - **介面照 1280×720 排**(`theme::BASE`),視窗更大更小就整個跟著變(`UiScale`),所以寫的都是 1280×720 時的像素。滑鼠或 `world_to_viewport` 的位置要拿來放介面時,先過 `theme::on_ui`。按鈕都用 `theme::button`(做不到時變淡的用 `theme::go`),高度和字級只在那裡改。
-- **手把在 `gui/pad.rs`**:每幀最前面把手把翻成鍵盤和滑鼠,其他系統不用知道有手把;新動作要給手把用就加在 `PLAY`。提示寫「右鍵」「左鍵」就好,用手把時 `pad::say` 會換掉。
+- **手把在 `gui/pad.rs`**:每幀最前面把手把翻成鍵盤和滑鼠,其他系統不用知道有手把;新動作要給手把用就加在 `PLAY`。提示寫「右鍵」「左鍵」就好,用手把時 `pad::say` 會換掉;按鈕的名字問 `pad::label`,不要直接寫 A、B(每家不一樣)。
 - **按鍵在 `gui/bind.rs`**:遊戲裡問按了沒用 `Act::Jump.down(&keys)`、`.hit(&keys)`,提示裡的鍵名用 `.name()`,不要直接寫 `KeyCode`。新動作加在 `Act` 和 `ACTS`。
 - **截圖測試**:`VOXEL_SHOT=shot.png cargo run`。`VOXEL_DEMO=` 先擺好場景(`title` 主畫面、`loading` 載入中、`bag`、`mobs`、`fight`、`farm`、`pets`、`talk`、`net`、`crowd`、`wall`、`flank`、`roar`、`boss`、`petplay`、`shots`、`fly`、`wings`、`blocks`、`shrine`、`shrines`、`nails`、`fish`、`fishbite`、`deep`、`hole`、`cave`、`lake`、`fisher`、`yomi`、`yomigate`、`yomiboss`、`menu`、`keys`、`lot`(配 `VOXEL_LOT`)、`folk`(配 `VOXEL_FOLK`)、`acts`(一排人各做一個動作,配 `VOXEL_ACTS`)、`hoard`、`dig`…),`VOXEL_WX=0..5` 指定天氣,`VOXEL_NPC=0..3` 站到村民面前,`talk` 配 `VOXEL_CH=0..6` 看村長每一章打完的話,`VOXEL_TOD=0.5` 是中午,`VOXEL_DAY=7` 是第幾天,`VOXEL_BAG=822:1` 背包前幾格放什麼,`VOXEL_USE_AT=6` 第幾秒按右鍵,`VOXEL_SLOW=0.25` 讓遊戲變慢方便連拍。拍怪物用 `VOXEL_TOD=0.268`,太陽太高會把怪物曬死。
 
@@ -293,6 +295,8 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 每一次改動一行,新的在上面。
 
+- 合成頁重做:分類、一格一格排,材料夠的一打開就看得到,右邊寫要什麼材料,可以一次做 5 次。配方沒有變。
+- 手把的按鍵提示照廠牌寫名字(Xbox、Switch、PS)。
 - 可以用手把玩:走路、打、放技能,選單、背包、市集也都能用;提示裡的按鍵名字會跟著換。
 - 設定多了「介面大小」(70% 到 150%);「存檔並離開」改成「回到主畫面」。
 - 介面重新設計:視窗放大時字和按鈕會跟著放大,按鈕統一變大,面板上的字少三分之一。按鍵說明移到「設定 → 按鍵和操作」,座標移到小地圖下面,「和平模式」變成難度的「沒有怪物」。

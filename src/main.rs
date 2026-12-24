@@ -22,7 +22,7 @@ mod voxel;
 use art::{cropart, icons, skills, textures};
 use audio::{sfx, sound};
 use dev::demo;
-use gui::{atlas, bind, bossbar, farmui, hud, minimap, netui, pad, petui, talkui, theme, title, typein, ui, view};
+use gui::{atlas, bind, bossbar, craftui, farmui, hud, minimap, netui, pad, petui, talkui, theme, title, typein, ui, view};
 use item::{drops, dropview, gear, items, market, tools, wings};
 use mob::{folk, folkview, gesture, mobs, mobview, moves, people, pets};
 use net::{mp, rtc};

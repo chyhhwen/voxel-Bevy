@@ -34,6 +34,8 @@ pub enum TalkHit {
     Sens(i32),
     /// 手把靈敏度
     PadSens(i32),
+    /// 手把按鈕的名字照哪一家的
+    PadNames(usize),
     /// 介面大小
     Size(i32),
     /// 視野角度換成幾度
@@ -356,6 +358,13 @@ pub fn menu_panel(p: &mut ChildSpawnerCommands, g: &Game, font: &UiFont) {
                 text(r, font, now, 17.0, theme::INK);
             });
         }
+        if crate::pad::here() {
+            line(c, font, "手把按鈕", |r| {
+                for (k, n) in crate::pad::PICK.iter().enumerate() {
+                    btn(r, font, n, TalkHit::PadNames(k), k == g.view.pad_names);
+                }
+            });
+        }
         if g.net.guest() && d > crate::VIEW {
             text(c, font, format!("在朋友的世界最遠 {} 格", crate::VIEW * crate::world::CW), 14.0, theme::DIM);
         }
@@ -424,6 +433,7 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
         }
         TalkHit::Sens(s) => g.view.set_sens(s),
         TalkHit::PadSens(s) => g.view.set_pad(s),
+        TalkHit::PadNames(k) => g.view.set_pad_names(k),
         TalkHit::Size(s) => g.view.set_size(s),
         TalkHit::Fov(v) => g.view.set(v),
         TalkHit::Dist(d) => g.view.set_dist(d),

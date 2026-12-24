@@ -27,7 +27,7 @@ pub(crate) fn hud(
         _ => "",
     };
     let mins = (clock.tod * 24.0 * 60.0) as u32;
-    let help = if inv.open || grabbed(&cursor) { "" } else { if pad::on() { "按 A 開始玩" } else { "點一下畫面開始玩" } };
+    let help = if inv.open || grabbed(&cursor) { String::new() } else { if pad::on() { format!("按 {} 開始玩", pad::yes()) } else { "點一下畫面開始玩".into() } };
     let info = format!(
         "第 {} 天  {}  {:02}:{:02}  {}\n{}{village}{omen}\nX {wx}  Y {:.0}  Z {wz}\n金幣 {}{}",
         clock.day,
@@ -153,7 +153,7 @@ pub(crate) fn hud(
         pill.display = d;
     }
     for (k, mut t) in &mut acts {
-        let s = [what.trim_end_matches([' ', '·']), act.trim(), if pad::on() { "LT" } else { "右鍵" }][k.0];
+        let s = [what.trim_end_matches([' ', '·']), act.trim(), if pad::on() { pad::label(GamepadButton::LeftTrigger2) } else { "右鍵" }][k.0];
         if t.0 != s {
             t.0 = s.into();
         }

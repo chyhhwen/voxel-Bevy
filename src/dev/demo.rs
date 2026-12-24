@@ -558,6 +558,8 @@ pub(crate) fn screenshot_and_quit(
             if want.split(',').any(|x| x == "craft") {
                 set_open_demo(&mut inv, &mut cursor);
                 inv.page = jobs::Page::Craft;
+                // VOXEL_TAB:第幾類
+                inv.craft_tab = std::env::var("VOXEL_TAB").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
             }
             // gear:穿上第 VOXEL_WING 級翅膀(預設 4)和第 VOXEL_SET 套整套(預設 5 熔岩)
             if want.split(',').any(|x| x == "gear" || x == "fly") {

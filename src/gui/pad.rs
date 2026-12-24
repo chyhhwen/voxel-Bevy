@@ -1,9 +1,9 @@
 //! 手把:把手把翻成鍵盤和滑鼠(按 A 就當作按了跳的鍵,按 RT 就當作按了左鍵),所以遊戲其他地方不用管手把,
 //! 接著手把時鍵盤滑鼠也照常能用。只有走路的左搖桿是直接讀的(`Pad::mv`),才能慢慢走。
 //! 面板、主畫面裡:十字鍵跳到隔壁的按鈕,左搖桿移動滑鼠,A 是點一下。
-//! 按鈕的名字照 Xbox 的寫。最後用的是手把時(`on`),畫面上的鍵名換成手把的。
+//! 最後用的是手把時(`on`),畫面上的鍵名換成手把的;Xbox、Switch、PS 各有一套名字(`NAMES`),位置和功能都一樣。
 
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
 use bevy::input::InputSystems;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
@@ -17,23 +17,83 @@ use crate::{theme, view::View};
 
 use GamepadButton as B;
 
-/// 遊戲中的按鈕:哪一顆、做什麼、叫什麼
-const PLAY: [(B, Act, &str); 10] = [
-    (B::South, Act::Jump, "A"),
-    (B::West, Act::Skill1, "X"),
-    (B::East, Act::Skill2, "B"),
-    (B::North, Act::Bag, "Y"),
-    (B::DPadUp, Act::Fly, "十字鍵上"),
-    (B::DPadDown, Act::Drop, "十字鍵下"),
-    (B::DPadLeft, Act::Pets, "十字鍵左"),
-    (B::DPadRight, Act::Lamp, "十字鍵右"),
-    (B::RightThumb, Act::Run, "按右搖桿"),
-    (B::Select, Act::Map, "Select"),
+/// 遊戲中的按鈕:哪一顆、做什麼
+const PLAY: [(B, Act); 10] = [
+    (B::South, Act::Jump),
+    (B::West, Act::Skill1),
+    (B::East, Act::Skill2),
+    (B::North, Act::Bag),
+    (B::DPadUp, Act::Fly),
+    (B::DPadDown, Act::Drop),
+    (B::DPadLeft, Act::Pets),
+    (B::DPadRight, Act::Lamp),
+    (B::RightThumb, Act::Run),
+    (B::Select, Act::Map),
 ];
+/// 每一家的按鈕叫什麼(同一排是同一個位置):下、右、左、上、肩鍵四顆、Select、Start
+const NAMES: [(B, [&str; 3]); 10] = [
+    (B::South, ["A", "B", "×"]),
+    (B::East, ["B", "A", "○"]),
+    (B::West, ["X", "Y", "□"]),
+    (B::North, ["Y", "X", "△"]),
+    (B::LeftTrigger, ["LB", "L", "L1"]),
+    (B::RightTrigger, ["RB", "R", "R1"]),
+    (B::LeftTrigger2, ["LT", "ZL", "L2"]),
+    (B::RightTrigger2, ["RT", "ZR", "R2"]),
+    (B::Select, ["Select", "− 鍵", "Share"]),
+    (B::Start, ["Start", "＋ 鍵", "Options"]),
+];
+/// 哪一家的(NAMES 的第幾欄)
+pub const XBOX: usize = 0;
+pub const SWITCH: usize = 1;
+pub const PS: usize = 2;
+/// 設定頁上選的名字:自動,或指定哪一家
+pub const PICK: [&str; 4] = ["自動", "Xbox", "Switch", "PS"];
+
+/// 看廠商編號,沒有就看名字;都認不出來照 Xbox
+pub fn maker(vendor: Option<u16>, name: &str) -> usize {
+    let n = name.to_lowercase();
+    let has = |l: &[&str]| l.iter().any(|x| n.contains(x));
+    match vendor {
+        Some(0x057e) => SWITCH,
+        Some(0x054c) => PS,
+        _ if has(&["switch", "nintendo", "joy-con"]) => SWITCH,
+        _ if has(&["dualshock", "dualsense", "playstation", "ps4", "ps5"]) => PS,
+        _ => XBOX,
+    }
+}
+/// 面板裡按哪一顆是「好」、哪一顆是「關掉」:Switch 的 A 在右邊,其他家在下面
+fn yes_no(kind: usize) -> (B, B) {
+    if kind == SWITCH { (B::East, B::South) } else { (B::South, B::East) }
+}
+/// 這顆按鈕在現在這支手把上叫什麼
+pub fn label(b: B) -> &'static str {
+    match b {
+        B::DPadUp => "十字鍵上",
+        B::DPadDown => "十字鍵下",
+        B::DPadLeft => "十字鍵左",
+        B::DPadRight => "十字鍵右",
+        B::LeftThumb => "按左搖桿",
+        B::RightThumb => "按右搖桿",
+        _ => NAMES.iter().find(|x| x.0 == b).map_or("?", |x| x.1[KIND.load(Relaxed)]),
+    }
+}
+/// 點、關掉的那兩顆叫什麼
+pub fn yes() -> &'static str {
+    label(yes_no(KIND.load(Relaxed)).0)
+}
 /// 按鍵頁上寫的說明
-pub const HELP: &str = "手把:左搖桿 走,按下去 跑   右搖桿 看   RT 挖、打   LT 放、用、說話   LB RB 換東西
-A 跳   X B 技能   Y 背包   十字鍵 上飛 下丟 左寵物 右提燈   Select 地圖   Start 選單
-面板裡:十字鍵 選   A 按   X 右鍵   B 關掉   LB RB 換頁   右搖桿 捲動";
+pub fn help() -> String {
+    let [a, b, x, y, lb, rb, lt, rt, sel, start] = NAMES.map(|n| label(n.0));
+    let (yes, no) = yes_no(KIND.load(Relaxed));
+    format!(
+        "手把:左搖桿 走,按下去 跑   右搖桿 看   {rt} 挖、打   {lt} 放、用、說話   {lb} {rb} 換東西
+{a} 跳   {x} {b} 技能   {y} 背包   十字鍵 上飛 下丟 左寵物 右提燈   {sel} 地圖   {start} 選單
+面板裡:十字鍵 選   {} 按   {x} 右鍵   {} 關掉   {lb} {rb} 換頁   右搖桿 捲動",
+        label(yes),
+        label(no)
+    )
+}
 
 /// 搖桿推多少以內當作沒推
 const DEAD: f32 = 0.2;
@@ -46,6 +106,8 @@ const AGAIN: (f32, f32) = (0.35, 0.11);
 static ON: AtomicBool = AtomicBool::new(false);
 /// 有接手把
 static HERE: AtomicBool = AtomicBool::new(false);
+/// 哪一家的名字
+static KIND: AtomicUsize = AtomicUsize::new(XBOX);
 pub fn on() -> bool {
     ON.load(Relaxed)
 }
@@ -55,13 +117,13 @@ pub fn here() -> bool {
 /// 用手把時這個動作的按鈕叫什麼
 pub fn name(a: Act) -> Option<&'static str> {
     if a == Act::Dash {
-        return Some("按左搖桿");
+        return Some(label(B::LeftThumb));
     }
-    PLAY.iter().find(|x| x.1 == a).map(|x| x.2)
+    PLAY.iter().find(|x| x.1 == a).map(|x| label(x.0))
 }
 /// 用手把時,句子裡的左鍵、右鍵換成手把的
 pub fn say(s: &str) -> String {
-    if on() { s.replace("右鍵", "LT").replace("左鍵", "RT") } else { s.into() }
+    if on() { s.replace("右鍵", label(B::LeftTrigger2)).replace("左鍵", label(B::RightTrigger2)) } else { s.into() }
 }
 
 /// 手把的一顆按鈕當作按了什麼
@@ -76,6 +138,9 @@ pub struct Pad {
     /// 最後用的是手把、有接手把
     pub on: bool,
     pub here: bool,
+    /// 正在用的那支是哪一家的(maker);設定頁指定了就照指定的
+    auto: usize,
+    pub kind: usize,
     /// 左搖桿(遊戲中):x 往右、y 往前,最長 1
     pub mv: Vec2,
     /// 按著的按鈕,按下去時當作按了什麼(放開時放開同一個,中間開了面板也不會卡住)
@@ -138,7 +203,8 @@ pub fn plugin(app: &mut App) {
 
 /// 讓不是系統的地方也問得到(`on`、`here`);換了就重畫面板,上面的鍵名才對
 fn share(pad: Res<Pad>, mut inv: ResMut<Inv>) {
-    if (on(), here()) != (pad.on, pad.here) {
+    if (on(), here(), KIND.load(Relaxed)) != (pad.on, pad.here, pad.kind) {
+        KIND.store(pad.kind, Relaxed);
         ON.store(pad.on, Relaxed);
         HERE.store(pad.here, Relaxed);
         inv.dirty = true;
@@ -148,7 +214,7 @@ fn share(pad: Res<Pad>, mut inv: ResMut<Inv>) {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn tick(
     time: Res<Time<Real>>,
-    pads: Query<&Gamepad>,
+    pads: Query<(&Gamepad, Option<&Name>)>,
     (mut keys, mut mouse, mut motion, mut scroll): (ResMut<ButtonInput<KeyCode>>, ResMut<ButtonInput<MouseButton>>, ResMut<AccumulatedMouseMotion>, ResMut<AccumulatedMouseScroll>),
     win: Single<(&mut Window, &CursorOptions), With<PrimaryWindow>>,
     (stage, health, rpg, view): (Res<Stage>, Res<crate::mobs::Health>, Res<crate::rpg::Rpg>, Res<View>),
@@ -160,12 +226,19 @@ pub fn tick(
     let (mut window, cursor) = win.into_inner();
     let pad = &mut *pad;
     let dt = time.delta_secs().min(0.1);
-    pad.here = !pads.is_empty();
     let live = window.focused;
-    let stick = |f: fn(&Gamepad) -> Vec2| if live { pads.iter().map(|g| dead(f(g))).max_by(|a, b| a.length().total_cmp(&b.length())).unwrap_or_default() } else { Vec2::ZERO };
+    // 正在用的那支;剛接上還沒按過就是第一支
+    let used = pads.iter().find(|(g, _)| live && (g.get_just_pressed().next().is_some() || dead(g.left_stick()) != Vec2::ZERO || dead(g.right_stick()) != Vec2::ZERO));
+    if let Some((g, n)) = used.or(pads.iter().next().filter(|_| !pad.here)) {
+        pad.auto = maker(g.vendor_id(), n.map_or("", |n| n.as_str()));
+    }
+    pad.kind = view.pad_names.checked_sub(1).unwrap_or(pad.auto);
+    let (yes, no) = yes_no(pad.kind);
+    pad.here = !pads.is_empty();
+    let stick = |f: fn(&Gamepad) -> Vec2| if live { pads.iter().map(|(g, _)| dead(f(g))).max_by(|a, b| a.length().total_cmp(&b.length())).unwrap_or_default() } else { Vec2::ZERO };
     let (left, right) = (stick(Gamepad::left_stick), stick(Gamepad::right_stick));
-    let down = |b: B| live && pads.iter().any(|g| g.pressed(b));
-    let hits: Vec<B> = if live { pads.iter().flat_map(|g| g.get_just_pressed().copied()).collect() } else { Vec::new() };
+    let down = |b: B| live && pads.iter().any(|(g, _)| g.pressed(b));
+    let hits: Vec<B> = if live { pads.iter().flat_map(|(g, _)| g.get_just_pressed().copied()).collect() } else { Vec::new() };
 
     // 最後用的是哪一種
     if !hits.is_empty() || left != Vec2::ZERO || right != Vec2::ZERO {
@@ -196,14 +269,14 @@ pub fn tick(
             B::RightTrigger2 => Out::Mouse(MouseButton::Left),
             B::LeftTrigger2 => Out::Mouse(MouseButton::Right),
             // 被擊倒時重生;主畫面 Start 直接進遊戲
-            B::South | B::Start if health.dead && !title => Out::Key(KeyCode::Enter),
+            b if (b == yes || b == B::Start) && health.dead && !title => Out::Key(KeyCode::Enter),
             B::Start if title => Out::Key(KeyCode::Enter),
             // 滑鼠還沒抓住:先抓住
-            B::South | B::Start if !ui && free => Out::Mouse(MouseButton::Left),
+            b if (b == yes || b == B::Start) && !ui && free => Out::Mouse(MouseButton::Left),
             B::Start => esc,
-            B::South if ui => Out::Mouse(MouseButton::Left),
+            b if ui && b == yes => Out::Mouse(MouseButton::Left),
             B::West if ui => Out::Mouse(MouseButton::Right),
-            B::East | B::North if inv.open => esc,
+            b if inv.open && (b == no || b == B::North) => esc,
             B::LeftTrigger | B::RightTrigger => {
                 let d = if b == B::LeftTrigger { -1 } else { 1 };
                 if !ui {
@@ -255,7 +328,7 @@ pub fn tick(
             .iter()
             .filter(|(n, tf, clip, h)| !matches!(h, Some(Hit::Panel | Hit::CraftList)) && n.size.min_element() > 0.0 && clip.is_none_or(|c| c.contains_point(tf.translation)))
             .map(|(n, tf, _, h)| (Rect::from_center_size(tf.translation, n.size), match h {
-                Some(Hit::Slot(_, 0)) => 0,
+                Some(Hit::Slot(_, 0) | Hit::Craft(crate::craftui::CraftHit::Pick(_))) => 0,
                 Some(Hit::Farm(crate::farmui::FarmHit::Tab(_)) | Hit::Btn(crate::ui::Btn::Close)) => 2,
                 _ => 1,
             }))

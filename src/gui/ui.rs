@@ -1,5 +1,5 @@
-//! 畫面上的東西:快捷欄、背包面板(格子、說明、合成)、箱子面板、拖曳、提示和通知、手上拿的東西。
-//! 照網頁版的 drawBar / drawInv / drawItemInfo / drawCraft / drawChest / bag drag / toast / showHint。
+//! 畫面上的東西:快捷欄、背包面板(格子、說明)、箱子面板、拖曳、提示和通知、手上拿的東西。
+//! 照網頁版的 drawBar / drawInv / drawItemInfo / drawChest / bag drag / toast / showHint。
 //!
 //! 面板的內容有變(`Inv::dirty`)就整個重畫:一百多個節點,重畫一次很便宜,比一格一格同步簡單。
 //! 滑鼠指到哪一格由這裡自己算(節點的位置和大小),不用 Bevy 的點選事件。
@@ -13,7 +13,7 @@ use bevy::ui::{CalculatedClip, ComputedNode, UiGlobalTransform};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 use crate::bind::Act;
-use crate::items::{self, Area, Bag, CHEST_SLOTS, HOT, Id, RECIPES, Slot};
+use crate::items::{self, Area, Bag, CHEST_SLOTS, HOT, Id, Slot};
 use crate::jobs::{self, JobHit, Page};
 use crate::petui::Named;
 use crate::sound::Snd;
@@ -76,6 +76,9 @@ pub struct Inv {
     pub line: bool,
     clock: f32,
     pub craft_scroll: f32,
+    /// 合成頁在哪一類、選了哪條配方(沒選就是第一個)
+    pub craft_tab: usize,
+    pub craft_pick: Option<usize>,
     pub scroll2: f32,
     /// 點了穿在身上的哪一格(說明欄改講它)
     pub eq_sel: Option<usize>,
@@ -156,6 +159,8 @@ impl Inv {
             line: false,
             clock: 0.0,
             craft_scroll: 0.0,
+            craft_tab: 0,
+            craft_pick: None,
             scroll2: 0.0,
             eq_sel: None,
             paused: false,
@@ -271,7 +276,8 @@ impl Inv {
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub enum Hit {
     Slot(Area, usize),
-    Craft(usize),
+    /// 合成頁
+    Craft(crate::craftui::CraftHit),
     Btn(Btn),
     /// 面板本身(放在這上面不算丟出去)
     Panel,
@@ -508,7 +514,7 @@ pub fn icon(icons: &Icons, id: Id) -> ImageNode {
 }
 
 /// 一格:小圖、數量(面板裡的,白底灰框;快捷欄那排金框,手上的金色粗框,點開的藍框)
-fn slot_node<'a>(p: &'a mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, s: Slot, hit: Hit, gold: bool, on: bool, pick: bool, src: bool) -> EntityCommands<'a> {
+pub fn slot_node<'a>(p: &'a mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, s: Slot, hit: Hit, gold: bool, on: bool, pick: bool, src: bool) -> EntityCommands<'a> {
     let edge = if on {
         theme::ACCENT
     } else if pick {
@@ -523,7 +529,7 @@ fn slot_node<'a>(p: &'a mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, 
         if !s.is_empty() {
             let mut im = icon(icons, s.id);
             if src {
-                im.color = Color::srgba(1.0, 1.0, 1.0, 0.35);
+                im.color = Color::srgba(1.0, 1.0, 1.0, 0.5);
             }
             c.spawn((im, Node { width: px(40), height: px(40), ..default() }));
             if s.n > 1 {
@@ -540,8 +546,8 @@ fn slot_node<'a>(p: &'a mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, 
     e
 }
 /// 一格多大、格子之間空多少
-const CELL: f32 = 54.0;
-const GAP: f32 = 4.0;
+pub const CELL: f32 = 54.0;
+pub const GAP: f32 = 4.0;
 fn slot_box() -> Node {
     Node {
         width: px(CELL),
@@ -898,53 +904,6 @@ fn bag_menu(p: &mut ChildSpawnerCommands, inv: &Inv, font: &UiFont, i: usize) {
     });
 }
 
-/// 合成卡片:做得出來的排前面,材料夠的深字、不夠的紅字(網頁版 drawCraft)
-fn craft_list(p: &mut ChildSpawnerCommands, inv: &Inv, icons: &Icons, font: &UiFont) {
-    let mut list: Vec<(usize, bool)> = RECIPES.iter().enumerate().map(|(i, r)| (i, items::can_craft(&inv.bag, r))).collect();
-    list.sort_by_key(|&(i, ok)| (!ok, i));
-    p.spawn((
-        Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: px(4),
-            width: px(700),
-            height: px(560),
-            overflow: Overflow::scroll_y(),
-            ..default()
-        },
-        ScrollPosition(Vec2::new(0.0, inv.craft_scroll)),
-        Hit::CraftList,
-        CraftScroll,
-    ))
-    .with_children(|l| {
-        for (ri, ok) in list {
-            let r = &RECIPES[ri];
-            l.spawn((
-                Node {
-                    column_gap: px(12),
-                    padding: UiRect::axes(px(12), px(7)),
-                    border_radius: BorderRadius::all(px(6)),
-                    align_items: AlignItems::Center,
-                    flex_shrink: 0.0,
-                    ..default()
-                },
-                BackgroundColor(if ok { theme::CARD } else { theme::BTN_OFF }),
-            ))
-            .with_children(|c| {
-                c.spawn((icon(icons, r.out.0), Node { width: px(44), height: px(44), flex_shrink: 0.0, ..default() }));
-                c.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, row_gap: px(2), ..default() }).with_children(|x| {
-                    x.spawn((Text::new(items::recipe_title(r)), font.tf(18.0), TextColor(if ok { theme::INK } else { theme::DIM })));
-                    x.spawn(Node { column_gap: px(8), flex_wrap: FlexWrap::Wrap, ..default() }).with_children(|g| {
-                        for &(id, k) in &r.ins {
-                            need(g, icons, font, inv, id, k);
-                        }
-                    });
-                });
-                theme::go(c, font, "做", Hit::Craft(ri), ok);
-            });
-        }
-    });
-}
-
 /// 一樣材料:圖和「有幾個/要幾個」;不夠的才寫名字(紅的)
 pub fn need(p: &mut ChildSpawnerCommands, icons: &Icons, font: &UiFont, inv: &Inv, id: Id, k: u16) {
     let have = inv.bag.count(id);
@@ -1032,7 +991,7 @@ fn draw_panel(
                 return;
             }
             if inv.chest.is_none() && inv.page == Page::Craft {
-                craft_list(p, inv, icons, font);
+                crate::craftui::panel(p, inv, g, icons, font);
                 return;
             }
             if inv.chest.is_none() && inv.page != Page::Bag {
@@ -1696,24 +1655,7 @@ pub fn panel_mouse(
             inv.eq_sel = (g.worn.s[k].id != 0 && inv.eq_sel != Some(k)).then_some(k);
             inv.dirty = true;
         }
-        Some(Hit::Craft(ri)) => {
-            let r = &RECIPES[ri];
-            // 裝備做出來時才擲稀有度和屬性
-            let gg = if crate::gear::of(r.out.0).is_some() { crate::gear::roll(crate::gear::Src::Craft, &mut || g.rnd()) } else { 0 };
-            if let Some(left) = items::craft(&mut inv.bag, r, gg) {
-                if gg != 0 {
-                    inv.toast(format!("做好了:{}", crate::gear::slot_name(r.out.0, gg)));
-                } else {
-                    inv.toast(format!("做好了:{}", items::recipe_title(r)));
-                }
-                if left > 0 {
-                    let s = format!("背包滿了:{} ×{} 掉在腳邊", items::name(r.out.0), left);
-                    inv.show_hint(s, 1.8);
-                    g.drops.at_feet(me.body.pos, Slot { id: r.out.0, n: left, g: gg });
-                }
-                inv.dirty = true;
-            }
-        }
+        Some(Hit::Craft(h)) => crate::craftui::press(h, &mut inv, &mut g, me.body.pos),
         _ => {}
     }
 }

@@ -348,7 +348,7 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, font: &UiFont) {
         });
         text(c, font, "左鍵 挖、打   右鍵 放、用、說話   1–6 或滾輪 換東西   Enter 聊天\n背包:拖曳搬東西,右鍵拖曳搬一半,拖到外面是丟掉", 15.0, theme::DIM);
         if crate::pad::here() {
-            text(c, font, crate::pad::HELP, 15.0, theme::INK);
+            text(c, font, crate::pad::help(), 15.0, theme::INK);
         }
         c.spawn(Node { column_gap: px(12), ..default() }).with_children(|r| {
             btn(r, font, "回到設定", TalkHit::Menu, false);

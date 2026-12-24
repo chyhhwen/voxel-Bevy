@@ -2563,6 +2563,57 @@ fn pad_sticks_and_steps() {
     assert_eq!(next(row[2].center(), -Vec2::X, &row), Some(row[1]));
 }
 
+/// 手把的名字照哪一家:看廠商編號,沒有就看名字,認不出來照 Xbox;四顆字母鍵同一個位置
+#[test]
+fn pad_names_follow_the_maker() {
+    use crate::pad::{PS, SWITCH, XBOX, maker};
+    for (v, n, want) in [
+        (Some(0x057e), "Pro Controller", SWITCH),
+        (Some(0x054c), "Wireless Controller", PS),
+        (Some(0x045e), "Xbox Wireless Controller", XBOX),
+        (Some(0x0f0d), "HORIPAD for Nintendo Switch", SWITCH),
+        (None, "PS5 Controller", PS),
+        (None, "USB Gamepad", XBOX),
+    ] {
+        assert_eq!(maker(v, n), want, "{n}");
+    }
+}
+
+/// 合成頁:每條配方都在某一類裡找得到,一樣東西只有一格;升級的只列下一級;說明都放得下
+#[test]
+fn the_craft_page_lists_everything_once() {
+    use crate::craftui::{TABS, kind, list, short};
+    use crate::{block, gear, tools, wings};
+    use items::RECIPES;
+    let ids = |l: Vec<(usize, bool)>| l.iter().map(|x| RECIPES[x.0].out.0).collect::<Vec<_>>();
+    let mut inv = crate::ui::Inv::new(Bag::default(), 0);
+    let worn = gear::Worn::default();
+    let up = |id: Id| wings::tier_of(id).is_some() || tools::of(id).is_some();
+    let mut all: Vec<Id> = (1..TABS.len()).flat_map(|t| ids(list(&inv, &worn, Some(1), t))).collect();
+    assert_eq!(all.iter().filter(|&&id| up(id)).copied().collect::<Vec<_>>(), [wings::WING0 + 1, tools::id(1, 1)]);
+    all.retain(|&id| !up(id));
+    all.sort();
+    let mut want: Vec<Id> = RECIPES.iter().map(|r| r.out.0).filter(|&id| !up(id)).collect();
+    want.sort();
+    want.dedup();
+    assert_eq!(all, want);
+    for id in RECIPES.iter().map(|r| r.out.0) {
+        assert!((1..TABS.len()).contains(&kind(id)));
+        assert!((1..=40).contains(&short(id).chars().count()), "{}:{}", items::name(id), short(id));
+    }
+    // 什麼都沒有:能做的是空的。有木頭:只列做得出來的,而且挑用木頭的那種做法
+    assert!(list(&inv, &worn, None, 0).is_empty());
+    inv.bag.give(items::COAL_ITEM, 1, 0);
+    inv.bag.give(items::STICK, 1, 0);
+    let l = list(&inv, &worn, None, 0);
+    assert!(l.iter().all(|x| x.1) && l.iter().any(|x| RECIPES[x.0].out.0 == block::TORCH as Id && RECIPES[x.0].ins[0].0 == items::COAL_ITEM));
+    // 穿著第 2 級翅膀:下一個是第 3 級
+    let mut on = gear::Worn::default();
+    on.s[gear::BACK] = Slot::new(wings::WING0 + 2, 1);
+    assert!(ids(list(&inv, &on, None, 5)).contains(&(wings::WING0 + 3)));
+    assert!(!ids(list(&inv, &on, None, 5)).iter().any(|&id| tools::of(id).is_some()), "還沒選職業");
+}
+
 /// 手把翻成鍵盤滑鼠:遊戲中 A 是跳、RT 是左鍵、B 是技能;面板裡 A 是點一下、B 關掉;
 /// 按著時開了面板、或手把拔掉,按著的都放得開
 #[test]
@@ -2637,6 +2688,19 @@ fn pad_buttons_become_keys_and_clicks() {
     w.resource_mut::<Pad>().on = true;
     w.run_system_once(tick).unwrap();
     assert!(w.resource::<Pad>().here && !w.resource::<Pad>().on && w.resource::<ButtonInput<KeyCode>>().pressed(KeyCode::KeyW));
+    // Switch:面板裡右邊那顆(A)是點,下面那顆(B)是關掉
+    w.resource_mut::<crate::view::View>().set_pad_names(2);
+    w.resource_mut::<crate::ui::Inv>().open = true;
+    let sw = w.query::<Entity>().iter(&w).filter(|&e| w.get::<Gamepad>(e).is_some()).next().unwrap();
+    for (b, m, k) in [(B::East, true, false), (B::South, false, true)] {
+        w.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        w.resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        let mut g = w.get_mut::<Gamepad>(sw).unwrap();
+        g.digital_mut().reset_all();
+        g.digital_mut().press(b);
+        w.run_system_once(tick).unwrap();
+        assert_eq!((w.resource::<ButtonInput<MouseButton>>().pressed(MouseButton::Left), w.resource::<ButtonInput<KeyCode>>().pressed(KeyCode::Escape)), (m, k), "{b:?}");
+    }
     // 按鍵改過:手把跟著動作走,不是跟著鍵
     assert_eq!(crate::pad::name(crate::bind::Act::Skill1), Some("X"));
 }
@@ -2683,9 +2747,11 @@ fn fov_saves_and_reaches_the_camera() {
         v.set_sens(set);
         save::flush();
         v.set_pad(set);
+        v.set_pad_names(set as usize % 9);
         save::flush();
         assert_eq!((v.sens, View::load(&dir).sens, View::load(&dir).pad), (want, want, want));
     }
+    assert_eq!((v.pad_names, View::load(&dir).pad_names), (3, 3));
     // 介面大小
     assert_eq!(View::load(&dir).size, 100);
     for (set, want) in [(120, 120), (999, view::SIZE_MAX), (0, view::SIZE_MIN), (95, 90)] {

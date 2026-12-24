@@ -3,6 +3,7 @@
 pub mod atlas;
 pub mod bind;
 pub mod bossbar;
+pub mod craftui;
 pub mod farmui;
 pub mod hud;
 pub mod minimap;

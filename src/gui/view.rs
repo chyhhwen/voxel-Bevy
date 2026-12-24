@@ -1,4 +1,4 @@
-//! 視野角度(FOV)、可視距離、滑鼠和手把的靈敏度:設定頁調,存在 saves/fov.txt、saves/view.txt、saves/mouse.txt、saves/pad.txt、介面大小 saves/ui.txt(跟音量一樣,換世界也不變)。
+//! 視野角度(FOV)、可視距離、滑鼠和手把的靈敏度:設定頁調,存在 saves/fov.txt、saves/view.txt、saves/mouse.txt、saves/pad.txt、手把按鈕的名字 saves/padname.txt、介面大小 saves/ui.txt(跟音量一樣,換世界也不變)。
 //! 角度是垂直的,左右看多寬跟著視窗的比例。
 //! 設定頁的刻度條也在這裡拖。
 
@@ -36,6 +36,8 @@ pub struct View {
     pub sens: i32,
     /// 手把的右搖桿
     pub pad: i32,
+    /// 手把按鈕的名字(pad::PICK 的第幾個)
+    pub pad_names: usize,
     /// 介面大小
     pub size: i32,
     /// 度
@@ -47,13 +49,13 @@ pub struct View {
 }
 impl Default for View {
     fn default() -> Self {
-        View { sens: 100, pad: 100, size: 100, fov: FOV0, dist: VIEW, dir: None }
+        View { sens: 100, pad: 100, pad_names: 0, size: 100, fov: FOV0, dist: VIEW, dir: None }
     }
 }
 impl View {
     pub fn load(dir: &Path) -> View {
         let num = |f| crate::save::load_text(dir, f).and_then(|t| t.trim().parse::<i32>().ok());
-        View { sens: num("mouse.txt").map_or(100, snap_sens), pad: num("pad.txt").map_or(100, snap_sens), size: num("ui.txt").map_or(100, snap_size), fov: num("fov.txt").map_or(FOV0, snap), dist: num("view.txt").map_or(VIEW, |d| d.clamp(DIST_MIN, DIST_MAX)), dir: Some(dir.into()) }
+        View { sens: num("mouse.txt").map_or(100, snap_sens), pad: num("pad.txt").map_or(100, snap_sens), pad_names: num("padname.txt").map_or(0, |k| k.clamp(0, crate::pad::PICK.len() as i32 - 1) as usize), size: num("ui.txt").map_or(100, snap_size), fov: num("fov.txt").map_or(FOV0, snap), dist: num("view.txt").map_or(VIEW, |d| d.clamp(DIST_MIN, DIST_MAX)), dir: Some(dir.into()) }
     }
     /// 設定頁的 − +:馬上換,也存起來
     pub fn set(&mut self, v: i32) {
@@ -72,6 +74,10 @@ impl View {
         self.pad = snap_sens(s);
         self.save();
     }
+    pub fn set_pad_names(&mut self, k: usize) {
+        self.pad_names = k.min(crate::pad::PICK.len() - 1);
+        self.save();
+    }
     pub fn set_size(&mut self, s: i32) {
         self.size = snap_size(s);
         self.save();
@@ -86,6 +92,7 @@ impl View {
             crate::save::text_later(dir, "view.txt", self.dist.to_string());
             crate::save::text_later(dir, "mouse.txt", self.sens.to_string());
             crate::save::text_later(dir, "pad.txt", self.pad.to_string());
+            crate::save::text_later(dir, "padname.txt", self.pad_names.to_string());
             crate::save::text_later(dir, "ui.txt", self.size.to_string());
         }
     }
