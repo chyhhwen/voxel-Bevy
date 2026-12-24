@@ -1,15 +1,14 @@
-//! 快捷欄、背包、手上、地上用的小圖:方塊是 32×32 的立體小方塊,其他東西是 16×16 的像素畫。
-//! 照網頁版的 cubeIcon / shapeIcon / sprite / pxTones / toolSprite / farmToolIcons / makeIcons 搬過來。
+//! 快捷欄、背包、手上、地上用的小圖:全部是 16×16 的像素畫。方塊用自己在遊戲裡的材質,剪成石塊、土堆、木頭這些形狀(`block_icon`)。
+//! 其他的照網頁版的 sprite / pxTones / toolSprite / farmToolIcons / makeIcons 搬過來。
 //! 只算出 RGBA 像素,不依賴 Bevy;main.rs 再把它們變成貼圖。
 
 use std::collections::HashMap;
 
 use crate::block::*;
 use crate::items::{self, Id};
-use crate::physics::{DX, DZ, shape_ray};
 use crate::textures::{self, Rng, TEX};
 
-/// 一張小圖:邊長(32 或 16)和 RGBA
+/// 一張小圖:邊長和 RGBA
 pub struct Icon {
     pub size: u32,
     pub rgba: Vec<u8>,
@@ -30,163 +29,396 @@ fn jround(v: f32) -> i32 {
     (v + 0.5).floor() as i32
 }
 
-// ---- 方塊:用上面和側面的材質畫成立體小方塊 ----
+// ---- 方塊:拿它在遊戲裡的材質,剪成跟那樣東西有關的形狀(石塊、土堆、木頭…),再跟其他物品一樣描邊 ----
 
-struct Canvas {
-    px: Vec<[f32; 4]>,
-}
-impl Canvas {
-    fn new() -> Self {
-        Canvas { px: vec![[0.0; 4]; 32 * 32] }
-    }
-    /// 把 16×16 的一層用仿射變換 m 畫上去(不平滑),再蓋一層 dark 的黑
-    fn face(&mut self, tex: &[u8], layer: usize, m: [f32; 6], dark: f32) {
-        let [a, b, c, d, e, f] = m;
-        let det = a * d - b * c;
-        for py in 0..32 {
-            for px in 0..32 {
-                let (x, y) = (px as f32 + 0.5 - e, py as f32 + 0.5 - f);
-                let u = (d * x - c * y) / det;
-                let v = (-b * x + a * y) / det;
-                if !(0.0..16.0).contains(&u) || !(0.0..16.0).contains(&v) {
-                    continue;
-                }
-                let k = (layer * TEX * TEX + v as usize * TEX + u as usize) * 4;
-                let sa = tex[k + 3] as f32 / 255.0;
-                if sa <= 0.0 {
-                    continue;
-                }
-                let src = [tex[k] as f32 * (1.0 - dark), tex[k + 1] as f32 * (1.0 - dark), tex[k + 2] as f32 * (1.0 - dark)];
-                let q = &mut self.px[py * 32 + px];
-                let da = q[3] / 255.0;
-                let oa = sa + da * (1.0 - sa);
-                for j in 0..3 {
-                    q[j] = (src[j] * sa + q[j] * da * (1.0 - sa)) / oa;
-                }
-                q[3] = oa * 255.0;
+/// 剪影:一個字一個像素。大寫用側面材質(A 照原樣、B 亮、C 暗、D 更暗),小寫用上面的(a、b、c、d 一樣),k 是縫
+const ROCK: &str = "
+................
+.........BB.....
+....BBB.BBAA....
+...BBBBBBAAAA...
+..BBBBBBAAAAAC..
+..BBBBBAAAAAAC..
+.BBBBAAAAAAAACC.
+.BBAAAAACCAAACC.
+.BAAAAAACCCACCC.
+.AAAAAAACCCCCCD.
+.AAAACCACCCCCCD.
+.CAACCCCCCCCDDD.
+.CCCCCDDCCCDDDD.
+...DDDDDDDDDD...
+................
+................";
+/// 土堆:上面一層用上面的材質,草地才看得到草
+const HEAP: &str = "
+................
+................
+......bbb.......
+.....bbbaaa.....
+....bbbaaaaa....
+...bbbaaaaaaa...
+...bbaaaaaaacc..
+..bbaaaaaaaacc..
+..aaaaaaaaaaccc.
+.AAcaAAcaaAcACC.
+.AAAAAAAAAAACCC.
+.AAAAAAAAACCCCD.
+.CAAAACCCCCCDDD.
+..CCCCCCDDDDDD..
+................
+................";
+const LOG: &str = "
+................
+................
+................
+..BBBBBBBBBbbb..
+.BBBBBBBBBkbbbk.
+.BBBBBBBBkbdddbk
+.AAAAAAAAkbdbbdk
+.AAAAAAAAkbdbkdk
+.AAAACCAAkbdbbdk
+.CAACCCCAkbdddbk
+.CCCCCCCCkbbbbbk
+.CCCCCCCCCkbbbk.
+..DDDDDDDDDkkk..
+................
+................
+................";
+/// 三片疊起來的板子
+const BOARDS: &str = "
+................
+................
+...bbbbbbbbbbb..
+..aaaaaaaaaaac..
+..CCCCCCCCCCCD..
+.kkkkkkkkkkkkk..
+.bbbbbbbbbbbbbb.
+.aaaaaaaaaaaaac.
+.CCCCCCCCCCCCCD.
+..kkkkkkkkkkkkk.
+..bbbbbbbbbbbb..
+..aaaaaaaaaaac..
+..CCCCCCCCCCCD..
+................
+................
+................";
+/// 立著的一片(玻璃、紙門、白牆)
+const PANEL: &str = "
+................
+..BBBBBBBBBBBC..
+..BAAAAAAAAAAC..
+..BAAAAAAAAAAC..
+..BAAAAAAAAAAC..
+..BAAAAAAAAAAC..
+..BAAAAAAAAAAC..
+..BAAAAAAAAAAC..
+..BAAAAAAAAAAC..
+..BAAAAAAAAAAC..
+..BAAAAAAAAAAC..
+..BAAAAAAAAAAC..
+..BAAAAAAAAAAC..
+..CCCCCCCCCCCD..
+................
+................";
+/// 一柱
+const POST: &str = "
+.....bbbbbb.....
+....baaaaaac....
+....baaccaac....
+....caaaaaac....
+....DccccccD....
+....BAAAAAAC....
+....BAAAAAAC....
+....BAAAAAAC....
+....BAAAAAAC....
+....BAAAAAAC....
+....BAAAAAAC....
+....BAAAAAAC....
+....BAAAAACC....
+....CCCCCCCD....
+................
+................";
+/// 屋瓦:兩排弧形的瓦
+const TILES: &str = "
+................
+..bbac.bbac.bb..
+.bbaacbbaacbbaa.
+.baaacbaaacbaac.
+.baaacbaaacbaac.
+.aaaccaaaccaacc.
+.ccccdccccdcccd.
+.kddkkkddkkkddk.
+.bbacbbbacbbbac.
+.baacbbaacbbaac.
+.baaacbaaacbaac.
+.aaaccaaaccaacc.
+.ccccdccccdcccd.
+..dd...dd...dd..
+................
+................";
+/// 捲起來的蓆子
+const ROLL: &str = "
+................
+................
+................
+....bbbbbbbbbb..
+..bbbbbbbbbbbbb.
+.akkkabbbbbbbbb.
+.kaaakaaaaaaaaa.
+.kakakaaaaaaaaa.
+.kaakaaaaaaaaaa.
+.akkaacccccccccc
+..aacccccccccccc
+....dddddddddddc
+.........cccccc.
+................
+................
+................";
+/// 幾塊踏腳石
+const STEPS: &str = "
+................
+....bbbbb.......
+..bbbaaaac......
+..baaaaaac.bbb..
+..caaaaacdbbaac.
+...cccccd.baaac.
+....ddd..bbaaac.
+..........caacd.
+..bbbb.....ccd..
+.bbaaabb........
+.baaaaaacbbbb...
+.caaaaaacbaaaac.
+..ccaacccaaaaac.
+...dddd.ccaaccd.
+..........dddd..
+................";
+const BUSH: &str = "
+................
+.....BBBB.......
+...BBBBBAABB....
+..BBBBBAAABBBA..
+..BBBAAAABBBAAC.
+.BBBAAAAABBAAAC.
+.BBAAAACABAAACC.
+.AAAAACCAAAACCC.
+.AABBAACAAACCCD.
+.CABBBAACAACCCD.
+.CAABAAACCCCCD..
+..CCAACCCCCDDD..
+...CCCCDDDDDD...
+.....DD..DD.....
+................
+................";
+const SHARDS: &str = "
+................
+.......BB.......
+......BBAC......
+......BAAC......
+..B..BBAAC......
+.BBC.BBAAC..B...
+.BAC.BBAAACBBC..
+.BACBBBAAACBAC..
+.BAABBBAAACBACC.
+.BAABBBAAACAACC.
+.BAABBAAAAAAACC.
+.CAABBAAAAAACCC.
+..CAAAAAAACCCC..
+...CCCCCCDDDD...
+................
+................";
+const DROP: &str = "
+................
+.......BB.......
+.......BB.......
+......BBAA......
+......BAAA......
+.....BBAAAC.....
+.....BAAAAC.....
+....BBAAAACC....
+....BAAAAAAC....
+...BBAAAAAACC...
+...BAAAAAAACC...
+...AAAAAAAACC...
+...CAAAAAACCC...
+....CCCCCCCC....
+.....DDDDDD.....
+................";
+/// 半磚:一片厚瓦或厚板
+const SLAB: &str = "
+................
+................
+................
+................
+................
+................
+..bbbbbbbbbbbb..
+.bbbaaaaaaaaaac.
+.aaaaaaaaaaaaac.
+.BAAAAAAAAAAACC.
+.AAAAAAAAAAAACC.
+.CCCCCCCCCCCCDD.
+................
+................
+................
+................";
+const STEEP: &str = "
+................
+............bb..
+...........bbaC.
+..........bbaCC.
+.........bbaCAC.
+........bbaCAAC.
+.......bbaCAAAC.
+......bbaCAAAAC.
+.....bbaCAAAAAC.
+....bbaCAAAAAAC.
+...bbaCAAAAAAAC.
+..bbaCAAAAAAAAC.
+.bbaCAAAAAAAAAC.
+.CCCCCCCCCCCCCD.
+................
+................";
+const GENTLE: &str = "
+................
+................
+................
+................
+................
+............bb..
+..........bbaaC.
+........bbaaCCC.
+......bbaaCAAAC.
+....bbaaCAAAAAC.
+..bbaaCAAAAAAAC.
+.baaCAAAAAAAAAC.
+.CCCCCCCCCCCCCD.
+................
+................
+................";
+const LAMP: &str = "
+......kkkk......
+.....kkkkkk.....
+...BBBAAAAAC....
+..BBAAAAAAAACC..
+..CCCCCCCCCCCC..
+.BBAAAAAAAAAACC.
+.BAAAAAAAAAAACC.
+.CCCCCCCCCCCCCD.
+.BAAAAAAAAAAACC.
+.BBAAAAAAAAAACC.
+..CCCCCCCCCCCD..
+..BAAAAAAAAACC..
+...CCAAAAACCC...
+.....kkkkkk.....
+.......kk.......
+.......kk.......";
+const STONE_LAMP: &str = "
+.......bb.......
+......bbaa......
+....bbbaaacc....
+..bbbaaaaaaccc..
+.bbaaaaaaaaaacc.
+.dddddddddddddd.
+...BBAAAAAACC...
+...BAAAAAAAAC...
+...BAAAAAAAAC...
+...BAAAAAAAAC...
+...CCCCCCCCCC...
+.....BAAAAC.....
+.....BAAAAC.....
+...bbbaaaaccc...
+..dddddddddddd..
+................";
+const HUT: &str = "
+................
+.......bb.......
+.....bbbaaa.....
+...bbbbaaaaac...
+.bbbbaaaaaaaacc.
+.dddddddddddddd.
+...BAAkkkkAAC...
+...BAkkkkkkAC...
+...BAkkkkkkAC...
+...BAkkkkkkAC...
+...BAAAAAAAAC...
+...CCCCCCCCCD...
+..CCCCCCCCCCCC..
+.DDDDDDDDDDDDDD.
+................
+................";
+const BOX: &str = "
+................
+................
+...BBBBBBBBBB...
+..BBAAAAAAAACC..
+.BAAAAAAAAAAACC.
+.BAAAAAAAAAAACC.
+.BAAAAAAAAAAACC.
+.BAAAAAAAAAAACC.
+.BAAAAAAAAAAACC.
+.BAAAAAAAAAAACC.
+.BAAAAAAAAAAACC.
+.BAAAAAAAAAAACC.
+.CCCCCCCCCCCCCD.
+..DDDDDDDDDDDD..
+................
+................";
+
+/// 用上面(top)、側面(side)兩層材質填滿剪影
+fn cut(tex: &[u8], top: usize, side: usize, shape: &str) -> Icon {
+    sprite(|s| {
+        for (y, row) in shape.lines().skip(1).enumerate() {
+            for (x, ch) in row.bytes().enumerate().filter(|q| q.1 != b'.') {
+                let k = (if ch.is_ascii_lowercase() { top } else { side } * TEX * TEX + y * TEX + x) * 4;
+                // 看得穿的地方墊一層底色:玻璃是淡淡的天色,樹葉是裡面的暗處
+                let a = tex[k + 3] as f32 / 255.0;
+                let back = if shape == BUSH { [34.0, 74.0, 44.0] } else { [206.0, 230.0, 240.0] };
+                let c = [0, 1, 2].map(|j| tex[k + j] as f32 * a + back[j] * (1.0 - a));
+                let light = match ch.to_ascii_lowercase() {
+                    b'a' => 1.0,
+                    b'b' => 1.2,
+                    b'c' => 0.78,
+                    b'd' => 0.6,
+                    _ => 0.42,
+                };
+                s.set(x as f32, y as f32, shade_c(c, light));
             }
         }
-    }
-    fn done(self) -> Icon {
-        Icon { size: 32, rgba: self.px.iter().flat_map(|p| p.map(|v| v.round().clamp(0.0, 255.0) as u8)).collect() }
-    }
+    })
 }
 
-fn cube_icon(tex: &[u8], id: u8) -> Icon {
-    let mut c = Canvas::new();
-    c.face(tex, textures::layer(id, 0), [15.0 / 16.0, 7.5 / 16.0, -15.0 / 16.0, 7.5 / 16.0, 16.0, 1.0], 0.0);
-    c.face(tex, textures::layer(id, 1), [15.0 / 16.0, 7.5 / 16.0, 0.0, 15.0 / 16.0, 1.0, 8.5], 0.22);
-    c.face(tex, textures::layer(id, 1), [15.0 / 16.0, -7.5 / 16.0, 0.0, 15.0 / 16.0, 16.0, 16.0], 0.4);
-    c.done()
-}
-
-/// 紙燈籠、石燈籠、箱子的小模型(1/16 格)
-fn model_boxes(id: u8) -> Option<Vec<[f32; 6]>> {
-    let v: Vec<[f32; 6]> = match id {
-        LANTERN => vec![[4., 3., 4., 12., 13., 12.], [5., 13., 5., 11., 16., 11.], [5., 1., 5., 11., 3., 11.]],
-        TOURO => vec![
-            [3., 0., 3., 13., 3., 13.],
-            [6., 3., 6., 10., 8., 10.],
-            [4., 8., 4., 12., 12., 12.],
-            [2., 12., 2., 14., 14., 14.],
-            [7., 14., 7., 9., 16., 9.],
-        ],
-        SHRINE => vec![[2., 0., 2., 14., 3., 14.], [4., 3., 4., 12., 10., 11.], [7., 3., 12., 9., 6., 14.], [1., 10., 2., 15., 12., 14.], [3., 12., 4., 13., 14., 12.]],
-        _ if is_chest(id) => {
-            let latch = [[15., 7., 7., 16., 11., 9.], [7., 7., 15., 9., 11., 16.], [0., 7., 7., 1., 11., 9.], [7., 7., 0., 9., 11., 1.]];
-            vec![[1., 0., 1., 15., 14., 15.], latch[(id - CHEST0) as usize]]
-        }
+fn block_icon(tex: &[u8], id: u8) -> Option<Icon> {
+    let shape = match id {
+        STONE | COAL | IRON | DIAMOND | HIHI | BASALT | MAGMA => ROCK,
+        SAND | DIRT | GRASS | GRAVEL | SNOWB | FARM..=FARM_FW => HEAP,
+        WOOD => LOG,
+        PLANK | CEDAR | LACQUER => BOARDS,
+        GLASS | SHOJI | PLASTER => PANEL,
+        TIMBER | BAMBOO => POST,
+        ROOF => TILES,
+        TATAMI => ROLL,
+        PAVING => STEPS,
+        LEAF | SUGI => BUSH,
+        ICE => SHARDS,
+        WATER | LAVA => DROP,
+        SLAB_ROOF | SLAB_WOOD => SLAB,
+        LANTERN => LAMP,
+        TOURO => STONE_LAMP,
+        SHRINE => HUT,
+        _ if id as Id == items::STEEP => STEEP,
+        _ if id as Id == items::GENTLE => GENTLE,
+        CHEST0 => BOX,
         _ => return None,
     };
-    Some(v.into_iter().map(|q| q.map(|x| x / 16.0)).collect())
-}
-
-/// 一個面上的材質座標:u 橫、v 往下(側面頂端是 0);斜面順著坡往下
-fn face_uv(n: [f32; 3], f: [f32; 3]) -> (f32, f32) {
-    let ([nx, ny, nz], [fx, fy, fz]) = (n, f);
-    if ny.abs() > 0.99 {
-        return (fx, if ny > 0.0 { fz } else { 1.0 - fz });
-    }
-    if nx.abs() > 0.99 {
-        return (if nx > 0.0 { fz } else { 1.0 - fz }, 1.0 - fy);
-    }
-    if nz.abs() > 0.99 {
-        return (if nz > 0.0 { 1.0 - fx } else { fx }, 1.0 - fy);
-    }
-    let d: u8 = if nx.abs() > nz.abs() { if nx < 0.0 { 0 } else { 2 } } else if nz < 0.0 { 1 } else { 3 };
-    let u = match d {
-        0 => fz,
-        1 => 1.0 - fx,
-        2 => 1.0 - fz,
-        _ => fx,
+    let top = textures::layer(id, 0);
+    let side = match id {
+        SNOWB => top,
+        // 箱子畫有鎖扣的那一面
+        CHEST0 => textures::layer(id, 1) + 2,
+        _ => textures::layer(id, 1),
     };
-    (u, 1.0 - across(d, fx, fz))
+    Some(cut(tex, top, side, shape))
 }
-
-/// 半磚、斜坡、燈籠、箱子:用跟立體小方塊一樣的角度,一個像素一條射線打過去
-fn shape_icon(tex: &[u8], id: u8) -> Icon {
-    let boxes = model_boxes(id);
-    let mut out = vec![0u8; 32 * 32 * 4];
-    for py in 0..32 {
-        for px in 0..32 {
-            // 小方塊把 (x, y, z) 畫在 (16 + 15(x − z), 16 + 7.5(x + z) − 15y):每個像素的射線沿著 −(1, 1, 1)
-            let u = (px as f32 + 0.5 - 16.0) / 15.0;
-            let v = (py as f32 + 0.5 - 16.0 + 30.0) / 7.5;
-            let (ox, oz, oy) = ((u + v) / 2.0, (v - u) / 2.0, 2.0f32);
-            let mut best = f32::INFINITY;
-            let mut n = [0.0f32; 3];
-            let bx = |q: [f32; 6], best: &mut f32, n: &mut [f32; 3]| {
-                let (tx, ty, tz) = (ox - q[3], oy - q[4], oz - q[5]);
-                let t = tx.max(ty).max(tz);
-                if ox - t < q[0] - 1e-6 || oy - t < q[1] - 1e-6 || oz - t < q[2] - 1e-6 || t >= *best {
-                    return;
-                }
-                *best = t;
-                let nx = if t == tx { 1.0 } else { 0.0 };
-                let ny = if t == ty && nx == 0.0 { 1.0 } else { 0.0 };
-                *n = [nx, ny, if nx == 0.0 && ny == 0.0 { 1.0 } else { 0.0 }];
-            };
-            match &boxes {
-                Some(bs) => {
-                    for &q in bs {
-                        bx(q, &mut best, &mut n);
-                    }
-                }
-                None => {
-                    bx([0.0, 0.0, 0.0, 1.0, 1.0, 1.0], &mut best, &mut n);
-                    if best.is_infinite() {
-                        continue;
-                    }
-                    match shape_ray(id, [0, 0, 0], [ox, oy, oz], [-1.0, -1.0, -1.0], best, ox.min(oy).min(oz), n) {
-                        Some((t, hn)) => {
-                            best = t;
-                            n = hn;
-                        }
-                        None => continue,
-                    }
-                }
-            }
-            if best.is_infinite() {
-                continue;
-            }
-            let f = [ox - best, oy - best, oz - best];
-            let (tu, tv) = face_uv(n, f);
-            let front = if is_chest(id) && n[0] * DX[(id - CHEST0) as usize] as f32 + n[2] * DZ[(id - CHEST0) as usize] as f32 > 0.5 { 2 } else { 0 };
-            let face = if n[1] > 0.5 { 0 } else if n[1] < -0.5 { 2 } else { 1 };
-            let layer = textures::layer(id, face) + front;
-            let k = layer * 1024 + (((tv * 16.0) as usize).min(15) * 16 + ((tu * 16.0) as usize).min(15)) * 4;
-            let dark = 1.0 - 0.22 * n[2].max(0.0) - 0.4 * n[0].max(0.0);
-            let o = (py * 32 + px) * 4;
-            for j in 0..3 {
-                out[o + j] = (tex[k + j] as f32 * dark).round() as u8;
-            }
-            out[o + 3] = 255;
-        }
-    }
-    Icon { size: 32, rgba: out }
-}
-
-// ---- 像素畫:1 像素的深色外框,光從左上來,每個色系最多 4 個色階 ----
 
 struct Sprite {
     px: [Option<C>; 256],
@@ -422,24 +654,10 @@ fn sprinkler(col: C) -> Icon {
 /// 所有物品的小圖。tex 是 `textures::make()` 的材質。
 pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
     let mut m: HashMap<Id, Icon> = HashMap::new();
-    for id in [SAND, DIRT, WOOD, LEAF, GLASS, STONE, COAL, IRON, DIAMOND, HIHI, GRASS, SNOWB, ICE, BASALT, MAGMA, BAMBOO, SUGI] {
-        m.insert(id as Id, cube_icon(tex, id));
-    }
-    for id in [ROOF, PLASTER, TIMBER, CEDAR, SHOJI, TATAMI, LACQUER, GRAVEL, PAVING, PLANK] {
-        m.insert(id as Id, cube_icon(tex, id));
-    }
-    // 箱子:鎖扣朝左邊亮的那面
-    for (item, id) in [
-        (SLAB_ROOF as Id, SLAB_ROOF),
-        (SLAB_WOOD as Id, SLAB_WOOD),
-        (items::STEEP, slope_id(0, 0, 2)),
-        (items::GENTLE, slope_id(1, 0, 2)),
-        (LANTERN as Id, LANTERN),
-        (TOURO as Id, TOURO),
-        (SHRINE as Id, SHRINE),
-        (CHEST0 as Id, CHEST0 + 1),
-    ] {
-        m.insert(item, shape_icon(tex, id));
+    for id in 1..=LAST {
+        if let Some(ic) = block_icon(tex, id) {
+            m.insert(id as Id, ic);
+        }
     }
     // 拉門:木框、紙格子、木頭腰板、門把
     m.insert(
@@ -732,12 +950,15 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
             }
         }),
     );
-    // 網頁版沒畫的(耕地、水、岩漿、蛋,一般拿不到):用方塊的材質頂著
     m.insert(TALL as Id, flat(tex, textures::TALL_L));
     m.insert(SUSUKI as Id, flat(tex, textures::layer(SUSUKI, 0)));
-    for id in items::all() {
-        if !m.contains_key(&id) && id < 100 {
-            m.insert(id, cube_icon(tex, id as u8));
+    // 同一樣東西的其他方向、上下半(拿不到,只有圖示清單會問):跟掉下來的那個一樣
+    for b in 1..=LAST {
+        if !m.contains_key(&(b as Id))
+            && let Some(ic) = m.get(&items::drop_of(b))
+        {
+            let ic = Icon { size: ic.size, rgba: ic.rgba.clone() };
+            m.insert(b as Id, ic);
         }
     }
     // 錫杖(陰陽師)和式神使的御幣(不是物品,放技能時拿在手上):木棒斜著
@@ -861,35 +1082,7 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
     farm_icons(&mut m);
     pet_icons(&mut m);
     stage7_icons(&mut m);
-    art_icons(&mut m);
     m
-}
-
-/// 玩家自己畫的方塊圖示(assets/art/icons.bin):每塊 1 byte 方塊編號 + 64×64 RGBA。
-/// 只換掉本來就有小圖的方塊(物品編號跟方塊編號一樣的)
-const ART: &[u8] = include_bytes!("../../assets/art/icons.bin");
-pub const ART_SIZE: u32 = 64;
-fn art_icons(m: &mut HashMap<Id, Icon>) {
-    let n = (ART_SIZE * ART_SIZE * 4) as usize;
-    for r in ART.chunks_exact(1 + n) {
-        let id = r[0] as Id;
-        // 80 畫的是以前的仙人掌,這格改成芒草了,先不用
-        if id == SUSUKI as Id {
-            continue;
-        }
-        if id == DIAMOND as Id {
-            let mut rgba = r[1..].to_vec();
-            crate::textures::hihi_px(&mut rgba);
-            m.insert(HIHI as Id, Icon { size: ART_SIZE, rgba });
-        }
-        if let Some(ic) = m.get_mut(&id) {
-            let mut rgba = r[1..].to_vec();
-            if id == DIAMOND as Id {
-                crate::textures::jade_px(&mut rgba);
-            }
-            *ic = Icon { size: ART_SIZE, rgba };
-        }
-    }
 }
 
 /// 各區的顏色(召喚石中間透出來的光):傘紙紅、天狗靛藍、砂丘金、火山橘、雪山冰藍

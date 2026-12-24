@@ -80,7 +80,6 @@ pub fn sync(
 pub fn place(
     clock: Res<crate::Clock>,
     look: Res<DropLook>,
-    icons: Option<Res<Icons>>,
     cam: Single<&Transform, With<Me>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut q: Query<(&Drop, &mut Transform, &mut Visibility, Option<&Children>), Without<Me>>,
@@ -108,17 +107,15 @@ pub fn place(
             continue;
         }
         *vis = Visibility::Visible;
-        let cube = icons.as_ref().and_then(|i| i.cube.get(&d.s.id).copied()).unwrap_or(false);
-        let w = if cube { 0.5 } else { 0.4 };
         let cy = d.p[1] + 0.16 + ((d.t * 2.4).sin() + 1.0) * 0.045;
         let turn = (d.t * 1.6 + d.id as f32).cos();
-        let sx = if cube { 1.0 } else { turn.signum() * turn.abs().max(0.2) };
+        let sx = turn.signum() * turn.abs().max(0.2);
         let copies = if d.s.n >= 16 { 2 } else if d.s.n > 1 { 1 } else { 0 };
         *tf = Transform { translation: Vec3::new(d.p[0], cy, d.p[2]), rotation: rot, scale: Vec3::ONE };
         for c in ch.into_iter().flatten() {
             if let Ok((s, mut st, mut sv)) = sprites.get_mut(*c) {
                 let i = s.0 as f32;
-                *st = Transform { translation: Vec3::new(i * w * 0.2, i * w * 0.16, -i * 0.001), rotation: Quat::IDENTITY, scale: Vec3::new(w * sx, w, 1.0) };
+                *st = Transform { translation: Vec3::new(i * 0.08, i * 0.064, -i * 0.001), rotation: Quat::IDENTITY, scale: Vec3::new(0.4 * sx, 0.4, 1.0) };
                 *sv = if s.0 <= copies { Visibility::Inherited } else { Visibility::Hidden };
             }
         }

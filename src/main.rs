@@ -688,9 +688,7 @@ fn setup(
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::RENDER_WORLD,
         );
-        // 自己畫的圖示比格子大,縮小時要平滑;程式畫的像素畫保持銳利
-        img.sampler = if ic.size == icons::ART_SIZE { ImageSampler::linear() } else { ImageSampler::nearest() };
-        icon_set.cube.insert(id, ic.size >= 32);
+        img.sampler = ImageSampler::nearest();
         icon_set.img.insert(id, images.add(img));
     }
     for k in 0..theme::GLYPH_COUNT {

@@ -187,7 +187,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 <details>
 <summary><b>🛠️ 開發:改之前要知道的</b></summary>
 
-- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 85 個檔、50,226 行,`cargo test` 200 個測試(其中 5 個是匯出、量速度、檢查地圖用的,要加 `--ignored` 才跑)。推到 main 時 GitHub Actions 會在 Windows 上自動跑一遍(`.github/workflows/test.yml`),只改文件和圖片的不跑。
+- 程式用 Bevy 的 ECS 寫:遊戲狀態是一份份資源,怪物、箭、動物、地上的東西、村民、一起玩的人都是實體。`src/` 85 個檔、50,413 行,`cargo test` 200 個測試(其中 5 個是匯出、量速度、檢查地圖用的,要加 `--ignored` 才跑)。推到 main 時 GitHub Actions 會在 Windows 上自動跑一遍(`.github/workflows/test.yml`),只改文件和圖片的不跑。
 - **`src/` 一個資料夾一類**(下面的表)。程式裡還是寫短名字(`crate::mobs`),由 `main.rs` 轉出。加新檔要改兩個地方:那個資料夾的 `mod.rs` 加 `pub mod`,`main.rs` 的 `use` 加名字。
 
 | 資料夾 | 放什麼 |
@@ -230,7 +230,8 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 - **黃泉也在 `voxel/terrain.rs`**(`yomi`):照種子找一個蓋得下的地方,坡道整條在一個區塊裡,大廳的樣子在 `place/arena.rs`(`yomi_hall`)。跟洞穴一樣直接生在地形裡,不存檔、連線不用傳;祭壇開遊戲時加進 `Story::arenas`(編號 5)。
 - **0 以下的面是另一個網格**(`MeshData::deep`):在地面上時只畫 4 個區塊內的(`chunks::show_deep`)。
 - **方塊和物品編號跟網頁版一樣,只能往後加**:存檔和讀網頁版存檔都靠它。竹子(86)、杉葉(87)之後是電腦版自己的編號。
-- **自己畫的圖在 `assets/art/`**:`blocks.bin` 每塊 1 byte 方塊編號 + 上、側、下三面(16×16 RGBA 橫排成 48×16),`icons.bin` 每個 1 byte 編號 + 64×64 RGBA,編進執行檔、蓋掉程式畫的。要拿現在的樣子來畫:`VOXEL_ART_DIR=資料夾 cargo test export_art -- --ignored`。
+- **自己畫的圖在 `assets/art/`**:`blocks.bin` 每塊 1 byte 方塊編號 + 上、側、下三面(16×16 RGBA 橫排成 48×16),編進執行檔、蓋掉程式畫的。
+- **物品的小圖都是 16×16 像素畫**(`art/icons.rs`):方塊拿自己的材質填進 `block_icon` 挑的剪影(石塊、土堆、木頭、瓦…),所以改了 `blocks.bin` 小圖會跟著變。加新方塊要在那裡挑一個剪影。要拿現在的樣子來畫:`VOXEL_ART_DIR=資料夾 cargo test export_art -- --ignored`。
 - **竹子不是整格方塊**:`voxel/mesh.rs` 的 `bamboo()` 畫成八角柱,側面取貼圖中間 4 欄,上下的圓縮到竿頂;碰撞還是整格。
 - **中文字型是子集**:`assets/fonts/voxel-tc.otf` 裡沒有的字會改用系統字型畫(Bevy 的 `system_font_discovery`),樣子不太一樣;畫面上固定的字還是要重做子集。
 - **出生點外的村子、地城、Boss 石台在 `place/sites.rs`**:世界切成 384 格一格,每格一座村子、一座地城的位置照種子算。有人走近才在背景執行緒的暫用世界裡蓋(約 50 毫秒),蓋好的方塊再放進世界(約 1 毫秒),改到的區塊馬上存檔,蓋過的記在存檔的 `sites.txt`。
@@ -264,6 +265,7 @@ console.log('有世界:', 'voxelW4' in o, Object.keys(o).length, b.size);
 
 每一次改動一行,新的在上面。
 
+- 物品的小圖統一成像素畫:方塊的小圖改用遊戲裡的材質,剪成石塊、土堆、木頭這些形狀。去背壞掉的 13 個也一起換掉了。
 - 被褥改成兩格長,枕頭在你看過去的那頭;以前放的一格被褥照樣能用。連線版本升到 26,兩邊都要更新。
 - 版本升到 1.5.0,重新打包商店版(1.4.0 沒有上架)。
 - 按視窗右上角的 X 關遊戲,也會先存檔(以前會少掉最後幾秒)。

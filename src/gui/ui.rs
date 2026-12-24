@@ -20,11 +20,10 @@ use crate::sound::Snd;
 use crate::treasure::{self, Beat, Look, Reveal};
 use crate::{Game, Me, gear, theme};
 
-/// 每個物品的小圖(貼圖),和它是不是 32×32 的立體方塊
+/// 每個物品的小圖(貼圖)
 #[derive(Resource, Default)]
 pub struct Icons {
     pub img: HashMap<Id, Handle<Image>>,
-    pub cube: HashMap<Id, bool>,
     /// 圓形按鈕上的小圖(theme::glyph)
     pub glyph: Vec<Handle<Image>>,
 }
