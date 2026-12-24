@@ -24,7 +24,7 @@ use audio::{sfx, sound};
 use dev::demo;
 use gui::{atlas, bind, bossbar, farmui, hud, minimap, netui, petui, talkui, theme, title, typein, ui, view};
 use item::{drops, dropview, gear, items, market, tools, wings};
-use mob::{folk, folkview, gesture, mobs, mobview, people, pets};
+use mob::{folk, folkview, gesture, mobs, mobview, moves, people, pets};
 use net::{mp, rtc};
 use place::{arena, build, decor, dungeon, marks, rebuild, shrine, sites, square, style, treasure};
 use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};

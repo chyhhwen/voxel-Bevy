@@ -6,6 +6,7 @@
 
 use crate::block::*;
 use crate::items::{self, Id};
+use crate::moves;
 use crate::path;
 use crate::physics::{self, Player};
 use crate::world::{CH, World, Y0};
@@ -485,6 +486,10 @@ pub struct Mob {
     pub par: bool,
     /// 強化 Boss 的第幾輪(0 = 原本的)
     pub round: u8,
+    /// 動作用的(不影響規則):蓄力 0..1、Boss 正在準備或剛出的招(0 = 沒有,蓄力就是一般出手)、出招的動作還剩幾秒
+    pub wu: f32,
+    pub cs: u8,
+    pub ca: f32,
 }
 
 impl Mob {
@@ -493,11 +498,41 @@ impl Mob {
     }
     pub fn new(id: u32, k: usize, x: f32, y: f32, z: f32) -> Mob {
         let hp = KINDS[k].hp;
-        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, called: false, rh: 0.0, pw: 1.0, par: false, round: 0 }
+        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, called: false, rh: 0.0, pw: 1.0, par: false, round: 0, wu: 0.0, cs: 0, ca: 0.0 }
     }
     /// 名字(強化 Boss 加上第幾輪)
     pub fn name(&self) -> String {
         if self.round > 0 { format!("{} 強化 {}", self.kind().n, self.round) } else { self.kind().n.to_string() }
+    }
+    /// 蓄力:快要出手、出招的時候先擺姿勢(只給畫面看)。near:離打得到還差幾格(負的 = 打得到),沒有人可以打是 None
+    fn ready(&mut self, near: Option<f32>, h: f32) {
+        self.ca = (self.ca - h).max(0.0);
+        let Some(near) = near.filter(|_| self.rr <= 0.0) else {
+            self.wu = 0.0;
+            if self.ca <= 0.0 {
+                self.cs = 0;
+            }
+            return;
+        };
+        let kd = self.kind();
+        if let Some(b) = &kd.boss {
+            let sk = moves::next_skill(b, alt_sk(kd.reg), self.rg, self.mv);
+            let v = 1.0 - self.sc / moves::windup(sk);
+            if v > 0.0 && self.sl == 0 {
+                (self.cs, self.wu, self.ca) = (sk, v.min(1.0), 0.0);
+                return;
+            }
+        }
+        if self.ca <= 0.0 && self.sl == 0 {
+            self.cs = 0;
+        }
+        // 走近了開始舉手;冷卻剩 0.4 秒再舉起來
+        let close = (1.0 - near / 1.2).clamp(0.0, 1.0);
+        self.wu = close * (1.0 - self.ck / if kd.shoot > 0 { 0.7 } else { 0.4 }).clamp(0.0, 1.0);
+    }
+    /// 剛出了第 sk 招
+    fn cast(&mut self, sk: u8) {
+        (self.cs, self.ca, self.wu) = (sk, moves::CAST, 0.0);
     }
     /// 打人一下多痛
     pub fn dmg(&self, base: i32) -> i32 {
@@ -1990,6 +2025,9 @@ impl<'a> Herd<'a> {
                     ux.atan2(uz)
                 };
                 m.yw = turn(m.yw, ta, h * 8.0);
+                // 動作:快打到、快要射之前先蓄力
+                let near = if kd.shoot > 0 { if los && d < 14.0 { 0.0 } else { 9.0 } } else if sealed || dy.abs() >= 2.0 { 9.0 } else { d - 1.5 * kd.sx };
+                m.ready(Some(near), h);
                 if kd.shoot > 0 {
                     if d < 14.0 && m.ck == 0.0 && los {
                         m.ck = 2.2;
@@ -2011,6 +2049,7 @@ impl<'a> Herd<'a> {
                     }
                 }
             } else {
+                m.ready(None, h);
                 m.wp.clear();
                 let (kx, kz) = (m.kx * h, m.kz * h);
                 body_move(w, m, kx, m.vy * h, kz);
@@ -2486,6 +2525,7 @@ fn boss_tick(m: &mut Mob, kd: &Kind, b: Boss, tg: bool, h: f32, out: &mut Out) -
     }
     if m.sl == 1 && m.gr {
         m.sl = 0;
+        m.cast(1);
         return Some(BossDo::Slam(b2));
     }
     if !m.rg && m.hp < m.mx / 2 {
@@ -2515,11 +2555,15 @@ fn boss_tick(m: &mut Mob, kd: &Kind, b: Boss, tg: bool, h: f32, out: &mut Out) -
         _ => 4.0,
     } * if m.rg { 0.6 } else { 1.0 };
     let b = b2;
+    if sk != 1 {
+        m.cast(sk);
+    }
     match sk {
         1 => {
             if m.gr {
                 m.vy = 10.0;
                 m.sl = 2;
+                (m.cs, m.wu) = (1, 0.0);
             } else {
                 m.sc = 0.5;
             }

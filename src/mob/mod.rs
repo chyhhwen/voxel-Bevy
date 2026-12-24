@@ -6,5 +6,6 @@ pub mod folkview;
 pub mod gesture;
 pub mod mobs;
 pub mod mobview;
+pub mod moves;
 pub mod people;
 pub mod pets;

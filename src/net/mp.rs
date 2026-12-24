@@ -1383,10 +1383,10 @@ fn chests(net: &mut Net, g: &mut Game) {
 /// 一個客人看到的(64 格內):怪物、動物(他自己的寵物不管多遠)、箭、地上的東西、其他玩家
 fn entities(net: &Net, g: &Game, l: &Link, at: [f32; 3], me_row: &Value) -> Value {
     let near = |x: f32, z: f32| (x - at[0]).powi(2) + (z - at[2]).powi(2) < NEAR2;
-    // 後面是動作:面向(沒算過是 null)、剛出手、Boss 吼叫、發怒、砸地、出招倒數、站在地上、強化第幾輪
+    // 後面是動作:面向(沒算過是 null)、剛出手、Boss 吼叫、發怒、砸地、出招倒數、站在地上、強化第幾輪、蓄力、哪一招、出招的動作剩幾秒
     let m: Vec<Value> = g.mobs.all(&g.mob_q).filter(|o| near(o.x, o.z)).take(100)
         .map(|o| json!([o.id, r2(o.x), r2(o.y), r2(o.z), (o.ht > 0.0) as u8, o.hp, o.k, o.mx,
-                        if o.yw.is_nan() { Value::Null } else { json!(r2(o.yw)) }, r2(o.at), r2(o.rr), o.rg as u8, o.sl, r2(o.sc), o.gr as u8, o.round])).collect();
+                        if o.yw.is_nan() { Value::Null } else { json!(r2(o.yw)) }, r2(o.at), r2(o.rr), o.rg as u8, o.sl, r2(o.sc), o.gr as u8, o.round, r2(o.wu), o.cs, r2(o.ca)])).collect();
     let p: Vec<Value> = g.pets.view().0.into_iter().filter(|o| near(o.x, o.z) || (!o.wild && o.o == l.name))
         .map(|o| json!([o.id, o.s, r2(o.x), r2(o.y), r2(o.z), r2(o.a), r2(o.amp), r2(o.grown), o.wild as u8, r2(o.hit), r2(o.rest)])).collect();
     let ar: Vec<Value> = g.mobs.all_arrows(&g.arrow_q).filter(|a| a.id > 0 && a.ghost != Some(l.id) && near(a.x, a.z)).take(60)
@@ -2420,6 +2420,9 @@ fn ent(net: &mut Net, g: &mut Game, m: &Value) {
             o.sc = num(&r[13]).clamp(-1.0, 30.0);
             o.gr = int(&r[14]) != 0;
             o.round = r.get(15).map_or(0, |v| int(v).clamp(0, crate::arena::ROUNDS as i64) as u8);
+            o.wu = r.get(16).map_or(0.0, |v| num(v).clamp(0.0, 1.0));
+            o.cs = r.get(17).map_or(0, |v| int(v).clamp(0, 4) as u8);
+            o.ca = r.get(18).map_or(0.0, |v| num(v).clamp(0.0, crate::moves::CAST));
         }
         net.mob_to.insert(id, (p, yw));
     }
@@ -2726,6 +2729,7 @@ fn smooth(net: &mut Net, g: &mut Game, dt: f32) {
         // 動作:房主 0.1 秒傳一次,中間自己倒數
         o.at = (o.at - dt).max(0.0);
         o.rr = (o.rr - dt).max(0.0);
+        o.ca = (o.ca - dt).max(0.0);
         o.sc -= dt;
         o.yw = if yw.is_nan() { f32::NAN } else if o.yw.is_nan() { yw } else { ang(o.yw, yw, k) };
         let mv = (o.x - ox).hypot(o.z - oz);

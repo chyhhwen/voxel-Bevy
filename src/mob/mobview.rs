@@ -1,8 +1,9 @@
 //! 怪物、召喚的動物、寵物和野生動物、箭和火球、怪物血條畫在畫面上。
 //! 每隻都是實體:sync 把規則那邊新生的生成實體(掛上方塊)、打倒或走掉的拿掉,place 每幀擺。
 //! 怪物的樣子照網頁版:一個個方塊,顏色加上花紋、雜訊、臉上的眼睛,先烤進頂點顏色(網頁版在著色器裡每個像素算)。
+//! 怪物、Boss 每一種有自己的動作(moves.rs),照那邊的骨頭分成幾塊;召喚獸和寵物用下面這套共用的:
 //! 會動的部分分成小物件:腿和手臂各自一個,繞著接在身上的那一端轉(走路擺動);尾巴、翅膀左右擺;會飄的上下浮。
-//! 整隻還會:出手時往前撲、被打時往後仰縮一下、呼吸;Boss 砸地前蹲下、發怒後一閃一閃變紅;打倒了倒下、沉下去才消失。
+//! 整隻還會:出手時往前撲、呼吸;Boss 發怒後一閃一閃變紅;打倒了照各自的樣子倒下才消失。
 
 use std::collections::HashMap;
 
@@ -15,6 +16,7 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
 use crate::mobs::{self, ALLY_KINDS, KINDS, Kind};
+use crate::moves;
 
 #[path = "yokai.rs"]
 mod yokai;
@@ -25,6 +27,8 @@ const ANIM: u8 = 1 | 4 | 8 | 32;
 const CLEAR: u8 = 64;
 /// 旗標 128:黏在前一個會擺的方塊上一起動(手上垂下來的繃帶、腳邊的樹根、拳頭)
 const STICK: u8 = 128;
+/// 分組用的記號:這一組是怪物的一塊骨頭
+const BONE: u8 = 255;
 
 /// 角色的材質:頂點顏色當本來的顏色,著色器(assets/shaders/char.wesl)加上太陽和影子。
 /// 每隻自己的只有顏色和火把;天光、太陽放在所有角色共用的 `CHAR_SKY`,
@@ -703,12 +707,14 @@ fn skin(pat: u8, slot: usize, pi: usize, lp: Vec3, n: Vec3, d: usize, a: Vec3, b
 }
 
 /// 烤一種怪物的網格:每組動畫一份(一般的、發光的)。
+/// KINDS 裡的怪物照 moves.rs 的骨頭分,動物照旗標分
 /// pet:召喚的動物(網頁版寵物的畫法:眼睛小一點、一定是畫的,小龍的眼睛發光;花紋 5 鱗片和肚子、6 尾巴尖)
 pub(crate) fn bake(kd: &Kind, pet: bool) -> Vec<(Joint, [Option<Mesh>; 6])> {
     // 會擺的方塊(旗標 1、8)一塊一組,繞自己的關節轉;其他照動畫旗標併在一起
     let mut groups: HashMap<(u8, u16), (Buf, Buf, Buf, Vec3, f32, bool)> = HashMap::new();
     // 最近一個會擺的方塊(旗標 128 的黏在它上面)
     let mut last = None;
+    let mut bones = KINDS.iter().position(|k| std::ptr::eq(k, kd)).map(moves::Sorter::new);
     // 沒用 32 自己排好左右腳的(兩隻腳的怪物):左右腳反著擺,手臂跟同一邊的腳反著擺
     let auto = !kd.parts.iter().any(|p| (p[7] as u8) & 32 != 0);
     let top = kd.h();
@@ -722,7 +728,9 @@ pub(crate) fn bake(kd: &Kind, pet: bool) -> Vec<(Joint, [Option<Mesh>; 6])> {
         let (cslot, fl) = (p[6] as usize, p[7] as u8);
         // 妖怪的臉畫得細一點(眼睛、牙齒只有幾格大)
         let res = if fl & 16 != 0 && yokai::is_yokai(kd.pat) { res * 2.0 } else { res };
-        let (key, pivot) = if let (true, Some(k)) = (fl & STICK != 0, last) {
+        let (key, pivot) = if let Some(s) = &mut bones {
+            ((BONE, s.part(pi, p) as u16), Vec3::ZERO)
+        } else if let (true, Some(k)) = (fl & STICK != 0, last) {
             (k, Vec3::ZERO)
         } else if fl & 1 != 0 {
             // 腿、手臂:上面那一端的中間
@@ -741,7 +749,7 @@ pub(crate) fn bake(kd: &Kind, pet: bool) -> Vec<(Joint, [Option<Mesh>; 6])> {
         } else {
             1.0
         };
-        if fl & (1 | 8) != 0 {
+        if fl & (1 | 8) != 0 && bones.is_none() {
             last = Some(key);
         }
         // 會擺的、不是貼地的那種:手臂(出手、Boss 跳起來時會舉起來)
@@ -863,7 +871,7 @@ pub(crate) fn bake(kd: &Kind, pet: bool) -> Vec<(Joint, [Option<Mesh>; 6])> {
         .into_iter()
         .map(|(k, (l, g, c, pivot, sign, arm))| {
             let (lh, gh, ch) = (l.hurt(), g.hurt(), c.hurt());
-            (k, Joint { fl: k.0, pivot, sign, arm }, [l.mesh(), g.mesh(), lh.mesh(), gh.mesh(), c.mesh(), ch.mesh()])
+            (k, Joint { fl: k.0, bone: k.1, pivot, sign, arm }, [l.mesh(), g.mesh(), lh.mesh(), gh.mesh(), c.mesh(), ch.mesh()])
         })
         .collect();
     out.sort_by_key(|g| g.0);
@@ -874,6 +882,8 @@ pub(crate) fn bake(kd: &Kind, pet: bool) -> Vec<(Joint, [Option<Mesh>; 6])> {
 #[derive(Clone, Copy, Debug)]
 pub struct Joint {
     fl: u8,
+    /// 怪物的:第幾塊骨頭(fl 是 BONE)
+    bone: u16,
     pivot: Vec3,
     sign: f32,
     arm: bool,
@@ -917,14 +927,19 @@ pub struct Body {
     pub atk: f32,
     /// 剛被打還剩多少(1 → 0)
     pub hk: f32,
-    /// 蹲(Boss 要跳起來砸地前 0 → 1;往上跳時是負的,拉長)
-    pub crouch: f32,
     /// Boss 發怒了
     pub rage: bool,
     /// Boss 吼叫(0 → 1 → 0):手舉高、往後仰
     pub roar: f32,
     /// 趴下(寵物坐著、睡覺):0 站著 → 1 趴好
     pub rest: f32,
+    /// 怪物:蓄力、哪一招、出招的動作剩幾秒、在空中(見 mobs::Mob 的 wu、cs、ca、sl)
+    pub wu: f32,
+    pub cs: u8,
+    pub ca: f32,
+    pub air: bool,
+    /// 每隻的時間錯開幾秒(一群站在一起才不會整齊劃一)
+    pub seed: f32,
 }
 
 impl Body {
@@ -939,14 +954,14 @@ impl Body {
             scale: 1.0,
             atk: m.at / 0.35,
             hk: (m.ht / 0.25).clamp(0.0, 1.0),
-            crouch: match m.kind().boss {
-                Some(b) if b.sk == 1 && m.sl == 0 && m.gr && m.sc < 0.6 => 1.0 - m.sc / 0.6,
-                Some(_) if m.sl == 2 => -0.6,
-                _ => 0.0,
-            },
             rage: m.rg,
             roar: if m.rr > 0.0 { (std::f32::consts::PI * (1.0 - m.rr / 1.4)).sin().max(0.0).sqrt() } else { 0.0 },
             rest: 0.0,
+            wu: m.wu,
+            cs: m.cs,
+            ca: m.ca,
+            air: m.sl > 0,
+            seed: (m.id % 97) as f32 * 1.37,
         }
     }
     pub fn of_ally(a: &mobs::Ally) -> Body {
@@ -960,10 +975,14 @@ impl Body {
             scale: 1.0,
             atk: a.at / 0.35,
             hk: 0.0,
-            crouch: 0.0,
             rage: false,
             roar: 0.0,
             rest: 0.0,
+            wu: 0.0,
+            cs: 0,
+            ca: 0.0,
+            air: false,
+            seed: 0.0,
         }
     }
     /// 寵物和野生動物(接在召喚的動物後面)
@@ -978,10 +997,14 @@ impl Body {
             scale: p.grown,
             atk: p.hit / 0.35,
             hk: 0.0,
-            crouch: 0.0,
             rage: false,
             roar: 0.0,
             rest: p.rest,
+            wu: 0.0,
+            cs: 0,
+            ca: 0.0,
+            air: false,
+            seed: 0.0,
         }
     }
 }
@@ -1007,6 +1030,23 @@ struct Look1 {
     clear: Option<Handle<CharMaterial>>,
     /// 走路的擺動(慢慢變大變小)
     wa: f32,
+    an: Anim,
+}
+
+/// 怪物的動作演到哪裡(只有畫面自己記:規則那邊只說剛出手、剛出招)
+#[derive(Default)]
+struct Anim {
+    /// 出現幾秒了、上一幀多高
+    born: f32,
+    y: f32,
+    /// 上一幀的出手倒數、出手幾秒了、第幾下、出手那一刻蓄了多少
+    atk: f32,
+    x: f32,
+    n: u32,
+    /// 慢慢跟上的蓄力:一般出手、Boss 出招
+    w: f32,
+    bw: f32,
+    up: bool,
 }
 
 /// 怪物實體身上的:牠的樣子和血條(血條另外兩個實體,跟著怪物一起拿掉)
@@ -1139,7 +1179,7 @@ fn add_model(e: &mut EntityCommands, ml: &MobLook, kind: usize, cm: &mut Assets<
             });
         }
     });
-    Look1 { shown, hurt: false, lit, clear, wa: 0.0 }
+    Look1 { shown, hurt: false, lit, clear, wa: 0.0, an: Anim { x: 9.0, ..default() } }
 }
 
 /// 擺一隻:位置、面向、動畫、亮度和受傷變紅。回傳根的 Transform
@@ -1149,6 +1189,7 @@ fn pose<F: bevy::ecs::query::QueryFilter>(
     root: Entity,
     m: &Body,
     t: f32,
+    dt: f32,
     torch: f32,
     mats: &mut Assets<CharMaterial>,
     children: &Query<&Children>,
@@ -1162,9 +1203,17 @@ fn pose<F: bevy::ecs::query::QueryFilter>(
     let ph = m.ws % 6283.2 + t * 2.5;
     // 出手:很快往前撲再收回來;被打:往後仰、縮一下;平常:呼吸
     let lunge = if m.atk > 0.0 { (std::f32::consts::PI * (1.0 - m.atk.min(1.0))).sin() } else { 0.0 };
-    // 手臂:出手時往前揮;Boss 蹲下準備跳時慢慢舉高,跳起來時舉過頭
-    let raise = (lunge * 0.55).max(if m.crouch > 0.0 { m.crouch * 0.9 } else if m.crouch < 0.0 { 1.0 } else { 0.0 }).max(m.roar);
-    if let Ok(ch) = children.get(root) {
+    // 手臂:出手時往前揮
+    let raise = lunge * 0.55;
+    let mob = m.look < KINDS.len();
+    if mob {
+        let bones = moves::pose(m.look, &l.an.step(m, t, dt, l.wa)).place(m.look);
+        for c in children.get(root).into_iter().flatten() {
+            if let Ok((p, mut ptf)) = parts.get_mut(*c) {
+                *ptf = bones[p.0.bone as usize];
+            }
+        }
+    } else if let Ok(ch) = children.get(root) {
         for c in ch.iter() {
             if let Ok((p, mut ptf)) = parts.get_mut(c) {
                 *ptf = joint_tf(p.0, ph, l.wa, raise);
@@ -1185,44 +1234,100 @@ fn pose<F: bevy::ecs::query::QueryFilter>(
             }
         }
     }
-    let lean = 0.35 * lunge - 0.3 * m.hk - 0.3 * m.roar - 0.2 * sit * (1.0 - lie);
+    // 怪物的前傾、後仰在 moves.rs 裡
+    let (lunge, back) = if mob { (0.0, 0.0) } else { (lunge, m.hk) };
+    let lean = 0.35 * lunge - 0.3 * back - 0.2 * sit * (1.0 - lie);
     let fwd = Vec3::new(m.yaw.sin(), 0.0, m.yaw.cos());
     let breath = 1.0 + 0.025 * (t * 2.2 + m.p.x + m.p.z).sin();
-    let squash = breath * (1.0 - 0.12 * m.hk - 0.25 * m.crouch - 0.1 * lie);
+    let squash = breath * (1.0 - 0.12 * back - 0.1 * lie);
     let sink = Vec3::Y * (0.2 * sit + 0.12 * lie) * kd.h() * kd.sy * m.scale;
-    let wide = 1.0 + 0.06 * m.hk + 0.12 * m.crouch.max(0.0);
+    let wide = 1.0 + 0.06 * back;
     // 發怒的 Boss 會一直抖
     let shake = if m.rage { Vec3::new((t * 53.0).sin(), 0.0, (t * 47.0).cos()) * 0.025 * kd.sx } else { Vec3::ZERO };
     Transform {
-        translation: m.p + shake - sink + fwd * (0.22 * lunge - 0.1 * m.hk) * kd.sx,
+        translation: m.p + shake - sink + fwd * (0.22 * lunge - 0.1 * back) * kd.sx,
         rotation: Quat::from_rotation_y(m.yaw) * Quat::from_rotation_x(lean),
         scale: Vec3::new(kd.sx * wide, kd.sy * squash, kd.sx * wide) * m.scale,
     }
 }
 
-/// 打倒的怪物:先倒向一邊,再沉下去縮小,1.2 秒後拿掉
+/// 打倒的怪物:照那一種的樣子倒下(moves::Fall),演完拿掉
 #[derive(Component)]
 pub struct Dying {
     t: f32,
     from: Transform,
     side: f32,
+    k: usize,
+    /// 每塊骨頭打倒那一刻的樣子
+    parts: Vec<(Entity, usize, Transform)>,
 }
 
 /// 倒下的動畫
-pub fn dying(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Dying, &mut Transform)>) {
+pub fn dying(mut commands: Commands, time: Res<Time>, children: Query<&Children>, mut q: Query<(Entity, &mut Dying, &mut Transform)>, mut parts: Query<(&MobPart, &mut Transform), Without<Dying>>) {
     for (e, mut d, mut tf) in &mut q {
+        if d.t == 0.0 {
+            d.parts = children.iter_descendants(e).filter_map(|c| parts.get(c).ok().map(|(p, tf)| (c, p.0.bone as usize, *tf))).collect();
+        }
         d.t += time.delta_secs();
-        if d.t >= 1.2 {
+        if d.t >= moves::fall_time(d.k) {
             commands.entity(e).despawn();
             continue;
         }
-        let k = (d.t / 0.35).min(1.0);
-        let tip = k * k * (3.0 - 2.0 * k) * std::f32::consts::FRAC_PI_2 * d.side;
-        let sink = ((d.t - 0.6) / 0.6).clamp(0.0, 1.0);
-        *tf = d.from;
-        tf.rotation = d.from.rotation * Quat::from_rotation_z(tip);
-        tf.translation.y += 0.15 * k - 0.8 * sink;
-        tf.scale = d.from.scale * (1.0 - 0.7 * sink);
+        let r = |a: Vec3| Quat::from_euler(EulerRot::YXZ, a.y, a.x, a.z);
+        let (a, m, s) = moves::fall_root(d.k, d.t, d.side);
+        *tf = Transform { translation: d.from.translation + d.from.rotation * (m * d.from.scale), rotation: d.from.rotation * r(a), scale: d.from.scale * s };
+        for (c, b, from) in &d.parts {
+            if let Ok((_, mut ptf)) = parts.get_mut(*c) {
+                let (piv, a, m, s) = moves::fall_part(d.k, *b, d.t);
+                // 繞著那塊骨頭現在的轉軸轉
+                let at = from.transform_point(piv);
+                let rot = r(a) * from.rotation;
+                let scale = from.scale * s;
+                *ptf = Transform { translation: at + m - rot * (scale * piv), rotation: rot, scale };
+            }
+        }
+    }
+}
+
+impl Anim {
+    /// 走一幀,回傳給 moves::pose 的狀態
+    fn step(&mut self, m: &Body, t: f32, dt: f32, wa: f32) -> moves::State {
+        let kd = kind_of(m.look);
+        // 剛出手:倒數突然變大
+        if m.atk > self.atk + 0.3 {
+            (self.x, self.n) = (0.0, self.n.wrapping_add(1));
+        } else {
+            self.x += dt;
+        }
+        self.atk = m.atk;
+        let k = (dt * 14.0).min(1.0);
+        // 出手的瞬間保留蓄力的姿勢(moves 那邊會很快甩出去)
+        if self.x > 0.12 {
+            self.w += (if m.cs == 0 { m.wu } else { 0.0 } - self.w) * k;
+        }
+        self.bw += (if m.cs > 0 && m.ca <= 0.0 && !m.air { m.wu } else { 0.0 } - self.bw) * k;
+        if (m.p.y - self.y).abs() > 1e-4 {
+            self.up = m.p.y > self.y;
+        }
+        self.y = m.p.y;
+        self.born += dt;
+        moves::State {
+            t: t + m.seed,
+            // 大隻的步子大:同樣的距離腳擺得慢
+            q: (m.ws / kd.sx.max(1.0)) % (std::f32::consts::TAU * 1000.0),
+            wa,
+            w: self.w,
+            n: self.n,
+            x: self.x,
+            sk: m.cs,
+            bw: self.bw,
+            c: if m.ca > 0.0 { moves::CAST - m.ca } else { 9.0 },
+            air: if !m.air { 0 } else if self.up { 1 } else { -1 },
+            roar: m.roar,
+            rage: m.rage,
+            hk: m.hk,
+            born: self.born,
+        }
     }
 }
 
@@ -1295,7 +1400,7 @@ pub fn sync(
             if !wipe && m.hp <= 0 {
                 // 打倒的:留著播倒下的動畫
                 let side = if m.id % 2 == 0 { 1.0 } else { -1.0 };
-                commands.entity(e).remove::<mobs::Mob>().insert(Dying { t: 0.0, from: *tf, side });
+                commands.entity(e).remove::<mobs::Mob>().insert(Dying { t: 0.0, from: *tf, side, k: m.k, parts: vec![] });
             } else {
                 commands.entity(e).despawn();
             }
@@ -1375,7 +1480,7 @@ pub fn place(
             (_, _, Some(p)) => Body::of_pet(p),
             _ => continue,
         };
-        *tf = pose(&mut v.look, e, &b, t, torch(b.p + Vec3::Y), &mut mats, &children, &mut parts, &mut mesh_q);
+        *tf = pose(&mut v.look, e, &b, t, time.delta_secs(), torch(b.p + Vec3::Y), &mut mats, &children, &mut parts, &mut mesh_q);
         let Some(m) = m else { continue };
         let full = (m.hp < m.mx).then(|| (m.hp.max(0) as f32 / m.mx as f32).clamp(0.0, 1.0));
         match (full, v.bar) {

@@ -7756,6 +7756,39 @@ fn skill_icons_are_all_different() {
 
 /// 玩家的動作:每一招都真的有動作、手上都有東西;做完會回到原來的樣子;連線傳來的怪數字不會出事
 #[test]
+fn maps_and_bows_face_the_holder() {
+    use crate::gesture::{self, Gest};
+    use bevy::math::Vec3;
+    let base = crate::people::Pose::default();
+    // 小圖的正面是 +Z;臉在面前這一側,正面要朝回來
+    for c in [gesture::MAP, gesture::BOOK] {
+        let mut g = Gest::default();
+        for _ in 0..30 {
+            g.step(c, 0.05);
+        }
+        let (_, at) = g.show(&base, 0).prop.unwrap();
+        assert!((at.rotation * Vec3::Z).z < -0.4, "動作 {c} 拿給別人看了");
+    }
+    // 弓的小圖:弓背在左上、弦在右下
+    let look = |code: u8, n: usize| {
+        let mut g = Gest::default();
+        for _ in 0..n {
+            g.step(code, 0.02);
+        }
+        let s = g.show(&base, items::BOW);
+        let r = s.prop.unwrap().1.rotation;
+        (r * Vec3::new(-1.0, 1.0, 0.0).normalize(), r * Vec3::new(1.0, 1.0, 0.0).normalize(), s.pose.tf(4).rotation * Vec3::NEG_Y)
+    };
+    let (front, limb, _) = look(0, 1);
+    assert!(front.z > 0.9 && limb.y > 0.9, "垂著的時候弓背要朝前");
+    for c in [gesture::SHOOT, gesture::CAST0 + rpg::TRI as u8, gesture::CAST0 + rpg::PIERCE as u8, gesture::CAST0 + rpg::RAIN as u8] {
+        let (front, limb, arm) = look(c, 12);
+        assert!(front.dot(arm) > 0.9, "動作 {c}:弓背要朝射出去的方向");
+        assert!(limb.y > 0.4 && limb.dot(arm.cross(Vec3::Y).normalize()).abs() < 0.3, "動作 {c}:弓要立著");
+    }
+}
+
+#[test]
 fn every_skill_moves_the_body() {
     use crate::gesture::{self, Gest};
     use crate::people::Pose;
@@ -7811,4 +7844,112 @@ fn every_skill_moves_the_body() {
         assert_eq!(gesture::known(v), 0);
     }
     assert_eq!(gesture::known(31), 31);
+}
+
+/// 每一種怪物都有自己的動作:每塊骨頭都對得到方塊、姿勢不會壞掉,出手跟站著差很多,兩下不一樣
+#[test]
+fn every_monster_moves_its_own_way() {
+    use crate::moves::{self, State};
+    let st = State { t: 3.3, ..Default::default() };
+    let far = |a: &moves::Pose, b: &moves::Pose| (0..moves::N).map(|i| (a.a[i] - b.a[i]).length() + (a.o[i] - b.o[i]).length() + (a.s[i] - b.s[i]).length()).sum::<f32>();
+    let mut walks: Vec<moves::Pose> = vec![];
+    for (k, kd) in mobs::KINDS.iter().enumerate() {
+        let mut s = moves::Sorter::new(k);
+        let used: std::collections::HashSet<usize> = kd.parts.iter().enumerate().map(|(i, p)| s.part(i, p)).collect();
+        assert!(used.contains(&moves::TORSO) && (matches!(k, 4 | 9) || used.contains(&moves::HEAD)), "{} 要有身體和頭(傘的臉就在身體上)", kd.n);
+        let idle = moves::pose(k, &st);
+        let one = moves::pose(k, &State { x: 0.12, n: 1, ..st });
+        let two = moves::pose(k, &State { x: 0.12, n: 2, ..st });
+        let ready = moves::pose(k, &State { w: 1.0, n: 1, ..st });
+        let walk = moves::pose(k, &State { q: 1.2, wa: 1.0, ..st });
+        assert!(far(&idle, &one) > 0.6 && far(&idle, &ready) > 0.4 && far(&idle, &walk) > 0.15, "{} 的動作太小", kd.n);
+        // 弓手、蜘蛛、鬼火每一下都一樣
+        assert!(matches!(k, 1 | 11 | 15) || far(&one, &two) > 0.3, "{} 兩下一樣", kd.n);
+        let mut all = vec![idle, one, two, ready, walk.clone()];
+        if kd.boss.is_some() {
+            for sk in 1..=4 {
+                all.push(moves::pose(k, &State { sk, bw: 1.0, ..st }));
+                all.push(moves::pose(k, &State { sk, c: 0.2, ..st }));
+            }
+            all.push(moves::pose(k, &State { sk: 1, air: 1, ..st }));
+            all.push(moves::pose(k, &State { sk: 1, air: -1, roar: 1.0, rage: true, born: 0.3, ..st }));
+        }
+        for p in &all {
+            for tf in p.place(k) {
+                assert!(tf.is_finite() && tf.scale.min_element() > 0.1 && tf.translation.length() < 8.0, "{} {tf:?}", kd.n);
+            }
+        }
+        for (j, w) in walks.iter().enumerate() {
+            assert!((j, k) == (4, 9) || far(w, &walk) > 0.05, "{} 走路跟 {} 一樣", kd.n, mobs::KINDS[j].n);
+        }
+        walks.push(walk);
+        // 倒下:一路都是正常的數字
+        for i in 0..40 {
+            let t = moves::fall_time(k) * i as f32 / 40.0;
+            let (a, m, sc) = moves::fall_root(k, t, 1.0);
+            assert!(a.is_finite() && m.is_finite() && sc.min_element() > 0.0);
+            assert!((0..moves::N).all(|b| { let q = moves::fall_part(k, b, t); q.1.is_finite() && q.2.is_finite() && q.2.length() < 6.0 }));
+        }
+    }
+}
+
+/// 蓄力只給畫面看:打到之前手已經舉好,打人的間隔還是 1 秒
+#[test]
+fn monsters_wind_up_before_they_hit() {
+    let w = flat_world(2, 10);
+    let e = env(&w, false, false, &dark);
+    let mut mm = Mobs::new(4);
+    let mut m = mobs::Herd::alone(&mut mm);
+    m.add(0, [13.5, 11.0, 8.5]);
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let (mut hits, mut before) = (vec![], 0.0);
+    for i in 0..300 {
+        let mut hp = Health::default();
+        hp.wall = 999.0;
+        m.tick(&e, &mut me, &mut hp, 0.02, &mut Out::default());
+        let Some(q) = m.list.iter().find(|q| q.k == 0) else { break };
+        assert!((0.0..=1.0).contains(&q.wu));
+        if q.at == 0.35 {
+            assert!(before > 0.8, "第 {} 下之前只蓄了 {before}", hits.len());
+            hits.push(i as f32 * 0.02);
+        }
+        before = q.wu;
+    }
+    assert!(hits.len() >= 3, "{hits:?}");
+    assert!(hits.windows(2).all(|h| (h[1] - h[0] - 1.0).abs() < 0.05), "{hits:?}");
+}
+
+/// Boss 擺好哪一招的姿勢,出的就是那一招
+#[test]
+fn a_boss_shows_the_move_it_is_about_to_make() {
+    use crate::moves::CAST;
+    let w = flat_world(2, 10);
+    let e = env(&w, false, false, &dark);
+    for r in 0..=5 {
+        let mut mm = Mobs::new(4);
+        let mut m = mobs::Herd::alone(&mut mm);
+        let k = Mobs::boss_kind(r);
+        let i = m.add(k, [12.5, 11.0, 8.5]);
+        let id = m.list[i].id;
+        let mut me = Player::new([8.5, 11.0, 8.5]);
+        let (mut said, mut seen) = (0, std::collections::HashSet::new());
+        for t in 0..2500 {
+            let mut hp = Health::default();
+            hp.wall = 999.0;
+            m.tick(&e, &mut me, &mut hp, 0.02, &mut Out::default());
+            let q = m.list.iter_mut().find(|q| q.id == id).unwrap();
+            if t == 1200 {
+                q.hp = q.mx / 2 - 1;
+            }
+            let fired = q.sl == 2 || (q.ca > CAST - 0.03 && q.cs != 1);
+            if fired {
+                assert_eq!(q.cs, said, "Boss {r} 第 {t} 步");
+                seen.insert(q.cs);
+                said = 0;
+            } else if q.cs > 0 && q.wu > 0.0 {
+                said = q.cs;
+            }
+        }
+        assert_eq!(seen.len(), 2, "Boss {r} 兩種招都看過:{seen:?}");
+    }
 }

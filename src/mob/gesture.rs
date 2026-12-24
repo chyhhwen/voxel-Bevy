@@ -163,13 +163,17 @@ impl Gest {
         let at = match prop {
             0 => None,
             // 雙手捧在胸前,斜斜的給自己看
-            MAP_PROP => Some(Transform { translation: Vec3::new(0.0, 1.1 - x.drop, 0.5), rotation: Quat::from_rotation_x(-0.75), scale: Vec3::splat(0.86) }),
-            BOOK_PROP => Some(Transform { translation: Vec3::new(0.0, 1.08, 0.5), rotation: Quat::from_rotation_x(-0.8), scale: Vec3::splat(0.56) }),
+            MAP_PROP => Some(Transform { translation: Vec3::new(0.0, 1.1 - x.drop, 0.5), rotation: reading(0.85), scale: Vec3::splat(0.86) }),
+            BOOK_PROP => Some(Transform { translation: Vec3::new(0.0, 1.08, 0.5), rotation: reading(0.8), scale: Vec3::splat(0.56) }),
             _ => {
                 let bow = items::info(prop).bow;
                 // 弓拿在左手
                 let side = if bow { 1.0 } else { -1.0 };
-                Some(p.tf(if bow { 4 } else { 3 }) * grip(prop, side, x.wrist))
+                let arm = p.tf(if bow { 4 } else { 3 });
+                // 往天上射的時候手臂會跟著轉,弓要轉回來立著
+                let up = arm.rotation.inverse() * Vec3::Y;
+                let roll = if bow { up.x.atan2(up.z) * (x.wrist / FRAC_PI_2).clamp(0.0, 1.0) } else { 0.0 };
+                Some(arm * grip(prop, side, x.wrist, roll))
             }
         };
         Shown { pose: p, turn: Quat::from_rotation_y(x.yaw) * Quat::from_rotation_x(x.lean), drop: x.drop, prop: at.map(|t| (prop, t)) }
@@ -188,13 +192,13 @@ fn weapon(k: usize, held: Id) -> Id {
 }
 
 /// 東西在手(垂著的時候)上怎麼擺。刀、工具這種斜著畫的小圖:握在左下角,尖端往前;其他的捧在手前面
-fn grip(id: Id, side: f32, wrist: f32) -> Transform {
+fn grip(id: Id, side: f32, wrist: f32, roll: f32) -> Transform {
     let hand = Vec3::new(0.355 * side, 0.8, 0.0);
     let long = items::info(id).tool.is_some() || items::info(id).dmg > 0 || crate::fish::rod_of(id).is_some() || matches!(id, items::STAFF | crate::icons::ROD_ICON | items::STICK);
     if items::info(id).bow {
-        // 弓直直立著,弦朝自己
-        let rot = Quat::from_rotation_x(wrist) * Quat::from_rotation_y(-FRAC_PI_2) * Quat::from_rotation_z(FRAC_PI_4);
-        return Transform { translation: hand + rot * Vec3::ZERO, rotation: rot, scale: Vec3::splat(0.82) };
+        // 弓直直立著:弓背朝前、弦朝自己,手握在弓背中間
+        let rot = Quat::from_rotation_y(roll) * Quat::from_rotation_x(wrist) * Quat::from_rotation_y(FRAC_PI_2) * Quat::from_rotation_z(FRAC_PI_4);
+        return Transform { translation: hand - rot * Vec3::new(-0.1, 0.1, 0.0), rotation: rot, scale: Vec3::splat(0.82) };
     }
     if !long {
         return Transform { translation: hand + Vec3::new(0.0, 0.02, 0.18), rotation: Quat::from_rotation_y(-0.5 * side), scale: Vec3::splat(0.4) };
@@ -425,9 +429,9 @@ pub fn draw(mut st: ResMut<Props>, icons: Res<crate::ui::Icons>, mut meshes: Res
             let h = match made.get(&id) {
                 Some(h) => Some(h.clone()),
                 None => match id {
-                    MAP_PROP => Some(plate(&map_icon())),
-                    BOOK_PROP => Some(plate(&book_icon())),
-                    _ => icons.px.get(&id).map(plate),
+                    MAP_PROP => Some(plate(&map_icon(), Some(&map_back()))),
+                    BOOK_PROP => Some(plate(&book_icon(), Some(&book_back()))),
+                    _ => icons.px.get(&id).map(|ic| plate(ic, None)),
                 }
                 .map(|m| made.entry(id).or_insert(meshes.add(m)).clone()),
             };
@@ -440,8 +444,13 @@ pub fn draw(mut st: ResMut<Props>, icons: Res<crate::ui::Icons>, mut meshes: Res
     now.clear();
 }
 
-/// 小圖變成一片有厚度的東西:中心在原點,寬 1,每個不透明的像素一塊,只畫看得到的面
-pub fn plate(ic: &Icon) -> Mesh {
+/// 地圖和書:正面朝自己的臉,遠的那邊翹起來(tilt 弧度,0 是直直立在面前)
+fn reading(tilt: f32) -> Quat {
+    Quat::from_rotation_x(tilt) * Quat::from_rotation_y(std::f32::consts::PI)
+}
+
+/// 小圖變成一片有厚度的東西(back:背面的圖,沒有就跟正面一樣):中心在原點,寬 1,每個不透明的像素一塊,只畫看得到的面
+pub fn plate(ic: &Icon, back: Option<&Icon>) -> Mesh {
     let n = ic.size as i32;
     let on = |x: i32, y: i32| x >= 0 && y >= 0 && x < n && y < n && ic.rgba[((y * n + x) * 4 + 3) as usize] > 127;
     let (mut pos, mut nrm, mut col, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::<u32>::new());
@@ -467,6 +476,11 @@ pub fn plate(ic: &Icon) -> Mesh {
                 if !open {
                     continue;
                 }
+                // 背面從後面看,左右要反過來拿
+                let (ic, i) = match back {
+                    Some(b) if normal == Vec3::NEG_Z => (b, ((y * n + n - 1 - x) * 4) as usize),
+                    _ => (ic, i),
+                };
                 let px = |k: usize| ic.rgba[i + k] as f32 / 255.0 * light;
                 let lin = Color::srgb(px(0), px(1), px(2)).to_linear();
                 let base = pos.len() as u32;
@@ -545,5 +559,52 @@ fn book_icon() -> Icon {
 ................
 ................",
         &[('c', 0x9c3a34), ('p', 0xf2e8cc), ('l', 0x8a7a62), ('s', 0xb8a888)],
+    )
+}
+/// 地圖的背面:舊舊的和紙,中間一個朱印
+fn map_back() -> Icon {
+    drawn(
+        "
+................
+................
+................
+bppppppppppppppb
+bpdppppppppppdpb
+bppppprrrrpppppb
+bppdpprpprppdppb
+bppppprrrrpppppb
+bppppprpprppdppb
+bpdppprrrrpppppb
+bppppppppppppppb
+bpppdppppppdpppb
+bppppppppppppppb
+................
+................
+................",
+        &[('b', 0x7a4a2c), ('p', 0xdcc898), ('d', 0xc9b27e), ('r', 0xc8432e)],
+    )
+}
+
+/// 書的封面(攤開從外面看):左邊封底、中間書背、右邊貼一條書名
+fn book_back() -> Icon {
+    drawn(
+        "
+................
+................
+................
+................
+.cccccccccccccc.
+cccccccsscccccc.
+cccccccssccwwwc.
+cccccccssccwlwc.
+cccccccssccwlwc.
+cccccccssccwlwc.
+cccccccssccwwwc.
+cccccccsscccccc.
+.cccccccccccccc.
+................
+................
+................",
+        &[('c', 0x9c3a34), ('s', 0x6e2622), ('w', 0xf2e8cc), ('l', 0x5a4636)],
     )
 }
