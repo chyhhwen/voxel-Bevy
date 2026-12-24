@@ -286,6 +286,8 @@ pub struct Wallet {
 pub struct Story {
     /// 打倒過哪些地區的 Boss(一個位元一個地區)
     pub boss_beaten: u8,
+    /// 剛打倒的 Boss:哪一區、在哪裡、是不是第一次(mp 拿去告訴一起打的人)
+    pub fell: Vec<(usize, [f32; 3], bool)>,
     /// 每種藍圖蓋過幾棟(成就用)
     pub built: [u16; 5],
     pub dungeons: Vec<dungeon::Dun>,

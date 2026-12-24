@@ -2902,6 +2902,54 @@ fn village_quests_main_story_and_daily_jobs() {
     assert!(Quests::from_text(&(t + "dx_bad 0 0\nm9 0 0\n")).list.len() == q.list.len());
 }
 
+/// 打倒 Boss 回去找村長,還沒交任務時他說那道風的事;黃泉交完(舊存檔也是)接到神社的伏筆
+#[test]
+fn chief_tells_you_the_wind_came_back() {
+    use crate::prog::Ev;
+    use crate::village::{self, AFTER, MAIN, Now, Quests, WIND};
+    let w = Now { day: 4, found: &[], peace: false, reg: 31, tamed_kinds: 0 };
+    let none = |_| 0u32;
+    let hint = |_: usize| String::new();
+    let say = |q: &Quests| village::talk(q, 0, &w, false, true, &none, &hint).0;
+    let mut q = Quests { gift: true, ..Default::default() };
+    for (r, line) in WIND.iter().enumerate() {
+        let id = format!("m{r}");
+        q.accept(&id).unwrap();
+        for k in 0..crate::mobs::KINDS.len() {
+            q.note(Ev::Kill(k), 20);
+        }
+        assert!(say(&q).contains("作亂"), "第 {r} 章還沒打 Boss");
+        q.note(Ev::Boss(r), 1);
+        assert_eq!(say(&q), *line);
+        q.hand_in(&id, 4, &none).unwrap();
+    }
+    assert_eq!(q.ch, MAIN as u32);
+    assert_eq!(say(&q), AFTER);
+    assert_eq!(say(&Quests::from_text("quest1\n6\n- - - -\ngift\n")), AFTER, "以前就打完的");
+}
+
+/// 「風回來了」每一區只跳第一次,黃泉和創造模式不跳;每次都要告訴一起打的人
+#[test]
+fn ecs_wind_comes_back_only_once() {
+    use bevy::prelude::*;
+    let mut w = game_world();
+    let run = w.register_system(|h: In<(usize, bool)>, mut inv: ResMut<crate::ui::Inv>, mut g: crate::Game| {
+        let (reg, creative) = *h;
+        let m = crate::mobs::Mob::new(1, crate::mobs::Mobs::boss_kind(reg), 8.5, 11.0, 8.5);
+        inv.creative = creative;
+        inv.toasts.clear();
+        crate::act::give_loot(&mut g, &mut inv, [8.5, 11.0, 8.5], crate::mobs::Out { boss_down: vec![m], ..Default::default() });
+        let told: Vec<(usize, bool)> = std::mem::take(&mut g.story.fell).iter().map(|f| (f.0, f.2)).collect();
+        (inv.toasts.iter().any(|t| format!("{t:?}").contains("的風回來了")), told)
+    });
+    let mut beat = |reg, cre| w.run_system_with(run, (reg, cre)).unwrap();
+    assert_eq!(beat(0, true), (false, vec![]), "創造模式不算");
+    assert_eq!(beat(0, false), (true, vec![(0, true)]));
+    assert_eq!(beat(0, false), (false, vec![(0, false)]), "第二次不跳");
+    assert_eq!(beat(4, false), (true, vec![(4, true)]));
+    assert_eq!(beat(crate::arena::YOMI, false), (false, vec![(crate::arena::YOMI, false)]));
+}
+
 /// 村長第六章:五章做完的舊存檔接得到,打骨武者、打倒餓者髑髏就完成,之後沒有第七章
 #[test]
 fn chief_sends_you_to_yomi_after_five_regions() {

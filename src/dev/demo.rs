@@ -430,7 +430,14 @@ pub(crate) fn screenshot_and_quit(
             // talk:接了村長第一章、打了 2 隻;ach:一些進度和成就;menu:設定頁
             if want.split(',').any(|x| x == "talk") {
                 g.quests.gift = true;
-                g.quests.list.push(village::Quest { id: "m0".into(), step: 0, n: 2 });
+                // VOXEL_CH=0..6:第幾章的 Boss 打倒了、還沒交任務;6 是全部做完
+                match std::env::var("VOXEL_CH").ok().and_then(|v| v.parse::<u32>().ok()) {
+                    None => g.quests.list.push(village::Quest { id: "m0".into(), step: 0, n: 2 }),
+                    Some(ch) => {
+                        g.quests.ch = ch;
+                        g.quests.list = if ch < village::MAIN as u32 { vec![village::Quest { id: format!("m{ch}"), step: 2, n: 0 }] } else { vec![] };
+                    }
+                }
                 set_open_demo(&mut inv, &mut cursor);
                 inv.page = jobs::Page::Talk(0);
             }

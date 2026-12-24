@@ -568,6 +568,11 @@ pub(crate) fn sleep(g: &mut Game, inv: &mut Inv) {
     g.saves.save_now = true;
 }
 
+/// 第一次打倒這一區的 Boss
+pub(crate) fn wind_text(reg: usize) -> String {
+    format!("{}的風回來了", arena::place(reg))
+}
+
 /// 打倒怪物拿到的:暗核進背包(滿了掉腳邊),區域素材掉在地上;經驗;火球炸開的方塊;特效
 pub(crate) fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::Out) {
     for &k in &out.killed {
@@ -640,7 +645,13 @@ pub(crate) fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::
         inv.toast(format!("打倒了 {}!牠掉了{what}", m.name()));
         // 創造模式打倒的不算
         if !inv.creative {
+            // 第一次打倒這一區的:那道風回來了
+            let wind = g.story.boss_beaten >> reg & 1 == 0 && !yomi;
+            if wind {
+                inv.toast(wind_text(reg));
+            }
             g.story.boss_beaten |= 1 << reg;
+            g.story.fell.push((reg, p, wind));
             let r = &mut g.story.rounds;
             if n > r.done[reg] {
                 r.done[reg] = n;

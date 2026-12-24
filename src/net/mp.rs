@@ -34,6 +34,8 @@ const NEAR2: f32 = 64.0 * 64.0;
 /// 治療術補到朋友(派系「聖光」):幾格內、一次最多幾點
 const HEAL_R: f32 = 6.0;
 const HEAL_MAX: i32 = 60;
+/// Boss 被打倒的時候,幾格內的人都算一起打的
+const BOSS_R: f32 = 48.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Role {
@@ -923,6 +925,20 @@ pub fn run(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32, wip
         Role::Alone => {}
         Role::Host => host_tick(net, g, inv, me, dt),
         Role::Guest => guest_tick(net, g, inv, me, dt, wipe),
+    }
+    // 打倒了 Boss:旁邊一起打的人也算打倒,主線才會往前
+    for (r, p, wind) in std::mem::take(&mut g.story.fell) {
+        if !net.host() {
+            continue;
+        }
+        for q in net.players.iter().filter(|q| !q.cr && near3(q.p, p, BOSS_R)) {
+            if let Some(l) = net.links.iter().find(|l| l.id == q.id) {
+                send(l, &json!({"t": "boss", "down": r}), false);
+            }
+        }
+        if wind {
+            net.all(&json!({"t": "boss", "say": crate::act::wind_text(r)}), None, false);
+        }
     }
     // 互打:自己揮劍打到的人(房主直接算,客人請房主算)
     for (to, d) in std::mem::take(&mut net.pvp_out) {
@@ -2295,6 +2311,10 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
             }
             if let Some(s) = m["no"].as_str() {
                 inv.show_hint(&plain(s), 2.0);
+            }
+            // 旁邊的 Boss 被打倒了
+            if let Some(r) = m["down"].as_u64().map(|r| r as usize).filter(|&r| r < items::BOSS_N.len()) {
+                inv.notes.push(crate::prog::Ev::Boss(r));
             }
             // 我們的召喚石成功了:拿掉一個
             if let Some(ok) = m["ok"].as_i64().and_then(|v| Id::try_from(v).ok())
