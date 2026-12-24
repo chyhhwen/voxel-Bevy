@@ -75,10 +75,10 @@ pub(crate) fn tut_line(t: &Tut) -> Option<(String, String)> {
     let v = t.on?;
     let n = v.count_ones() as usize;
     if t.ok > 0.0 {
-        return Some((format!("主線任務 ({n}/6)"), "✓ 做得好!".to_string()));
+        return Some((format!("新手引導 ({n}/6)"), "✓ 做得好!".to_string()));
     }
     let k = (0..6).find(|k| v >> k & 1 == 0)?;
-    Some((format!("主線任務 ({}/6)", n + 1), tut_text(k)))
+    Some((format!("新手引導 ({}/6)", n + 1), tut_text(k)))
 }
 
 /// 成就和任務:把這一格發生的事算進去;每 2 秒看地區、地城寶箱房、穿的裝備,看有沒有新成就

@@ -709,7 +709,7 @@ fn body_pane(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, icons: &Icons, f
             n.spawn((Text::new(name), font.tf(16.0), TextColor(theme::INK)));
             n.spawn((Text::new(format!("{job} · Lv {}", rpg.lv)), font.tf(12.0), TextColor(theme::DIM)));
         });
-        h.spawn((Text::new(format!("生命 {} 顆心 · 魔力 {}", rpg.max_hp(), rpg.max_mp())), font.tf(12.0), TextColor(theme::DIM)));
+        h.spawn((Text::new(format!("生命 {} · 魔力 {}", rpg.max_hp(), rpg.max_mp())), font.tf(12.0), TextColor(theme::DIM)));
     });
     // 人物框:淡淡的圓台、腳下的影子、自己,兩邊 9 格和連到身上的細線
     p.spawn((

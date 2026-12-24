@@ -52,7 +52,7 @@ pub static JOBS: [Job; 4] = [
     Job { key: "sword", n: "武士", hp: 4, mp: 0, mpr: 1.0, kit: &[(120, 1)], sk: [WHIRL, ROAR], d: "近身打怪,血比較多。拿刀攻擊傷害 +2" },
     Job { key: "bow", n: "弓手", hp: 0, mp: 0, mpr: 1.0, kit: &[(items::BOW, 1), (items::ARROW, 16)], sk: [TRI, EAGLE], d: "遠距離射箭。箭的傷害 +2" },
     Job { key: "mage", n: "陰陽師", hp: 0, mp: 20, mpr: 0.6, kit: &[(STAFF, 1)], sk: [FIRE, HEAL], d: "魔力多、回得快,丟火球、幫自己補血" },
-    Job { key: "summ", n: "式神使", hp: 0, mp: 10, mpr: 1.0, kit: &[], sk: [DOG, FOX], d: "叫出動物幫你打,打倒的怪也算你的經驗" },
+    Job { key: "summ", n: "式神使", hp: 0, mp: 10, mpr: 1.0, kit: &[(120, 1)], sk: [DOG, FOX], d: "叫出動物幫你打,打倒的怪也算你的經驗" },
 ];
 
 pub const WHIRL: usize = 0;
@@ -206,65 +206,65 @@ use Ef::*;
 pub static FACTIONS: [[Faction; 2]; 4] = [
     [
         Faction { id: "berserk", n: "修羅", d: "打得更痛、旋風斬更大,學得會「衝鋒」", sk: CHARGE, nodes: [
-            nd("rage", "怒氣", 5, 0, None, 0, None, "近戰攻擊 +{}%", 8.0, 0, &[(Atk, 0.08)]),
-            nd("spin", "大旋風", 5, 0, None, 0, None, "旋風斬範圍 +{} 格", 0.3, 1, &[(Wr, 0.3)]),
+            nd("rage", "怒氣", 8, 0, None, 0, None, "近戰攻擊 +{}%", 5.0, 0, &[(Atk, 0.05)]),
+            nd("spin", "大旋風", 6, 0, None, 0, None, "旋風斬範圍 +{} 格", 0.25, 2, &[(Wr, 0.25)]),
             nd("charge", "衝鋒", 1, 2, None, 0, Some(CHARGE), "新招:往前衝,撞到路上的怪", 0.0, 0, &[]),
-            nd("fury", "怒吼", 5, 0, Some(2), 0, None, "戰吼時間 +{}%", 10.0, 0, &[(Rl, 0.1)]),
+            nd("fury", "怒吼", 10, 0, Some(2), 0, None, "戰吼時間 +{}%", 5.0, 0, &[(Rl, 0.05)]),
             nd("frenzy", "狂暴", 1, 0, Some(3), 20, None, "戰吼時攻擊力 ×2(原本 ×1.5)", 0.0, 0, &[(Rx, 1.0)]),
         ] },
         Faction { id: "guard", n: "金剛", d: "受傷更少、血更多,學得會「盾牆」", sk: WALL, nodes: [
-            nd("hide", "厚皮", 5, 0, None, 0, None, "受到的傷害 −{}%", 6.0, 0, &[(Dr, 0.06)]),
-            nd("body", "體魄", 5, 0, None, 0, None, "血量上限 +{} 顆心", 1.0, 0, &[(Hp, 2.0)]),
+            nd("hide", "厚皮", 6, 0, None, 0, None, "受到的傷害 −{}%", 5.0, 0, &[(Dr, 0.05)]),
+            nd("body", "體魄", 10, 0, None, 0, None, "血量上限 +{} 顆心", 0.5, 1, &[(Hp, 1.0)]),
             nd("wall", "盾牆", 1, 2, None, 0, Some(WALL), "新招:幾秒內完全不受傷", 0.0, 0, &[]),
-            nd("hold", "堅守", 5, 0, Some(2), 0, None, "盾牆 +{} 秒", 1.0, 0, &[(Wt, 1.0)]),
+            nd("hold", "堅守", 8, 0, Some(2), 0, None, "盾牆 +{} 秒", 0.25, 2, &[(Wt, 0.25)]),
             nd("undying", "不倒", 1, 0, Some(3), 20, None, "會被打倒時留 1 點血(兩分鐘一次)", 0.0, 0, &[(Ud, 1.0)]),
         ] },
     ],
     [
         Faction { id: "sniper", n: "弓聖", d: "箭更痛、鷹眼更久,學得會「貫穿箭」", sk: PIERCE, nodes: [
-            nd("aim", "準心", 5, 0, None, 0, None, "箭的傷害 +{}%", 8.0, 0, &[(Ad, 0.08)]),
-            nd("far", "遠望", 5, 0, None, 0, None, "鷹眼時間 +{}%", 10.0, 0, &[(Eg, 0.1)]),
+            nd("aim", "準心", 8, 0, None, 0, None, "箭的傷害 +{}%", 5.0, 0, &[(Ad, 0.05)]),
+            nd("far", "遠望", 10, 0, None, 0, None, "鷹眼時間 +{}%", 5.0, 0, &[(Eg, 0.05)]),
             nd("pierce", "貫穿箭", 1, 2, None, 0, Some(PIERCE), "新招:穿過一路上所有怪的箭", 0.0, 0, &[]),
-            nd("lethal", "致命", 5, 0, Some(2), 0, None, "貫穿箭傷害 +{}%", 12.0, 0, &[(Pd, 0.12)]),
+            nd("lethal", "致命", 6, 0, Some(2), 0, None, "貫穿箭傷害 +{}%", 10.0, 0, &[(Pd, 0.1)]),
             nd("head", "爆頭", 1, 0, Some(3), 20, None, "每支箭有 15% 機會兩倍傷害", 0.0, 0, &[(Crit, 0.15)]),
         ] },
         Faction { id: "ranger", n: "忍", d: "跑得更快、射得更多,學得會「箭雨」", sk: RAIN, nodes: [
-            nd("light", "輕盈", 5, 0, None, 0, None, "移動速度 +{}%", 4.0, 0, &[(Ms, 0.04)]),
-            nd("rapid", "連射", 5, 0, None, 0, None, "三連箭冷卻 −{}%", 6.0, 0, &[(CdTri, 0.06)]),
+            nd("light", "輕盈", 8, 0, None, 0, None, "移動速度 +{}%", 2.5, 1, &[(Ms, 0.025)]),
+            nd("rapid", "連射", 6, 0, None, 0, None, "三連箭冷卻 −{}%", 5.0, 0, &[(CdTri, 0.05)]),
             nd("rain", "箭雨", 1, 2, None, 0, Some(RAIN), "新招:準心指的地方落下一陣箭", 0.0, 0, &[]),
-            nd("dense", "密集", 5, 0, Some(2), 0, None, "箭雨多 {} 支", 2.0, 0, &[(Rn, 2.0)]),
+            nd("dense", "密集", 10, 0, Some(2), 0, None, "箭雨多 {} 支", 1.0, 0, &[(Rn, 1.0)]),
             nd("gale", "疾風", 1, 0, Some(3), 20, None, "三連箭變成五連箭", 0.0, 0, &[(Five, 1.0)]),
         ] },
     ],
     [
         Faction { id: "pyro", n: "火行", d: "火球更痛、炸得更大,學得會「流星」", sk: METEOR, nodes: [
-            nd("flame", "烈焰", 5, 0, None, 0, None, "火球傷害 +{}%", 10.0, 0, &[(Fd, 0.1)]),
-            nd("blast", "爆炸", 5, 0, None, 0, None, "爆炸範圍 +{} 格", 0.2, 1, &[(Br, 0.2)]),
+            nd("flame", "烈焰", 10, 0, None, 0, None, "火球傷害 +{}%", 5.0, 0, &[(Fd, 0.05)]),
+            nd("blast", "爆炸", 8, 0, None, 0, None, "爆炸範圍 +{} 格", 0.125, 2, &[(Br, 0.125)]),
             nd("meteor", "流星", 1, 2, None, 0, Some(METEOR), "新招:從天上砸下一顆大火球", 0.0, 0, &[]),
-            nd("magma", "熔岩", 5, 0, Some(2), 0, None, "流星傷害 +{}%", 12.0, 0, &[(Md, 0.12)]),
+            nd("magma", "熔岩", 6, 0, Some(2), 0, None, "流星傷害 +{}%", 10.0, 0, &[(Md, 0.1)]),
             nd("ifrit", "炎魔", 1, 0, Some(3), 20, None, "火球冷卻減半", 0.0, 0, &[(CdFire, 0.5)]),
         ] },
         Faction { id: "light", n: "結界", d: "補得更多、魔力回得更快,學得會「光盾」", sk: WARD, nodes: [
-            nd("bless", "祝福", 5, 0, None, 0, None, "治療量 +{}%", 10.0, 0, &[(Hl, 0.1)]),
-            nd("medit", "冥想", 5, 0, None, 0, None, "魔力回復 +{}%", 10.0, 0, &[(Mr, 0.1)]),
+            nd("bless", "祝福", 10, 0, None, 0, None, "治療量 +{}%", 5.0, 0, &[(Hl, 0.05)]),
+            nd("medit", "冥想", 8, 0, None, 0, None, "魔力回復 +{}%", 6.25, 1, &[(Mr, 0.0625)]),
             nd("ward", "光盾", 1, 2, None, 0, Some(WARD), "新招:一層替你擋傷害的光", 0.0, 0, &[]),
-            nd("glow", "光輝", 5, 0, Some(2), 0, None, "光盾多擋 {} 點", 3.0, 0, &[(Wa, 3.0)]),
+            nd("glow", "光輝", 6, 0, Some(2), 0, None, "光盾多擋 {} 點", 2.5, 1, &[(Wa, 2.5)]),
             nd("holy", "聖光", 1, 0, Some(3), 20, None, "治療術也補到 6 格內的朋友", 0.0, 0, &[(Hf, 1.0)]),
         ] },
     ],
     [
         Faction { id: "beast", n: "百獸", d: "狗和狐狸咬得更痛、留得更久,學得會「召喚狗群」", sk: PACK, nodes: [
-            nd("fang", "利牙", 5, 0, None, 0, None, "召喚出來的動物攻擊 +{}%", 10.0, 0, &[(Dm, 0.1)]),
-            nd("stam", "耐力", 5, 0, None, 0, None, "召喚的時間 +{}%", 10.0, 0, &[(Lm, 0.1)]),
+            nd("fang", "利牙", 10, 0, None, 0, None, "召喚出來的動物攻擊 +{}%", 5.0, 0, &[(Dm, 0.05)]),
+            nd("stam", "耐力", 8, 0, None, 0, None, "召喚的時間 +{}%", 6.25, 1, &[(Lm, 0.0625)]),
             nd("pack", "召喚狗群", 1, 2, None, 0, Some(PACK), "新招:一次叫出三隻狗", 0.0, 0, &[]),
-            nd("quick", "快速召喚", 5, 0, Some(2), 0, None, "召喚技能冷卻 −{}%", 6.0, 0, &[(Cd, 0.06)]),
+            nd("quick", "快速召喚", 6, 0, Some(2), 0, None, "召喚技能冷卻 −{}%", 5.0, 0, &[(Cd, 0.05)]),
             nd("alpha", "狗王", 1, 0, Some(3), 20, None, "狗群多一隻,召喚出來的動物攻擊再 +25%", 0.0, 0, &[(Dm, 0.25), (Ex, 1.0)]),
         ] },
         Faction { id: "drake", n: "龍神", d: "魔力更多、召喚更省,學得會「召喚小龍」", sk: DRAKE, nodes: [
-            nd("blood", "龍血", 5, 0, None, 0, None, "魔力上限 +{}", 4.0, 0, &[(Mp, 4.0)]),
-            nd("thrift", "省力", 5, 0, None, 0, None, "召喚技能少花 {}% 魔力", 6.0, 0, &[(Mpm, 0.06)]),
+            nd("blood", "龍血", 10, 0, None, 0, None, "魔力上限 +{}", 2.0, 0, &[(Mp, 2.0)]),
+            nd("thrift", "省力", 6, 0, None, 0, None, "召喚技能少花 {}% 魔力", 5.0, 0, &[(Mpm, 0.05)]),
             nd("drake", "召喚小龍", 1, 2, None, 0, Some(DRAKE), "新招:叫出會飛、會吐火球的小龍", 0.0, 0, &[]),
-            nd("breath", "龍息", 5, 0, Some(2), 0, None, "小龍的火球傷害 +{}%", 12.0, 0, &[(Fm, 0.12)]),
+            nd("breath", "龍息", 8, 0, Some(2), 0, None, "小龍的火球傷害 +{}%", 7.5, 1, &[(Fm, 0.075)]),
             nd("elder", "長老", 1, 0, Some(3), 20, None, "小龍留兩倍久,火球吐得更快", 0.0, 0, &[(El, 1.0)]),
         ] },
     ],
@@ -722,7 +722,7 @@ impl Rpg {
         let k = self.skill_bar()[i.min(1)];
         let s = &SKILLS[k];
         if !self.learn.contains(&k) {
-            return Err(format!("「{}」還沒學會:讀「{}之書」(合成清單裡有)", s.n, s.n));
+            return Err(format!("「{}」還沒學會:讀「{}之卷」(合成清單裡有)", s.n, s.n));
         }
         if self.cd[k] > 0.0 {
             return Err(format!("{} 還要 {} 秒", s.n, self.cd[k].ceil() as i32));
@@ -829,7 +829,7 @@ impl Rpg {
                 c.out.puffs.push(Puff::glyph([p[0], p[1] + 1.7, p[2]], 0xffd766, 8, 0.7, 1.2));
             }
             WALL => {
-                c.hp.wall = 4.0 * pw + self.eff(Wt);
+                c.hp.wall = 4.0 + self.eff(Wt);
                 ring(c, "wall", p);
                 c.out.puffs.push(Puff::glyph([p[0], p[1] + 1.0, p[2]], 0x9cc8ff, 10, 0.9, 1.4));
             }

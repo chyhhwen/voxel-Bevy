@@ -1756,6 +1756,57 @@ fn faction_tree_points_and_reset() {
     assert!(Rpg::from_text("job x\nlv 99").job.is_none(), "亂寫的存檔不讀");
 }
 
+/// 每棵技能樹到 Lv 30 剛好點滿,點滿的效果固定是這些(強化 Boss 的血照這個算);盾牆再怎麼練最多 6 秒
+#[test]
+fn skill_trees_fill_up_at_level_thirty() {
+    use rpg::Ef::*;
+    let full = [
+        [vec![(Atk, 0.4), (Wr, 1.5), (Rl, 0.5)], vec![(Dr, 0.3), (Hp, 10.0), (Wt, 2.0)]],
+        [vec![(Ad, 0.4), (Eg, 0.5), (Pd, 0.6)], vec![(Ms, 0.2), (CdTri, 0.3), (Rn, 10.0)]],
+        [vec![(Fd, 0.5), (Br, 1.0), (Md, 0.6)], vec![(Hl, 0.5), (Mr, 0.5), (Wa, 15.0)]],
+        [vec![(Dm, 0.75), (Lm, 0.5), (Cd, 0.3)], vec![(Mp, 20.0), (Mpm, 0.3), (Fm, 0.6)]],
+    ];
+    for (j, two) in full.iter().enumerate() {
+        for (f, want) in two.iter().enumerate() {
+            let mut r = job(j, rpg::LV_MAX - 1);
+            assert!(r.pick_fac(f));
+            let fill = |r: &mut Rpg| (0..200).for_each(|i| _ = r.buy(i % 5));
+            let left = |r: &Rpg| r.faction().unwrap().nodes.iter().zip(&r.tree[j]).map(|(n, t)| n.max - t).sum::<i32>();
+            fill(&mut r);
+            assert_eq!((r.points(), left(&r)), (0, 1), "Lv 29 還差一點");
+            r.lv += 1;
+            fill(&mut r);
+            assert_eq!((r.points(), left(&r)), (0, 0), "{} Lv 30 剛好點滿", r.faction().unwrap().n);
+            for &(e, v) in want {
+                assert!((r.eff(e) - v).abs() < 1e-3, "{}:{} 不是 {v}", r.faction().unwrap().n, r.eff(e));
+            }
+            assert_eq!(Rpg::from_text(&r.to_text()).tree, r.tree);
+        }
+    }
+    // 以前最多 5 點,存檔裡的點數照舊
+    let mut r = job(0, 21);
+    r.pick_fac(1);
+    r.tree[0] = [5, 5, 1, 5, 1];
+    assert_eq!(Rpg::from_text(&r.to_text()).tree[0], [5, 5, 1, 5, 1]);
+    // 盾牆:熟練度滿、堅守點滿、最好的籠手
+    let mut r = job(0, rpg::LV_MAX);
+    r.pick_fac(1);
+    (0..200).for_each(|i| _ = r.buy(i % 5));
+    r.u[rpg::WALL] = 999;
+    r.mp = 999.0;
+    r.bar[0] = Some([rpg::WALL, rpg::WHIRL]);
+    r.tool = Some((0, 5));
+    assert!(r.power(rpg::WALL) > 2.0);
+    let w = flat_world(2, 10);
+    let mut me = Player::new([8.5, 11.0, 8.5]);
+    let mut mm = Mobs::new(4);
+    let mut m = mobs::Herd::alone(&mut mm);
+    let mut hp = Health::with_hp(30, 30);
+    assert_eq!(cast_at(&mut r, 0, &w, &mut me, &mut m, &mut hp, [0.0, 0.0, -1.0]).0, Ok(rpg::WALL));
+    assert_eq!(hp.wall, 6.0);
+    assert!(rpg::JOBS.iter().all(|j| !j.kit.is_empty()), "每個職業開局都有武器");
+}
+
 #[test]
 fn whirl_hits_around_you_and_costs_mana_and_cooldown() {
     let w = flat_world(2, 10);
