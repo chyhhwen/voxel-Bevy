@@ -4,3 +4,4 @@ pub mod daynight;
 pub mod festival;
 pub mod parade;
 pub mod weather;
+pub mod wind;

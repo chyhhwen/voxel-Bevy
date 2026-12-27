@@ -1,9 +1,11 @@
 // 方塊的打光,照網頁版 GL_FS 的 light() / skyColor() 公式。
 // 顏色在「網頁的色彩空間」算(材質原始值),最後轉成線性給 Bevy。
 
+import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings as view_bindings;
 import bevy_pbr::render::mesh_view_types;
 import bevy_pbr::render::shadows;
+import bevy_pbr::render::view_transformations::position_world_to_clip;
 
 /// 太陽的影子:1 照得到、0 被擋住(房子、樹、怪物投下來的)
 fn sun_shadow(wp: vec4<f32>, n: vec3<f32>, frag: vec2<f32>) -> f32 {
@@ -32,12 +34,22 @@ struct Voxel {
     cloud: vec4<f32>, // 雲被風吹走幾格、雲量 0..1、雲的亮度、一天的時間 0..1
     wx: vec4<f32>,    // 天氣:x 陰天的程度 0..1,z 百鬼夜行 0..1(紅月亮)
     mine: vec4<f32>,  // 正在挖的格子 xyz,w 裂痕那一層(沒在挖是 -1)
+    wind: vec4<f32>,  // 風:往哪吹(x、z)、多大 0..1、草浪走到哪
     lamps: array<vec4<f32>, LAMPS>, // 手上的燈:xyz 位置,w 照多遠(0 = 沒有)
 };
 
 @group(3) @binding(0) var<storage, read> u: Voxel;
 @group(3) @binding(1) var tex: texture_2d_array<f32>;
 @group(3) @binding(2) var samp: sampler;
+
+struct Vertex {
+    @builtin(instance_index) instance: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) uv_b: vec2<f32>,
+    @location(5) color: vec4<f32>,
+};
 
 struct In {
     @builtin(position) frag: vec4<f32>,
@@ -58,6 +70,45 @@ const F_PLANT: u32 = 64u;
 const F_WATER: u32 = 128u;
 const F_SKY: u32 = 256u;
 const F_GLASS: u32 = 512u;
+
+/// 風把這個頂點吹歪多少:草、作物只有上緣動,一道一道的浪往下風處走;樹葉整團輕輕晃。
+/// 只看世界座標,所以兩個區塊接起來的地方不會裂開
+fn blown(wp: vec3<f32>, uv: vec2<f32>, flags: u32) -> vec3<f32> {
+    let k = u.wind.z;
+    let plant = (flags & F_PLANT) != 0u;
+    if (k <= 0.0 || (flags & F_SKY) != 0u || !(plant || (flags & F_LEAF) != 0u)) {
+        return vec3<f32>(0.0);
+    }
+    let d = vec3<f32>(u.wind.x, 0.0, u.wind.y);
+    let along = dot(wp, d);
+    if (plant) {
+        if (uv.y > 0.5) {
+            return vec3<f32>(0.0); // 長在地上的那頭不動
+        }
+        let wave = 0.55 + 0.45 * sin(along * 0.55 - u.wind.w * 2.2 + sin(wp.x * 0.31 + wp.z * 0.23) * 1.5);
+        let shake = sin(u.wind.w * 7.0 + wp.x * 2.1 + wp.z * 1.7) * 0.05;
+        let b = k * (0.34 * wave + shake);
+        return d * b - vec3<f32>(0.0, b * b * 0.8, 0.0);
+    }
+    let s = vec3<f32>(sin(u.wind.w * 2.1 + wp.x * 0.9 + wp.y * 1.3), 0.6 * sin(u.wind.w * 2.9 + wp.z * 1.1), sin(u.wind.w * 2.4 + wp.z * 0.8 + wp.y * 1.1));
+    return (s + d * 0.8) * 0.05 * k;
+}
+
+/// 跟 Bevy 原本的一樣,只多了風。吹歪的只有畫在哪裡;打光、影子、正在挖的那格還是照原本的位置算
+@vertex
+fn vertex(v: Vertex) -> In {
+    var out: In;
+    let m = mesh_functions::get_world_from_local(v.instance);
+    let wp = mesh_functions::mesh_position_local_to_world(m, vec4<f32>(v.position, 1.0));
+    let flags = u32(v.color.w * 255.0 + 0.5);
+    out.frag = position_world_to_clip(wp.xyz + blown(wp.xyz, v.uv, flags));
+    out.world_position = wp;
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(v.normal, v.instance);
+    out.uv = v.uv;
+    out.uv_b = v.uv_b;
+    out.color = v.color;
+    return out;
+}
 
 /// 手上的燈照到這裡多亮(0..1,跟放在地上的火把同一種單位)。背對燈的面不亮,光才不會穿到牆的另一邊
 fn lamp_light(wp: vec3<f32>, n: vec3<f32>, plant: bool) -> f32 {

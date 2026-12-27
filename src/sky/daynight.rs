@@ -67,7 +67,7 @@ pub(crate) fn clock(
     me: Single<(&Me, &Transform)>,
     mut sky: Single<&mut Transform, (With<SkyBox>, Without<Me>)>,
     mut clear: ResMut<ClearColor>,
-    (terrain, precip, stage, lamps, view): (Res<Terrain>, Res<weather::Precip>, Res<Stage>, Res<HandLamps>, Res<crate::view::View>),
+    (terrain, precip, stage, lamps, view, wind): (Res<Terrain>, Res<weather::Precip>, Res<Stage>, Res<HandLamps>, Res<crate::view::View>, Res<wind::Wind>),
 ) {
     let (me, cam) = me.into_inner();
     let dt = time.delta_secs().min(0.1);
@@ -171,6 +171,7 @@ pub(crate) fn clock(
         cloud: Vec4::new(clock.cloud_t, cover, cbr, clock.tod),
         wx: Vec4::new(ov, look.dark, red, 0.0),
         mine: Vec4::ZERO,
+        wind: wind.uniform(),
         lamps: lamps.0,
     };
     // 只寫共用的 buffer,不碰材質(改材質會讓所有區塊網格每幀重新準備)

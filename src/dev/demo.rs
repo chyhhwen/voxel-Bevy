@@ -1242,6 +1242,10 @@ pub(crate) fn screenshot_and_quit(
     {
         g.clock.day = day.max(1);
     }
+    // VOXEL_WIND=31:哪幾道風回來了(一個位元一個地區)
+    if let Some(b) = std::env::var("VOXEL_WIND").ok().and_then(|s| s.parse::<u8>().ok()) {
+        g.story.boss_beaten = b & 31;
+    }
     // VOXEL_WX=0..5:指定天氣(晴、雨、雪、雷雨、霧、火山灰),五個地區都一樣,直接換好不用等過渡
     if let Some(wx) = std::env::var("VOXEL_WX").ok().and_then(|s| s.parse::<u8>().ok())
         && pin

@@ -1293,7 +1293,7 @@ fn host_tick(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, dt: f32) {
     net.env_t += dt;
     if net.env_t >= 1.0 {
         net.env_t = 0.0;
-        net.all(&json!({"t": "env", "tod": g.clock.tod, "day": g.clock.day, "wxr": g.clock.wx, "par": g.clock.parade as u8}), None, false);
+        net.all(&json!({"t": "env", "tod": g.clock.tod, "day": g.clock.day, "wxr": g.clock.wx, "par": g.clock.parade as u8, "wd": g.story.boss_beaten}), None, false);
     }
     net.pets_t += dt;
     if net.pets_t >= 1.0 {
@@ -2148,6 +2148,8 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
             g.clock.tod = num(&m["tod"]).rem_euclid(1.0);
             g.clock.day = int(&m["day"]).max(1) as u32;
             g.clock.parade = crate::parade::Parade::from_u8(int(&m["par"]) as u8);
+            // 哪幾道風回來了照房主的(舊版的房主不會說:沒有風)
+            g.story.boss_beaten = (int(&m["wd"]) & 31) as u8;
             set_weather(&mut g.clock, m);
         }
         "farm" => {
@@ -2939,9 +2941,9 @@ mod tests {
             "hi", "qs", "me", "ed", "hit", "pvp", "sleep", "chat", "dead", "boss", "mob", "chest", "hoard", "unseal", "arrow", "toss", "pick", "pet", "al", "heal", "fx", "lst", "gen", "drop", "env", "farm", "ent", "pets", "join",
             "left", "sys", "hurt", "give", "toast", "hint", "set", "slept", "bye", "xp", "wel", "me", "ed", "chest", "ent",
         ];
-        const K: [&str; 62] = [
+        const K: [&str; 63] = [
             "a", "b", "x", "y", "z", "f", "d", "h", "cr", "hu", "j", "l", "lk", "lh", "ac", "tk", "vd", "e", "g", "m", "to", "p", "s", "from", "id", "n", "v", "r", "k", "px", "py", "pz", "pa", "c", "ts", "pk", "day", "tod", "wxr", "par", "disc", "ar", "pl",
-            "dr", "al", "fo", "pu", "ri", "why", "ok", "no", "say", "down", "q", "take", "hint", "toast", "pv", "by", "fx", "fz", "seed",
+            "dr", "al", "fo", "pu", "ri", "why", "ok", "no", "say", "down", "q", "take", "hint", "toast", "pv", "by", "fx", "fz", "seed", "wd",
         ];
         struct R(u64);
         impl R {
@@ -2999,7 +3001,7 @@ mod tests {
                     json!({"t": "hurt", "d": 1, "fx": 5.0, "fz": 5.0, "by": "甲", "pv": 1}),
                     json!({"t": "boss", "r": 0, "px": 5.0, "py": 11.0, "pz": 5.0, "pa": 0.0, "pb": 0.0}),
                     json!({"t": "hoard", "p": [5, 12, 5], "b": 60}),
-                    json!({"t": "env", "tod": 0.4, "day": 3, "wxr": [0, 1, 0, 0, 0], "par": 0}),
+                    json!({"t": "env", "tod": 0.4, "day": 3, "wxr": [0, 1, 0, 0, 0], "par": 0, "wd": 3}),
                     json!({"t": "fx", "pu": [[5.0, 12.0, 5.0, 255, 8, 0.3, 2.0]], "ri": [[5.0, 12.0, 5.0, 2.0, 255, 0.4]]}),
                     json!({"t": "ent", "m": [[7, 5.0, 11.0, 5.0, 0, 10, 0, 10, null, 0.0, 0.0, 0, 0, 0.0, 1, 0, 0.0, 0, 0.0]], "p": [[9, 0, 5.0, 11.0, 5.0, 0.0, 0.0, 1.0, 1, 0.0, 0.0]], "ar": [[1, 5.0, 11.0, 5.0, 1.0, 0.0, 0.0, 0]], "pl": [row], "dr": [[1, 3, 5, 0, 5.0, 11.0, 5.0]], "al": [[3, 1, 0, 5.0, 11.0, 5.0, 0.0, 0.0]], "fo": [[0, 5.0, 11.0, 5.0, 0.0, 0]]}),
                     json!({"t": "join", "id": 3, "n": "乙", "c": 2, "x": 5.0, "y": 11.0, "z": 5.0}),

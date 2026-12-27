@@ -1058,7 +1058,7 @@ fn ground(world: &crate::world::World, story: &crate::Story, k: usize) -> Option
 pub fn draw(
     mut commands: Commands,
     time: Res<Time>,
-    (world, story, chunks, params, clock, terrain): (Res<crate::world::World>, Res<crate::Story>, Res<crate::Chunks>, Res<crate::VoxelParams>, Res<crate::Clock>, Res<crate::Terrain>),
+    (world, story, chunks, params, clock, terrain, wind): (Res<crate::world::World>, Res<crate::Story>, Res<crate::Chunks>, Res<crate::VoxelParams>, Res<crate::Clock>, Res<crate::Terrain>, Res<crate::wind::Wind>),
     me: Single<&crate::Me>,
     mut shown: ResMut<Shown>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -1108,11 +1108,13 @@ pub fn draw(
     }
     let t = time.elapsed_secs() % 3600.0;
     let night = !(0.26..0.76).contains(&clock.tod);
+    // 有風的時候燈籠串、旗子擺得大一點
+    let more = 1.0 + 1.6 * wind.k;
     for (d, mut tf, mut vis) in &mut all {
         match d.sway {
             Sway::Still => {}
-            Sway::Swing => tf.rotation = d.base * Quat::from_rotation_x((t * 1.1 + d.ph).sin() * 0.09),
-            Sway::Flap => tf.rotation = d.base * Quat::from_rotation_y((t * 1.7 + d.ph).sin() * 0.12 + (t * 3.9 + d.ph * 2.0).sin() * 0.05),
+            Sway::Swing => tf.rotation = d.base * Quat::from_rotation_x((t * 1.1 + d.ph).sin() * 0.09 * more),
+            Sway::Flap => tf.rotation = d.base * Quat::from_rotation_y(((t * 1.7 + d.ph).sin() * 0.12 + (t * 3.9 + d.ph * 2.0).sin() * 0.05) * more),
             Sway::Spin => tf.rotation = d.base * Quat::from_rotation_z(-t * 0.7),
             Sway::Rise => {
                 // 往上飄、先變大再縮掉,一直重來

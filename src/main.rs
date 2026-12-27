@@ -28,7 +28,7 @@ use mob::{folk, folkview, gesture, mobs, mobview, moves, people, pets};
 use net::{mp, rtc};
 use place::{arena, build, decor, dungeon, marks, rebuild, shrine, sites, square, style, treasure};
 use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
-use sky::{daynight, festival, parade, weather};
+use sky::{daynight, festival, parade, weather, wind};
 use storage::{crash, save, savegame, websave};
 use voxel::{block, chunks, edit, light, mesh, path, physics, terrain, ward, world};
 
@@ -102,6 +102,8 @@ pub struct VoxelUniform {
     wx: Vec4,
     /// 正在挖的那格(xyz),w 裂痕的層(沒在挖是 -1)
     mine: Vec4,
+    /// 風(`wind::Wind`):往哪吹(x、z)、多大 0..1、草浪走到哪
+    wind: Vec4,
     /// 手上的燈(`daynight::hand_lamps`):xyz 位置,w 照多遠(0 = 沒有)
     lamps: [Vec4; LAMPS],
 }
@@ -109,7 +111,7 @@ pub struct VoxelUniform {
 impl VoxelUniform {
     /// 照欄位順序排成一排 vec4(著色器的 Voxel 也是這個順序)
     fn words(&self) -> Vec<Vec4> {
-        let mut v = vec![self.sun, self.zen, self.hor, self.fog, self.grass, self.leaf, self.leaf2, self.eye, self.cloud, self.wx, self.mine];
+        let mut v = vec![self.sun, self.zen, self.hor, self.fog, self.grass, self.leaf, self.leaf2, self.eye, self.cloud, self.wx, self.mine, self.wind];
         v.extend(self.lamps);
         v
     }
@@ -145,6 +147,9 @@ pub struct VoxelMaterial {
 }
 
 impl Material for VoxelMaterial {
+    fn vertex_shader() -> ShaderRef {
+        "shaders/voxel.wesl".into()
+    }
     fn fragment_shader() -> ShaderRef {
         "shaders/voxel.wesl".into()
     }
@@ -536,7 +541,7 @@ fn play() -> AppExit {
         .add_systems(PostUpdate, wings::cam_apply.before(bevy::transform::TransformSystems::Propagate))
         .add_systems(Startup, crash::note_gpu)
         .add_systems(Update, crash::rehearse.run_if(|| std::env::var_os("VOXEL_CRASH").is_some()))
-        .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup, fish::setup, weather::setup))
+        .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup, fish::setup, weather::setup, wind::setup))
         .add_systems(
             Update,
             (
@@ -562,6 +567,7 @@ fn play() -> AppExit {
                     fish::draw,
                     jobs::hud,
                     weather::update,
+                    wind::draw,
                     autosave,
                     netui::draw_players,
                     gesture::draw,
@@ -575,6 +581,7 @@ fn play() -> AppExit {
         .add_systems(Update, sites::tick.after(stream_chunks).before(simulate))
         .add_systems(Update, sites::zones.after(stream_chunks).before(movement).run_if(playing))
         .add_systems(Update, parade::tick.after(clock).before(movement).run_if(playing))
+        .add_systems(Update, wind::tick.after(stream_chunks).before(clock).run_if(playing))
         .add_systems(Update, festival::tick.after(clock).before(ui::draw).run_if(playing))
         .add_systems(Update, treasure::tick.after(interact).before(ui::draw).run_if(playing))
         .add_systems(Update, (shrine::tick, shrine::land).chain().after(stream_chunks).before(movement))

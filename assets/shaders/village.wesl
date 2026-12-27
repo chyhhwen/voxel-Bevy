@@ -19,6 +19,7 @@ struct Voxel {
     cloud: vec4<f32>,
     wx: vec4<f32>,
     mine: vec4<f32>,
+    wind: vec4<f32>,
     lamps: array<vec4<f32>, LAMPS>,
 };
 

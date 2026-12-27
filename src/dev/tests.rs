@@ -3229,6 +3229,81 @@ fn ecs_wind_comes_back_only_once() {
     assert_eq!(beat(crate::arena::YOMI, false), (false, vec![(crate::arena::YOMI, false)]));
 }
 
+/// 風只吹在打倒過 Boss 的那一區:別的地區、地底都沒有;打倒的那一刻馬上來一陣大的
+#[test]
+fn ecs_wind_blows_where_the_boss_fell() {
+    use crate::wind::{self, Wind};
+    use bevy::prelude::*;
+    let mut w = game_world();
+    let reg = w.resource::<crate::Terrain>().0.region_at_world(0, 0) as u8;
+    let me = w.spawn(someone(0.5, 11.0, 0.5)).id();
+    let run = w.register_system(wind::tick);
+    let go = |w: &mut bevy::ecs::world::World, secs: u32| {
+        let mut most = 0f32;
+        for _ in 0..secs * 10 {
+            w.resource_mut::<Time>().advance_by(std::time::Duration::from_millis(100));
+            w.run_system(run).unwrap();
+            most = most.max(w.resource::<Wind>().k);
+        }
+        (w.resource::<Wind>().k, most)
+    };
+    assert_eq!(go(&mut w, 60), (0.0, 0.0), "一隻都還沒打倒");
+    w.resource_mut::<crate::Story>().boss_beaten = !(1 << reg) & 31;
+    assert_eq!(go(&mut w, 60), (0.0, 0.0), "打倒的是別區的");
+    w.resource_mut::<crate::Story>().boss_beaten |= 1 << reg;
+    assert!(go(&mut w, 5).0 > 0.9, "剛回來:一陣大的");
+    let (_, most) = go(&mut w, 60);
+    let u = w.resource::<Wind>().uniform();
+    assert!(most > 0.8 && u.z > 0.2, "之後一陣一陣的,不會停:{most} {}", u.z);
+    assert!((u.xy().length() - 1.0).abs() < 1e-3);
+    w.get_mut::<crate::Me>(me).unwrap().body.pos[1] = -20.0;
+    assert_eq!(go(&mut w, 40).0, 0.0, "地底沒有風");
+}
+
+/// 飄的東西:沒風不送空的網格;有風才有;不會穿進石頭裡
+#[test]
+fn ecs_petals_fly_only_in_the_open() {
+    use crate::wind::{self, Blowing, Wind};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+    let mut w = game_world();
+    w.insert_resource(Assets::<Mesh>::default());
+    w.insert_resource(Assets::<StandardMaterial>::default());
+    let me = w.spawn((someone(0.5, 11.0, 0.5), Transform::from_xyz(0.5, 12.5, 0.5))).id();
+    w.run_system_once(wind::setup).unwrap();
+    let mut q = w.query_filtered::<&Visibility, With<Blowing>>();
+    let mut run = |w: &mut bevy::ecs::world::World, k: f32, secs: u32| {
+        for _ in 0..secs * 20 {
+            w.resource_mut::<Time>().advance_by(std::time::Duration::from_millis(50));
+            w.resource_mut::<Wind>().k = k;
+            w.run_system_once(wind::draw).unwrap();
+            assert!(w.resource::<Assets<Mesh>>().iter().all(|(_, m)| m.count_vertices() > 0), "不能有空的網格");
+        }
+        (*q.single(w).unwrap(), w.resource::<Wind>().flying())
+    };
+    assert_eq!(run(&mut w, 0.0, 2), (Visibility::Hidden, 0));
+    let (v, n) = run(&mut w, 1.0, 4);
+    assert!(v == Visibility::Inherited && n > 20, "{n} 片");
+    assert_eq!(run(&mut w, 0.0, 12), (Visibility::Hidden, 0), "風停了就藏起來");
+    // 在地底:一片都沒有
+    w.get_mut::<Transform>(me).unwrap().translation.y = -20.0;
+    assert_eq!(run(&mut w, 1.0, 4), (Visibility::Hidden, 0));
+}
+
+/// 三個地方的欄位順序要一樣:main.rs 的 words、voxel.wesl、village.wesl
+#[test]
+fn shader_fields_line_up() {
+    let fields = |s: &str| -> Vec<String> {
+        let body = s.split("struct Voxel {").nth(1).unwrap().split('}').next().unwrap();
+        body.lines().filter_map(|l| Some(l.trim().split_once(": vec4")?.0.to_string())).collect()
+    };
+    let a = fields(include_str!("../../assets/shaders/voxel.wesl"));
+    assert_eq!(a, fields(include_str!("../../assets/shaders/village.wesl")));
+    let main = include_str!("../main.rs");
+    let words = main.split("let mut v = vec![").nth(1).unwrap().split(']').next().unwrap();
+    assert_eq!(a, words.split(", ").map(|w| w.trim_start_matches("self.").to_string()).collect::<Vec<_>>());
+}
+
 /// 村長第六章:五章做完的舊存檔接得到,打骨武者、打倒餓者髑髏就完成,之後沒有第七章
 #[test]
 fn chief_sends_you_to_yomi_after_five_regions() {
@@ -3409,6 +3484,7 @@ fn ecs_world() -> bevy::ecs::world::World {
     w.insert_resource(crate::mp::Net::default());
     w.insert_resource(crate::view::View::default());
     w.init_resource::<crate::atlas::Atlas>();
+    w.init_resource::<crate::wind::Wind>();
     w.insert_resource(crate::farm::Farm::default());
     w.insert_resource(crate::pets::Pets::new(SEED));
     w.insert_resource(crate::fx::Fx::default());

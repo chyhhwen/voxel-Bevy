@@ -66,6 +66,8 @@ snds! {
     Bite = "魚上鉤", 0.4;
     Drip = "地底滴水", 0.3;
     Hum = "黃泉低鳴", 0.3;
+    Breeze = "一陣風", 0.16;
+    Bell = "風鈴", 0.22;
 }
 
 /// 一種聲音做幾個版本(常聽到的多做幾個,才不會每次都一樣)
@@ -73,6 +75,7 @@ pub fn variants(s: Snd) -> u32 {
     use Snd::*;
     match s {
         StepSoft | StepHard | Talk | Drip => 5,
+        Breeze | Bell => 4,
         BreakStone | BreakWood | BreakSoft | Place | Door | MobHurt | Hurt | Swing | ArrowHit | Eat => 3,
         _ => 1,
     }
@@ -242,6 +245,20 @@ pub fn score(s: Snd, v: u32) -> Vec<Hit> {
             let m = p(r, C6 + up);
             vec![h(0.0, m, 0.4, 0.06), h(0.02, m + 12, 0.18, 0.05), h(0.26, m, 0.2, 0.05), h(0.52, m, 0.12, 0.05)]
         }
+        // 一陣風:中高音區的五聲音很輕地往上捲,再慢慢落下來
+        Breeze => {
+            let b = C4 + r.pick(&[0, 5, 7]);
+            (0..16)
+                .map(|i| {
+                    let x = i as f32 / 15.0;
+                    let up = (x * std::f32::consts::PI).sin();
+                    let k = (up * 9.0 + r.f() * 1.5) as i32;
+                    h(i as f32 * 0.13 + r.f() * 0.05, b + k / 5 * 12 + PENTA[k as usize % 5], 0.1 + 0.16 * up, 0.5)
+                })
+                .collect()
+        }
+        // 風鈴:最高音區三四個清脆的單音,長長地響
+        Bell => (0..3 + r.pick(&[0, 1])).map(|i| h(i as f32 * (0.22 + r.f() * 0.2), p(r, C6 + 12), 0.34 - i as f32 * 0.05, 1.1)).collect(),
         // 黃泉低鳴:最低音區的五度夾一個小二度,每個音慢慢浮上來、互相疊著(render 的 swell)
         Hum => (0..18).map(|i| h(i as f32 * HUM / 18.0, [C2, C1 + 7, C2 + 7, C2 + 1, C1, C2 + 7][i % 6], [0.5, 0.5, 0.35, 0.3, 0.6, 0.35][i % 6], 2.2)).collect(),
     }
