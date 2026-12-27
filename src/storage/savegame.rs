@@ -171,7 +171,7 @@ pub(crate) fn world_from_text(t: &str) -> (u8, [u16; 5], bool, usize, arena::Rou
     if l.next() != Some("w7") {
         return (0, [0; 5], false, mobs::LEVEL0, arena::Rounds::default());
     }
-    let bb = l.next().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(0) & 63;
+    let bb = l.next().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(0) & 127;
     let mut built = [0u16; 5];
     for (k, v) in l.next().unwrap_or("").split_whitespace().take(5).enumerate() {
         built[k] = v.parse().unwrap_or(0);

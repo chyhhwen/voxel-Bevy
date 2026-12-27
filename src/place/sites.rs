@@ -9,7 +9,7 @@
 use crate::block::*;
 use crate::terrain::{Gen, OFF, PATCH, WATER_LVL};
 use crate::world::{CW, Chunk, ChunkPos, World};
-use crate::{arena, build, dungeon, save, square};
+use crate::{arena, build, dungeon, nameless, save, square};
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -27,6 +27,8 @@ pub enum Kind {
     Village,
     Dungeon,
     Arena(u8),
+    /// 無名神社(整個世界一座,不在 `near` 裡:位置跟 `Gen` 問)
+    Nameless,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,6 +46,7 @@ impl Site {
             Kind::Village => format!("v {} {}", self.cell.0, self.cell.1),
             Kind::Dungeon => format!("d {} {}", self.cell.0, self.cell.1),
             Kind::Arena(r) => format!("a {r}"),
+            Kind::Nameless => "n".into(),
         }
     }
     /// 蓋的時候會動到離 (x, z) 多遠
@@ -52,6 +55,7 @@ impl Site {
             Kind::Village => build::VILLAGE_R,
             Kind::Dungeon => dungeon::REACH + 3,
             Kind::Arena(_) => arena::REACH,
+            Kind::Nameless => nameless::REACH,
         }
     }
 }
@@ -287,6 +291,7 @@ pub fn make(site: Site, tg: &Gen, dir: &Path, nth: usize) -> Out {
         }
         Kind::Dungeon => Made::Dungeon(dungeon::build_near(&mut w, tg, seed, site.x, site.z)),
         Kind::Arena(r) => Made::Arena(arena::build_at(&mut w, tg, seed, r as usize, site.x, site.z)),
+        Kind::Nameless => Made::Arena(Some(nameless::build(&mut w, &tg.nameless()))),
     };
     let mut edits = Vec::new();
     let mut chests = Vec::new();
@@ -411,7 +416,11 @@ pub fn tick(
     who.extend(net.players.iter().map(|o| o.p));
     let old = story.dungeons.iter().any(|d| d.e[0].abs() < dungeon::HALF && d.e[2].abs() < dungeon::HALF);
     let keep = if old { OLD_KEEP } else { 0.0 };
-    let site = next(&sites.done, terrain.0.seed, &story.plan, &who, view.dist.max(crate::VIEW), keep);
+    let far = view.dist.max(crate::VIEW);
+    let sky = terrain.0.nameless();
+    let sky = Site { kind: Kind::Nameless, cell: (0, 0), x: sky.x, z: sky.z };
+    let sky = (!sites.done.contains(&sky.key()) && who.iter().any(|p| (sky.x as f32 - p[0]).hypot(sky.z as f32 - p[2]) <= trigger(&sky, far))).then_some(sky);
+    let site = next(&sites.done, terrain.0.seed, &story.plan, &who, far, keep).or(sky);
     sites.idle = site.is_none();
     let Some(site) = site else { return };
     let tg: Arc<Gen> = terrain.0.clone();

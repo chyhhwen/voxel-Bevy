@@ -1245,7 +1245,31 @@ pub(crate) fn screenshot_and_quit(
     }
     // VOXEL_WIND=31:哪幾道風回來了(一個位元一個地區)
     if let Some(b) = std::env::var("VOXEL_WIND").ok().and_then(|s| s.parse::<u8>().ok()) {
-        g.story.boss_beaten = b & 31;
+        g.story.boss_beaten = b & 127;
+    }
+    // sky:無名神社。VOXEL_SKY=0 石階口往上看、1 從旁邊看整座島、2 站在鏡子前面;shadow:再把影子叫出來
+    if want.split(',').any(|x| x == "sky" || x == "shadow") && t > 1.0 {
+        let s = g.terrain.0.nameless();
+        let (at, to) = match std::env::var("VOXEL_SKY").as_deref() {
+            Ok("1") => ((s.at(26, 44), nameless::F + 9), (s.at(2, 0), nameless::F - 2)),
+            Ok("2") => ((s.at(7, 3), nameless::F + 1), (s.at(-4, 0), nameless::F + 2)),
+            Ok("3") => ((s.at(-6, 30), nameless::F + 14), (s.at(-14, 0), nameless::F + 2)),
+            _ => ((s.at(s.end + 5, 2), nameless::F - (s.end - 15) / 2 + 1), (s.at(0, 0), nameless::F + 4)),
+        };
+        let p = [at.0[0] as f32 + 0.5, at.1 as f32, at.0[1] as f32 + 0.5];
+        let d = [to.0[0] as f32 + 0.5 - p[0], to.1 as f32 - p[1] - 0.6, to.0[1] as f32 + 0.5 - p[2]];
+        if t < at_s(&want, demo_at) {
+            me.body.pos = p;
+            (me.body.flying, me.body.g) = (true, 0.0);
+            (me.yaw, me.pitch) = ((-d[0]).atan2(-d[2]), d[1].atan2(d[0].hypot(d[2])));
+        }
+        if want.split(',').any(|x| x == "shadow") && t > demo_at && !g.mobs.born.iter().chain(g.mob_q.iter()).any(|m| m.k == shadow::KIND) && g.story.fell.is_empty() {
+            let (p, a) = (me.body.pos, me.yaw + std::f32::consts::PI);
+            let job = g.rpg.job.unwrap_or(0) as u8;
+            if let Err(e) = shadow::call(&mut g, p, a, job) {
+                println!("影子:{e}");
+            }
+        }
     }
     // lead:讓風往前面 120 格的旗子帶路
     if want.split(',').any(|x| x == "lead") && t > demo_at && g.atlas.to.is_none() {
@@ -1283,4 +1307,9 @@ pub(crate) fn screenshot_and_quit(
     if t > at.max(*last_shot) + 3.0 {
         exit.write(AppExit::Success);
     }
+}
+
+/// sky、shadow:固定住人到什麼時候(shadow 叫出來之後就放開)
+fn at_s(want: &str, demo_at: f32) -> f32 {
+    if want.contains("shadow") { demo_at + 0.4 } else { f32::MAX }
 }

@@ -121,6 +121,7 @@ pub struct Gen {
     yomi_at: OnceLock<Option<Yomi>>,
     /// Boss 場地在哪(洞口要避開,第一次用到才算)
     arenas: OnceLock<[Option<[i32; 2]>; 5]>,
+    sky: OnceLock<crate::nameless::Spot>,
 }
 
 /// 地底湖:世界切成這麼大的格子,每格最多一座
@@ -193,6 +194,7 @@ impl Gen {
             holes: Mutex::new(HashMap::new()),
             lake_at: Mutex::new(HashMap::new()),
             arenas: OnceLock::new(),
+            sky: OnceLock::new(),
             yomi_at: OnceLock::new(),
         };
         // 網頁版:把 256×256 的原始高度排序,讓大約六分之一的地面在水面下
@@ -625,6 +627,10 @@ impl Gen {
             cave.insert((x, y, z));
         });
         self.spiral(cp, &hs, Some(&cave)).map(|s| s.0)
+    }
+    /// 無名神社在哪(第一次問才算,約 10 毫秒)
+    pub fn nameless(&self) -> crate::nameless::Spot {
+        *self.sky.get_or_init(|| crate::nameless::find(self, self.arenas.get_or_init(|| sites::arena_targets(self))))
     }
     /// 這個區塊的地面適合挖洞口嗎(適合就回傳每一欄的高度)
     fn hole_ground(&self, cp: ChunkPos) -> Option<[[i32; 16]; 16]> {

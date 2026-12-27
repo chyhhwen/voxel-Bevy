@@ -8,7 +8,7 @@ use crate::farm::{CROP_ITEM0, CROPS};
 use crate::fish;
 use crate::items::{self, BOSS0, BOSS_N, Id, SCROLL, SCROLL2};
 use crate::mobs::KINDS;
-use crate::arena::place as region;
+use crate::arena::{SKY, place as region};
 use crate::prog::{Ev, REG_MOBS, YOMI_MOB};
 use crate::terrain::WATER_LVL;
 use crate::world::{CH, World};
@@ -40,8 +40,8 @@ const ROD_TXT: [&str; 3] = [
     "地底下有湖,裡面的魚從沒見過太陽。去那裡釣幾條,再帶緋緋色金來,我做一支最好的給你。",
 ];
 
-/// 主線有幾章:五個地區,最後是黃泉
-pub const MAIN: usize = 6;
+/// 主線有幾章:五個地區、黃泉,最後是無名神社
+pub const MAIN: usize = 7;
 const MAIN_TXT: [&str; MAIN] = [
     "最近草原的唐傘小僧多到跳進菜園了,帶頭的是大唐傘。",
     "森林裡的天狗開始搶旅人的東西,聽說是大天狗回到山上了。",
@@ -49,12 +49,13 @@ const MAIN_TXT: [&str; MAIN] = [
     "火山這陣子一直冒煙,火車到處跑,輪入道在山上滾來滾去。",
     "最後是雪山:雪女把山路都凍住了。打倒她,五個地區就都平靜了。",
     "五個地區是平靜了,可是夜裡地底下傳來骨頭磨動的聲音。古書說,暗核就是從死者的國度黃泉冒出來的,最底下睡著餓者髑髏。",
+    "五道風吹了一整夜,都往同一個方向去。古書裡畫過一座沒有名字的神社,說風到了那裡就不見了。\n現在風聽你的了,請它帶你去看看吧。",
 ];
 /// 主線每章:要打幾隻、金幣、經驗、給的卷軸
-const MAIN_N: [u32; MAIN] = [5, 6, 6, 8, 8, 8];
-const MAIN_C: [u32; MAIN] = [150, 250, 400, 550, 700, 1000];
-const MAIN_X: [u32; MAIN] = [80, 150, 250, 350, 450, 600];
-const MAIN_IT: [(Id, u16); MAIN] = [(SCROLL, 1), (SCROLL, 2), (SCROLL2, 1), (SCROLL2, 1), (SCROLL2, 2), (SCROLL2, 3)];
+const MAIN_N: [u32; MAIN] = [5, 6, 6, 8, 8, 8, 1];
+const MAIN_C: [u32; MAIN] = [150, 250, 400, 550, 700, 1000, 1500];
+const MAIN_X: [u32; MAIN] = [80, 150, 250, 350, 450, 600, 800];
+const MAIN_IT: [(Id, u16); MAIN] = [(SCROLL, 1), (SCROLL, 2), (SCROLL2, 1), (SCROLL2, 1), (SCROLL2, 2), (SCROLL2, 3), (SCROLL2, 3)];
 /// 第 r 章先要打倒的怪物:那一區的,黃泉是骨武者
 fn main_mob(r: usize) -> usize {
     REG_MOBS.get(r).copied().unwrap_or(YOMI_MOB)
@@ -71,6 +72,8 @@ pub enum Need {
     Tame,
     /// 釣魚(true:只算地底湖釣到的)
     Fish(bool),
+    /// 走到無名神社
+    Sky,
     /// 把東西交給村民
     Give(Id),
 }
@@ -89,9 +92,20 @@ pub struct Def {
     pub r: (u32, u32, Id, u16),
 }
 
-/// 任務的內容;id 不對回 None。m0–m5 村長的六章 · f0–f2 漁夫升級釣竿 · d<村民>_<事>_<什麼>_<幾個> 一天的小事
+/// 任務的內容;id 不對回 None。m0–m6 村長的七章 · f0–f2 漁夫升級釣竿 · d<村民>_<事>_<什麼>_<幾個> 一天的小事
 pub fn def(id: &str) -> Option<Def> {
     if let Some(r) = id.strip_prefix('m').and_then(|s| s.parse::<usize>().ok()).filter(|&r| r < MAIN && id.len() == 2) {
+        if r == SKY {
+            return Some(Def {
+                npc: 0,
+                t: region(r).into(),
+                st: vec![
+                    Step { need: Need::Sky, n: 1, words: "跟著風,找到無名神社".into() },
+                    Step { need: Need::Boss(r), n: 1, words: "對鏡子右鍵,打贏自己的影子".into() },
+                ],
+                r: (MAIN_C[r], MAIN_X[r], MAIN_IT[r].0, MAIN_IT[r].1),
+            });
+        }
         let k = main_mob(r);
         return Some(Def {
             npc: 0,
@@ -244,9 +258,10 @@ pub const WIND: [&str; MAIN] = [
     "火山的煙散了,火山的風把灰都吹到海那邊去了。現在連村子都聞得到草的味道。\n看看你,越來越像古書裡畫的風羽族了。",
     "雪停了。五道風,今天全都吹到村子裡來了。你聽,像不像有很多人在說話?\n不知道風羽族的人,現在在哪裡。",
     "地底下那個磨骨頭的聲音停了。黃泉終於安靜了。\n可是你聽,風沒有停。五道風都往同一個方向吹,好像在找什麼。",
+    "原來風找的不是地方,是人。五道風都在等一個能勝過自己的人。\n有人記得它,神社就有名字了。以後那裡也是你的家。",
 ];
-/// 黃泉打完之後村長說的:不是結局,是下一段(特別的神社、傳送門)的伏筆
-pub const AFTER: &str = "五道風吹了一整夜,都往同一個方向去。\n\n古書裡畫過一座沒有名字的神社,說風到了那裡就不見了。我還沒查出它在哪,一有消息就告訴你。\n\n祭壇上還留著牠們的影子,比以前更兇,想練身手就去吧。累了記得回來,你是村子的英雄,這裡就是你的家。";
+/// 主線都做完之後村長說的:不是結局,是下一段(黑色的鳥居)的伏筆
+pub const AFTER: &str = "你說神社後面還有一座黑色的鳥居?古書上沒有畫。\n\n有風的晚上,村子裡有人聽見那邊傳來聲音,像是有人在門的另一邊走路。我再查查看,一有消息就告訴你。\n\n祭壇上還留著牠們的影子,比以前更兇,想練身手就去吧。累了記得回來,你是村子的英雄,這裡就是你的家。";
 /// 見面禮那張卡片的編號
 pub const GIFT: &str = "gift";
 
@@ -293,6 +308,7 @@ impl Quests {
                 (Need::Kill(None), Ev::Kill(_)) => true,
                 (Need::Kill(Some(k)), Ev::Kill(j)) => k == j,
                 (Need::Boss(r), Ev::Boss(j)) => r == j,
+                (Need::Sky, Ev::Sky) => true,
                 (Need::Harv, Ev::Harv) | (Need::Cook, Ev::Cook) | (Need::Feed, Ev::Feed) | (Need::Tame, Ev::Tame) => true,
                 (Need::Fish(deep), Ev::Fish(k)) => crate::fish::deep(k) || !deep,
                 _ => false,
@@ -516,6 +532,8 @@ pub fn talk(q: &Quests, i: usize, w: &Now, creative: bool, job: bool, count: &dy
         } else {
             say = if i > 0 {
                 "慢慢來,不急。".into()
+            } else if r == SKY {
+                if o.step == 0 { format!("風往哪裡吹,你就往哪裡走。按 {},它會帶你去。", crate::bind::Act::Wind.name()) } else { "神社裡有一面鏡子?書上說,站在前面的人會看見自己。……那就看看你自己吧。".into() }
             } else {
                 let mut s = format!("「{}」還在{}作亂,拜託你了。", BOSS_N[r], region(r));
                 if o.step > 0 {
@@ -537,7 +555,7 @@ pub fn talk(q: &Quests, i: usize, w: &Now, creative: bool, job: bool, count: &dy
                 format!("{}今天能幫我個忙嗎?", nn.hi)
             } else {
                 let r = off[1..].parse::<usize>().unwrap_or(0);
-                format!(
+                if r == SKY { MAIN_TXT[r].into() } else { format!(
                     "{}打倒{}收集素材,做成召喚石,在{}的祭壇把牠叫出來。召喚石:{}。{}{}",
                     MAIN_TXT[r],
                     KINDS[main_mob(r)].n,
@@ -545,7 +563,7 @@ pub fn talk(q: &Quests, i: usize, w: &Now, creative: bool, job: bool, count: &dy
                     stone_recipe(r),
                     dun_hint(r),
                     if w.peace { "(現在是和平模式,沒有怪物:在設定關掉才打得到)" } else { "" }
-                )
+                ) }
             };
         }
         let fake = Quest { id: off.clone(), step: 0, n: 0 };

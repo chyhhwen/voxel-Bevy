@@ -1162,7 +1162,8 @@ fn add_model(e: &mut EntityCommands, ml: &MobLook, kind: usize, cm: &mut Assets<
     let clear = has_clear.then(|| cm.add(CharMaterial::new(true)));
     let mut shown = Vec::new();
     e.with_children(|c| {
-        for (f, ms) in ml.kinds.get(kind).into_iter().flatten() {
+        // 影子的身體是 shadow.rs 照玩家的樣子做的
+        for (f, ms) in ml.kinds.get(kind).filter(|_| kind != crate::shadow::KIND).into_iter().flatten() {
             let mut e = c.spawn((Transform::default(), Visibility::Inherited, MobPart(*f)));
             e.with_children(|cc| {
                 for (j, h) in [(0, 2), (1, 3), (4, 5)] {

@@ -9,3 +9,4 @@ pub mod mobview;
 pub mod moves;
 pub mod people;
 pub mod pets;
+pub mod shadow;

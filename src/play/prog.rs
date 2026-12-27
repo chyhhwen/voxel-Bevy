@@ -28,6 +28,8 @@ pub enum Ev {
     Dun(usize),
     /// 釣到一條魚(在不在地底湖)
     Fish(usize),
+    /// 走到無名神社
+    Sky,
 }
 
 /// 五個地區自己的怪(種類編號,照地區排)
@@ -97,7 +99,7 @@ macro_rules! ach {
     };
 }
 
-pub const ACH: [Ach; 35] = [
+pub const ACH: [Ach; 36] = [
     ach!("out", "踏出草原", "走進草原以外的地區", |p, _| bits(p.reg & 30), |_| 1, 0),
     ach!("reg5", "五區走透透", "五個地區都去過", |p, _| bits(p.reg), |_| 5, 0),
     ach!("dun1", "地城探險", "走到一座地城最深處的寶箱房", |p, _| bits(p.dun), |_| 1, 0),
@@ -110,6 +112,7 @@ pub const ACH: [Ach; 35] = [
     ach!("b1", "王者之路", "打倒一隻 Boss", |p, _| bosses(p), |_| 1, 1),
     ach!("b5", "五王討伐", "五隻 Boss 都打倒過", |p, _| bosses(p), |_| 5, 1),
     ach!("yomi", "黃泉歸來", "打倒黃泉的餓者髑髏", |p, _| p.kk.get(17).copied().unwrap_or(0), |_| 1, 1),
+    ach!("self", "勝過自己", "在無名神社打贏自己的影子", |p, _| p.kk.get(crate::shadow::KIND).copied().unwrap_or(0), |_| 1, 1),
     ach!("r1", "再戰一場", "打倒一隻強化 Boss", |_, c| c.round, |_| 1, 1),
     ach!("r5", "愈戰愈勇", "同一隻 Boss 的五輪強化都打完", |_, c| c.round, |_| ROUNDS as u32, 1),
     ach!("r30", "百戰鬼神", "六隻 Boss 的五輪強化全部打完", |_, c| c.round_all, |_| YOMI as u32 + 1, 1),

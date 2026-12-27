@@ -111,6 +111,8 @@ pub const DEEPER: i32 = -32;
 pub const SPIKE_T: f32 = 1.1;
 pub const SPIKE_STAY: f32 = 0.6;
 pub const SPIKE_R: f32 = 1.3;
+/// 影子轉一圈砍:離幾格內會被砍到
+pub const WHIRL_R: f32 = 3.6;
 /// 骨頭身體的花紋:箭從骨頭縫穿過去,只有一半的傷害
 pub const BONE: u8 = 41;
 const SHIKOME: u8 = 42;
@@ -120,8 +122,8 @@ pub fn normals() -> impl Iterator<Item = usize> {
     (0..KINDS.len()).filter(|&k| KINDS[k].boss.is_none())
 }
 
-/// 0–8 地面上的、9–13 五區的 Boss、14–16 地底的、17 黃泉的 Boss。編號會存檔,新的一律接在最後
-pub static KINDS: [Kind; 18] = [
+/// 0–8 地面上的、9–13 五區的 Boss、14–16 地底的、17 黃泉的 Boss、18 無名神社的影子。編號會存檔,新的一律接在最後
+pub static KINDS: [Kind; 19] = [
     k("赤鬼", 12, 2.6, 3, 1.0, 1.0, 1, 50.0, -1, 0,
         [[199, 56, 46, 0], [31, 26, 26, 0], [242, 184, 51, 0], [242, 230, 199, 3]], 15,
         &[[-0.27, 0.0, -0.14, -0.05, 0.6, 0.13, 0.0, 1.0], [-0.28, 0.0, 0.13, -0.04, 0.06, 0.21, 0.0, 128.0],
@@ -425,6 +427,11 @@ pub static KINDS: [Kind; 18] = [
           [-0.26, 1.12, -0.04, 0.26, 1.24, 0.36, 1.0, 0.0], [-0.24, 1.26, -0.1, 0.24, 1.42, 0.36, 1.0, 0.0], [-0.36, 1.4, -0.36, 0.36, 1.94, 0.34, 0.0, 16.0],
           [-0.28, 1.94, -0.28, 0.28, 2.02, 0.24, 0.0, 0.0], [-0.38, 1.36, 0.1, -0.26, 1.5, 0.36, 0.0, 0.0], [0.26, 1.36, 0.1, 0.38, 1.5, 0.36, 0.0, 0.0],
           [-0.2, 2.02, -0.14, -0.12, 2.12, -0.06, 2.0, 4.0], [0.06, 2.02, 0.0, 0.16, 2.16, 0.1, 2.0, 4.0], [-0.04, 2.02, -0.22, 0.04, 2.1, -0.14, 2.0, 4.0]]),
+    // 影子的樣子是玩家自己(shadow.rs 畫),這裡的方塊只拿來算高度
+    kb("你的影子", 720, 3.4, 8, 1.0, 1.0, 10, crate::arena::SKY as i8,
+        [[30, 28, 44, 0], [30, 28, 44, 0], [30, 28, 44, 0], [158, 219, 255, 3]], 0,
+        Boss { sk: 5, sd: 10, ad: 6, an: 3, fx: 0x6a5ad0, xp: 1000 },
+        &[[-0.46, 0.0, -0.13, 0.46, 1.82, 0.13, 0.0, 0.0]]),
 ];
 
 #[derive(Clone, Debug, bevy::prelude::Component)]
@@ -486,6 +493,8 @@ pub struct Mob {
     pub par: bool,
     /// 強化 Boss 的第幾輪(0 = 原本的)
     pub round: u8,
+    /// 影子學的是哪個職業的招(shadow.rs)
+    pub job: u8,
     /// 動作用的(不影響規則):蓄力 0..1、Boss 正在準備或剛出的招(0 = 沒有,蓄力就是一般出手)、出招的動作還剩幾秒
     pub wu: f32,
     pub cs: u8,
@@ -498,7 +507,7 @@ impl Mob {
     }
     pub fn new(id: u32, k: usize, x: f32, y: f32, z: f32) -> Mob {
         let hp = KINDS[k].hp;
-        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, called: false, rh: 0.0, pw: 1.0, par: false, round: 0, wu: 0.0, cs: 0, ca: 0.0 }
+        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, called: false, rh: 0.0, pw: 1.0, par: false, round: 0, job: 0, wu: 0.0, cs: 0, ca: 0.0 }
     }
     /// 名字(強化 Boss 加上第幾輪)
     pub fn name(&self) -> String {
@@ -516,7 +525,8 @@ impl Mob {
         };
         let kd = self.kind();
         if let Some(b) = &kd.boss {
-            let sk = moves::next_skill(b, alt_sk(kd.reg), self.rg, self.mv);
+            let (a, alt) = self.own_sk(kd, b);
+            let sk = moves::next_skill(a, alt, self.rg, self.mv);
             let v = 1.0 - self.sc / moves::windup(sk);
             if v > 0.0 && self.sl == 0 {
                 (self.cs, self.wu, self.ca) = (sk, v.min(1.0), 0.0);
@@ -529,6 +539,10 @@ impl Mob {
         // 走近了開始舉手;冷卻剩 0.4 秒再舉起來
         let close = (1.0 - near / 1.2).clamp(0.0, 1.0);
         self.wu = close * (1.0 - self.ck / if kd.shoot > 0 { 0.7 } else { 0.4 }).clamp(0.0, 1.0);
+    }
+    /// 平常用的招、剩一半血以後輪流用的招(影子照職業)
+    fn own_sk(&self, kd: &Kind, b: &Boss) -> (u8, u8) {
+        if kd.reg as usize == crate::arena::SKY { crate::shadow::moves(self.job) } else { (b.sk, alt_sk(kd.reg)) }
     }
     /// 剛出了第 sk 招
     fn cast(&mut self, sk: u8) {
@@ -2078,7 +2092,7 @@ impl<'a> Herd<'a> {
             let moved = (m.x - px).hypot(m.z - pz);
             m.ws += moved * 5.0;
             m.moving = moved > 1e-4;
-            let (mx_, my_, mz_) = (m.x, m.y, m.z);
+            let (mx_, my_, mz_, job) = (m.x, m.y, m.z, m.job);
             match boss_do {
                 Some(BossDo::Slam(b)) => {
                     // 落地:4.5 格內(上下 2.5 格)的人受傷
@@ -2101,7 +2115,8 @@ impl<'a> Herd<'a> {
                 }
                 Some(BossDo::Call(b)) => {
                     let reg = kd.reg;
-                    let k = normals().find(|&k| KINDS[k].reg == reg).unwrap_or(0);
+                    // 影子叫的是幽靈
+                    let k = normals().find(|&k| KINDS[k].reg == reg).unwrap_or(if reg as usize == crate::arena::SKY { 2 } else { 0 });
                     let mut n = 0;
                     for _ in 0..8 {
                         if n >= 2 || self.list.len() >= MOB_MAX {
@@ -2117,8 +2132,8 @@ impl<'a> Herd<'a> {
                     }
                 }
                 Some(BossDo::Volley(b)) => {
-                    // 射向你的一排:土蜘蛛吐蛛絲(黏住變慢)、輪入道滾火輪(貼著地滾)、其他射冰柱
-                    let ak = match kd.reg { 2 => 3, 3 => 4, _ => 0 };
+                    // 射向你的一排:土蜘蛛吐蛛絲(黏住變慢)、輪入道滾火輪(貼著地滾)、學陰陽師的影子丟藍火、其他射箭或冰柱
+                    let ak = match kd.reg { 2 => 3, 3 => 4, r if r as usize == crate::arena::SKY && job == 2 => 5, _ => 0 };
                     let y0 = if ak == 4 { my_ + 0.45 } else { my_ + 0.7 * kd.h() * kd.sy };
                     let (dx, dy, dz) = (tp[0] - mx_, tp[1] + 1.2 - y0, tp[2] - mz_);
                     let dd = dx.hypot(dz).max(1e-6);
@@ -2127,6 +2142,7 @@ impl<'a> Herd<'a> {
                     let (v, g, spread, life) = match ak {
                         3 => (14.0, 8.0, 0.16, 3.0),
                         4 => (9.0, 0.0, 0.35, 4.5),
+                        5 => (10.0, 0.0, 0.22, 3.0),
                         _ => (18.0, 16.0, 0.2, 3.0),
                     };
                     let t = dd / v;
@@ -2155,6 +2171,20 @@ impl<'a> Herd<'a> {
                         self.arrows.push(Held::New(a));
                     }
                     out.puffs.push(Puff::new([mx_, my_ + 1.0, mz_], b.fx, 12, 1.4, 2.0));
+                }
+                Some(BossDo::Whirl(b)) => {
+                    let near = |p: &[f32; 3]| (p[0] - mx_).hypot(p[2] - mz_) < WHIRL_R && (p[1] - my_).abs() < 2.5;
+                    if me_ok && near(&me.pos) {
+                        hp.hurt(b.sd, Some((mx_, mz_)), me, env.creative);
+                    }
+                    for (k, o) in env.others.iter().enumerate().filter(|(_, o)| near(o)) {
+                        let _ = o;
+                        out.hit_others.push((k, b.sd, mx_, mz_));
+                    }
+                    for j in 0..18 {
+                        let a = j as f32 / 18.0 * std::f32::consts::TAU;
+                        out.puffs.push(Puff::new([mx_ + a.cos() * 3.0, my_ + 0.9, mz_ + a.sin() * 3.0], b.fx, 1, 0.5, 1.2));
+                    }
                 }
                 Some(BossDo::Roar) => {
                     // 6 格內(上下 3 格)的人被推開、扣 1 顆心
@@ -2503,6 +2533,8 @@ enum BossDo {
     Call(Boss),
     Volley(Boss),
     Spikes(Boss),
+    /// 轉一圈砍:3.6 格內(上下 2.5 格)的人受傷
+    Whirl(Boss),
     /// 剩一半血:吼一聲,把 6 格內的人推開
     Roar,
 }
@@ -2548,9 +2580,10 @@ fn boss_tick(m: &mut Mob, kd: &Kind, b: Boss, tg: bool, h: f32, out: &mut Out) -
         return None;
     }
     m.mv = m.mv.wrapping_add(1);
-    let sk = if m.rg && m.mv % 2 == 0 { alt_sk(kd.reg) } else { b.sk };
+    let (own, alt) = m.own_sk(kd, &b);
+    let sk = if m.rg && m.mv % 2 == 0 { alt } else { own };
     m.sc = match sk {
-        2 => if b.sk == 2 { 12.0 } else { 8.0 },
+        2 => if own == 2 { 12.0 } else { 8.0 },
         1 => 6.0,
         _ => 4.0,
     } * if m.rg { 0.6 } else { 1.0 };
@@ -2571,6 +2604,7 @@ fn boss_tick(m: &mut Mob, kd: &Kind, b: Boss, tg: bool, h: f32, out: &mut Out) -
         }
         2 => Some(BossDo::Call(b)),
         4 => Some(BossDo::Spikes(b)),
+        5 => Some(BossDo::Whirl(b)),
         _ => Some(BossDo::Volley(b)),
     }
 }

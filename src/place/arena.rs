@@ -20,6 +20,9 @@ pub const HEAL: f32 = 0.03;
 /// 黃泉的 Boss 和祭壇的編號(接在五個地區後面)
 pub const YOMI: usize = 5;
 
+/// 無名神社的石台和你的影子(nameless.rs、mob/shadow.rs)。沒有召喚石,對鏡子右鍵;沒有強化
+pub const SKY: usize = 6;
+
 /// 強化 Boss 最多幾輪
 pub const ROUNDS: u8 = 5;
 /// 強化 Boss:打倒過黃泉的餓者髑髏之後,每一隻都可以再挑戰,一輪比一輪強、掉的裝備更好
@@ -50,7 +53,7 @@ impl Rounds {
 
 /// 這座祭壇在哪一區
 pub fn place(r: usize) -> &'static str {
-    REGION_NAMES.get(r).copied().unwrap_or("黃泉")
+    REGION_NAMES.get(r).copied().unwrap_or(if r == SKY { "無名神社" } else { "黃泉" })
 }
 
 /// 黃泉的祭壇(照種子算的)
@@ -158,7 +161,7 @@ pub fn from_json(v: &serde_json::Value) -> Vec<Arena> {
         .flatten()
         .filter_map(|e| {
             let v: Vec<i64> = e.as_array()?.iter().filter_map(|x| x.as_i64()).collect();
-            (v.len() == 4 && (0..=YOMI as i64).contains(&v[0])).then(|| Arena { r: v[0] as usize, a: [v[1] as i32, v[2] as i32, v[3] as i32] })
+            (v.len() == 4 && (0..=SKY as i64).contains(&v[0])).then(|| Arena { r: v[0] as usize, a: [v[1] as i32, v[2] as i32, v[3] as i32] })
         })
         .collect()
 }
@@ -176,7 +179,7 @@ pub fn from_text(t: &str) -> Vec<Arena> {
         .skip(1)
         .filter_map(|l| {
             let v: Vec<i32> = l.split_whitespace().filter_map(|x| x.parse().ok()).collect();
-            (v.len() == 4 && (0..5).contains(&v[0])).then(|| Arena { r: v[0] as usize, a: [v[1], v[2], v[3]] })
+            (v.len() == 4 && (0..=SKY as i32).contains(&v[0]) && v[0] != YOMI as i32).then(|| Arena { r: v[0] as usize, a: [v[1], v[2], v[3]] })
         })
         .collect()
 }

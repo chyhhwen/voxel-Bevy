@@ -118,6 +118,8 @@ pub struct Inv {
     pub confirm_at: f32,
     /// 正在改名字(哪隻寵物、哪支旗子,打到一半的字)
     pub rename: Option<(Named, String)>,
+    /// 改好的祠的名字,等 `shrine::tick` 拿去改清單
+    pub shrine_name: Option<([i32; 3], String)>,
     /// 輸入法組到一半的字(注音),還不算打進去(typein)
     pub pre: String,
     /// 設定按鍵頁:正在等哪個動作的新按鍵、上面那行字(空的就寫說明)
@@ -190,6 +192,7 @@ impl Inv {
             page: Page::Bag,
             confirm_at: -9.0,
             rename: None,
+            shrine_name: None,
             pre: String::new(),
             key_wait: None,
             key_msg: String::new(),
@@ -1009,7 +1012,7 @@ fn draw_panel(
             if inv.chest.is_none() {
                 match inv.page {
                     Page::Talk(i) => return crate::talkui::talk_panel(p, inv, g, i, font),
-                    Page::Shrine(at) => return crate::shrine::panel(p, at, g, font),
+                    Page::Shrine(at) => return crate::shrine::panel(p, inv, at, g, font),
                     Page::Map => return crate::atlas::panel(p, inv, g, me, font),
                     Page::Prog => return crate::talkui::prog_panel(p, inv, g, font),
                     Page::Menu => return crate::talkui::menu_panel(p, g, font),
@@ -1664,6 +1667,14 @@ pub fn panel_mouse(
             crate::market::press(h, &mut inv, &mut g.wallet.coins, season);
         }
         Some(Hit::Cat(hot, id)) => crate::creative::press(hot, id, &mut inv),
+        Some(Hit::Talk(crate::talkui::TalkHit::NameShrine(p))) => {
+            if inv.rename.is_none()
+                && let Some(s) = g.story.shrines.iter().find(|s| s.p == p)
+            {
+                crate::petui::start_rename(&mut inv, Named::Shrine(p), s.n.clone(), &mut window);
+                inv.dirty = true;
+            }
+        }
         Some(Hit::Talk(h)) => crate::talkui::press(h, &mut inv, &mut g, me.body.pos, &mut cursor, &mut exit),
         Some(Hit::Net(h)) => crate::netui::press(h, &mut inv, &mut g, &mut window),
         Some(Hit::Trash) => {

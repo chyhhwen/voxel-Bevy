@@ -55,6 +55,8 @@ pub enum TalkHit {
     NoImport,
     /// 祠的清單、大地圖:傳到哪一座
     Warp([i32; 3]),
+    /// 祠的名字:點了就改(ui.rs 直接處理,要用到視窗)
+    NameShrine([i32; 3]),
 }
 
 pub fn text(p: &mut ChildSpawnerCommands, font: &UiFont, s: impl Into<String>, size: f32, c: Color) {
@@ -452,5 +454,6 @@ pub fn press(h: TalkHit, inv: &mut Inv, g: &mut Game, feet: [f32; 3], cursor: &m
         TalkHit::Import => g.saves.import_go = g.saves.import.is_some(),
         TalkHit::NoImport => g.saves.import = None,
         TalkHit::Warp(p) => crate::shrine::go(p, inv, g, cursor),
+        TalkHit::NameShrine(_) => {}
     }
 }

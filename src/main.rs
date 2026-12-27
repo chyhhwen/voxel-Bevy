@@ -24,9 +24,9 @@ use audio::{sfx, sound};
 use dev::demo;
 use gui::{atlas, bind, bossbar, craftui, farmui, hud, minimap, netui, pad, petui, talkui, theme, title, typein, ui, view};
 use item::{drops, dropview, gear, items, market, tools, wings};
-use mob::{folk, folkview, gesture, mobs, mobview, moves, people, pets};
+use mob::{folk, folkview, gesture, mobs, mobview, moves, people, pets, shadow};
 use net::{mp, rtc};
-use place::{arena, build, decor, dungeon, marks, rebuild, shrine, sites, square, style, treasure};
+use place::{arena, build, decor, dungeon, marks, nameless, rebuild, shrine, sites, square, style, treasure};
 use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
 use sky::{daynight, festival, parade, weather, wind};
 use storage::{crash, save, savegame, websave};
@@ -289,7 +289,7 @@ pub struct Wallet {
 /// 這個世界的故事:Boss、蓋過的房子、地城、村民站的地方
 #[derive(Resource, Default)]
 pub struct Story {
-    /// 打倒過哪些地區的 Boss(一個位元一個地區)
+    /// 打倒過哪些地區的 Boss(一個位元一個地區,接著是黃泉、無名神社的影子)
     pub boss_beaten: u8,
     /// 剛打倒的 Boss:哪一區、在哪裡、是不是第一次(mp 拿去告訴一起打的人)
     pub fell: Vec<(usize, [f32; 3], bool)>,
@@ -570,6 +570,7 @@ fn play() -> AppExit {
                     wind::draw,
                     autosave,
                     netui::draw_players,
+                    shadow::draw,
                     gesture::draw,
                     netui::chat_hud,
                 )
@@ -764,7 +765,7 @@ fn setup(
     };
     let (boss_beaten, built, peace, level, mut rounds) = save::load_text(&dir, "world.txt").map_or((0, [0; 5], false, mobs::LEVEL0, arena::Rounds::default()), |t| world_from_text(&t));
     // 以前重開遊戲會忘記打倒過黃泉的 Boss:主線最後一章做完了也算
-    rounds.open |= quests.ch >= village::MAIN as u32;
+    rounds.open |= quests.ch as usize > arena::YOMI;
     let dir_for_drops = dir.clone();
     let bag = save::load_bag(&dir).unwrap_or_else(items::Bag::new_kit);
     let rpg = save::load_rpg(&dir).map(|t| rpg::Rpg::from_text(&t)).unwrap_or_default();

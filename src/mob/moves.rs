@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use bevy::prelude::*;
 
-use crate::mobs::{Boss, KINDS};
+use crate::mobs::KINDS;
 
 /// 骨頭:腰以下、上身、頭、兩手、兩腳、兩邊的翅膀(尾巴、鬼火)、前臂、另外一塊(弓、舌頭、錫杖、下巴、蜘蛛肚子)、裙襬
 pub const ROOT: usize = 0;
@@ -28,12 +28,13 @@ const X2: usize = 12;
 const LEG: usize = 12;
 pub const N: usize = 20;
 
-/// Boss 出招前幾秒開始擺姿勢(招式 1 砸地、2 叫手下、3 射一排、4 骨刺)
+/// Boss 出招前幾秒開始擺姿勢(招式 1 砸地、2 叫手下、3 射一排、4 骨刺、5 轉一圈砍)
 pub fn windup(sk: u8) -> f32 {
     match sk {
         1 => 0.6,
         2 => 1.0,
         3 => 0.7,
+        5 => 0.8,
         _ => 0.9,
     }
 }
@@ -952,6 +953,6 @@ pub fn fall_part(k: usize, b: usize, t: f32) -> (Vec3, Vec3, Vec3, Vec3) {
 }
 
 /// 下一次出招是哪一招(第二階段單數次換另一招,跟 mobs.rs 的 boss_tick 一樣)
-pub fn next_skill(b: &Boss, alt: u8, rg: bool, mv: u8) -> u8 {
-    if rg && mv.wrapping_add(1) % 2 == 0 { alt } else { b.sk }
+pub fn next_skill(sk: u8, alt: u8, rg: bool, mv: u8) -> u8 {
+    if rg && mv.wrapping_add(1) % 2 == 0 { alt } else { sk }
 }

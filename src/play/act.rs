@@ -222,6 +222,16 @@ pub(crate) fn interact(
         }
         return;
     }
+    // 無名神社的鏡子:影子走出來
+    if let Some(o) = &o
+        && b == block::ICE
+        && g.story.arenas.iter().any(|a| a.r == arena::SKY && a.a[0] == o.block[0] && a.a[2] == o.block[2])
+    {
+        if once {
+            shadow::touch(&mut g, &mut inv, me);
+        }
+        return;
+    }
     // 祠:打開清單,挑一座傳過去
     if let Some(o) = &o
         && b == block::SHRINE
@@ -615,6 +625,11 @@ pub(crate) fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::
     for m in &out.boss_down {
         let (kd, p, n) = (m.kind(), [m.x, m.y, m.z], m.round);
         let reg = kd.reg.max(0) as usize;
+        if reg == arena::SKY {
+            inv.notes.push(prog::Ev::Boss(reg));
+            shadow::won(g, inv, p);
+            continue;
+        }
         let at = |g: &mut Game, s: Slot| {
             let v = [(g.rnd() - 0.5) * 4.0, 4.5, (g.rnd() - 0.5) * 4.0];
             g.drops.spawn(s, [p[0], p[1] + 1.0, p[2]], v, 0.8);

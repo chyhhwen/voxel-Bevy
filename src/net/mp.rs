@@ -20,7 +20,7 @@ use crate::world::{CH, CW, Chunk, ChunkPos, World, Y0};
 use crate::{Game, Me};
 
 /// 連線的版本:不一樣就不讓連(訊息的意思可能變了)
-pub const VER: i64 = 26;
+pub const VER: i64 = 27;
 /// 一個房間最多幾個人(連房主)
 pub const MAX: usize = 8;
 /// 一則方塊變更最多幾格(訊息要小於 64 KB)
@@ -1610,8 +1610,22 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             let Some(qi) = q else { return };
             let r = int(&m["r"]);
             let q = &net.players[qi];
-            let no = if !(0..items::BOSS_N.len() as i64).contains(&r) || q.dead {
+            let no = if q.dead || !(0..=crate::arena::SKY as i64).contains(&r) {
                 Some("叫不出 Boss".to_string())
+            } else if r as usize == crate::arena::SKY {
+                // 無名神社的鏡子:沒有召喚石,學客人的職業
+                let (p, a) = said_at(m, q);
+                let job = q.j.clamp(0, 3) as u8;
+                match crate::shadow::call(g, p, a, job) {
+                    Ok(s) => {
+                        let say = format!("{name}:{s}");
+                        net.all(&json!({"t": "boss", "say": say}), None, false);
+                        inv.toast(say.clone());
+                        net.sys(say);
+                        None
+                    }
+                    Err(why) => Some(why),
+                }
             } else {
                 let cr = q.cr;
                 let (p, a) = said_at(m, q);
@@ -2316,7 +2330,7 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
                 inv.show_hint(&plain(s), 2.0);
             }
             // 旁邊的 Boss 被打倒了
-            if let Some(r) = m["down"].as_u64().map(|r| r as usize).filter(|&r| r < items::BOSS_N.len()) {
+            if let Some(r) = m["down"].as_u64().map(|r| r as usize).filter(|&r| r <= crate::arena::SKY) {
                 inv.notes.push(crate::prog::Ev::Boss(r));
             }
             // 我們的召喚石成功了:拿掉一個

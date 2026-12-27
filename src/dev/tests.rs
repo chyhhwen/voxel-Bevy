@@ -3181,7 +3181,7 @@ fn village_quests_main_story_and_daily_jobs() {
     assert!(Quests::from_text(&(t + "dx_bad 0 0\nm9 0 0\n")).list.len() == q.list.len());
 }
 
-/// 打倒 Boss 回去找村長,還沒交任務時他說那道風的事;黃泉交完(舊存檔也是)接到神社的伏筆
+/// 打倒 Boss 回去找村長,還沒交任務時他說那道風的事;無名神社交完接到黑色鳥居的伏筆
 #[test]
 fn chief_tells_you_the_wind_came_back() {
     use crate::prog::Ev;
@@ -3197,14 +3197,25 @@ fn chief_tells_you_the_wind_came_back() {
         for k in 0..crate::mobs::KINDS.len() {
             q.note(Ev::Kill(k), 20);
         }
-        assert!(say(&q).contains("作亂"), "第 {r} 章還沒打 Boss");
+        if r == crate::arena::SKY {
+            q.note(Ev::Boss(r), 1);
+            assert_eq!(q.list[0].step, 0, "要先走到神社");
+            q.note(Ev::Sky, 1);
+            assert!(say(&q).contains("鏡子"));
+        } else {
+            assert!(say(&q).contains("作亂"), "第 {r} 章還沒打 Boss");
+        }
         q.note(Ev::Boss(r), 1);
         assert_eq!(say(&q), *line);
         q.hand_in(&id, 4, &none).unwrap();
     }
     assert_eq!(q.ch, MAIN as u32);
     assert_eq!(say(&q), AFTER);
-    assert_eq!(say(&Quests::from_text("quest1\n6\n- - - -\ngift\n")), AFTER, "以前就打完的");
+    assert_eq!(say(&Quests::from_text("quest1\n7\n- - - -\ngift\n")), AFTER);
+    // 以前黃泉打完就沒有了的存檔:接得到第七章
+    let old = Quests::from_text("quest1\n6\n- - - -\ngift\n");
+    assert_eq!(old.offer(0, &w), "m6");
+    assert!(say(&old).contains("沒有名字的神社"));
 }
 
 /// 「風回來了」每一區只跳第一次,黃泉和創造模式不跳;每次都要告訴一起打的人
@@ -3381,7 +3392,7 @@ fn shader_fields_line_up() {
     assert_eq!(a, words.split(", ").map(|w| w.trim_start_matches("self.").to_string()).collect::<Vec<_>>());
 }
 
-/// 村長第六章:五章做完的舊存檔接得到,打骨武者、打倒餓者髑髏就完成,之後沒有第七章
+/// 村長第六章:五章做完的舊存檔接得到,打骨武者、打倒餓者髑髏就完成,接著是第七章
 #[test]
 fn chief_sends_you_to_yomi_after_five_regions() {
     use crate::prog::Ev;
@@ -3401,8 +3412,7 @@ fn chief_sends_you_to_yomi_after_five_regions() {
     assert!(village::talk(&q, 0, &w, false, true, &none, &hint).0.contains("帶到黃泉的祭壇"));
     q.note(Ev::Boss(5), 1);
     let (_, d) = q.hand_in("m5", 4, &none).unwrap();
-    assert_eq!((d.r.0, q.ch, q.offer(0, &w).as_str()), (1000, 6, ""));
-    assert!(village::talk(&q, 0, &w, false, true, &none, &hint).0.contains("英雄"));
+    assert_eq!((d.r.0, q.ch, q.offer(0, &w).as_str()), (1000, 6, "m6"));
     assert_eq!(Quests::from_text(&q.to_text()), q);
 }
 
@@ -5147,7 +5157,11 @@ fn shrines_get_names_a_shared_list_and_a_place_to_stand() {
     let mut full: Vec<Shrine> = (0..MAX as i32).map(|k| Shrine { p: [k, 5, 0], n: format!("祠 {k}") }).collect();
     assert!(!shrine::note(&mut full, &[([99, 5, 0], true)], |_, _| 0));
     assert_eq!(full.len(), MAX);
-    assert_eq!(shrine::from_text(&(shrine::to_text(&full) + "1 2 3 多的\n")).len(), MAX, "讀檔也最多 16 座");
+    assert_eq!(shrine::from_text(&(shrine::to_text(&full) + "1 2 3 多的\n")).len(), MAX + 1, "讀檔最多 16 座,加上無名神社的那座");
+    // 改名字:太長的截掉、空的不算
+    assert!(shrine::rename(&mut full, [3, 5, 0], "  櫻花樹下的大神社再多兩個字 "));
+    assert_eq!(full[3].n, "櫻花樹下的大神社再多");
+    assert!(!shrine::rename(&mut full, [3, 5, 0], "  ") && !shrine::rename(&mut full, [99, 5, 0], "沒有這座"));
     // 被打之後 5 秒內、魔力不到 10 點不能傳;受傷會把計時歸零
     assert_eq!(shrine::why_not(2.2, 30.0, false).as_deref(), Some("剛被打,3 秒後才能傳送"));
     assert_eq!(shrine::why_not(9.0, 9.5, false).as_deref(), Some("魔力不夠(要 10 點)"));
@@ -8646,7 +8660,8 @@ fn every_monster_moves_its_own_way() {
     let st = State { t: 3.3, ..Default::default() };
     let far = |a: &moves::Pose, b: &moves::Pose| (0..moves::N).map(|i| (a.a[i] - b.a[i]).length() + (a.o[i] - b.o[i]).length() + (a.s[i] - b.s[i]).length()).sum::<f32>();
     let mut walks: Vec<moves::Pose> = vec![];
-    for (k, kd) in mobs::KINDS.iter().enumerate() {
+    // 影子用的是玩家的動作(shadow.rs)
+    for (k, kd) in mobs::KINDS.iter().enumerate().filter(|x| x.0 != crate::shadow::KIND) {
         let mut s = moves::Sorter::new(k);
         let used: std::collections::HashSet<usize> = kd.parts.iter().enumerate().map(|(i, p)| s.part(i, p)).collect();
         assert!(used.contains(&moves::TORSO) && (matches!(k, 4 | 9) || used.contains(&moves::HEAD)), "{} 要有身體和頭(傘的臉就在身體上)", kd.n);
@@ -8836,4 +8851,123 @@ fn borrowed_fonts_do_not_pile_up_pictures() {
     let w = app.world_mut();
     let used: Vec<_> = w.query::<&bevy::text::TextLayoutInfo>().iter(w).flat_map(|i| i.glyphs.iter().map(|g| g.atlas_info.texture)).collect();
     assert!(used.len() > 3 && used.iter().all(|&id| w.resource::<Assets<Image>>().contains(id)), "畫面上的字用到的圖集都還在");
+}
+
+/// 無名神社:每張地圖都有地方蓋,離出生點 320–700 格;蓋好後從石階口走得到鏡子,不會動到別的東西
+#[test]
+fn nameless_shrine_can_be_walked_to() {
+    use crate::nameless::{self, F};
+    let (mut shore, mut n) = (0, 0);
+    for k in 0..24u32 {
+        let seed = if k == 0 { crate::SEED } else { k.wrapping_mul(0x9e37_79b9) };
+        let g = terrain::Gen::new(seed);
+        let s = g.nameless();
+        let d = (s.x as f32).hypot(s.z as f32);
+        assert!((310.0..720.0).contains(&d), "種子 {seed}:{d}");
+        n += 1;
+        shore += (s.end < nameless::WATER_END) as i32;
+        // 蓋起來要讀 100 個區塊,挑幾張地圖蓋就好
+        if k % 6 != 0 {
+            continue;
+        }
+        let mut w = area(&g, s.x, s.z, nameless::REACH + 3);
+        let old = area(&g, s.x, s.z, nameless::REACH + 3);
+        let a = nameless::build(&mut w, &s);
+        assert_eq!((a.r, w.get(a.a[0], a.a[1], a.a[2])), (crate::arena::SKY, ICE));
+        // 本來的石頭、泥土都還在
+        for (cp, c) in &old.chunks {
+            for (i, &b) in c.blocks.iter().enumerate().filter(|x| matches!(*x.1, STONE | DIRT | SAND | GRASS)) {
+                let (x, y, z) = Chunk::cell(i);
+                assert_eq!(w.get(cp.0 * CW + x, y, cp.1 * CW + z), b, "種子 {seed}:蓋掉了地面");
+            }
+        }
+        // 從石階口一格一格往上走到石台邊:每一步最多高一格,頭上兩格是空的
+        let mut y = None;
+        for u in (12..=s.end).rev() {
+            let [x, z] = s.at(u, 0);
+            let stand = |y: &i32| crate::block::solid(w.get(x, *y, z)) && !crate::block::solid(w.get(x, y + 1, z)) && !crate::block::solid(w.get(x, y + 2, z));
+            // 從石階口那邊的地面開始
+            let from = y.unwrap_or(F - (s.end - 15) / 2);
+            let t = (from - 3..=from + 1).rev().find(stand);
+            assert!(t.is_some(), "種子 {seed}:第 {u} 格走不上去(前一格 {y:?})");
+            y = t;
+        }
+        assert_eq!(y, Some(F));
+        // 神社、黑色鳥居、祠要放的那一格
+        let [x, z] = s.at(-34, 2);
+        assert_eq!(w.get(x, F + 2, z), BASALT);
+        let p = s.stone();
+        assert!(w.get(p[0], p[1], p[2]) == AIR && crate::block::solid(w.get(p[0], p[1] - 1, p[2])));
+        println!("種子 {seed}:({}, {}) 石階 {} 格", s.x, s.z, s.end - 15);
+    }
+    println!("{n} 張地圖,{shore} 張的石階走得到岸上");
+    assert!(shore * 10 >= n * 8, "大多要走得到岸上:{shore}/{n}");
+}
+
+/// 影子:沒接到第七章不出來;四種職業各有自己的招,轉一圈砍站遠一點就砍不到;
+/// 贏了第一次神社有名字、多一座祠,第二次只有經驗
+#[test]
+fn ecs_your_shadow_steps_out_of_the_mirror() {
+    use crate::arena::{Arena, SKY};
+    use crate::ui::Inv;
+    use bevy::prelude::*;
+    let mut w = game_world();
+    let me = w.spawn(crate::Me { ready: true, ..someone(8.5, 11.0, 4.5) }).id();
+    w.resource_mut::<crate::Story>().arenas = vec![Arena { r: SKY, a: [8, 12, 8] }];
+    let dir = temp_saves("shadow");
+    std::fs::create_dir_all(&dir).unwrap();
+    w.resource_mut::<crate::Saves>().dir = dir.clone();
+    w.resource_mut::<crate::mp::Net>().name = "小明".into();
+    let touch = w.register_system(|mut g: crate::Game, mut inv: ResMut<Inv>, me: Single<&crate::Me>| {
+        crate::shadow::touch(&mut g, &mut inv, &me);
+        g.mobs.born.iter().find(|m| m.k == crate::shadow::KIND).map(|m| (m.job, m.home, m.mx))
+    });
+    assert_eq!(w.run_system(touch).unwrap(), None, "還沒接到第七章");
+    w.resource_mut::<crate::village::Quests>().ch = 6;
+    w.resource_mut::<crate::village::Quests>().accept("m6").unwrap();
+    w.resource_mut::<crate::rpg::Rpg>().pick_job(2);
+    let got = w.run_system(touch).unwrap().expect("影子出來了");
+    assert_eq!((got.0, got.1), (2, Some([8.5, 11.0, 8.5])));
+    assert_eq!(w.get::<crate::Me>(me).unwrap().body.pos, [8.5, 11.0, 4.5]);
+    // 打贏
+    let win = w.register_system(|mut inv: ResMut<Inv>, mut g: crate::Game| {
+        let m = mobs::Mob::new(1, crate::shadow::KIND, 8.5, 11.0, 8.5);
+        inv.toasts.clear();
+        let had = g.drops.born.len();
+        crate::act::give_loot(&mut g, &mut inv, [8.5, 11.0, 8.5], Out { boss_down: vec![m], ..Default::default() });
+        (g.drops.born.len() - had, g.story.shrines.len(), g.story.boss_beaten >> SKY & 1, inv.notes.contains(&crate::prog::Ev::Boss(SKY)))
+    });
+    assert_eq!(w.run_system(win).unwrap(), (2, 1, 1, true));
+    let s = w.resource::<crate::Story>().shrines[0].clone();
+    assert_eq!((s.n.as_str(), s.p), ("小明神社", w.resource::<crate::Terrain>().0.nameless().stone()));
+    assert_eq!(w.run_system(win).unwrap().0, 0, "第二次不掉東西");
+    save::flush();
+    assert_eq!(crate::shrine::from_text(&save::load_text(&dir, "shrines.txt").unwrap()), vec![s]);
+    let _ = std::fs::remove_dir_all(&dir);
+    // 存檔認得這一個位元
+    assert_eq!(crate::savegame::world_from_text("w7\n127\n0 0 0 0 0\n0\n1\n0\n").0, 127);
+    // 招式
+    let fw = flat_world(3, 10);
+    let e = env(&fw, false, false, &dark);
+    for (job, near, far) in [(0u8, true, false), (1, true, true), (2, true, true), (3, false, false)] {
+        for (dist, hit) in [(3.0f32, near), (5.0, far)] {
+            let mut mm = Mobs::new(7);
+            let mut m = mobs::Herd::alone(&mut mm);
+            let i = m.add(crate::shadow::KIND, [8.5, 11.0, 8.5 + dist]);
+            m.list[i].job = job;
+            (m.list[i].sc, m.list[i].ck) = (0.0, 99.0);
+            let (mut me, mut hp) = (Player::new([8.5, 11.0, 8.5]), Health::with_hp(200, 200));
+            let mut ghosts = 0;
+            for _ in 0..60 {
+                m.tick(&e, &mut me, &mut hp, 0.02, &mut Out::default());
+                me.pos = [8.5, 11.0, 8.5];
+                (m.list[0].sc, m.list[0].ck) = (9.0, 99.0);
+                ghosts = ghosts.max(m.list.iter().filter(|q| q.kind().n == "幽靈").count());
+                // 只看招式:其他的先拿走
+                m.list.iter_mut().filter(|q| q.k != crate::shadow::KIND).for_each(|q| q.ck = 99.0);
+            }
+            assert_eq!(hp.hp < 200, hit, "職業 {job},離 {dist} 格,剩 {}", hp.hp);
+            assert_eq!(ghosts > 0, job == 3, "式神使的影子叫幽靈");
+        }
+    }
 }

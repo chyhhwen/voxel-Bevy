@@ -26,6 +26,8 @@ pub const BOSS_TAG_R: f32 = 32.0;
 pub enum Named {
     Pet(u32),
     Mark(usize),
+    /// 祠(位置)
+    Shrine([i32; 3]),
 }
 
 /// 寵物頁上按得到的東西
@@ -260,6 +262,8 @@ pub fn finish_rename(inv: &mut Inv, pets: &mut pets::Pen, atlas: &mut Atlas, win
                 pets.ask(id, "name", &s);
             }
             Named::Mark(k) if keep => crate::atlas::rename(atlas, k, &s),
+            // 清單在 Story 裡:shrine::tick 拿去改
+            Named::Shrine(p) if keep => inv.shrine_name = Some((p, s)),
             _ => {}
         }
         window.ime_enabled = false;
@@ -285,6 +289,7 @@ pub fn type_name(
         }
         Some((Named::Pet(_), _)) => (Page::Pets, 8),
         Some((Named::Mark(_), _)) => (Page::Map, crate::marks::NAME),
+        Some((Named::Shrine(p), _)) => (Page::Shrine(p), crate::shrine::NAME),
     };
     if !inv.open || inv.page != page {
         finish_rename(&mut inv, &mut pets.pen(), &mut atlas, &mut window, true);

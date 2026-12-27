@@ -6,8 +6,10 @@ use bevy::window::CursorOptions;
 
 use crate::block::SHRINE;
 use crate::jobs::Page;
+use crate::petui::Named;
 use crate::talkui::TalkHit;
 use crate::terrain::REGION_NAMES;
+use crate::typein::{TypeSpot, shown};
 use crate::ui::{Hit, Inv, UiFont};
 use crate::world::World;
 use crate::{Game, Me, Story, theme};
@@ -36,7 +38,8 @@ pub fn from_text(t: &str) -> Vec<Shrine> {
         let mut num = || it.next().and_then(|v| v.parse::<i32>().ok());
         let (Some(x), Some(y), Some(z)) = (num(), num(), num()) else { continue };
         let n: String = it.next().unwrap_or("").chars().filter(|c| !c.is_control()).take(16).collect();
-        if out.len() < MAX && !out.iter().any(|s: &Shrine| s.p == [x, y, z]) {
+        // 無名神社的那座不算在 MAX 裡
+        if out.len() <= MAX && !out.iter().any(|s: &Shrine| s.p == [x, y, z]) {
             out.push(Shrine { p: [x, y, z], n: if n.is_empty() { "祠".into() } else { n } });
         }
     }
@@ -88,9 +91,28 @@ pub fn landing(w: &World, p: [i32; 3]) -> [f32; 3] {
     [p[0] as f32 + 0.5, p[1] as f32 + 1.0, p[2] as f32 + 0.5]
 }
 
+/// 名字最多幾個字
+pub const NAME: usize = 12;
+/// 改名字:空的、不在清單上的不算
+pub fn rename(l: &mut [Shrine], p: [i32; 3], s: &str) -> bool {
+    let n = s.chars().filter(|c| !c.is_control()).take(NAME).collect::<String>().trim().to_string();
+    let Some(q) = l.iter_mut().find(|q| q.p == p && !n.is_empty() && q.n != n) else { return false };
+    q.n = n;
+    true
+}
+
 /// 世界裡放下、拿掉了祠:房主(或自己一個人玩)改清單、存檔,清單版本加一(連線時再送給客人)。
 /// 客人那邊的清單是房主送來的,自己的事件丟掉
-pub(crate) fn tick(mut world: ResMut<World>, mut story: ResMut<Story>, saves: Res<crate::Saves>, net: Res<crate::mp::Net>, terrain: Res<crate::Terrain>) {
+pub(crate) fn tick(mut world: ResMut<World>, mut story: ResMut<Story>, saves: Res<crate::Saves>, net: Res<crate::mp::Net>, terrain: Res<crate::Terrain>, mut inv: ResMut<Inv>) {
+    // 在面板上改好的名字
+    if let Some((p, s)) = inv.shrine_name.take()
+        && !net.guest()
+        && rename(&mut story.shrines, p, &s)
+    {
+        story.ver += 1;
+        inv.dirty = true;
+        crate::save::text_later(&saves.dir, "shrines.txt", to_text(&story.shrines));
+    }
     if world.shrine_ev.is_empty() {
         return;
     }
@@ -122,14 +144,29 @@ pub(crate) fn land(world: Res<World>, mut story: ResMut<Story>, mut me: Single<&
 }
 
 /// 祠的清單:每一座一行,名字、離這座多遠、「傳過去」
-pub fn panel(p: &mut ChildSpawnerCommands, at: [i32; 3], g: &Game, font: &UiFont) {
+pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, at: [i32; 3], g: &Game, font: &UiFont) {
     let text = |c: &mut ChildSpawnerCommands, s: String, size: f32, col: Color| {
         c.spawn((Text::new(s), font.tf(size), TextColor(col)));
     };
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(8), width: px(520), ..default() }).with_children(|c| {
         let list = &g.story.shrines;
         let here = list.iter().find(|s| s.p == at).map_or("祠".to_string(), |s| s.n.clone());
-        text(c, here, 20.0, theme::GOLD);
+        // 名字:房主(或一個人玩)點了可以改
+        let edit = inv.rename.as_ref().filter(|r| r.0 == Named::Shrine(at));
+        c.spawn(Node { align_items: AlignItems::Center, column_gap: px(10), ..default() }).with_children(|r| {
+            let mut name = r.spawn((Node { padding: UiRect::axes(px(6), px(2)), min_width: px(90), border_radius: BorderRadius::all(px(3)), ..default() }, BackgroundColor(theme::WELL)));
+            if !g.net.guest() {
+                name.insert(Hit::Talk(TalkHit::NameShrine(at)));
+            }
+            let (s, col) = edit.map_or((here, theme::GOLD), |(_, s)| (shown(s, &inv.pre), theme::GOLD));
+            name.with_children(|n| text(n, s, 20.0, col));
+            if edit.is_some() {
+                name.insert(TypeSpot);
+            }
+            if !g.net.guest() {
+                text(r, if edit.is_some() { "打名字,Enter 存".into() } else { "點名字可以改".into() }, 15.0, theme::DIM);
+            }
+        });
         text(c, format!("傳過去要 {} 點魔力,剛被打的 {} 秒內不行", COST as i32, CALM as i32), 16.0, theme::DIM);
         for s in list {
             c.spawn((

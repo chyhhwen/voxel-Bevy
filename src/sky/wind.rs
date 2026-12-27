@@ -187,6 +187,12 @@ pub fn goal(atlas: &crate::atlas::Atlas, held: items::Slot, quests: &Quests, cou
         if r == arena::YOMI {
             return Some(Goal { at: mid(tg.yomi()?.door()), n: "通往黃泉的鳥居".into() });
         }
+        if r == arena::SKY {
+            // 在下面就先帶到石階口,上了島才帶到鏡子
+            let s = tg.nameless();
+            let at = if s.near(me, 40.0) { [s.x, s.z] } else { s.foot() };
+            return Some(Goal { at: mid(at), n: if at == s.foot() { "往天上的石階".into() } else { arena::place(r).into() } });
+        }
         let at = story.arenas.iter().find(|a| a.r == r).map(|a| a.base()).map(|b| [b[0], b[2]]).or_else(|| story.plan.get(r).copied().flatten().map(mid))?;
         Some(Goal { at, n: format!("{}的祭壇", items::BOSS_N[r]) })
     };
@@ -267,8 +273,14 @@ pub fn tick(
         sfx.play(Snd::Breeze);
         sfx.play(Snd::Bell);
     }
-    // 地底沒有風
-    let on = here(story.boss_beaten) && p[1] >= 0.0;
+    // 地底沒有風;無名神社在有名字之前也沒有(風到那裡就不見了),有名字之後一直吹
+    let shrine = terrain.0.nameless().near(p, 30.0);
+    let named = story.boss_beaten >> arena::SKY & 1 == 1;
+    let on = if shrine { named } else { here(story.boss_beaten) && p[1] >= 0.0 };
+    if shrine {
+        w.lead = None;
+        w.gust = if named { 1.0 } else { 0.0 };
+    }
     w.gust = (w.gust - dt).max(0.0);
     if on && w.gust <= 0.0 {
         w.next -= dt;
