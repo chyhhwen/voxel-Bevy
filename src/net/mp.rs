@@ -20,7 +20,7 @@ use crate::world::{CH, CW, Chunk, ChunkPos, World, Y0};
 use crate::{Game, Me};
 
 /// 連線的版本:不一樣就不讓連(訊息的意思可能變了)
-pub const VER: i64 = 28;
+pub const VER: i64 = 29;
 /// 一個房間最多幾個人(連房主)
 pub const MAX: usize = 8;
 /// 一則方塊變更最多幾格(訊息要小於 64 KB)
@@ -1587,6 +1587,9 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             if g.clock.tod > 0.25 && g.clock.tod < 0.75 {
                 send(&net.links[k], &json!({"t": "hint", "m": "🛏 只有晚上才能睡覺", "d": 1.5}), false);
             } else {
+                if let Some(p) = cell(&m["p"]) {
+                    crate::lodge::mine(&g.world, &mut g.story, p);
+                }
                 crate::sleep(g, inv);
                 net.all(&json!({"t": "slept", "n": name}), None, false);
                 inv.toast(format!("☀ 早安!{name} 睡了一覺,天亮了"));

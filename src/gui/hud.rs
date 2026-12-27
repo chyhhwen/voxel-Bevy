@@ -117,6 +117,8 @@ pub(crate) fn hud(
         format!("{}  {} / {}", m.name(), m.hp.max(0), m.mx)
     } else if let Some(i) = physics::target(&world, eye, look, false).and_then(|h| folk::stall_at(&story.homes, h.block)) {
         if folk::minding(&folks, &story.homes, i) { "攤位 · 右鍵買賣" } else { "攤位 · 老闆不在" }.into()
+    } else if let Some(s) = physics::target(&world, eye, look, false).and_then(|h| crate::lodge::tip(&world, &story.homes, terrain.0.seed, h.block)) {
+        s
     } else if let Some(k) = items::bp_index(inv.held()) {
         // 拿著藍圖:蓋得下嗎
         let o = physics::target(&world, eye, look, false);

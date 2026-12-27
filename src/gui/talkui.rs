@@ -82,6 +82,9 @@ fn bar(p: &mut ChildSpawnerCommands, b: Bar, g: &Game) {
     });
 }
 
+/// 「請他搬走」按過一下(Inv.free_arm 的編號從這裡往下數,不會跟寵物的撞到)
+const LEAVE: u32 = u32::MAX;
+
 /// 正在跟誰說話:五位村民,或村子裡的住戶
 pub fn name_of(g: &Game, i: usize) -> &'static str {
     match i.checked_sub(DWELL0) {
@@ -101,7 +104,13 @@ fn talk_of(g: &Game, inv: &Inv, i: usize) -> (String, Vec<village::Card>) {
             (_, folk::Mood::Out) if crate::festival::of(g.clock.day) => folk::Mood::Fest,
             (_, m) => m,
         };
-        return folk::talk(&g.quests, &q, id, seed, g.clock.day, g.folks.talks, mood, inv.creative, g.rpg.job.is_some(), &folk::found(&g.farm), &|it| inv.bag.count(it));
+        let (say, mut cards) = folk::talk(&g.quests, &q, id, seed, g.clock.day, g.folks.talks, mood, inv.creative, g.rpg.job.is_some(), &folk::found(&g.farm), &|it| inv.bag.count(it));
+        // 搬來住的可以請他走(要按兩下);客人不行,房子是房主的
+        if matches!(q.job, folk::Job::Lodger(_)) && !g.net.guest() {
+            let sure = inv.free_arm.0 == LEAVE - id as u32 && inv.clock_now() - inv.free_arm.1 < 3.0;
+            cards.push(village::Card { id: "leave".into(), act: 'l', title: "要用這張床".into(), steps: vec![], reward: String::new(), verb: if sure { "確定?" } else { "請他搬走" }.into() });
+        }
+        return (say, cards);
     }
     let (found, tk) = crate::people::now(&g.farm, &g.pets);
     let w = Now { day: g.clock.day, found: &found, peace: g.story.peace, reg: g.prog.reg, tamed_kinds: tk };
@@ -160,7 +169,7 @@ pub fn talk_panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, i: usize, f
                 if cd.act == ' ' {
                     text(r, font, &cd.verb, 16.0, theme::DIM);
                 } else {
-                    btn(r, font, &cd.verb, TalkHit::Card(k), cd.act != 'n');
+                    btn(r, font, &cd.verb, TalkHit::Card(k), !matches!(cd.act, 'n' | 'l'));
                 }
             });
         }
@@ -200,6 +209,21 @@ fn help_folk(g: &mut Game, inv: &mut Inv, id: usize, feet: [f32; 3]) {
 
 /// 跟村民 i 說話的按鈕:接受、交任務、放棄
 fn act(g: &mut Game, inv: &mut Inv, i: usize, k: usize, feet: [f32; 3]) {
+    if let Some(id) = i.checked_sub(DWELL0)
+        && talk_of(g, inv, i).1.get(k).is_some_and(|c| c.act == 'l')
+    {
+        inv.dirty = true;
+        let (key, now) = (LEAVE - id as u32, inv.clock_now());
+        if inv.free_arm.0 == key && now - inv.free_arm.1 < 3.0 {
+            inv.free_arm = (0, -9.0);
+            crate::lodge::leave(g, inv, id / 2);
+            inv.page = Page::Bag;
+            inv.open = false;
+        } else {
+            inv.free_arm = (key, now);
+        }
+        return;
+    }
     if inv.creative {
         return;
     }

@@ -9100,3 +9100,182 @@ fn ecs_your_own_parade_follows_you() {
     night(&mut w, 0.3, Parade::No, 1);
     assert!(w.run_system(out).unwrap().is_empty());
 }
+
+/// 平地上一棟藍圖蓋的(沒有家具),放一張被褥:回傳枕頭那格
+fn house_with_bed(w: &mut World, lot: &crate::build::Lot) -> [i32; 3] {
+    use crate::build;
+    build::apply_plan(w, &build::build_plan(lot.k, lot.x, lot.y, lot.z, lot.r));
+    let bed = build::cells_of(lot).into_iter().filter(|c| is_bed(c.3)).take(2).collect::<Vec<_>>();
+    for &(x, y, z, b) in &bed {
+        w.set(x, y, z, b);
+    }
+    let p = bed.iter().find(|c| c.3 == BED).unwrap();
+    [p.0, p.1, p.2]
+}
+
+/// 把一棟的燈都拆掉,回傳原本在哪、是什麼
+fn no_lamps(w: &mut World, lot: &crate::build::Lot) -> Vec<([i32; 3], u8)> {
+    let v: Vec<_> = crate::build::cells_of(lot).into_iter().map(|c| ([c.0, c.1, c.2], c.3)).filter(|c| crate::block::emit(c.1) > 0).collect();
+    for (c, _) in &v {
+        w.set(c[0], c[1], c[2], AIR);
+    }
+    v
+}
+
+/// 有人住的三種藍圖,轉四個方向:放床就能住;少了燈、門、牆會說少了什麼
+#[test]
+fn a_bed_and_a_lamp_make_a_home() {
+    use crate::{build, lodge};
+    for k in [build::HOUSE, build::HALL, build::TOWER] {
+        for r in 0..4 {
+            let mut w = flat_world(3, 10);
+            let lot = build::Lot { k, x: 8, y: 11, z: 8, r };
+            let bed = house_with_bed(&mut w, &lot);
+            let d = build::rooms(k).unwrap().door;
+            let foot = lodge::foot(&w, bed);
+            assert!(is_bed_foot(w.get(foot[0], foot[1], foot[2])), "{k} {r}");
+            // 藍圖本來就有燈,放床就好;燈全拆了才缺
+            assert_eq!(lodge::ready(&w, bed), Ok(()), "{k} 轉 {r}");
+            let lamps = no_lamps(&mut w, &lot);
+            assert_eq!(lodge::ready(&w, bed), Err("還缺一盞燈"), "{k} 轉 {r}");
+            for (c, b) in lamps {
+                w.set(c[0], c[1], c[2], b);
+            }
+            let way = lodge::way(&w, bed).unwrap();
+            if k == build::HOUSE {
+                assert_eq!(way.0, lot.at(d[0], d[1], d[2]));
+            }
+            // 門封起來、牆拆一格、床移到外面
+            for y in 0..2 {
+                w.set(way.0[0], way.0[1] + y, way.0[2], PLASTER);
+            }
+            if k == build::HOUSE {
+                assert_eq!(lodge::ready(&w, bed), Err("還缺一扇通到外面的門"));
+            }
+            w.set(way.0[0], way.0[1] + 1, way.0[2], AIR);
+            assert!(lodge::ready(&w, bed).unwrap_err().contains("四面有牆"), "{k} {r}");
+            w.set(30, 11, 30, BED);
+            assert!(lodge::ready(&w, [30, 11, 30]).is_err());
+        }
+    }
+    // 自己動手蓋的小屋:5 × 5,一扇門
+    let mut w = flat_world(3, 10);
+    for (x, z) in (0..5).flat_map(|x| (0..5).map(move |z| (x, z))) {
+        let wall = x % 4 == 0 || z % 4 == 0;
+        for y in 11..14 {
+            w.set(x, y, z, if wall { PLANK } else { AIR });
+        }
+        w.set(x, 14, z, SLAB_WOOD);
+    }
+    (w.set(2, 11, 0, door_id(false, false, false)), w.set(2, 12, 0, door_id(false, false, true)));
+    (w.set(1, 11, 2, BED_FOOT0 + 1), w.set(1, 11, 3, BED), w.set(3, 11, 3, LANTERN));
+    assert_eq!(lodge::ready(&w, [1, 11, 3]), Ok(()));
+    assert_eq!(lodge::way(&w, [1, 11, 3]), Some(([2, 11, 0], [2, 11, 1], [2, 11, -1])));
+    w.set(3, 14, 3, AIR);
+    assert!(lodge::ready(&w, [1, 11, 3]).unwrap_err().contains("屋頂"));
+}
+
+/// 放床:隔天早上有人搬進來;睡過的是自己的;床拆了就搬走;後面的人不會換成別人
+#[test]
+fn ecs_someone_moves_into_your_house() {
+    use crate::build::{self, Lot};
+    use crate::lodge::{GONE, LODGE, SPARE};
+    use bevy::prelude::*;
+    let mut w = game_world();
+    let mut land = flat_world(5, 10);
+    let lots = [Lot { k: build::HOUSE, x: 8, y: 11, z: 8, r: 0 }, Lot { k: build::HOUSE, x: 8, y: 11, z: 40, r: 1 }, Lot { k: build::HOUSE, x: -30, y: 11, z: 8, r: 2 }];
+    let beds = lots.map(|l| house_with_bed(&mut land, &l));
+    // 村子房子裡的床不算
+    let town = Lot { k: build::HOUSE, x: 50, y: 11, z: 50, r: 0 };
+    build::raise(&mut land, &town, SEED);
+    w.insert_resource(land);
+    let dir = temp_saves("lodge");
+    std::fs::create_dir_all(&dir).unwrap();
+    w.resource_mut::<crate::Saves>().dir = dir.clone();
+    w.resource_mut::<crate::Story>().homes = vec![town];
+    let tick = w.register_system(crate::lodge::tick);
+    let go = |w: &mut World, day: u32, tod: f32| {
+        (w.resource_mut::<crate::Clock>().day, w.resource_mut::<crate::Clock>().tod) = (day, tod);
+        w.resource_mut::<Time>().advance_by(std::time::Duration::from_secs(2));
+        w.run_system(tick).unwrap();
+        w.resource::<crate::Story>().homes.iter().skip(1).map(|l| l.k).collect::<Vec<_>>()
+    };
+    use bevy::ecs::world::World;
+    assert_eq!(go(&mut w, 3, 0.5), [SPARE; 3], "剛放下");
+    // 第二張床自己睡過(點腳那頭也算)
+    let mine = w.register_system(move |world: Res<crate::world::World>, mut story: ResMut<crate::Story>| {
+        let f = crate::lodge::foot(&world, beds[1]);
+        crate::lodge::mine(&world, &mut story, f);
+    });
+    w.run_system(mine).unwrap();
+    assert_eq!(go(&mut w, 3, 0.9), [SPARE, GONE, SPARE]);
+    assert_eq!(go(&mut w, 4, 0.1), [SPARE, GONE, SPARE], "天還沒亮");
+    // 第三間的燈壞了:等修好那天才來
+    no_lamps(&mut w.resource_mut::<crate::world::World>(), &lots[2]);
+    assert_eq!(go(&mut w, 4, 0.3), [LODGE, GONE, SPARE]);
+    let name = |w: &World, h: usize| crate::folk::who(w.resource::<crate::Terrain>().0.seed, &w.resource::<crate::Story>().homes, h * 2).map(|q| q.n);
+    let tip = |w: &World, b: [i32; 3]| crate::lodge::tip(w.resource::<crate::world::World>(), &w.resource::<crate::Story>().homes, w.resource::<crate::Terrain>().0.seed, b);
+    assert_eq!(tip(&w, beds[0]), Some(format!("{}的床", name(&w, 1).unwrap())));
+    assert_eq!((tip(&w, beds[1]), tip(&w, beds[2]).unwrap().contains("還缺一盞燈")), (None, true));
+    let c = lots[2].at(5, 1, 4);
+    w.resource_mut::<crate::world::World>().set(c[0], c[1], c[2], LANTERN);
+    assert_eq!(go(&mut w, 5, 0.5), [LODGE, GONE, LODGE]);
+    let third = name(&w, 3).unwrap();
+    assert_ne!(name(&w, 1).unwrap(), third);
+    // 存檔
+    save::flush();
+    assert_eq!(build::lots_from(&save::load_text(&dir, "homes.txt").unwrap()), w.resource::<crate::Story>().homes);
+    // 床拆了
+    let b = beds[0];
+    w.resource_mut::<crate::world::World>().set(b[0], b[1], b[2], AIR);
+    assert_eq!(go(&mut w, 5, 0.6), [GONE, GONE, LODGE]);
+    assert_eq!((name(&w, 1), name(&w, 3)), (None, Some(third)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 搬來的人在自己蓋的房子裡過一天:白天出門、晚上睡在那張床上、門會關;十二個人都不一樣、都有話說
+#[test]
+fn a_lodger_lives_in_the_house() {
+    use crate::build::{self, Lot};
+    use crate::folk::{self, Folks, Town};
+    use crate::lodge::LODGE;
+    for k in [build::HOUSE, build::HALL, build::TOWER] {
+        let mut w = flat_world(5, 10);
+        for (x, z) in (-60..60).flat_map(|x| (-60..60).map(move |z| (x, z))) {
+            w.set(x, 10, z, GRASS);
+        }
+        let house = Lot { k, x: 8, y: 11, z: 8, r: 1 };
+        let bed = house_with_bed(&mut w, &house);
+        let homes = [Lot { k: LODGE, x: bed[0], y: bed[1], z: bed[2], r: 0 }];
+        let mut f = Folks::default();
+        let dry = |_: i32, _: i32| false;
+        let people = [[0.5, 60.0, 0.5]];
+        let (mut tod, mut out, mut doors) = (0.2f32, 0, Vec::new());
+        while tod < 0.97 {
+            let t = Town { seed: SEED, homes: &homes, squares: &[], tod, fest: false, wet: &dry, people: &people, eyes: &[], block: &[], talk: &[] };
+            f.tick(&mut w, &t, 0.1, &mut doors);
+            out += ((0.4..0.7).contains(&tod) && f.list.iter().any(|d| (d.p[0] - bed[0] as f32).hypot(d.p[2] - bed[2] as f32) > 6.0)) as i32;
+            tod += 0.1 / 1440.0;
+        }
+        let d = f.list.first().expect("有一個人");
+        assert!(d.sit && [d.p[0].floor() as i32, d.p[2].floor() as i32] == [bed[0], bed[2]], "{k}:睡在自己的床上 {d:?}");
+        assert!(out > 1500 && doors.len() >= 2, "{k}:白天出門 {out} 步,門開關 {} 次", doors.len());
+        assert!(doors.iter().all(|c| !door_open(w.get(c[0], c[1], c[2]))), "{k}:門關好了");
+    }
+    // 十二個人
+    let homes = vec![Lot { k: LODGE, x: 0, y: 11, z: 0, r: 0 }; 13];
+    let all: Vec<folk::Who> = (0..13).map(|h| folk::who(5, &homes, h * 2).unwrap()).collect();
+    let names: std::collections::HashSet<&str> = all.iter().map(|q| q.n).collect();
+    assert_eq!((names.len(), all[12].n), (12, all[0].n));
+    assert!(folk::who(5, &homes, 1).is_none());
+    for (h, q) in all.iter().enumerate() {
+        let mut said = std::collections::HashSet::new();
+        for day in 1..60 {
+            if let folk::Deal::Gift(id, n, _) | folk::Deal::Want { extra: (id, n), .. } = folk::deal(q.job, h * 2, 5, day, day == 1, &[]) {
+                assert!(crate::items::exists(id) && n > 0);
+            }
+            said.insert(folk::talk(&crate::village::Quests::default(), q, h * 2, 5, day, day, folk::Mood::Out, true, false, &[], &|_| 0).0);
+        }
+        assert_eq!(said.len(), 5, "{}", q.n);
+    }
+}

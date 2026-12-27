@@ -203,8 +203,12 @@ pub(crate) fn interact(
     if o.is_some() && block::is_bed(b) {
         if once {
             if g.net.guest() {
-                g.net.to_host(&serde_json::json!({"t": "sleep"}));
+                g.net.to_host(&serde_json::json!({"t": "sleep", "p": o.as_ref().map(|o| o.block)}));
             } else {
+                let Game { world, story, clock, .. } = &mut g;
+                if let Some(o) = o.as_ref().filter(|_| !(0.25..=0.75).contains(&clock.tod)) {
+                    lodge::mine(world, story, o.block);
+                }
                 sleep(&mut g, &mut inv);
             }
         }
@@ -307,7 +311,8 @@ pub(crate) fn interact(
                     g.fx.puff(&mobs::Puff::new(c, 0xebe1cd, 40, b.w.max(b.d) as f32 * 0.6, 3.0));
                     g.story.built[k] = g.story.built[k].saturating_add(1);
                     inv.notes.push(prog::Ev::Build);
-                    inv.toast(format!("蓋好了:{}", items::BP_LIST[k].0));
+                    let live = if build::rooms(k).is_some() { "。放一張被褥,就有人搬來住" } else { "" };
+                    inv.toast(format!("蓋好了:{}{live}", items::BP_LIST[k].0));
                     inv.swing = 0.18;
                 }
                 _ => inv.show_hint(why, 1.8),

@@ -11,6 +11,7 @@ pub(crate) fn prog_ctx(g: &Game) -> prog::Ctx {
         tamed_kinds: g.pets.tamed_n(),
         pets_all: pets::PETS.len() as u32,
         band: g.band.n() as u32,
+        lodgers: g.story.homes.iter().filter(|l| l.k == lodge::LODGE).count() as u32,
         lv: if g.rpg.job.is_some() { g.rpg.lv.max(0) as u32 } else { 0 },
         lv_max: rpg::LV_MAX as u32,
         facs: g.rpg.fac.iter().filter(|f| f.is_some()).count() as u32,

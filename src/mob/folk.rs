@@ -11,6 +11,7 @@ use crate::block::*;
 use crate::build::{self, HALL, HOUSE, Lot, STALL, TOWER};
 use crate::farm::{CROP_ITEM0, CROPS, DISH0, SEED0};
 use crate::items::{self, Id};
+use crate::lodge::{self, LODGE};
 use crate::mobs::{Eye, in_sight};
 use crate::square::{self, Square};
 use crate::village::{Card, Quests, reward_text};
@@ -35,6 +36,8 @@ pub enum Job {
     Monk,
     /// 擺攤的:白天站在攤位後面
     Vendor,
+    /// 搬進玩家蓋的房子的(lodge.rs):LODGER 的第幾種
+    Lodger(u8),
 }
 
 /// 一個住戶是誰:工作、名字、樣子(people.rs 的 look 和衣服顏色)、身高
@@ -54,6 +57,17 @@ const GIRL: [&str; 6] = ["小鈴", "小春", "阿花", "小夜", "小楓", "小�
 const MIKO: [&str; 6] = ["巫女千代", "巫女紗夜", "巫女琴音", "巫女美月", "巫女伊織", "巫女初音"];
 const VENDOR: [&str; 6] = ["攤主阿福", "攤主金助", "攤主小梅", "攤主文吉", "攤主阿常", "攤主小滿"];
 const MONK: [&str; 6] = ["僧人了然", "僧人海空", "僧人慧心", "僧人玄水", "僧人無塵", "僧人淨雲"];
+
+/// 搬來住的六種人:兩個名字、會說的兩句話、送的東西(物品、幾個、怎麼說)
+type Lodger = ([&'static str; 2], [&'static str; 2], (Id, u16, &'static str));
+const LODGER: [Lodger; 6] = [
+    (["藥師清庵", "藥師阿杏"], ["附近的草我都認得了。哪裡不舒服就來找我。", "這一帶空氣好,藥草曬得特別乾。"], (DISH0 + 5, 1, "剛熬好的湯,趁熱喝。")),
+    (["裁縫阿縫", "裁縫阿錦"], ["你那件衣服的袖口鬆了,改天幫你補。", "窗邊光線好,穿針一次就過。"], (TATAMI as Id, 2, "多出來的榻榻米,你拿去鋪。")),
+    (["畫師小墨", "畫師青山"], ["我在畫你的房子。等屋頂上停了鳥再畫完。", "這裡的晚霞,我調了三天顏色還是調不像。"], (LANTERN as Id, 1, "畫壞的紙拿去糊了一盞燈,還是會亮的。")),
+    (["茶師宗見", "茶師道安"], ["水要慢慢煮。急不得。", "改天來喝茶。茶碗我帶了兩個。"], (DISH0 + 7, 1, "配茶的飯糰,多捏了一個。")),
+    (["樂師阿絃", "樂師小笛"], ["晚上練琴會不會吵到你?那我彈小聲一點。", "起風的時候,燈籠會自己打拍子。"], (SEED0 + 3, 2, "路上人家送的種子,我不會種。")),
+    (["旅人信吉", "旅人千里"], ["五個地方我都走過了,最後停在這裡。", "以前一雙草鞋穿半個月,現在一雙穿好久了。"], (items::ARROW, 8, "路上撿的箭,我用不到了。")),
+];
 
 fn hash(a: u32, b: u32) -> u32 {
     let mut h = a.wrapping_mul(0x9e37_79b9) ^ b.wrapping_mul(0x85eb_ca6b);
@@ -77,6 +91,12 @@ pub fn who(seed: u32, homes: &[Lot], id: usize) -> Option<Who> {
         let n = (hash_lot(seed, &homes[h - i]) >> 3) as usize + i;
         abode(homes, h)?;
         return (s == 0).then(|| Who { job: Job::Vendor, n: VENDOR[n % 6], look: 11, col: n % 3, size: 1.0 });
+    }
+    if lot.k == LODGE {
+        // 照搬來的順序輪流,十二個都來過才會重複;搬走的也算,後面的人才不會變
+        let i = homes[..h].iter().filter(|l| l.k >= LODGE).count() + seed as usize % 12;
+        let (k, m) = (i % 6, i / 6 % 2);
+        return (s == 0).then(|| Who { job: Job::Lodger(k as u8), n: LODGER[k].0[m], look: 12, col: k, size: [1.0, 0.95][m] });
     }
     if s >= build::rooms(lot.k)?.beds.len() {
         return None;
@@ -131,7 +151,7 @@ fn speed(j: Job) -> f32 {
         Job::Kid => 3.0,
         Job::Miko => 1.7,
         Job::Monk => 1.5,
-        Job::Vendor => 1.8,
+        Job::Vendor | Job::Lodger(_) => 1.8,
     }
 }
 
@@ -239,7 +259,10 @@ fn floor_at(w: &World, x: f32, z: f32, from: f32) -> Option<f32> {
 }
 
 /// 一棟房子裡要走到的幾個地方:門(下半格)、門裡面那格、門前那格。門那裡被牆封起來就 None
-fn way(w: &World, lot: &Lot) -> Option<([i32; 3], [i32; 3], [i32; 3])> {
+fn way(w: &World, lot: &Lot) -> Option<lodge::Way> {
+    if lot.k == LODGE {
+        return lodge::way(w, lot.at(0, 0, 0));
+    }
     let d = build::rooms(lot.k)?.door;
     let door = lot.at(d[0], d[1], d[2]);
     let inner = lot.at(d[0], d[1], d[2] + 1);
@@ -250,6 +273,9 @@ fn way(w: &World, lot: &Lot) -> Option<([i32; 3], [i32; 3], [i32; 3])> {
 /// 住戶 id 的被褥在哪一格
 fn bed(homes: &[Lot], id: usize) -> Option<[i32; 3]> {
     let lot = abode(homes, id / 2)?;
+    if lot.k >= LODGE {
+        return (lot.k == LODGE).then(|| lot.at(0, 0, 0));
+    }
     let s = if homes[id / 2].k == STALL { 2 } else { id % 2 };
     let b = *build::rooms(lot.k)?.beds.get(s)?;
     Some(lot.at(b[0], b[1], b[2]))
@@ -379,7 +405,7 @@ impl Folks {
         let way = way(w, l);
         let ok = |c: &[i32; 3]| path::stand(w, c[0], c[1], c[2]);
         let c = Some(b).filter(ok).or(way.map(|q| q.1));
-        let mut d = Dweller::new(id, mid(c.or_else(|| path::cell_of(w, mid(l.at(5, 1, -2))))?), 0.0);
+        let mut d = Dweller::new(id, mid(c.or_else(|| path::cell_of(w, mid(l.at(5, 1, -2))).filter(|_| l.k < LODGE))?), 0.0);
         d.inside = c.is_some();
         d.wait = if home { 0.0 } else { self.rnd() * 25.0 };
         if home && c == Some(b) {
@@ -409,12 +435,14 @@ impl Folks {
         }
         let front = |l: &Lot, n: i32| l.at(build::builds()[l.k].w / 2, 0, -n);
         // 同一個村子的其他房子
-        let town: Vec<&Lot> = t.homes.iter().filter(|l| (l.x - me.x).abs() < 130 && (l.z - me.z).abs() < 130).collect();
+        let town: Vec<&Lot> = t.homes.iter().filter(|l| l.k < LODGE && (l.x - me.x).abs() < 130 && (l.z - me.z).abs() < 130).collect();
         let (r1, r2, r3) = (self.rnd(), self.rnd(), self.rnd());
         let kid = self.list.iter().find(|d| d.id != id && !d.inside && who(t.seed, t.homes, d.id).is_some_and(|q| q.job == Job::Kid)).map(|d| cell(d.p));
         let any = |v: &[&Lot]| v.get((r1 * v.len() as f32) as usize).map(|l| front(l, 4));
         let (c, r) = match j {
             Job::Granny => (front(&me, 5), 7.0),
+            // 在門口附近走走
+            Job::Lodger(_) => (way(w, &me)?.2, 10.0),
             Job::Miko => (front(&me, 5), 10.0),
             Job::Vendor => {
                 let c = behind(&me).0;
@@ -430,7 +458,8 @@ impl Folks {
         };
         let (a, r) = (r2 * std::f32::consts::TAU, r * r3.sqrt());
         let (x, z) = (c[0] + (a.cos() * r).round() as i32, c[2] + (a.sin() * r).round() as i32);
-        village::stand(w, x, z).map(|y| [x, y, z])
+        // 自己家的屋頂上不去
+        village::stand(w, x, z).filter(|y| !matches!(j, Job::Lodger(_)) || (y - c[1]).abs() < 3).map(|y| [x, y, z])
     }
 
     fn step(&mut self, w: &mut World, t: &Town, i: usize, h: f32, find: &mut bool, doors: &mut Vec<[i32; 3]>) {
@@ -586,6 +615,7 @@ fn sit(w: &World, d: &mut Dweller, lot: &Lot, b: [i32; 3], size: f32) {
     let c = mid(match lot.k {
         HOUSE => lot.at(4, 0, 3),
         HALL => lot.at(5, 0, 13),
+        LODGE => lodge::foot(w, b),
         _ => lot.at(4, 0, 4),
     });
     let (dx, dz) = (c[0] - d.p[0], c[2] - d.p[2]);
@@ -674,6 +704,13 @@ const WANT_M: [(Id, u32, u32, &str); 3] =
 const WANT_B: [(Id, u32, u32, &str); 3] =
     [(PAVING as Id, 8, 50, "塔前的石板裂了幾塊,想換新的。"), (items::COAL_ITEM, 4, 50, "香爐的炭快燒完了。"), (LANTERN as Id, 1, 45, "塔裡最上面那盞燈壞了。")];
 
+const WANT_L: [(Id, u32, u32, &str); 4] = [
+    (PLANK as Id, 8, 45, "想釘個架子放行李。"),
+    (items::COAL_ITEM, 4, 50, "爐子快熄了。"),
+    (fish::FISH0, 1, 40, "搬來之後還沒吃過魚。"),
+    (TORCH as Id, 4, 40, "屋裡想再亮一點。"),
+];
+
 /// 民家給的吃的(都是回一點血的家常菜)
 const FOOD: [usize; 6] = [0, 1, 2, 7, 25, 28];
 
@@ -695,6 +732,10 @@ pub fn deal(j: Job, id: usize, seed: u32, day: u32, first: bool, found: &[usize]
             // 卷軸只有第一次見面給
             Job::Monk if first => Deal::Gift(items::SCROLL, 1, "相逢就是有緣,這卷給你。"),
             Job::Monk => Deal::Gift(DISH0 + 2, 1, "寺裡只有白飯,別嫌棄。"),
+            Job::Lodger(k) => {
+                let (id, n, why) = LODGER[k as usize % 6].2;
+                Deal::Gift(id, n, why)
+            }
             Job::Vendor => Deal::Chat,
         };
     }
@@ -716,6 +757,7 @@ pub fn deal(j: Job, id: usize, seed: u32, day: u32, first: bool, found: &[usize]
         Job::Kid => of(&WANT_K, if r % 2 == 0 { (items::BAIT0, 2) } else { (seeds, 2) }),
         Job::Miko => of(&WANT_M, (NAIL as Id, 1)),
         Job::Monk => of(&WANT_B, (DISH0 + 2, 1)),
+        Job::Lodger(k) => of(&WANT_L, (LODGER[k as usize % 6].2.0, 1)),
         Job::Vendor => Deal::Chat,
     }
 }
@@ -765,7 +807,17 @@ fn lines(j: Job) -> &'static [&'static str] {
             "地城的寶箱裡常有一張舊地圖。照著走,到了就往下挖。",
         ],
         Job::Vendor => &["歡迎光臨!"],
+        Job::Lodger(_) => &[
+            "這房子是你蓋的吧?風吹不進來,我很喜歡。",
+            "那天遠遠看到這裡有燈,就走過來了。",
+            "要是多個鄰居就好了。再放一張床吧?",
+        ],
     }
+}
+/// 這個人平常會說的話:搬來住的多自己的兩句
+fn say(j: Job) -> Vec<&'static str> {
+    let own = if let Job::Lodger(k) = j { &LODGER[k as usize % 6].1[..] } else { &[] };
+    own.iter().chain(lines(j)).copied().collect()
 }
 /// 下雨天在家
 fn rainy(j: Job) -> &'static str {
@@ -776,6 +828,7 @@ fn rainy(j: Job) -> &'static str {
         Job::Miko => "雨水會把參道洗乾淨,也不是壞事。",
         Job::Monk => "聽,雨打在瓦上的聲音,多好。",
         Job::Vendor => "下雨天不擺攤,等雨停吧。",
+        Job::Lodger(_) => "下雨了。有屋頂真好。",
     }
 }
 /// 傍晚回到家,還沒睡
@@ -787,6 +840,7 @@ fn evening(j: Job) -> &'static str {
         Job::Miko => "晚課剛做完。外面天黑了,路上小心。",
         Job::Monk => "天色暗了。村子裡安全,在這裡歇一晚吧。",
         Job::Vendor => "收攤了,明天再來吧!",
+        Job::Lodger(_) => "回到家看到燈亮著,心裡就踏實了。",
     }
 }
 fn asleep(j: Job) -> &'static str {
@@ -797,6 +851,7 @@ fn asleep(j: Job) -> &'static str {
         Job::Miko => "……這麼晚了,發生什麼事了嗎?",
         Job::Monk => "……夜裡的風聲,也是一種經文。早點休息吧。",
         Job::Vendor => "……收攤了……明天請早……",
+        Job::Lodger(_) => "……嗯?房東?……明天再聊……",
     }
 }
 /// 百鬼夜行那天的白天
@@ -808,6 +863,7 @@ fn omen(j: Job) -> &'static str {
         Job::Miko => "今晚是百鬼夜行。想出去打的話,先把吃的和武器備齊。",
         Job::Monk => "每七天一次,百鬼夜行。不想碰上,睡一覺就過去了。",
         Job::Vendor => "今晚是百鬼夜行,要補貨趁現在!",
+        Job::Lodger(_) => "今晚是百鬼夜行。你早點回來,門我會關好。",
     }
 }
 /// 百鬼夜行的時候
@@ -819,6 +875,7 @@ fn parade(j: Job) -> &'static str {
         Job::Miko => "今晚的妖怪身上帶著好東西,但是數量很多,別逞強。",
         Job::Monk => "天一亮牠們就散了。撐不住的話,回村子裡來。",
         Job::Vendor => "今晚不做生意了,外面太嚇人。",
+        Job::Lodger(_) => "外面腳步聲好多。還好牆蓋得夠厚。",
     }
 }
 /// 祭典那天
@@ -830,6 +887,7 @@ fn fest(j: Job) -> &'static str {
         Job::Miko => "祭典是給神明看的,也是給大家看的。玩得開心點。",
         Job::Monk => "一年到頭,就這幾個晚上塔裡聽得到笑聲。真好。",
         Job::Vendor => "祭典攤位開到九點多,慢慢逛!",
+        Job::Lodger(_) => "聽說今晚村子有祭典,要不要一起去看?",
     }
 }
 fn thanks(j: Job) -> &'static str {
@@ -840,6 +898,7 @@ fn thanks(j: Job) -> &'static str {
         Job::Miko => "謝謝你。神明都看在眼裡。",
         Job::Monk => "多謝施主,功德無量。",
         Job::Vendor => "多謝惠顧!",
+        Job::Lodger(_) => "謝謝你,房東。",
     }
 }
 
@@ -889,7 +948,7 @@ pub fn mood(sit: bool, tod: f32) -> Mood {
 /// 說話:(他說的話, 卡片)。卡片的按鈕:'g' 收下、'i' 交東西、' ' 還不夠
 #[allow(clippy::too_many_arguments)]
 pub fn talk(q: &Quests, who: &Who, id: usize, seed: u32, day: u32, talks: u32, mood: Mood, creative: bool, job: bool, found: &[usize], count: &dyn Fn(Id) -> u32) -> (String, Vec<Card>) {
-    let l = lines(who.job);
+    let l = say(who.job);
     let hi = match mood {
         Mood::Asleep => asleep(who.job),
         Mood::Rain => rainy(who.job),

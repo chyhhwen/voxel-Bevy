@@ -95,6 +95,8 @@ pub struct World {
     rng: u32,
     /// 放下(true)或拿掉(false)的祠:shrine::tick 拿去改清單
     pub shrine_ev: Vec<([i32; 3], bool)>,
+    /// 新放下的被褥(枕頭那格):lodge::tick 拿去等人搬進來
+    pub bed_ev: Vec<[i32; 3]>,
     /// 每個區塊裡的結界釘。區塊卸下後還記著(圈有一半在遠處時才不會斷掉),載回來時重新找
     nails: HashMap<ChunkPos, Vec<[i32; 3]>>,
     /// 結界釘連成的線和圈
@@ -155,6 +157,9 @@ impl World {
         let old = c.blocks[i];
         if old != id && (old == SHRINE || id == SHRINE) {
             self.shrine_ev.push(([x, y, z], id == SHRINE));
+        }
+        if id == BED && old != BED {
+            self.bed_ev.push([x, y, z]);
         }
         if old != id && (old == NAIL || id == NAIL) {
             let l = self.nails.entry(cp).or_default();

@@ -69,6 +69,8 @@ pub struct Ctx {
     pub pets_all: u32,
     /// 收服了幾種妖怪
     pub band: u32,
+    /// 自己蓋的房子裡住了幾個人
+    pub lodgers: u32,
     pub lv: u32,
     pub lv_max: u32,
     pub facs: u32,
@@ -101,7 +103,7 @@ macro_rules! ach {
     };
 }
 
-pub const ACH: [Ach; 38] = [
+pub const ACH: [Ach; 39] = [
     ach!("out", "踏出草原", "走進草原以外的地區", |p, _| bits(p.reg & 30), |_| 1, 0),
     ach!("reg5", "五區走透透", "五個地區都去過", |p, _| bits(p.reg), |_| 5, 0),
     ach!("dun1", "地城探險", "走到一座地城最深處的寶箱房", |p, _| bits(p.dun), |_| 1, 0),
@@ -139,6 +141,7 @@ pub const ACH: [Ach; 38] = [
     ach!("s1k", "小有積蓄", "在市集賣到 1,000 金幣", |p, _| p.sold, |_| 1000, 5),
     ach!("s10k", "大富翁", "在市集賣到 10,000 金幣", |p, _| p.sold, |_| 10000, 5),
     ach!("bp", "建築師", "用藍圖蓋好一棟建築", |p, _| p.build, |_| 1, 5),
+    ach!("home", "房東", "有人搬進你蓋的房子", |_, c| c.lodgers, |_| 1, 5),
     ach!("qd10", "好鄰居", "完成 10 個村民的日常任務", |p, _| p.qd, |_| 10, 5),
 ];
 

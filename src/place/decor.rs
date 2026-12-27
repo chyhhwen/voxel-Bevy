@@ -1081,7 +1081,7 @@ pub fn draw(
     for f in [false, true].into_iter().filter(|f| fest || !f) {
         if let Some(sq) = story.squares.iter().find(|s| !shown.towns.contains_key(&(s.k, f)) && far(s.x as f32, s.z as f32) < NEAR) {
             shown.towns.insert((sq.k, f), (*sq, Vec::new()));
-            shown.todo.extend(if f { festive() } else { pieces(sq, crate::sites::style(terrain.0.seed, sq.k), &story.homes.iter().filter(|l| (l.x - sq.x).abs().max((l.z - sq.z).abs()) < 60).copied().collect::<Vec<_>>()) }.into_iter().map(|q| ((sq.k, f), q)));
+            shown.todo.extend(if f { festive() } else { pieces(sq, crate::sites::style(terrain.0.seed, sq.k), &story.homes.iter().filter(|l| l.k < crate::lodge::LODGE && (l.x - sq.x).abs().max((l.z - sq.z).abs()) < 60).copied().collect::<Vec<_>>()) }.into_iter().map(|q| ((sq.k, f), q)));
         }
     }
     // 一幀做兩件

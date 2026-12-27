@@ -453,6 +453,9 @@ pub struct Lot {
 impl Lot {
     /// 這一棟自己的座標 (x, y, z) 在世界的哪一格
     pub fn at(&self, x: i32, y: i32, z: i32) -> [i32; 3] {
+        if self.k >= builds().len() {
+            return [self.x + x, self.y + y, self.z + z]; // lodge.rs 的床
+        }
         let (wx, wz) = plan_at(self.k, self.x, self.z, self.r)(x, z);
         [wx, self.y + y, wz]
     }
@@ -467,7 +470,7 @@ pub fn lots_from(t: &str) -> Vec<Lot> {
         .filter_map(|l| {
             let v: Vec<i32> = l.split_whitespace().map_while(|x| x.parse().ok()).collect();
             let &[k, x, y, z, r] = v.as_slice() else { return None };
-            ((0..builds().len() as i32).contains(&k) && (0..4).contains(&r)).then_some(Lot { k: k as usize, x, y, z, r: r as u8 })
+            ((0..=crate::lodge::GONE as i32).contains(&k) && (0..4).contains(&r)).then_some(Lot { k: k as usize, x, y, z, r: r as u8 })
         })
         .collect()
 }

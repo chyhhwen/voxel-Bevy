@@ -26,7 +26,7 @@ use gui::{atlas, bind, bossbar, craftui, farmui, hud, minimap, netui, pad, petui
 use item::{drops, dropview, gear, items, market, tools, wings};
 use mob::{band, folk, folkview, gesture, mobs, mobview, moves, people, pets, shadow};
 use net::{mp, rtc};
-use place::{arena, build, decor, dungeon, marks, nameless, rebuild, shrine, sites, square, style, treasure};
+use place::{arena, build, decor, dungeon, lodge, marks, nameless, rebuild, shrine, sites, square, style, treasure};
 use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
 use sky::{daynight, festival, parade, weather, wind};
 use storage::{crash, save, savegame, websave};
@@ -316,6 +316,8 @@ pub struct Story {
     pub here: Option<usize>,
     /// 村子裡蓋好的每一棟(出生點的也算;以前的版本蓋的沒有記)
     pub homes: Vec<build::Lot>,
+    /// 有人搬進搬出(lodge.rs):要存檔、送給客人
+    pub homes_new: bool,
     /// 每個村子的廣場(以前的版本蓋的沒有)
     pub squares: Vec<square::Square>,
     /// 地城、場地、村子、祠的清單改了就加一(房主再送給客人)
@@ -586,7 +588,7 @@ fn play() -> AppExit {
         .add_systems(Update, (wind::call, wind::tick).chain().after(stream_chunks).before(clock).run_if(playing))
         .add_systems(Update, festival::tick.after(clock).before(ui::draw).run_if(playing))
         .add_systems(Update, treasure::tick.after(interact).before(ui::draw).run_if(playing))
-        .add_systems(Update, (shrine::tick, shrine::land).chain().after(stream_chunks).before(movement))
+        .add_systems(Update, (lodge::tick, shrine::tick, shrine::land).chain().after(stream_chunks).before(movement))
         .add_systems(Update, (drop_file, savegame::warn_saves).before(ui::draw))
         .add_systems(Update, swap_world.after(title::tick).run_if(|s: Res<Saves>| s.new_world))
         .add_systems(Update, screenshot_and_quit.after(interact).before(mobview::sync).run_if(|| std::env::var_os("VOXEL_SHOT").is_some()))

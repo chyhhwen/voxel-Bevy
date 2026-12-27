@@ -1300,6 +1300,29 @@ pub(crate) fn screenshot_and_quit(
             }
         }
     }
+    // lodge:VOXEL_POS 前面鋪一塊草地,三間藍圖蓋的房子都住了人(住戶編號接在村子後面,配 folk 看得到人)
+    if want.split(',').any(|x| x == "lodge") && t > 1.0 && spot.is_none() {
+        let q = me.body.pos.map(|v| v.floor() as i32);
+        if (-2..=2).all(|x| (-3..=0).all(|z| g.world.loaded(q[0] + x * 10, q[2] + z * 10))) {
+            *spot = Some(me.body.pos);
+            for (x, z) in (-24..=24).flat_map(|x| (-30..=6).map(move |z| (x, z))) {
+                for y in q[1] - 4..q[1] + 16 {
+                    g.world.set(q[0] + x, y, q[2] + z, if y >= q[1] { block::AIR } else { block::GRASS });
+                }
+            }
+            for (k, x) in [(build::HOUSE, -14), (build::TOWER, 0), (build::HOUSE, 14)] {
+                let lot = build::Lot { k, x: q[0] + x, y: q[1], z: q[2] - 9, r: 2 };
+                build::apply_plan(&mut g.world, &build::build_plan(k, lot.x, lot.y, lot.z, lot.r));
+                for (x, y, z, b) in build::cells_of(&lot).into_iter().filter(|c| block::is_bed(c.3)).take(2) {
+                    g.world.set(x, y, z, b);
+                    if b == block::BED {
+                        g.story.homes.push(build::Lot { k: lodge::LODGE, x, y, z, r: 0 });
+                    }
+                }
+            }
+            println!("住戶編號 {} 起", (g.story.homes.len() - 3) * 2);
+        }
+    }
     // pact:面前一隻天狗(客人的由房主那邊放),拿著契約符站到牠面前;配 VOXEL_USE_AT 貼上去
     if want.split(',').any(|x| x == "pact") && t > demo_at {
         if inv.held() != items::PACT {
