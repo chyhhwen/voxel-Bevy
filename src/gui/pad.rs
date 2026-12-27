@@ -88,7 +88,7 @@ pub fn help() -> String {
     let (yes, no) = yes_no(KIND.load(Relaxed));
     format!(
         "手把:左搖桿 走,按下去 跑   右搖桿 看   {rt} 挖、打   {lt} 放、用、說話   {lb} {rb} 換東西
-{a} 跳   {x} {b} 技能   {y} 背包   十字鍵 上飛 下丟 左寵物 右提燈   {sel} 地圖   {start} 選單
+{a} 跳   {x} {b} 技能   {y} 背包   十字鍵 上飛 下丟 左寵物 右提燈   {sel} 地圖   {start} 選單   按右搖桿 讓風帶路
 面板裡:十字鍵 選   {} 按   {x} 右鍵   {} 關掉   {lb} {rb} 換頁   右搖桿 捲動",
         label(yes),
         label(no)
@@ -118,6 +118,10 @@ pub fn here() -> bool {
 pub fn name(a: Act) -> Option<&'static str> {
     if a == Act::Dash {
         return Some(label(B::LeftThumb));
+    }
+    // 走路時按右搖桿(飛的時候是往下):wind::call 直接看手把
+    if a == Act::Wind {
+        return Some(label(B::RightThumb));
     }
     PLAY.iter().find(|x| x.1 == a).map(|x| label(x.0))
 }

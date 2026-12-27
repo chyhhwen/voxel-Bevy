@@ -2809,7 +2809,7 @@ fn key_binds_swap_and_round_trip() {
         assert!(crate::bind::key_name(x.3).is_some());
     }
     let mut b = Binds::DEFAULT;
-    assert_eq!(b.set(Act::Jump, KeyCode::KeyG), Ok(None));
+    assert_eq!(b.set(Act::Jump, KeyCode::KeyH), Ok(None));
     assert_eq!(b.set(Act::Use, KeyCode::KeyF), Ok(Some(Act::Fly)), "F 本來是飛行");
     assert_eq!((b.key(Act::Use), b.key(Act::Fly)), (KeyCode::KeyF, KeyCode::KeyE));
     assert_eq!(b.set(Act::Use, KeyCode::KeyF), Ok(None), "換成自己原本的鍵");
@@ -3258,6 +3258,83 @@ fn ecs_wind_blows_where_the_boss_fell() {
     assert!((u.xy().length() - 1.0).abs() < 1e-3);
     w.get_mut::<crate::Me>(me).unwrap().body.pos[1] = -20.0;
     assert_eq!(go(&mut w, 40).0, 0.0, "地底沒有風");
+}
+
+/// 叫風帶路:旗子、藏寶圖、召喚石、主線照順序挑;往那邊吹 8 秒就停;到了旗子就不用再帶
+#[test]
+fn ecs_wind_shows_the_way() {
+    use crate::atlas::Atlas;
+    use crate::items::{BOSS0, Slot, TREASURE_MAP};
+    use crate::ui::Inv;
+    use crate::wind::{self, Wind};
+    use bevy::prelude::*;
+    let mut w = game_world();
+    w.init_resource::<ButtonInput<KeyCode>>();
+    let me = w.spawn(someone(0.5, 11.0, 0.5)).id();
+    let (call, tick) = (w.register_system(wind::call), w.register_system(wind::tick));
+    let press = |w: &mut bevy::ecs::world::World| {
+        w.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        w.resource_mut::<ButtonInput<KeyCode>>().press(crate::bind::now().key(crate::bind::Act::Wind));
+        w.run_system(call).unwrap();
+        w.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        w.resource::<Wind>().leading()
+    };
+    let blow = |w: &mut bevy::ecs::world::World, secs: u32| {
+        for _ in 0..secs * 10 {
+            w.resource_mut::<Time>().advance_by(std::time::Duration::from_millis(100));
+            w.run_system(tick).unwrap();
+        }
+        (w.resource::<Wind>().dir, w.resource::<Wind>().leading())
+    };
+    {
+        let mut st = w.resource_mut::<crate::Story>();
+        st.boss_beaten = 0;
+        st.arenas.clear();
+        st.plan = [Some([300, 0]), Some([0, -400]), None, None, None];
+        st.born_npcs = vec![crate::village::Spot { x: 40.0, y: 11.0, z: 0.0, a: 0.0 }];
+        *w.resource_mut::<crate::village::Quests>() = Default::default();
+    }
+    assert_eq!(press(&mut w), None, "還沒有風");
+    w.resource_mut::<crate::Story>().boss_beaten = 1;
+    assert_eq!(press(&mut w), Some([40.0, 0.0]), "還沒接主線:去找村長");
+    let (dir, _) = blow(&mut w, 3);
+    assert!(dir.x > 0.98, "往東吹:{dir}");
+    // 正對面也轉得過去
+    w.resource_mut::<crate::Story>().born_npcs[0].x = -40.0;
+    press(&mut w);
+    let (dir, _) = blow(&mut w, 3);
+    assert!(dir.x < -0.98, "往西吹:{dir}");
+    assert_eq!(blow(&mut w, 6).1, None, "吹完就停");
+    // 接了第二章:大天狗的祭壇(還沒蓋,用預定的位置)
+    {
+        let mut q = w.resource_mut::<crate::village::Quests>();
+        q.ch = 1;
+        q.accept("m1").unwrap();
+    }
+    assert_eq!(press(&mut w), Some([0.5, -399.5]));
+    // 手上拿著草原的召喚石、看過的藏寶圖:照手上的
+    let sel = w.resource::<Inv>().sel;
+    w.resource_mut::<Inv>().bag.s[sel] = Slot::new(BOSS0, 1);
+    assert_eq!(press(&mut w), Some([300.5, 0.5]));
+    let mut map = Slot::new(TREASURE_MAP, 1);
+    map.g = crate::treasure::pack([60, 90]);
+    w.resource_mut::<Inv>().bag.s[sel] = map;
+    assert_eq!(press(&mut w), Some([60.5, 90.5]));
+    // 在地圖上選了旗子:不用按鍵就開始吹,而且最優先
+    {
+        let mut a = w.resource_mut::<Atlas>();
+        a.marks = crate::marks::from_text("-70 -80 0 家\n");
+        a.to = Some([-70, -80]);
+    }
+    w.run_system(call).unwrap();
+    assert_eq!(w.resource::<Wind>().leading(), Some([-69.5, -79.5]));
+    // 走到了:旗子不用再帶
+    w.get_mut::<crate::Me>(me).unwrap().body.pos = [-66.0, 11.0, -80.0];
+    assert_eq!(press(&mut w), None);
+    assert_eq!(w.resource::<Atlas>().to, None);
+    // 地底叫不出來
+    w.get_mut::<crate::Me>(me).unwrap().body.pos = [0.0, -20.0, 0.0];
+    assert_eq!(press(&mut w), None);
 }
 
 /// 飄的東西:沒風不送空的網格;有風才有;不會穿進石頭裡

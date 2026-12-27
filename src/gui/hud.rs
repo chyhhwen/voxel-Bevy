@@ -4,7 +4,7 @@ use crate::*;
 
 pub(crate) fn hud(
     (world, terrain, chunks, clock, mining, mob_q): (Res<crate::world::World>, Res<crate::Terrain>, Res<crate::Chunks>, Res<crate::Clock>, Res<crate::Mining>, Query<&crate::mobs::Mob>),
-    (farm, pets, wallet, story, quests, tut): (Res<crate::farm::Farm>, crate::pets::PetsRef, Res<crate::Wallet>, Res<crate::Story>, Res<crate::village::Quests>, Res<crate::Tut>),
+    (farm, pets, wallet, story, quests, tut, wind): (Res<crate::farm::Farm>, crate::pets::PetsRef, Res<crate::Wallet>, Res<crate::Story>, Res<crate::village::Quests>, Res<crate::Tut>, Res<wind::Wind>),
     (npcs, folks): (people::Folk, Res<folk::Folks>),
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     me: Single<(&Me, &Transform)>,
@@ -42,7 +42,11 @@ pub(crate) fn hud(
     );
     // 任務:新手引導是主線,村子的任務排在下面
     let tq = tut_line(&tut);
-    let qline = quests.hud(&|id| inv.bag.count(id));
+    let mut qline = quests.hud(&|id| inv.bag.count(id));
+    // 有風了、這次開遊戲還沒用過:說一次怎麼叫風帶路
+    if !qline.is_empty() && !wind.used && story.boss_beaten != 0 && p[1] >= 0.0 {
+        qline += &format!("\n{}:讓風帶路", bind::Act::Wind.name());
+    }
     let vq = (!qline.is_empty() && !inv.creative).then(|| ("任務".to_string(), qline.trim_start_matches("任務:").to_string()));
     let mut extra = help.to_string();
     let buffs = farm::buff_text(&farm);

@@ -35,9 +35,11 @@ pub enum Act {
     Map,
     Creative,
     Time,
+    /// 讓風帶路(wind::call)
+    Wind,
 }
 
-pub const N: usize = 19;
+pub const N: usize = 20;
 
 /// 動作、存檔裡的名字、畫面上的名字、預設的鍵。順序跟 Act 一樣
 pub const ACTS: [(Act, &str, &str, KeyCode); N] = [
@@ -60,6 +62,7 @@ pub const ACTS: [(Act, &str, &str, KeyCode); N] = [
     (Act::Map, "map", "大地圖", KeyCode::KeyM),
     (Act::Creative, "creative", "創造模式", KeyCode::KeyC),
     (Act::Time, "time", "時間快轉", KeyCode::KeyT),
+    (Act::Wind, "wind", "讓風帶路", KeyCode::KeyG),
 ];
 
 /// 可以拿來用的鍵和它的名字

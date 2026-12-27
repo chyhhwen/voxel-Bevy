@@ -63,6 +63,8 @@ pub struct Atlas {
     hold: Option<(Vec2, bool)>,
     /// 點了什麼
     pub sel: Option<Pick>,
+    /// 請風帶去哪一支旗子(位置;不存檔)。wind::call 看到換了就開始吹
+    pub to: Option<[i32; 2]>,
 }
 
 fn pack(c: [u8; 3]) -> u16 {
@@ -343,6 +345,8 @@ pub enum MapHit {
     Home,
     Rename,
     Del,
+    /// 讓風帶我去這支旗子;再按一次不要了
+    Lead,
 }
 
 pub fn press(h: MapHit, inv: &mut Inv, g: &mut Game, me: &Me, window: &mut Window) {
@@ -357,8 +361,13 @@ pub fn press(h: MapHit, inv: &mut Inv, g: &mut Game, me: &Me, window: &mut Windo
         (MapHit::Home, _) => a.at = Vec2::new(me.body.pos[0], me.body.pos[2]),
         (MapHit::Rename, Some(Pick::Flag(k))) if k < a.marks.len() => start_rename(inv, Named::Mark(k), a.marks[k].n.clone(), window),
         (MapHit::Del, Some(Pick::Flag(k))) if k < a.marks.len() => {
-            a.marks.remove(k);
+            let m = a.marks.remove(k);
+            a.to = a.to.filter(|&p| p != [m.x, m.z]);
             (a.sel, a.changed) = (None, true);
+        }
+        (MapHit::Lead, Some(Pick::Flag(k))) if k < a.marks.len() => {
+            let p = [a.marks[k].x, a.marks[k].z];
+            a.to = if a.to == Some(p) { None } else { Some(p) };
         }
         _ => {}
     }
@@ -411,6 +420,10 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, g: &Game, me: [f32; 3], fo
             }
             let tip = if edit.is_some() { "打名字,Enter 存".into() } else { format!("{},點名字可以改", far(m.x, m.z)) };
             text(r, tip, 16.0, theme::DIM);
+            if g.story.boss_beaten != 0 {
+                let on = a.to == Some([m.x, m.z]);
+                theme::button(r, font, if on { "不用帶路了" } else { "讓風帶路" }, Hit::Map(MapHit::Lead), !on);
+            }
             theme::button(r, font, "刪掉旗子", Hit::Map(MapHit::Del), false);
         } else {
             text(r, format!("點一下插旗子,拖著移動,滾輪放大   旗子 {}/{MAX}", a.marks.len()), 16.0, theme::DIM);

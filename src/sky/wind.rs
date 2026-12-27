@@ -1,6 +1,7 @@
 //! 五道風:打倒一區的 Boss,那一區就開始起風。草和樹葉會搖,花瓣、葉子、沙、火星、冰屑跟著飄,一陣一陣的。
 //! 還沒打倒的地區跟以前一樣安靜。哪幾道風回來了只看 `Story.boss_beaten`(存檔本來就有);客人的由房主在 `env` 裡告訴他。
 //! 風只管好看、好聽,不影響玩法。
+//! 第一道風回來之後可以叫風帶路(`call`,G 鍵):往要去的地方吹 8 秒,金色的線飛過去。要去哪由 `goal` 照順序挑。
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
@@ -8,7 +9,10 @@ use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
+use crate::arena;
+use crate::items::{self, Id};
 use crate::sound::Snd;
+use crate::village::Quests;
 use crate::weather::open_above;
 use crate::world::World;
 
@@ -19,6 +23,9 @@ const GAP: [f32; 2] = [9.0, 20.0];
 const GUST: f32 = 4.5;
 /// 那道風剛回來:連續吹幾秒大的
 const FIRST: f32 = 14.0;
+/// 叫風帶路:吹幾秒、離多近算到了
+const LEAD: f32 = 8.0;
+const NEAR: f32 = 10.0;
 /// 平常往哪吹(跟雲一樣往 +x,偏一點點)
 const EAST: Vec2 = Vec2::new(0.966, 0.259);
 /// 最多飄幾片、幾條風的線
@@ -57,6 +64,8 @@ struct Line {
     ph: f32,
     t: f32,
     life: f32,
+    /// 帶路的那種(金色)
+    lead: bool,
 }
 
 #[derive(Resource)]
@@ -72,6 +81,12 @@ pub struct Wind {
     /// 這一陣大的還剩幾秒、幾秒後再來一陣
     gust: f32,
     next: f32,
+    /// 正在帶路:往哪裡、還剩幾秒
+    lead: Option<([f32; 2], f32)>,
+    /// 上次看到地圖上選的旗子
+    flag: Option<[i32; 2]>,
+    /// 這次開遊戲叫過風帶路了(畫面上不用再教)
+    pub used: bool,
     bits: Vec<Bit>,
     lines: Vec<Line>,
     /// 還欠幾片沒放(一幀放不到一片時先記著)
@@ -82,7 +97,7 @@ pub struct Wind {
 
 impl Default for Wind {
     fn default() -> Self {
-        Wind { back: None, k: 0.0, dir: EAST, wave: 0.0, gust: 0.0, next: 4.0, bits: Vec::new(), lines: Vec::new(), owe: 0.0, rng: 0x2f6e_2b1d, mesh: Handle::default() }
+        Wind { back: None, k: 0.0, dir: EAST, wave: 0.0, gust: 0.0, next: 4.0, lead: None, flag: None, used: false, bits: Vec::new(), lines: Vec::new(), owe: 0.0, rng: 0x2f6e_2b1d, mesh: Handle::default() }
     }
 }
 
@@ -96,6 +111,11 @@ impl Wind {
     /// 給著色器的:往哪吹、多大、草浪走到哪
     pub fn uniform(&self) -> Vec4 {
         Vec4::new(self.dir.x, self.dir.y, self.k, self.wave)
+    }
+    /// 正在帶路往哪裡
+    #[cfg(test)]
+    pub fn leading(&self) -> Option<[f32; 2]> {
+        self.lead.map(|x| x.0)
     }
     /// 空中有幾片東西在飄
     #[cfg(test)]
@@ -141,12 +161,98 @@ pub fn setup(mut commands: Commands, meshes: Res<Assets<Mesh>>, mut mats: ResMut
     commands.insert_resource(Wind { mesh, gust, ..default() });
 }
 
+/// 風要帶你去哪
+#[derive(Debug, PartialEq)]
+pub struct Goal {
+    pub at: [f32; 2],
+    pub n: String,
+}
+
+/// 照順序挑:地圖上選的旗子、手上看過的藏寶圖、手上召喚石的祭壇、村長的主線(可以交了或還沒接就是村長)。
+/// chief:村長站的地方
+pub fn goal(atlas: &crate::atlas::Atlas, held: items::Slot, quests: &Quests, count: &dyn Fn(Id) -> u32, story: &crate::Story, tg: &crate::terrain::Gen, chief: Option<[f32; 2]>, me: [f32; 3]) -> Option<Goal> {
+    let mid = |[x, z]: [i32; 2]| [x as f32 + 0.5, z as f32 + 0.5];
+    if let Some(p) = atlas.to
+        && let Some(m) = atlas.marks.iter().find(|m| [m.x, m.z] == p)
+    {
+        return Some(Goal { at: mid(p), n: m.n.clone() });
+    }
+    if held.id == items::TREASURE_MAP
+        && let Some(p) = crate::treasure::spot(held.g, me)
+    {
+        return Some(Goal { at: mid(p), n: "寶藏".into() });
+    }
+    // 第 r 區的祭壇:蓋好的,或預定要蓋的;黃泉是地面上的鳥居
+    let altar = |r: usize| {
+        if r == arena::YOMI {
+            return Some(Goal { at: mid(tg.yomi()?.door()), n: "通往黃泉的鳥居".into() });
+        }
+        let at = story.arenas.iter().find(|a| a.r == r).map(|a| a.base()).map(|b| [b[0], b[2]]).or_else(|| story.plan.get(r).copied().flatten().map(mid))?;
+        Some(Goal { at, n: format!("{}的祭壇", items::BOSS_N[r]) })
+    };
+    if let Some(r) = (held.id as usize).checked_sub(items::BOSS0 as usize).filter(|&r| r < items::BOSS_N.len()) {
+        return altar(r);
+    }
+    let home = || Some(Goal { at: chief?, n: "村長".into() });
+    match quests.list.iter().find(|q| q.id.starts_with('m')) {
+        Some(q) if Quests::ready(q, count) => home(),
+        Some(q) => altar(q.id[1..].parse().ok()?),
+        None if (quests.ch as usize) < crate::village::MAIN => home(),
+        None => None,
+    }
+}
+
+/// 按 G(手把在地上按右搖桿),或在地圖上選了一支旗子:讓風往那裡吹
+pub fn call(
+    (keys, pads): (Res<ButtonInput<KeyCode>>, Query<&Gamepad>),
+    (mut wind, mut atlas, mut inv, mut sfx): (ResMut<Wind>, ResMut<crate::atlas::Atlas>, ResMut<crate::ui::Inv>, ResMut<crate::sfx::Sfx>),
+    (story, quests, terrain, health): (Res<crate::Story>, Res<Quests>, Res<crate::Terrain>, Res<crate::mobs::Health>),
+    folk: crate::people::Folk,
+    me: Single<&crate::Me>,
+) {
+    let w = &mut *wind;
+    let p = me.body.pos;
+    // 地圖上剛選了旗子(不要了的不算)
+    let picked = atlas.to != w.flag && atlas.to.is_some();
+    w.flag = atlas.to;
+    let key = !inv.open && (crate::bind::Act::Wind.hit(&keys) || (!me.body.flying && pads.iter().any(|g| g.just_pressed(GamepadButton::RightThumb))));
+    if !(key || picked) || health.dead {
+        return;
+    }
+    if story.boss_beaten == 0 {
+        inv.show_hint("現在沒有風。打倒一隻 Boss,風才會回來帶路", 2.4);
+        return;
+    }
+    if p[1] < 0.0 {
+        inv.show_hint("地底沒有風,回到地面上再試", 2.0);
+        return;
+    }
+    let chief = crate::people::spots(&story, &folk).first().map(|s| [s.x, s.z]);
+    let Some(g) = goal(&atlas, inv.held_slot(), &quests, &|id| inv.bag.count(id), &story, &terrain.0, chief, p) else {
+        inv.show_hint(format!("風不知道你要去哪:在大地圖({})上選一支旗子", crate::bind::Act::Map.name()), 2.4);
+        return;
+    };
+    w.used = true;
+    let (dx, dz) = (g.at[0] - p[0], g.at[1] - p[2]);
+    let d = dx.hypot(dz);
+    if d < NEAR {
+        inv.toast(format!("{}就在這裡", g.n));
+        // 旗子到了就不用再帶
+        (atlas.to, w.flag, w.lead) = (None, None, None);
+        return;
+    }
+    inv.toast(format!("風往{}吹:{},約 {} 格", arena::dir8(dx, dz), g.n, d.round() as i32));
+    w.lead = Some((g.at, LEAD));
+    sfx.play(Snd::Breeze);
+}
+
 /// 每一幀:你站的地區有沒有風、多大、往哪吹;一陣大的來的時候有聲音
 pub fn tick(
     time: Res<Time>,
     mut wind: ResMut<Wind>,
     (story, clock, terrain, world): (Res<crate::Story>, Res<crate::Clock>, Res<crate::Terrain>, Res<World>),
     mut sfx: ResMut<crate::sfx::Sfx>,
+    inv: Res<crate::ui::Inv>,
     me: Single<&crate::Me>,
 ) {
     let dt = time.delta_secs().min(0.1);
@@ -181,19 +287,32 @@ pub fn tick(
         }
     }
     // 大的一陣慢慢起來、慢慢停
-    let to = match (on, w.gust > 0.0) {
+    // 帶路的風:還沒有風的地區也吹得到(看著面板的時候不算時間)
+    if let Some((_, t)) = &mut w.lead {
+        *t -= if inv.open { 0.0 } else { dt };
+        if *t <= 0.0 || p[1] < 0.0 {
+            w.lead = None;
+        }
+    }
+    let to = match (on, w.gust > 0.0 || w.lead.is_some()) {
+        _ if w.lead.is_some() => 1.0,
         (false, _) => 0.0,
         (true, true) => 1.0,
         (true, false) => CALM,
     };
-    w.k += (to - w.k) * (dt / if to > w.k { 0.9 } else { 1.8 }).min(1.0);
+    w.k += (to - w.k) * (dt / if w.lead.is_some() { 0.3 } else if to > w.k { 0.9 } else { 1.8 }).min(1.0);
     if w.k < 0.003 && to == 0.0 {
         w.k = 0.0;
     }
     // 方向慢慢晃,不會一直一模一樣
     let a = (clock.cloud_t * 0.02).sin() * 0.35;
-    let to = Vec2::from_angle(a).rotate(EAST);
-    w.dir = (w.dir + (to - w.dir) * (dt * 0.8).min(1.0)).normalize_or(EAST);
+    let (to, fast) = match w.lead {
+        Some((at, _)) => (Vec2::new(at[0] - p[0], at[1] - p[2]).normalize_or(EAST), 4.0),
+        None => (Vec2::from_angle(a).rotate(EAST), 0.8),
+    };
+    // 剛好轉到正對面時會停在中間(平均是 0),先偏一點點
+    let from = if w.dir.dot(to) < -0.98 { w.dir.rotate(Vec2::from_angle(0.3)) } else { w.dir };
+    w.dir = (from + (to - from) * (dt * fast).min(1.0)).normalize_or(to);
     w.wave = (w.wave + dt * (0.5 + 2.4 * w.k)) % 1000.0;
 }
 
@@ -247,20 +366,23 @@ pub fn draw(
     });
 
     // ---- 風的線:一陣大的才有,偶爾捲一圈 ----
-    if w.k > 0.6 && w.lines.len() < LINES && w.f() < dt * 5.0 {
+    let lead = w.lead.is_some();
+    if w.k > 0.6 && w.lines.len() < LINES * (1 + lead as usize) && w.f() < dt * if lead { 14.0 } else { 5.0 } {
         let (a, b, c, d) = (w.f(), w.f(), w.f(), w.f());
-        let at = eye - dir * (4.0 + 8.0 * a) + side * ((b * 2.0 - 1.0) * 10.0) + Vec3::Y * (-1.0 + 4.5 * c);
+        // 帶路的從你身邊往前飛,看得出是哪一邊
+        let (back, wide) = if lead { (6.0 * a - 3.0, 5.0) } else { (4.0 + 8.0 * a, 10.0) };
+        let at = eye - dir * back + side * ((b * 2.0 - 1.0) * wide) + Vec3::Y * if lead { -0.6 + 3.4 * c } else { -1.0 + 4.5 * c };
         if open(at) {
-            w.lines.push(Line { pts: vec![at], p: at, ph: d * 6.28, t: 0.0, life: 1.6 + a });
+            w.lines.push(Line { pts: vec![at], p: at, ph: d * 6.28, t: 0.0, life: 1.6 + a, lead });
         }
     }
     w.lines.retain_mut(|l| {
         l.t += dt;
-        // 走到一半繞一個圈
-        let turn = ((l.t / l.life - 0.45) / 0.3).clamp(0.0, 1.0);
+        // 走到一半繞一個圈(帶路的不繞,一直往前,方向才清楚)
+        let turn = if l.lead { 0.0 } else { ((l.t / l.life - 0.45) / 0.3).clamp(0.0, 1.0) };
         let (s, c) = (turn * std::f32::consts::TAU).sin_cos();
         let curl = if turn > 0.0 && turn < 1.0 { (dir * (c - 1.0) + Vec3::Y * s) * 7.0 } else { Vec3::ZERO };
-        let v = dir * 11.0 + Vec3::Y * (l.t * 2.6 + l.ph).sin() * 1.3 + side * (l.t * 1.9 + l.ph).cos() * 1.0 + curl;
+        let v = dir * 11.0 + Vec3::Y * (l.t * 2.6 + l.ph).sin() * if l.lead { 0.8 } else { 1.3 } + side * (l.t * 1.9 + l.ph).cos() * 1.0 + curl;
         l.p += v * dt;
         let gone = l.t >= l.life || !free(l.p);
         if gone {
@@ -310,12 +432,13 @@ pub fn draw(
         let n = l.pts.len();
         for (k, s) in l.pts.windows(2).enumerate() {
             let along = (s[1] - s[0]).normalize_or_zero();
-            let wide = |p: Vec3| along.cross(p - eye).normalize_or_zero() * 0.018;
+            let wide = |p: Vec3| along.cross(p - eye).normalize_or_zero() * if l.lead { 0.026 } else { 0.018 };
             // 頭尾都淡淡的,貼在眼前的也淡掉(不然就是一大條)
-            let a = |j: usize, p: Vec3| (j as f32 / n as f32 * std::f32::consts::PI).sin() * 0.45 * light * ((p.distance(eye) - 2.5) / 3.0).clamp(0.0, 1.0);
+            let a = |j: usize, p: Vec3| (j as f32 / n as f32 * std::f32::consts::PI).sin() * 0.45 * light * ((p.distance(eye) - if l.lead { 1.0 } else { 2.5 }) / 3.0).clamp(0.0, 1.0);
             let i = pos.len() as u32;
             pos.extend([s[0] - wide(s[0]), s[0] + wide(s[0]), s[1] + wide(s[1]), s[1] - wide(s[1])].map(|p| p.to_array()));
-            let (a0, a1) = ([1.0, 1.0, 1.0, a(k, s[0])], [1.0, 1.0, 1.0, a(k + 1, s[1])]);
+            let ([r, g, b], more) = if l.lead { ([1.0, 0.56, 0.1], 2.1) } else { ([1.0; 3], 1.0) };
+            let (a0, a1) = ([r, g, b, (a(k, s[0]) * more).min(1.0)], [r, g, b, (a(k + 1, s[1]) * more).min(1.0)]);
             col.extend([a0, a0, a1, a1]);
             idx.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
         }

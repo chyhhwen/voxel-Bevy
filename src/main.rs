@@ -581,7 +581,7 @@ fn play() -> AppExit {
         .add_systems(Update, sites::tick.after(stream_chunks).before(simulate))
         .add_systems(Update, sites::zones.after(stream_chunks).before(movement).run_if(playing))
         .add_systems(Update, parade::tick.after(clock).before(movement).run_if(playing))
-        .add_systems(Update, wind::tick.after(stream_chunks).before(clock).run_if(playing))
+        .add_systems(Update, (wind::call, wind::tick).chain().after(stream_chunks).before(clock).run_if(playing))
         .add_systems(Update, festival::tick.after(clock).before(ui::draw).run_if(playing))
         .add_systems(Update, treasure::tick.after(interact).before(ui::draw).run_if(playing))
         .add_systems(Update, (shrine::tick, shrine::land).chain().after(stream_chunks).before(movement))

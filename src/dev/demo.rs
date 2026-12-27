@@ -548,6 +548,7 @@ pub(crate) fn screenshot_and_quit(
                 }
                 if want.split(',').any(|x| x == "map") {
                     atlas::open(&mut inv, &mut g, &me, &mut cursor);
+                    g.atlas.sel = Some(atlas::Pick::Flag(0));
                 }
             }
             // gift:第一次跟村長說話(身世和見面禮);craft:合成分頁
@@ -1245,6 +1246,14 @@ pub(crate) fn screenshot_and_quit(
     // VOXEL_WIND=31:哪幾道風回來了(一個位元一個地區)
     if let Some(b) = std::env::var("VOXEL_WIND").ok().and_then(|s| s.parse::<u8>().ok()) {
         g.story.boss_beaten = b & 31;
+    }
+    // lead:讓風往前面 120 格的旗子帶路
+    if want.split(',').any(|x| x == "lead") && t > demo_at && g.atlas.to.is_none() {
+        let f = tf.forward();
+        let (x, z) = ((me.body.pos[0] + f.x * 120.0) as i32, (me.body.pos[2] + f.z * 120.0) as i32);
+        g.atlas.marks = vec![marks::Mark { x, z, c: 0, n: "櫻花樹下的家".into() }];
+        g.atlas.to = Some([x, z]);
+        let _ = g.quests.accept("m0");
     }
     // VOXEL_WX=0..5:指定天氣(晴、雨、雪、雷雨、霧、火山灰),五個地區都一樣,直接換好不用等過渡
     if let Some(wx) = std::env::var("VOXEL_WX").ok().and_then(|s| s.parse::<u8>().ok())
