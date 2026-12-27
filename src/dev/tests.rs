@@ -1076,7 +1076,7 @@ fn mobs_and_allies_only_jump_at_real_walls_far_from_the_origin() {
                     d = (p[0] - me.pos[0]).hypot(p[2] - me.pos[2]);
                 }
                 if !wall {
-                    let fly = who.map_or(0.0, |k| mobs::ALLY_FLY[k]);
+                    let fly = who.map_or(0.0, |k| mobs::ally_body(k).2);
                     let most = 11.0 + if fly > 0.0 { fly + 0.15 } else { 0.001 };
                     assert!(top <= most, "{who:?}、每秒 {fps} 幀:在平地上跳到 {top}");
                 }
@@ -6190,6 +6190,7 @@ fn ecs_panel_click_does_not_reach_the_world() {
     w.init_resource::<crate::mobs::Mobs>();
     w.init_resource::<crate::gear::Worn>();
     w.init_resource::<crate::Wallet>();
+    w.init_resource::<crate::band::Band>();
     w.init_resource::<crate::prog::Prog>();
     w.init_resource::<crate::village::Quests>();
     w.init_resource::<crate::Tut>();
@@ -7777,6 +7778,7 @@ pub(crate) fn game_world() -> bevy::ecs::world::World {
     w.insert_resource(crate::mobs::Mobs::new(1));
     w.init_resource::<crate::gear::Worn>();
     w.init_resource::<crate::Wallet>();
+    w.init_resource::<crate::band::Band>();
     w.init_resource::<crate::Story>();
     w.insert_resource(crate::prog::Prog::new());
     w.init_resource::<crate::village::Quests>();
@@ -8970,4 +8972,131 @@ fn ecs_your_shadow_steps_out_of_the_mirror() {
             assert_eq!(ghosts > 0, job == 3, "式神使的影子叫幽靈");
         }
     }
+}
+
+/// 契約符:沒受傷的三張、剩一半的兩張、快倒的一張;不會把牠打死
+#[test]
+fn pact_needs_three_at_most() {
+    for k in mobs::normals() {
+        for lv in [0.7f32, 1.0, 1.5] {
+            let mx = (mobs::KINDS[k].hp as f32 * lv).round() as i32;
+            for hp in 1..=mx {
+                let (mut h, mut n, mut said) = (hp, 0, None);
+                loop {
+                    let (left_hp, left) = crate::band::stick(h, mx);
+                    n += 1;
+                    assert!(left_hp > 0, "{} {hp}/{mx}", mobs::KINDS[k].n);
+                    if let Some(s) = said {
+                        assert_eq!(left, s - 1, "說還要 {s} 張 {hp}/{mx}");
+                    }
+                    if left == 0 {
+                        break;
+                    }
+                    (h, said) = (left_hp, Some(left));
+                }
+                assert!(n <= 3 && (hp < mx || n == 3) && (hp * 3 > mx || n == 1), "{hp}/{mx} 用了 {n} 張");
+            }
+        }
+    }
+    use crate::band::Band;
+    use crate::parade::Parade::{No, Now, Tonight};
+    let b = Band::from_text("37 5");
+    assert_eq!((b.n(), b.lead, Band::from_text(&b.to_text())), (3, 5, b.clone()));
+    assert_eq!((b.out(0.5, No), b.out(0.6, Tonight), b.out(0.9, No), b.out(0.9, Now)), (vec![], vec![], vec![5], vec![5, 0, 2]));
+    // 壞掉的存檔:帶的那隻沒收服過就換一隻;一隻都沒有就沒人出來
+    assert_eq!(Band::from_text("6 9").lead, 1);
+    assert!(Band::from_text("x").out(0.9, Now).is_empty() && Band::from_text("4294967295 3").n() == 12);
+    assert!((0..crate::band::all()).all(|s| crate::band::slot(crate::band::kind(s)) == Some(s)));
+}
+
+/// 貼符收服一隻,天黑牠出來;百鬼夜行那晚全部排在後面走,幫你打怪;天亮就回去
+#[test]
+fn ecs_your_own_parade_follows_you() {
+    use crate::parade::Parade;
+    use crate::ui::Inv;
+    use bevy::prelude::*;
+    let mut w = game_world();
+    w.insert_resource(flat_world(6, 10));
+    let me = w.spawn(crate::Me { ready: true, ..someone(8.5, 11.0, 4.5) }).id();
+    let dir = temp_saves("band");
+    w.resource_mut::<crate::Saves>().dir = dir;
+    w.resource_mut::<Inv>().bag.s[0] = crate::items::Slot::new(crate::items::PACT, 5);
+    // 面前一隻赤鬼、背後一隻 Boss
+    let near = w.register_system(|mut g: crate::Game| {
+        g.herd().add(0, [8.5, 11.0, 6.5]);
+        g.herd().add(9, [8.5, 11.0, 2.5]);
+    });
+    w.run_system(near).unwrap();
+    let stick = w.register_system(|In(z): In<f32>, mut g: crate::Game, mut inv: ResMut<Inv>, me: Single<&crate::Me>| crate::band::pact(&mut g, &mut inv, me.body.pos, [0.0, 0.0, z]));
+    let left = |w: &World| w.resource::<Inv>().bag.count(crate::items::PACT);
+    assert!(w.run_system_with(stick, -1.0).unwrap());
+    assert_eq!((left(&w), w.resource::<crate::band::Band>().got), (5, 0), "Boss 不收,符還在");
+    for n in [4, 3, 2] {
+        assert_eq!(w.resource::<crate::band::Band>().got, 0);
+        assert!(w.run_system_with(stick, 1.0).unwrap());
+        assert_eq!(left(&w), n);
+    }
+    assert_eq!(w.resource::<crate::band::Band>().got, 1);
+    assert!(!w.run_system_with(stick, 1.0).unwrap(), "牠不在那裡了");
+    // 一種一隻
+    w.run_system(near).unwrap();
+    w.run_system_with(stick, 1.0).unwrap();
+    assert_eq!((left(&w), w.resource::<crate::band::Band>().got), (2, 1));
+    w.resource_mut::<Mobs>().clear();
+    let out = w.register_system(|g: crate::Game| {
+        let mut v: Vec<(usize, usize, [f32; 3])> = g.mobs.all_allies(&g.ally_q).map(|a| (a.row, a.k - mobs::ALLY_KINDS.len(), [a.x, a.y, a.z])).collect();
+        v.sort_by_key(|a| a.0);
+        v
+    });
+    let tick = w.register_system(crate::band::tick);
+    let night = |w: &mut World, tod: f32, p: Parade, n: usize| {
+        (w.resource_mut::<crate::Clock>().tod, w.resource_mut::<crate::Clock>().parade) = (tod, p);
+        for _ in 0..n {
+            w.resource_mut::<Time>().advance_by(std::time::Duration::from_millis(400));
+            w.run_system(tick).unwrap();
+        }
+    };
+    night(&mut w, 0.5, Parade::No, 3);
+    assert!(w.run_system(out).unwrap().is_empty(), "白天不出來");
+    night(&mut w, 0.9, Parade::No, 3);
+    assert_eq!(w.run_system(out).unwrap().iter().map(|a| a.1).collect::<Vec<_>>(), [0]);
+    // 12 種都有,帶第 5 格的
+    *w.resource_mut::<crate::band::Band>() = crate::band::Band::from_text("4095 5");
+    night(&mut w, 0.9, Parade::No, 3);
+    assert_eq!(w.run_system(out).unwrap().iter().map(|a| a.1).collect::<Vec<_>>(), [5], "換一隻");
+    night(&mut w, 0.9, Parade::Now, 14);
+    let all = w.run_system(out).unwrap();
+    assert_eq!(all.iter().map(|a| a.0).collect::<Vec<_>>(), (0..12).collect::<Vec<_>>());
+    assert_eq!((all[0].1, all[1].1, all[9].1, all[11].1), (5, 0, 14, 16));
+    // 往前走 24 格:排成一列跟在後面
+    let walk = w.register_system(|In(z): In<f32>, mut g: crate::Game, mut me: Single<&mut crate::Me>| {
+        me.body.pos[2] = z;
+        let fw = flat_world(6, 10);
+        let e = env(&fw, true, false, &dark);
+        let mut hp = Health::default();
+        let mut out = Out::default();
+        g.herd().tick(&e, &mut me.body, &mut hp, 1.0 / 30.0, &mut out);
+        out.killed.len()
+    });
+    for i in 0..180 {
+        w.run_system_with(walk, 4.5 + i as f32 * 4.0 / 30.0).unwrap();
+    }
+    let z = w.get::<crate::Me>(me).unwrap().body.pos[2];
+    let line = w.run_system(out).unwrap();
+    for (row, _, p) in &line {
+        let want = z - 1.8 - *row as f32 * crate::band::GAP;
+        assert!((p[2] - want).abs() < 2.4 && (p[0] - 8.5).abs() < 0.8, "第 {row} 個在 {p:?},應該在 z {want}");
+    }
+    assert!(line.windows(2).all(|v| (0.6..2.2).contains(&(v[0].2[2] - v[1].2[2]))), "一個跟一個 {line:?}");
+    // 前面來了一隻火車:大家一起上
+    let foe = w.register_system(|mut g: crate::Game, me: Single<&crate::Me>| {
+        let p = me.body.pos;
+        g.herd().add(7, [p[0], p[1], p[2] + 3.0]);
+    });
+    w.run_system(foe).unwrap();
+    let won = (0..240).any(|_| w.run_system_with(walk, z).unwrap() > 0);
+    assert!(won, "8 秒內打倒");
+    // 天亮
+    night(&mut w, 0.3, Parade::No, 1);
+    assert!(w.run_system(out).unwrap().is_empty());
 }

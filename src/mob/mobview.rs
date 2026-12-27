@@ -966,7 +966,7 @@ impl Body {
     }
     pub fn of_ally(a: &mobs::Ally) -> Body {
         Body {
-            look: KINDS.len() + a.k,
+            look: ally_look(a.k),
             p: Vec3::new(a.x, a.y, a.z),
             yaw: a.yaw,
             moving: a.moving,
@@ -1007,6 +1007,11 @@ impl Body {
             seed: 0.0,
         }
     }
+}
+
+/// 幫你的第 k 種(mobs::ally_kind)用哪個模型:收服的妖怪長得跟原本一樣
+fn ally_look(k: usize) -> usize {
+    k.checked_sub(ALLY_KINDS.len()).unwrap_or(KINDS.len() + k)
 }
 
 fn kind_of(look: usize) -> &'static Kind {
@@ -1367,7 +1372,7 @@ pub fn sync(
     }
     st.gone_allies.clear();
     for a in st.born_allies.drain(..) {
-        let look = KINDS.len() + a.k;
+        let look = ally_look(a.k);
         let mut e = commands.spawn((Transform::from_xyz(a.x, a.y, a.z), Visibility::Visible, a));
         let look = add_model(&mut e, &ml, look, &mut mats);
         e.insert(MobView { look, bar: None });
@@ -1481,7 +1486,9 @@ pub fn place(
             (_, _, Some(p)) => Body::of_pet(p),
             _ => continue,
         };
-        *tf = pose(&mut v.look, e, &b, t, time.delta_secs(), torch(b.p + Vec3::Y), &mut mats, &children, &mut parts, &mut mesh_q);
+        // 收服的妖怪頭上有火,晚上也看得清楚
+        let lit = torch(b.p + Vec3::Y).max(if a.is_some_and(|a| a.k >= ALLY_KINDS.len()) { 0.55 } else { 0.0 });
+        *tf = pose(&mut v.look, e, &b, t, time.delta_secs(), lit, &mut mats, &children, &mut parts, &mut mesh_q);
         let Some(m) = m else { continue };
         let full = (m.hp < m.mx).then(|| (m.hp.max(0) as f32 / m.mx as f32).clamp(0.0, 1.0));
         match (full, v.bar) {

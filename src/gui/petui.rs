@@ -4,9 +4,11 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use crate::atlas::Atlas;
+use crate::band::{self, Band};
 use crate::farm::season_text;
 use crate::items;
 use crate::jobs::Page;
+use crate::mobs::KINDS;
 use crate::pets::{self, PET_ICON0, PET_MAX, PETS};
 use crate::ui::{Hit, Icons, Inv, UiFont, icon};
 use crate::theme;
@@ -16,6 +18,8 @@ use crate::Me;
 const PINK: Color = Color::srgb(1.0, 0.48, 0.58);
 /// 怪物的名牌:一般怪物白色、Boss 金色
 const MOB_TAG: Color = Color::srgb(1.0, 0.94, 0.9);
+/// 收服的妖怪:亮綠色
+const ALLY_TAG: Color = Color::srgb(0.66, 1.0, 0.62);
 const BOSS_TAG: Color = Color::srgb(1.0, 0.8, 0.28);
 /// 名牌幾格內看得到(最後 2 格慢慢淡掉):寵物 9、怪物 16(跟牠發現你一樣遠)、Boss 32
 const PET_TAG_R: f32 = 9.0;
@@ -38,6 +42,8 @@ pub enum PetHit {
     Free(u32),
     CallAll,
     Rename(u32),
+    /// 平常晚上帶這一隻妖怪(第幾格)
+    Lead(usize),
 }
 
 /// 正在孵的蛋(寵物頁的「孵蛋中」)
@@ -56,7 +62,7 @@ fn btn(p: &mut ChildSpawnerCommands, font: &UiFont, label: &str, h: PetHit, on: 
     theme::button(p, font, label, Hit::Pet(h), on);
 }
 
-pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, pets: &pets::PetsMut, day: u32, eggs: &[EggRow], icons: &Icons, font: &UiFont) {
+pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, pets: &pets::PetsMut, band: &Band, day: u32, eggs: &[EggRow], icons: &Icons, font: &UiFont) {
     let all = pets.view();
     let mine: Vec<&pets::Pet> = all.mine().copied().collect();
     p.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
@@ -102,6 +108,7 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, pets: &pets::PetsMut, day:
         // 右邊:圖鑑
         row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(4), width: px(400), height: px(530), overflow: Overflow::scroll_y(), ..default() })
             .with_children(|r| {
+                yokai(r, band, icons, font);
                 text(r, font, format!("圖鑑 {}/{}", pets.seen_n(), PETS.len()), 17.0, theme::INK);
                 for (k, d) in PETS.iter().enumerate() {
                     let seen = pets.seen >> k & 1 != 0;
@@ -134,6 +141,32 @@ pub fn panel(p: &mut ChildSpawnerCommands, inv: &Inv, pets: &pets::PetsMut, day:
                     });
                 }
             });
+    });
+}
+
+/// 收服的妖怪:12 格,點一下換平常晚上帶哪一隻(金框)
+fn yokai(p: &mut ChildSpawnerCommands, band: &Band, icons: &Icons, font: &UiFont) {
+    text(p, font, format!("我的百鬼 {}/{}", band.n(), band::all()), 17.0, theme::INK);
+    let how = match band.got {
+        0 => "拿契約符貼在妖怪身上就能收服。符用破傘紙和暗核做".to_string(),
+        _ => format!("天黑後跟著你:{}。百鬼夜行那晚全部都來", KINDS[band::kind(band.lead)].n),
+    };
+    text(p, font, how, 14.0, theme::DIM);
+    p.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: px(6), row_gap: px(6), flex_shrink: 0.0, margin: UiRect::bottom(px(8)), ..default() }).with_children(|r| {
+        for s in 0..band::all() {
+            let on = band.has(s) && band.lead == s;
+            let mut c = r.spawn((
+                Node { width: px(56), height: px(56), justify_content: JustifyContent::Center, align_items: AlignItems::Center, border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(5)), ..default() },
+                BackgroundColor(if band.has(s) { Color::srgba(1.0, 0.7, 0.36, 0.14) } else { theme::BTN_OFF }),
+                BorderColor::all(if on { theme::GOLD } else { Color::NONE }),
+            ));
+            if band.has(s) {
+                c.insert(Hit::Pet(PetHit::Lead(s)));
+                c.with_children(|q| _ = q.spawn((icon(icons, items::mob_charm(band::kind(s))), Node { width: px(44), height: px(44), ..default() })));
+            } else {
+                c.with_children(|q| text(q, font, "?", 18.0, theme::DIM));
+            }
+        }
     });
 }
 
@@ -196,12 +229,14 @@ fn pet_row(p: &mut ChildSpawnerCommands, inv: &Inv, q: &pets::Pet, day: u32, ico
 }
 
 /// 按下寵物頁上的東西
-pub fn press(h: PetHit, inv: &mut Inv, pets: &mut pets::Pen, atlas: &mut Atlas, window: &mut Window) {
+pub fn press(h: PetHit, inv: &mut Inv, pets: &mut pets::Pen, band: &mut Band, atlas: &mut Atlas, window: &mut Window) {
     inv.dirty = true;
     if !matches!(h, PetHit::Rename(_)) {
         finish_rename(inv, pets, atlas, window, true);
     }
     match h {
+        PetHit::Lead(s) if band.has(s) => band.lead = s,
+        PetHit::Lead(_) => {}
         PetHit::Mode(id) => {
             pets.toggle_mode(id);
             pets.ask(id, "mode", "");
@@ -316,7 +351,7 @@ pub struct NameTag(usize);
 pub fn name_tags(
     mut commands: Commands,
     world: Res<crate::world::World>, pets: crate::pets::PetsRef,
-    mob_q: Query<&crate::mobs::Mob>,
+    mob_q: Query<&crate::mobs::Mob>, ally_q: Query<&crate::mobs::Ally>,
     cam: Single<(&Camera, &GlobalTransform), With<Me>>,
     font: Res<UiFont>,
     mut tags: Query<(&NameTag, &mut Node, &mut Text, &mut TextColor, &mut TextShadow, &mut Visibility)>,
@@ -335,6 +370,12 @@ pub fn name_tags(
         let top = Vec3::new(m.x, m.y + (kd.h() + 0.18) * kd.sy + 0.3, m.z);
         let (r, c) = if kd.boss.is_some() { (BOSS_TAG_R, BOSS_TAG) } else { (MOB_TAG_R, MOB_TAG) };
         want.push((m.name(), top, r, c));
+    }
+    // 收服的妖怪(連線時別人的也標):跟野生的分得出來
+    for a in ally_q.iter().filter(|a| a.k >= crate::mobs::ALLY_KINDS.len()) {
+        let kd = crate::mobs::ally_kind(a.k);
+        let s = if a.ghost.is_none() { format!("你的{}", kd.n) } else { kd.n.to_string() };
+        want.push((s, Vec3::new(a.x, a.y + kd.h() * kd.sy + 0.4, a.z), MOB_TAG_R, ALLY_TAG));
     }
     for (s, top, r, c) in want {
         let d = top.distance(eye);

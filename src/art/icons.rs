@@ -1055,6 +1055,24 @@ pub fn make(tex: &[u8]) -> HashMap<Id, Icon> {
             }),
         );
     }
+    // 契約符:上下紅邊的長符紙,一隻閉著的鬼眼、三道墨、紅色的印
+    m.insert(
+        items::PACT,
+        sprite(|s| {
+            let (paper, red, ink) = ([246.0, 238.0, 212.0], [196.0, 52.0, 44.0], [44.0, 36.0, 40.0]);
+            for y in 1..15 {
+                for x in 4..12 {
+                    s.set(x as f32, y as f32, if y < 3 || y == 14 { red } else { paper });
+                }
+            }
+            for (x, y) in [(6, 5), (7, 4), (8, 4), (9, 5), (6, 6), (7, 7), (8, 7), (9, 6), (7, 9), (8, 9), (6, 10), (9, 10)] {
+                s.set(x as f32, y as f32, ink);
+            }
+            for (x, y) in [(7, 5), (8, 5), (7, 6), (8, 6), (7, 11), (8, 11), (7, 12), (8, 12)] {
+                s.set(x as f32, y as f32, red);
+            }
+        }),
+    );
     // 藏寶圖:邊緣破破的舊紙,虛線走到紅色的叉叉
     m.insert(
         items::TREASURE_MAP,

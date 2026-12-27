@@ -67,6 +67,8 @@ pub struct Ctx {
     pub crops_all: u32,
     pub tamed_kinds: u32,
     pub pets_all: u32,
+    /// 收服了幾種妖怪
+    pub band: u32,
     pub lv: u32,
     pub lv_max: u32,
     pub facs: u32,
@@ -99,7 +101,7 @@ macro_rules! ach {
     };
 }
 
-pub const ACH: [Ach; 36] = [
+pub const ACH: [Ach; 38] = [
     ach!("out", "踏出草原", "走進草原以外的地區", |p, _| bits(p.reg & 30), |_| 1, 0),
     ach!("reg5", "五區走透透", "五個地區都去過", |p, _| bits(p.reg), |_| 5, 0),
     ach!("dun1", "地城探險", "走到一座地城最深處的寶箱房", |p, _| bits(p.dun), |_| 1, 0),
@@ -125,6 +127,8 @@ pub const ACH: [Ach; 36] = [
     ach!("t1", "好朋友", "馴服一隻動物", |p, c| p.tame.max(c.tamed_kinds), |_| 1, 3),
     ach!("t5", "小小牧場", "圖鑑裡馴服過 5 種", |_, c| c.tamed_kinds, |_| 5, 3),
     ach!("t13", "動物大師", "13 種動物都馴服過", |_, c| c.tamed_kinds, |c| c.pets_all, 3),
+    ach!("y1", "結緣", "收服一隻妖怪", |_, c| c.band, |_| 1, 3),
+    ach!("y12", "百鬼之主", "12 種妖怪都收服", |_, c| c.band, |_| crate::band::all() as u32, 3),
     ach!("lv5", "初出茅廬", "升到 Lv 5", |_, c| c.lv, |_| 5, 4),
     ach!("lv15", "獨當一面", "升到 Lv 15", |_, c| c.lv, |_| 15, 4),
     ach!("lv30", "傳奇冒險者", "升到 Lv 30", |_, c| c.lv, |c| c.lv_max, 4),

@@ -44,7 +44,7 @@ pub(crate) fn screenshot_and_quit(
     mut posed: Local<bool>,
     (mut shots, mut last_shot): (Local<u32>, Local<f32>),
     mut crowd: Local<Option<(Vec3, Vec3, Vec3, f32)>>,
-    (mut vt, mut fishing): (ResMut<Time<Virtual>>, ResMut<fish::Fishing>),
+    (mut vt, mut fishing, mut spot): (ResMut<Time<Virtual>>, ResMut<fish::Fishing>, Local<Option<[f32; 3]>>),
 ) {
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
     let (mut me, tf) = me.into_inner();
@@ -370,6 +370,10 @@ pub(crate) fn screenshot_and_quit(
                     }
                     pen.list[i].aff = (s as i32 * 9) % 100;
                 }
+            }
+            // band:收服了哪幾種(VOXEL_BAND="位元 帶第幾格",預設 12 種都有),半夜就會出來;petpage 也看得到
+            if want.split(',').any(|x| x == "band") {
+                *g.band = band::Band::from_text(&std::env::var("VOXEL_BAND").unwrap_or("4095 5".into()));
             }
             if want.split(',').any(|x| x == "petpage") {
                 g.pets.seen |= 0x0fff;
@@ -1269,6 +1273,54 @@ pub(crate) fn screenshot_and_quit(
             if let Err(e) = shadow::call(&mut g, p, a, job) {
                 println!("影子:{e}");
             }
+        }
+    }
+    // band:繞著圈走,妖怪排在後面,看著圓心;圈子先鋪平。VOXEL_FOE=1 再放幾隻野生的
+    if want.split(',').any(|x| x == "band") && t > 1.0 && t < at {
+        let c = *spot.get_or_insert(me.body.pos);
+        let q = c.map(|v| v.floor() as i32);
+        // 地都讀進來了才鋪(石板鋪過就不再鋪)
+        if [-12, 12].iter().all(|&x| [-12, 12].iter().all(|&z| g.world.loaded(q[0] + x, q[2] + z))) && g.world.get(q[0], q[1] - 1, q[2]) != block::PAVING {
+            for (x, z) in (-12..=12).flat_map(|x| (-12..=12).map(move |z| (x, z))) {
+                for y in q[1] - 1..q[1] + 14 {
+                    g.world.set(q[0] + x, y, q[2] + z, if y >= q[1] { block::AIR } else { block::PAVING });
+                }
+            }
+        }
+        g.health.hp = g.max_hp();
+        let a = (t - 1.0) * 0.5;
+        // 拍照前半秒浮高一點往下看
+        let up = ((t - at + 0.6) * 4.0).clamp(0.0, 1.6);
+        me.body.flying = up > 0.0;
+        me.body.pos = [c[0] + a.sin() * 8.5, c[1] + up, c[2] + a.cos() * 8.5];
+        (me.yaw, me.pitch) = (a, -0.08 - up * 0.1);
+        if std::env::var_os("VOXEL_FOE").is_some() && t > at - 1.2 && g.mobs.born.iter().chain(g.mob_q.iter()).count() == 0 {
+            for (k, x) in [(0, -1.5), (4, 0.0), (7, 1.5)] {
+                g.herd().add(k, [c[0] + x, c[1], c[2]]);
+            }
+        }
+    }
+    // pact:面前一隻天狗(客人的由房主那邊放),拿著契約符站到牠面前;配 VOXEL_USE_AT 貼上去
+    if want.split(',').any(|x| x == "pact") && t > demo_at {
+        if inv.held() != items::PACT {
+            let sel = inv.sel;
+            inv.bag.s[sel] = Slot::new(items::PACT, 5);
+        }
+        g.health.hp = g.max_hp();
+        let p = me.body.pos;
+        let near = g.mobs.all(&g.mob_q).filter(|m| m.k == 5).map(|m| [m.x, m.y, m.z]).next();
+        match near {
+            Some(m) => {
+                me.body.pos = [m[0], m[1], m[2] + 2.2];
+                (me.yaw, me.pitch) = (0.0, 0.0);
+            }
+            None if !g.net.guest() && spot.is_none() => {
+                *spot = Some(p);
+                let mut herd = g.herd();
+                let i = herd.add(5, [p[0], p[1], p[2] - 3.0]);
+                herd.list[i].called = true; // 村子裡、白天也不會不見
+            }
+            None => {}
         }
     }
     // lead:讓風往前面 120 格的旗子帶路

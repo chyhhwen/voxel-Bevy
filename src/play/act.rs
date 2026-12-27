@@ -123,6 +123,10 @@ pub(crate) fn interact(
         fishing.pull = once;
         return;
     }
+    // 契約符:面前有妖怪就貼上去,旁邊的箱子、村民先不管
+    if held == items::PACT && once && band::pact(&mut g, &mut inv, me.body.pos, look) {
+        return;
+    }
     let o = physics::target(&g.world, eye, look, held == items::BUCKET);
     let b = o.as_ref().map_or(block::AIR, |o| g.world.get(o.block[0], o.block[1], o.block[2]));
     // 動物:餵、馴服、摸摸(比準心的方塊近才算)
@@ -308,6 +312,12 @@ pub(crate) fn interact(
                 }
                 _ => inv.show_hint(why, 1.8),
             }
+        }
+        return;
+    }
+    if held == items::PACT {
+        if once {
+            inv.show_hint("走到妖怪面前再貼", 1.5);
         }
         return;
     }

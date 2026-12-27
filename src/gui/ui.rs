@@ -1006,7 +1006,7 @@ fn draw_panel(
             };
             theme::title(p, font, title);
             if inv.chest.is_none() && inv.page == Page::Pets {
-                crate::petui::panel(p, inv, &g.pets, g.clock.day, eggs, icons, font);
+                crate::petui::panel(p, inv, &g.pets, &g.band, g.clock.day, eggs, icons, font);
                 return;
             }
             if inv.chest.is_none() {
@@ -1660,7 +1660,7 @@ pub fn panel_mouse(
         }
         Some(Hit::Job(h)) => jobs::press(h, &mut inv, &mut g, &me, &mut cursor),
         Some(Hit::Farm(h)) => crate::farmui::press(h, &mut inv),
-        Some(Hit::Pet(h)) => crate::petui::press(h, &mut inv, &mut g.pets.pen(), &mut g.atlas, &mut window),
+        Some(Hit::Pet(h)) => crate::petui::press(h, &mut inv, &mut g.pets.pen(), &mut g.band, &mut g.atlas, &mut window),
         Some(Hit::Map(h)) => crate::atlas::press(h, &mut inv, &mut g, &me, &mut window),
         Some(Hit::Shop(h)) => {
             let season = g.season();

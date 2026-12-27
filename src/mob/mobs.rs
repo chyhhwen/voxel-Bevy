@@ -959,16 +959,23 @@ pub static ALLY_KINDS: [Kind; 3] = [
           [0.06, 0.14, -0.52, 0.12, 0.32, -0.44, 0.0, 1.0]]),
 ];
 /// 身體半徑、高、飛多高(0 = 走路)
-pub const ALLY_R: [f32; 3] = [0.2, 0.15, 0.2];
-pub const ALLY_H: [f32; 3] = [0.85, 0.75, 0.8];
-pub const ALLY_FLY: [f32; 3] = [0.0, 0.0, 1.9];
+const ALLY_BODY: [(f32, f32, f32); 3] = [(0.2, 0.85, 0.0), (0.15, 0.75, 0.0), (0.2, 0.8, 1.9)];
+
+/// 幫你的有哪幾種:召喚的動物,後面接著 KINDS(收服的妖怪,band.rs)
+pub fn ally_kind(k: usize) -> &'static Kind {
+    ALLY_KINDS.get(k).unwrap_or_else(|| &KINDS[(k - ALLY_KINDS.len()).min(KINDS.len() - 1)])
+}
+/// 牠的半徑、高、飛多高
+pub fn ally_body(k: usize) -> (f32, f32, f32) {
+    ALLY_BODY.get(k).copied().unwrap_or((0.3, 1.6, 0.0))
+}
 
 #[derive(Clone, Debug, bevy::prelude::Component)]
 pub struct Ally {
     pub id: u32,
     /// 哪一招叫出來的(同一招再叫,舊的就走了)
     pub sk: usize,
-    /// ALLY_KINDS 的第幾種
+    /// 第幾種(ally_kind)
     pub k: usize,
     pub x: f32,
     pub y: f32,
@@ -986,13 +993,20 @@ pub struct Ally {
     dm: f32,
     fm: f32,
     el: bool,
-    row: usize,
+    /// 第幾個跟著(排隊的位置)
+    pub row: usize,
     go: bool,
     gr: bool,
     pub ws: f32,
     pub moving: bool,
     /// 連線:別人叫出來的(主人的連線編號, 主人那邊的編號),只照傳來的位置畫,不打怪、不跟著你
     pub ghost: Option<(u32, u32)>,
+}
+
+impl Ally {
+    fn new(id: u32, sk: usize, k: usize, p: [f32; 3], life: f32) -> Ally {
+        Ally { id, sk, k, x: p[0], y: p[1], z: p[2], vy: 0.0, yaw: 0.0, life, cd: 0.0, at: 0.0, think: 0.0, foe: None, dm: 1.0, fm: 1.0, el: false, row: 0, go: false, gr: false, ws: 0.0, moving: false, ghost: None }
+    }
 }
 
 #[derive(Default)]
@@ -1010,6 +1024,9 @@ pub struct Mobs {
     pub born_allies: Vec<Ally>,
     pub gone_allies: Vec<u32>,
     pub wipe_allies: bool,
+    /// 你走過的地方,半格一個,新的在前面(你的百鬼夜行排在上面走)
+    trail: std::collections::VecDeque<[f32; 3]>,
+    fire: f32,
     /// 連線時當客人:怪物是房主的(位置房主傳來),這裡不動牠們、不生新的,打到了記在 hits 給房主算
     pub remote: bool,
     pub hits: Vec<(u32, i32)>,
@@ -1110,9 +1127,30 @@ fn knock_slow(m: &mut Mob, h: f32) {
     }
 }
 
+/// 記下你走過的地方:走了半格才記一個;傳送、摔很遠就重來
+fn leave_trail(t: &mut std::collections::VecDeque<[f32; 3]>, p: [f32; 3]) {
+    let d = t.front().map_or(f32::INFINITY, |q| (q[0] - p[0]).hypot(q[2] - p[2]).max((q[1] - p[1]).abs()));
+    if d > 6.0 {
+        t.clear();
+    }
+    if d >= 0.5 {
+        t.push_front(p);
+        t.truncate(64);
+    }
+}
+
+/// 隊伍裡第 row 個站的地方:你走過的路上;路還不夠長的,圍在你旁邊
+fn queue_at(t: &std::collections::VecDeque<[f32; 3]>, p: [f32; 3], row: usize) -> [f32; 3] {
+    let back = 1.8 + row as f32 * crate::band::GAP;
+    t.get((back / 0.5) as usize).copied().unwrap_or_else(|| {
+        let (a, r) = (row as f32 * 2.4, 2.0 + row as f32 * 0.25);
+        [p[0] + a.sin() * r, p[1], p[2] + a.cos() * r]
+    })
+}
+
 /// 召喚的動物走一小步:轉向、撞牆就跳(會飛的往上),會飛的保持在地上 fly 格高
 fn ally_move(w: &World, a: &mut Ally, dx: f32, dz: f32, h: f32) {
-    let (r, ht, fly) = (ALLY_R[a.k], ALLY_H[a.k], ALLY_FLY[a.k]);
+    let (r, ht, fly) = ally_body(a.k);
     let (px, pz) = (a.x, a.z);
     if dx != 0.0 || dz != 0.0 {
         let want = dx.atan2(dz);
@@ -1666,64 +1704,30 @@ impl<'a> Herd<'a> {
         for j in 0..n {
             self.st.seq += 1;
             let (ang, r) = (j as f32 * 2.1, if j > 0 { 0.7 } else { 0.0 });
-            self.allies.push(Held::New(Ally {
-                id: self.st.seq,
-                sk,
-                k: kind,
-                x: p[0] + ang.cos() * r,
-                y: p[1],
-                z: p[2] + ang.sin() * r,
-                vy: 0.0,
-                yaw: 0.0,
-                life,
-                cd: 0.0,
-                at: 0.0,
-                think: 0.0,
-                foe: None,
-                dm,
-                fm,
-                el,
-                row: self.allies.iter().filter(|a| a.ghost.is_none()).count(),
-                go: false,
-                gr: false,
-                ws: 0.0,
-                moving: false,
-                ghost: None,
-            }));
+            let row = self.allies.iter().filter(|a| a.ghost.is_none() && a.sk != crate::band::SK).count();
+            let at = [p[0] + ang.cos() * r, p[1], p[2] + ang.sin() * r];
+            self.allies.push(Held::New(Ally { dm, fm, el, row, ..Ally::new(self.st.seq, sk, kind, at, life) }));
         }
+    }
+
+    /// 收服的妖怪走出來,排在第 row 個。回傳站在哪
+    pub fn join(&mut self, k: usize, row: usize, me: [f32; 3]) -> [f32; 3] {
+        self.st.seq += 1;
+        let at = queue_at(&self.st.trail, me, row);
+        self.allies.push(Held::New(Ally { row, ..Ally::new(self.st.seq, crate::band::SK, k, at, f32::INFINITY) }));
+        at
     }
 
     /// 連線:放一隻別人叫出來的(key = 主人的連線編號、主人那邊的編號),之後照傳來的位置畫
     pub fn ghost_ally(&mut self, key: (u32, u32), k: usize, p: [f32; 3], yaw: f32) {
         self.st.seq += 1;
-        self.allies.push(Held::New(Ally {
-            id: self.st.seq,
-            sk: usize::MAX,
-            k: k.min(ALLY_KINDS.len() - 1),
-            x: p[0],
-            y: p[1],
-            z: p[2],
-            vy: 0.0,
-            yaw,
-            life: f32::INFINITY,
-            cd: 0.0,
-            at: 0.0,
-            think: 0.0,
-            foe: None,
-            dm: 1.0,
-            fm: 1.0,
-            el: false,
-            row: 0,
-            go: false,
-            gr: false,
-            ws: 0.0,
-            moving: false,
-            ghost: Some(key),
-        }));
+        self.allies.push(Held::New(Ally { yaw, ghost: Some(key), ..Ally::new(self.st.seq, usize::MAX, k, p, f32::INFINITY) }));
     }
 
     /// 召喚的動物:時間到就走;找附近的怪咬(小龍吐火球),沒有就跟著你
     fn tick_allies(&mut self, w: &World, me: &Player, h: f32, out: &mut Out) {
+        leave_trail(&mut self.st.trail, me.pos);
+        self.st.fire = (self.st.fire + h * 3.7).fract();
         let mut i = self.allies.len();
         while i > 0 {
             i -= 1;
@@ -1742,12 +1746,19 @@ impl<'a> Herd<'a> {
             a.cd -= h;
             a.at = (a.at - h).max(0.0);
             a.think -= h;
-            let kd = &ALLY_KINDS[a.k];
-            let (r, fly) = (ALLY_R[a.k], ALLY_FLY[a.k]);
+            let kd = ally_kind(a.k);
+            let (r, _, fly) = ally_body(a.k);
             let p = me.pos;
-            let gd = (p[0] - a.x).hypot(p[2] - a.z);
-            if gd > 20.0 || (p[1] - a.y).abs() > if fly > 0.0 { 18.0 } else { 10.0 } {
-                (a.x, a.y, a.z, a.vy) = (p[0] + 0.6, p[1] + fly * 0.5, p[2] + 0.6, 0.0);
+            // 收服的妖怪排成一列,走你走過的地方;召喚的動物待在你身邊
+            let band = a.sk == crate::band::SK;
+            let g = if band { queue_at(&self.st.trail, p, a.row) } else { p };
+            let gd = (g[0] - a.x).hypot(g[2] - a.z);
+            if gd > 20.0 || (g[1] - a.y).abs() > if fly > 0.0 { 18.0 } else { 10.0 } {
+                let o = if band { 0.0 } else { 0.6 };
+                (a.x, a.y, a.z, a.vy) = (g[0] + o, g[1] + fly * 0.5, g[2] + o, 0.0);
+            }
+            if band && (a.ws * 7.0 + self.st.fire).fract() < h * 0.8 {
+                out.puffs.push(Puff::new([a.x, a.y + kd.h() * kd.sy + 0.2, a.z], crate::band::FIRE, 1, 0.3, 0.5));
             }
             if a.think <= 0.0 {
                 a.think = 0.25;
@@ -1771,12 +1782,14 @@ impl<'a> Herd<'a> {
                 let mk = m.kind();
                 let (dx, dz) = (m.x - a.x, m.z - a.z);
                 let md = dx.hypot(dz).max(1e-6);
-                if fly > 0.0 && a.cd <= 0.0 && md > 1.2 && md < 8.0 {
-                    let from = [a.x, a.y + 0.6, a.z];
+                // 小龍吐火球;稻草弓手射箭
+                let far = if fly > 0.0 { 1.2 } else if kd.shoot > 0 && kd.reg != YOMI { 2.5 } else { 99.0 };
+                if a.cd <= 0.0 && md > far && md < 8.0 {
+                    let from = [a.x, a.y + 0.6 * kd.h(), a.z];
                     let to = [m.x, m.y + 0.9 * mk.sy, m.z];
                     let v = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
                     let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
-                    fire = Some((from, v.map(|c| c / l * 14.0), (8.0 * a.fm).round() as i32));
+                    fire = Some((from, v.map(|c| c / l * 14.0), if fly > 0.0 { (8.0 * a.fm).round() as i32 } else { kd.shoot }));
                 }
                 let reach = r + 0.45 + 0.3 * mk.sx;
                 if md > reach - 0.1 {
@@ -1787,17 +1800,18 @@ impl<'a> Herd<'a> {
                     bite = Some((j, (kd.dmg as f32 * a.dm).round() as i32, [m.x, m.y + 0.6, m.z]));
                 }
             } else {
-                let rad = 2.6 + a.row as f32 * 1.3 + r;
+                let (rad, slack) = if band { (0.25, 0.4) } else { (2.6 + a.row as f32 * 1.3 + r, 1.5) };
                 let a = &mut self.allies[i];
-                if gd > rad + 1.5 {
+                if gd > rad + slack {
                     a.go = true;
                 } else if gd < rad {
                     a.go = false;
                 }
-                let (dx, dz) = (p[0] - a.x, p[2] - a.z);
+                let (dx, dz) = (g[0] - a.x, g[2] - a.z);
                 let l = gd.max(1e-6);
                 if a.go {
-                    let sp = (kd.sp * 2.4).min(gd * 3.0) * h;
+                    // 排隊的走多快看你,不看牠自己(石燈籠守衛很慢)
+                    let sp = if band { (gd * 5.0).min(9.0) } else { (kd.sp * 2.4).min(gd * 3.0) } * h;
                     (mx, mz) = (dx / l * sp, dz / l * sp);
                 } else if gd < rad - 1.0 {
                     let sp = kd.sp * 0.5 * h;
@@ -1809,8 +1823,9 @@ impl<'a> Herd<'a> {
                 a.cd = if a.el { 1.1 } else { 1.8 };
                 a.at = 0.35;
                 let mut f = Arrow::new(from, v, 1.5, d);
-                f.k = 1;
-                f.br = 2.4;
+                if fly > 0.0 {
+                    (f.k, f.br) = (1, 2.4);
+                }
                 self.arrows.push(Held::New(f));
             }
             if let Some((j, d, at)) = bite {

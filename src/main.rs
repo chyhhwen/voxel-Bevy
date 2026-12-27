@@ -24,7 +24,7 @@ use audio::{sfx, sound};
 use dev::demo;
 use gui::{atlas, bind, bossbar, craftui, farmui, hud, minimap, netui, pad, petui, talkui, theme, title, typein, ui, view};
 use item::{drops, dropview, gear, items, market, tools, wings};
-use mob::{folk, folkview, gesture, mobs, mobview, moves, people, pets, shadow};
+use mob::{band, folk, folkview, gesture, mobs, mobview, moves, people, pets, shadow};
 use net::{mp, rtc};
 use place::{arena, build, decor, dungeon, marks, nameless, rebuild, shrine, sites, square, style, treasure};
 use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
@@ -371,6 +371,7 @@ pub struct Game<'w, 's> {
     pub pets: pets::PetsMut<'w, 's>,
     pub worn: ResMut<'w, gear::Worn>,
     pub wallet: ResMut<'w, Wallet>,
+    pub band: ResMut<'w, band::Band>,
     pub story: ResMut<'w, Story>,
     pub prog: ResMut<'w, prog::Prog>,
     pub quests: ResMut<'w, village::Quests>,
@@ -581,7 +582,7 @@ fn play() -> AppExit {
         )
         .add_systems(Update, sites::tick.after(stream_chunks).before(simulate))
         .add_systems(Update, sites::zones.after(stream_chunks).before(movement).run_if(playing))
-        .add_systems(Update, parade::tick.after(clock).before(movement).run_if(playing))
+        .add_systems(Update, (parade::tick, band::tick).chain().after(clock).before(movement).run_if(playing))
         .add_systems(Update, (wind::call, wind::tick).chain().after(stream_chunks).before(clock).run_if(playing))
         .add_systems(Update, festival::tick.after(clock).before(ui::draw).run_if(playing))
         .add_systems(Update, treasure::tick.after(interact).before(ui::draw).run_if(playing))
@@ -818,6 +819,7 @@ fn setup(
     commands.insert_resource(pets);
     commands.insert_resource(worn);
     commands.insert_resource(Wallet { coins });
+    commands.insert_resource(save::load_text(&dir_for_drops, "band.txt").map(|t| band::Band::from_text(&t)).unwrap_or_default());
     commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, level, born_npcs: npcs, prog_t: 1.0, plan, villages, homes, squares, sealed, shrines, rounds, ..default() });
     commands.insert_resource(prog);
     commands.insert_resource(quests);

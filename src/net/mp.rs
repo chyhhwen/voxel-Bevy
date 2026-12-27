@@ -20,7 +20,7 @@ use crate::world::{CH, CW, Chunk, ChunkPos, World, Y0};
 use crate::{Game, Me};
 
 /// 連線的版本:不一樣就不讓連(訊息的意思可能變了)
-pub const VER: i64 = 27;
+pub const VER: i64 = 28;
 /// 一個房間最多幾個人(連房主)
 pub const MAX: usize = 8;
 /// 一則方塊變更最多幾格(訊息要小於 64 KB)
@@ -1156,7 +1156,7 @@ type AllyRow = (u32, u32, usize, [f32; 3], f32, f32);
 fn ally_row(v: &Value) -> Option<AllyRow> {
     let r = row(v);
     (r.len() >= 8 && r.iter().all(Value::is_number)).then(|| {
-        let k = (int(&r[2]).max(0) as usize).min(crate::mobs::ALLY_KINDS.len() - 1);
+        let k = (int(&r[2]).max(0) as usize).min(crate::mobs::ALLY_KINDS.len() + crate::mobs::KINDS.len() - 1);
         (int(&r[0]) as u32, int(&r[1]) as u32, k, [num(&r[3]), num(&r[4]), num(&r[5])], num(&r[6]), num(&r[7]).clamp(0.0, 1.0))
     })
 }
@@ -1672,6 +1672,24 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
             };
             send(&net.links[k], &re, false);
         }
+        // 客人的契約符:貼在哪隻身上(要離他夠近、不是 Boss),回他還要幾張
+        "pact" => {
+            let Some(qp) = qp else { return };
+            let mid = int(&m["m"]) as u32;
+            let mut herd = g.herd();
+            let Some(i) = herd.list.iter().position(|o| o.id == mid && near3(qp, [o.x, o.y, o.z], crate::mobs::REACH + 3.0)) else { return };
+            let kind = herd.list[i].k;
+            if crate::band::slot(kind).is_none() {
+                return;
+            }
+            let mut puffs = Vec::new();
+            let left = crate::band::paste(&mut herd, i, &mut puffs);
+            drop(herd);
+            for p in &puffs {
+                g.fx.puff(p);
+            }
+            send(&net.links[k], &json!({"t": "pact", "k": kind, "n": left}), false);
+        }
         // 箱子:房主的世界裡的才算。客人改了送「從什麼變成什麼」,房主那邊還是「從」的樣子才改,不然說不行
         "chest" => {
             let Some(p) = cell(&m["p"]) else { return };
@@ -2163,7 +2181,7 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
             g.clock.day = int(&m["day"]).max(1) as u32;
             g.clock.parade = crate::parade::Parade::from_u8(int(&m["par"]) as u8);
             // 哪幾道風回來了照房主的(舊版的房主不會說:沒有風)
-            g.story.boss_beaten = (int(&m["wd"]) & 31) as u8;
+            g.story.boss_beaten = (int(&m["wd"]) & 127) as u8;
             set_weather(&mut g.clock, m);
         }
         "farm" => {
@@ -2339,6 +2357,11 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
             {
                 spend(inv, ok);
             }
+        }
+        // 契約符貼好了:哪一種、還要幾張
+        "pact" => {
+            let k = int(&m["k"]).clamp(0, crate::mobs::KINDS.len() as i64 - 1) as usize;
+            crate::band::stuck(g, inv, k, (int(&m["n"]) as i32).clamp(0, 2));
         }
         "xp" => {
             let n = (int(&m["n"]) as i32).clamp(0, 5000);
@@ -2951,8 +2974,8 @@ mod tests {
     #[test]
     fn garbage_messages_do_no_harm() {
         use bevy::ecs::system::RunSystemOnce;
-        const T: [&str; 44] = [
-            "hi", "qs", "me", "ed", "hit", "pvp", "sleep", "chat", "dead", "boss", "mob", "chest", "hoard", "unseal", "arrow", "toss", "pick", "pet", "al", "heal", "fx", "lst", "gen", "drop", "env", "farm", "ent", "pets", "join",
+        const T: [&str; 45] = [
+            "hi", "qs", "me", "ed", "hit", "pvp", "sleep", "chat", "dead", "boss", "mob", "pact", "chest", "hoard", "unseal", "arrow", "toss", "pick", "pet", "al", "heal", "fx", "lst", "gen", "drop", "env", "farm", "ent", "pets", "join",
             "left", "sys", "hurt", "give", "toast", "hint", "set", "slept", "bye", "xp", "wel", "me", "ed", "chest", "ent",
         ];
         const K: [&str; 63] = [
