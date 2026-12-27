@@ -239,7 +239,7 @@ pub(crate) fn make_world(dir: &std::path::Path, tg: &terrain::Gen, fresh: bool) 
         info!("地城 {} 入口 {:?} 寶箱 {:?}", terrain::REGION_NAMES[d.r], d.e, d.t);
     }
     for a in &ars {
-        info!("Boss 場地 {} 祭壇 {:?}", terrain::REGION_NAMES[a.r], a.a);
+        info!("Boss 場地 {} 祭壇 {:?}", arena::place(a.r), a.a);
     }
     info!("村民 {} 個:{:?}", spots.len(), spots.iter().map(|s| (s.x, s.y, s.z)).collect::<Vec<_>>());
     (list, spots, ars)

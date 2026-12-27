@@ -5139,7 +5139,8 @@ fn shrines_get_names_a_shared_list_and_a_place_to_stand() {
     let ev = std::mem::take(&mut w.shrine_ev);
     assert_eq!(ev, vec![([3, 5, 3], true), ([10, 5, 3], true)]);
     let mut list = Vec::new();
-    assert!(shrine::note(&mut list, &ev, |_, _| 1));
+    let home = [0, 47, 0]; // 無名神社的那座
+    assert!(shrine::note(&mut list, &ev, home, |_, _| 1));
     let names: Vec<&str> = list.iter().map(|s| s.n.as_str()).collect();
     assert_eq!(names, ["森林之祠", "森林之祠 2"]);
     // 同一格再放一次(沒變)不會多一筆;拆掉第一座,下一座補回沒用到的名字
@@ -5148,15 +5149,20 @@ fn shrines_get_names_a_shared_list_and_a_place_to_stand() {
     w.set(3, 5, 3, AIR);
     w.set(-6, 5, 2, SHRINE);
     let ev = std::mem::take(&mut w.shrine_ev);
-    assert!(shrine::note(&mut list, &ev, |x, _| if x < 0 { 3 } else { 1 }));
+    assert!(shrine::note(&mut list, &ev, home, |x, _| if x < 0 { 3 } else { 1 }));
     let names: Vec<&str> = list.iter().map(|s| s.n.as_str()).collect();
     assert_eq!(names, ["森林之祠 2", "火山之祠"]);
     // 存成文字再讀回來一樣(名字裡有空白也行)
     assert_eq!(shrine::from_text(&shrine::to_text(&list)), list);
     // 滿了:新放的不進清單
     let mut full: Vec<Shrine> = (0..MAX as i32).map(|k| Shrine { p: [k, 5, 0], n: format!("祠 {k}") }).collect();
-    assert!(!shrine::note(&mut full, &[([99, 5, 0], true)], |_, _| 0));
+    assert!(!shrine::note(&mut full, &[([99, 5, 0], true)], home, |_, _| 0));
     assert_eq!(full.len(), MAX);
+    // 無名神社的那座不佔位子:自己的一樣放得到 16 座,第 17 座才不算
+    let mut more = full.clone();
+    more[0].p = home;
+    assert!(shrine::note(&mut more, &[([98, 5, 0], true), ([99, 5, 0], true)], home, |_, _| 0));
+    assert_eq!((more.len(), more[MAX].p), (MAX + 1, [98, 5, 0]));
     assert_eq!(shrine::from_text(&(shrine::to_text(&full) + "1 2 3 多的\n")).len(), MAX + 1, "讀檔最多 16 座,加上無名神社的那座");
     // 改名字:太長的截掉、空的不算
     assert!(shrine::rename(&mut full, [3, 5, 0], "  櫻花樹下的大神社再多兩個字 "));
@@ -8904,6 +8910,24 @@ fn nameless_shrine_can_be_walked_to() {
     }
     println!("{n} 張地圖,{shore} 張的石階走得到岸上");
     assert!(shore * 10 >= n * 8, "大多要走得到岸上:{shore}/{n}");
+}
+
+/// 蓋過無名神社的世界要開得回來:它跟五座 Boss 石台記在同一份 arenas.txt,編號卻不是五個地區裡的
+#[test]
+fn a_world_with_the_nameless_shrine_opens_again() {
+    use crate::arena::{self, Arena, SKY};
+    use bevy::log::{tracing::subscriber::with_default, tracing_subscriber};
+    let dir = temp_saves("reopen");
+    let tg = terrain::Gen::new(SEED);
+    let list = vec![Arena { r: 1, a: [400, 30, 0] }, Arena { r: SKY, a: [320, 48, 0] }];
+    save::save_text(&dir, "arenas.txt", &arena::to_text(&list)).unwrap();
+    // 村民少了的世界會重放一次,順便把每座場地寫進紀錄(要有人收紀錄,名字才真的會去查)
+    let log = tracing_subscriber::fmt().with_writer(std::io::sink).finish();
+    let (_, _, got) = with_default(log, || crate::savegame::make_world(&dir, &tg, false));
+    assert_eq!(got, list);
+    let all = crate::sites::arena_targets(&tg);
+    assert_eq!(crate::sites::plan(&tg, &got), [all[0], None, all[2], all[3], all[4]], "蓋好的那座不再蓋,別的照舊");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// 影子:沒接到第七章不出來;四種職業各有自己的招,轉一圈砍站遠一點就砍不到;

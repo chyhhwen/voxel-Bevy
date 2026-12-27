@@ -532,7 +532,7 @@ pub(crate) fn screenshot_and_quit(
                 }
                 let ev = std::mem::take(&mut g.world.shrine_ev);
                 let tg = g.terrain.0.clone();
-                if shrine::note(&mut g.story.shrines, &ev, |x, z| tg.region_at_world(x, z) as usize) {
+                if shrine::note(&mut g.story.shrines, &ev, tg.nameless().stone(), |x, z| tg.region_at_world(x, z) as usize) {
                     g.story.ver += 1;
                     let _ = save::save_text(&g.saves.dir, "shrines.txt", &shrine::to_text(&g.story.shrines));
                 }

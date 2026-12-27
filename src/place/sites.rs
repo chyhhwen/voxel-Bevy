@@ -103,6 +103,18 @@ pub fn arena_targets(tg: &Gen) -> [Option<[i32; 2]>; 5] {
     out
 }
 
+/// 還沒蓋的 Boss 場地預定在哪:以前開的世界在出生點附近已經有的不再另外蓋
+pub fn plan(tg: &Gen, built: &[arena::Arena]) -> [Option<[i32; 2]>; 5] {
+    let mut out = arena_targets(tg);
+    for a in built {
+        // 無名神社也記在 built 裡(arena::SKY),它不是這五座
+        if let Some(p) = out.get_mut(a.r) {
+            *p = None;
+        }
+    }
+    out
+}
+
 /// 這張地圖適合開新世界嗎:五座 Boss 石台都有地方,村子旁邊釣得到魚,洞口、黃泉的鳥居、地城、別的村子都走得到。
 /// 大約一半的地圖過關(tests 的 survey_random_maps 量得到)
 pub fn good(tg: &Gen) -> bool {

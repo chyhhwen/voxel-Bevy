@@ -55,13 +55,14 @@ pub fn name_for(l: &[Shrine], region: usize) -> String {
     (2..).map(|k| format!("{base} {k}")).find(|n| !l.iter().any(|s| &s.n == n)).unwrap_or(base)
 }
 
-/// 放下、拿掉的祠改進清單;改了回傳 true。滿了的話新放的不進清單(只是擺著好看)
-pub fn note(l: &mut Vec<Shrine>, ev: &[([i32; 3], bool)], region: impl Fn(i32, i32) -> usize) -> bool {
+/// 放下、拿掉的祠改進清單;改了回傳 true。滿了的話新放的不進清單(只是擺著好看)。
+/// home:無名神社的那座在哪,它不算在 MAX 裡
+pub fn note(l: &mut Vec<Shrine>, ev: &[([i32; 3], bool)], home: [i32; 3], region: impl Fn(i32, i32) -> usize) -> bool {
     let mut changed = false;
     for &(p, put) in ev {
         let at = l.iter().position(|s| s.p == p);
         match (put, at) {
-            (true, None) if l.len() < MAX => {
+            (true, None) if l.iter().filter(|s| s.p != home).count() < MAX => {
                 let n = name_for(l, region(p[0], p[2]));
                 l.push(Shrine { p, n });
                 changed = true;
@@ -121,7 +122,7 @@ pub(crate) fn tick(mut world: ResMut<World>, mut story: ResMut<Story>, saves: Re
         return;
     }
     let tg = &terrain.0;
-    if note(&mut story.shrines, &ev, |x, z| tg.region_at_world(x, z) as usize) {
+    if note(&mut story.shrines, &ev, tg.nameless().stone(), |x, z| tg.region_at_world(x, z) as usize) {
         story.ver += 1;
         crate::save::text_later(&saves.dir, "shrines.txt", to_text(&story.shrines));
     }

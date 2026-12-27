@@ -745,11 +745,7 @@ fn setup(
     let terrain_gen0 = Arc::new(terrain::Gen::new(seed));
     let (dungeons, npcs, arenas) = make_world(&dir, &terrain_gen0, saved.is_none());
     let sites0 = sites::Sites::load(&dir);
-    // 以前開的世界在出生點附近已經有的 Boss 場地不再另外蓋
-    let mut plan = sites::arena_targets(&terrain_gen0);
-    for a in &arenas {
-        plan[a.r] = None;
-    }
+    let plan = sites::plan(&terrain_gen0, &arenas);
     // 黃泉的祭壇照種子算,不在存檔裡
     let arenas: Vec<arena::Arena> = arenas.into_iter().chain(arena::yomi(&terrain_gen0)).collect();
     let villages = sites0.villages.clone();
