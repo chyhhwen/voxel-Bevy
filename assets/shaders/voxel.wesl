@@ -35,6 +35,8 @@ struct Voxel {
     wx: vec4<f32>,    // 天氣:x 陰天的程度 0..1,z 百鬼夜行 0..1(紅月亮)
     mine: vec4<f32>,  // 正在挖的格子 xyz,w 裂痕那一層(沒在挖是 -1)
     wind: vec4<f32>,  // 風:往哪吹(x、z)、多大 0..1、草浪走到哪
+    show: vec4<f32>,  // Boss 出場:光的顏色,w 燈籠熄了多少
+    show_at: vec4<f32>, // Boss 出場:光在哪,w 照多遠(0 = 沒有)
     lamps: array<vec4<f32>, LAMPS>, // 手上的燈:xyz 位置,w 照多遠(0 = 沒有)
 };
 
@@ -344,10 +346,17 @@ fn fragment(in: In) -> @location(0) vec4<f32> {
         c = base * (amb * (0.64 + 0.1 * max(n.y, 0.0)) * sh * ao + diff * dayf * 0.46 * (0.55 + 0.45 * ao));
     }
     c = c * (0.88 + 0.12 * mix(1.0, cs, dayf)); // 雲影底下天光也弱一點
-    let tl = torch * torch * flk;
+    let out = 1.0 - u.show.w; // Boss 出場:燈籠都熄了
+    let tl = torch * torch * flk * out;
     c = c + base * tl * vec3<f32>(1.3, 0.82, 0.42) * select(0.5 + 0.5 * ao, 0.85, plant);
     if (glow) {
-        c = max(c, base * (1.05 + 0.15 * flk));
+        c = max(c, base * (1.05 + 0.15 * flk) * select(0.15 + 0.85 * out, 1.0, (flags & F_LAVA) != 0u));
+    }
+    if (u.show_at.w > 0.0) {
+        let v = u.show_at.xyz - wp;
+        let d = length(v);
+        let k = clamp(1.0 - d / u.show_at.w, 0.0, 1.0);
+        c = c + base * u.show.rgb * k * k * (0.35 + 0.65 * max(dot(n, v / max(d, 1e-3)), 0.0)) * 1.7;
     }
 
     if (glass) {

@@ -134,7 +134,8 @@ pub fn update(
     let mut list: Vec<&Mob> = mob_q.iter().collect();
     list.sort_by_key(|m| m.id);
     let p = me.translation().to_array();
-    let boss = mobs::boss_near(list.iter().copied(), p, NEAR);
+    // 出場的時候先不出來,落地之後再從空的填滿
+    let boss = mobs::boss_near(list.iter().copied(), p, NEAR).filter(|m| crate::entrance::bar(m.en).is_some());
     let glow = seen.step(boss.map(|m| (m.id, m.hp)), time.delta_secs());
     let show = boss.is_some();
     // 上方的通知往下挪,不要壓在血條上;面板開著時放到最下面,不擋面板上的按鈕
@@ -162,7 +163,7 @@ pub fn update(
         num.0 = s;
     }
     let (node, bg) = &mut *fill;
-    node.width = percent(f * 100.0);
+    node.width = percent(f * crate::entrance::bar(m.en).unwrap_or(1.0) * 100.0);
     bg.0 = if deep { DEEP } else { RED };
     **frame = BorderColor::all(if glow > 0.0 { GLOW.with_alpha(0.4 + 0.6 * (glow / GLOW_T)) } else { EDGE });
 }

@@ -62,7 +62,8 @@ pub struct Bank(Vec<Vec<Handle<Pcm>>>);
 /// 要播的聲音。遊戲裡哪裡發生事情就 play / at
 #[derive(Resource)]
 pub struct Sfx {
-    q: Vec<(Snd, Option<Vec3>)>,
+    /// 什麼聲音、從哪裡、第幾個版本(None:隨便挑一個)
+    q: Vec<(Snd, Option<Vec3>, Option<usize>)>,
     /// 音量 0..1(設定頁調)
     pub vol: f32,
     /// 正在下雨(播雨聲)
@@ -106,11 +107,15 @@ impl Sfx {
     }
     /// 自己的聲音(不分左右)
     pub fn play(&mut self, s: Snd) {
-        self.q.push((s, None));
+        self.q.push((s, None, None));
     }
     /// 從某個位置傳來
     pub fn at(&mut self, s: Snd, p: [f32; 3]) {
-        self.q.push((s, Some(Vec3::from_array(p))));
+        self.q.push((s, Some(Vec3::from_array(p)), None));
+    }
+    /// 指定第 v 個版本(Boss 出場:每一隻一個)
+    pub fn play_v(&mut self, s: Snd, v: usize) {
+        self.q.push((s, None, Some(v)));
     }
     fn f(&mut self) -> f32 {
         self.rng ^= self.rng << 13;
@@ -174,7 +179,7 @@ fn play(
     let ear = ear.iter().next().map(|t| t.translation());
     let mut n = playing.iter().count();
     let q = std::mem::take(&mut sfx.q);
-    for (s, p) in q {
+    for (s, p, v) in q {
         let i = s as usize;
         if n >= MAX || now - sfx.last[i] < gap(s) {
             continue;
@@ -189,7 +194,7 @@ fn play(
             info!("聲音 {} {:?}", s.name(), p.zip(ear).map(|(p, e)| p.distance(e).round()));
         }
         let vs = &bank.0[i];
-        let h = vs[((sfx.f() * vs.len() as f32) as usize).min(vs.len() - 1)].clone();
+        let h = vs[v.unwrap_or((sfx.f() * vs.len() as f32) as usize).min(vs.len() - 1)].clone();
         // 每次音高差一點點,聽起來不會一模一樣
         let speed = 1.0 + (sfx.f() - 0.5) * 0.03;
         let settings = PlaybackSettings {

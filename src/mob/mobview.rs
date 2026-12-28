@@ -110,16 +110,20 @@ fn sun_vec(clock: &crate::Clock) -> Vec4 {
 /// 也寫角色共用的天光和太陽(`CHAR_SKY`)
 pub fn sun_light(
     clock: Res<crate::Clock>,
-    lamps: Res<crate::HandLamps>,
+    (lamps, show): (Res<crate::HandLamps>, Res<crate::entrance::Show>),
     sun: Single<(&mut Transform, &mut DirectionalLight), With<SunLight>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
     let (mut tf, mut dl) = sun.into_inner();
-    let s = sun_vec(&clock);
+    // Boss 出場:天暗下來
+    let dim = 1.0 - 0.85 * show.dark;
+    let mut s = sun_vec(&clock);
+    s.w *= dim;
     if let Some(mut b) = buffers.get_mut(&CHAR_SKY) {
         b.clear();
-        b.extend_from_slice(&[s, Vec4::new(crate::daynight::sky_light(&clock), 0.0, 0.0, 0.0)]);
+        b.extend_from_slice(&[s, Vec4::new((crate::daynight::sky_light(&clock) * dim + show.flash * 0.4).min(1.0), 0.0, 0.0, 0.0)]);
         b.extend_from_slice(&lamps.0);
+        b.extend_from_slice(&[show.col.extend(show.out), show.at]);
     }
     let on = s.w > 0.02;
     if dl.shadow_maps_enabled != on {
@@ -1041,8 +1045,7 @@ struct Look1 {
 /// 怪物的動作演到哪裡(只有畫面自己記:規則那邊只說剛出手、剛出招)
 #[derive(Default)]
 struct Anim {
-    /// 出現幾秒了、上一幀多高
-    born: f32,
+    /// 上一幀多高
     y: f32,
     /// 上一幀的出手倒數、出手幾秒了、第幾下、出手那一刻蓄了多少
     atk: f32,
@@ -1129,7 +1132,7 @@ pub fn setup(
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
     // 固定 id 的資產,插入不會失敗
-    let _ = buffers.insert(CHAR_SKY.id(), ShaderBuffer::new(vec![Vec4::ZERO; 2 + crate::LAMPS], RenderAssetUsages::default()));
+    let _ = buffers.insert(CHAR_SKY.id(), ShaderBuffer::new(vec![Vec4::ZERO; 4 + crate::LAMPS], RenderAssetUsages::default()));
     let mut look = MobLook::default();
     for (i, kd) in KINDS.iter().chain(ALLY_KINDS.iter()).chain(crate::pets::LOOKS.iter()).enumerate() {
         let groups = bake(kd, i >= KINDS.len()).into_iter().map(|(f, ms)| (f, ms.map(|m| m.map(|m| meshes.add(m))))).collect();
@@ -1316,7 +1319,6 @@ impl Anim {
             self.up = m.p.y > self.y;
         }
         self.y = m.p.y;
-        self.born += dt;
         moves::State {
             t: t + m.seed,
             // 大隻的步子大:同樣的距離腳擺得慢
@@ -1332,7 +1334,6 @@ impl Anim {
             roar: m.roar,
             rage: m.rage,
             hk: m.hk,
-            born: self.born,
         }
     }
 }
@@ -1454,7 +1455,7 @@ pub struct Bar;
 #[allow(clippy::too_many_arguments)]
 pub fn place(
     mut commands: Commands,
-    time: Res<Time>,
+    (time, show): (Res<Time>, Res<crate::entrance::Show>),
     chunks: Res<crate::Chunks>,
     ml: Res<MobLook>,
     cam: Single<&Transform, With<crate::Me>>,
@@ -1473,12 +1474,21 @@ pub fn place(
     let mev = Vec3::new(p[0], p[1], p[2]);
     let eye: &Transform = &cam;
     for (e, (m, a, pet), mut v, mut tf) in &mut mob_q {
+        // Boss 出場中:照那一段演,還沒現身就先不畫
+        let mut whole = Quat::IDENTITY;
         let b = match (m, a, pet) {
             (Some(m), _, _) => {
                 let mut b = Body::of_mob(m, mev);
                 // 截圖用:VOXEL_POSE_SIDE 讓怪物側身(看得到往前撲、往後仰)
                 if side_view() {
                     b.yaw += std::f32::consts::FRAC_PI_2;
+                }
+                if m.en > 0.0 {
+                    let Some(q) = show.dress(m, &mut b) else {
+                        tf.scale = Vec3::ZERO;
+                        continue;
+                    };
+                    whole = q;
                 }
                 b
             }
@@ -1489,6 +1499,7 @@ pub fn place(
         // 收服的妖怪頭上有火,晚上也看得清楚
         let lit = torch(b.p + Vec3::Y).max(if a.is_some_and(|a| a.k >= ALLY_KINDS.len()) { 0.55 } else { 0.0 });
         *tf = pose(&mut v.look, e, &b, t, time.delta_secs(), lit, &mut mats, &children, &mut parts, &mut mesh_q);
+        tf.rotation *= whole;
         let Some(m) = m else { continue };
         let full = (m.hp < m.mx).then(|| (m.hp.max(0) as f32 / m.mx as f32).clamp(0.0, 1.0));
         match (full, v.bar) {

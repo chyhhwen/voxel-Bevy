@@ -2,6 +2,7 @@
 //! yokai.rs(妖怪的花紋)是 mobview.rs 的子模組,所以不在下面。
 
 pub mod band;
+pub mod entrance;
 pub mod folk;
 pub mod folkview;
 pub mod gesture;

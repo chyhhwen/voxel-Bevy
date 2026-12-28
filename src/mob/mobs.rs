@@ -71,6 +71,14 @@ impl Kind {
     pub fn h(&self) -> f32 {
         self.parts.iter().map(|p| p[4]).fold(0.0, f32::max)
     }
+    /// 近戰打得到幾格:大隻的手長,但不照身體的倍數長(五區的 Boss 很大隻)
+    pub fn arm(&self) -> f32 {
+        1.5 * self.sx.min(2.5) + 0.4 * (self.sx - 2.5).max(0.0)
+    }
+    /// 砸地、怒吼的範圍(原本 r 格):大隻的震得比較遠
+    pub fn wave(&self, r: f32) -> f32 {
+        r + 1.4 * (self.sx - 2.5).max(0.0)
+    }
     /// 一支 d 點的箭射中牠扣幾點
     pub fn arrow(&self, d: i32) -> i32 {
         if self.pat == BONE { (d + 1) / 2 } else { d }
@@ -266,7 +274,7 @@ pub static KINDS: [Kind; 19] = [
           [-0.47, 0.42, -0.36, -0.43, 0.6, -0.32, 2.0, 0.0], [0.2, 1.14, -0.35, 0.5, 1.38, 0.33, 1.0, 0.0],
           [0.4, 1.0, 0.3, 0.44, 1.14, 0.34, 2.0, 0.0], [0.31, 1.02, 0.31, 0.34, 1.14, 0.34, 2.0, 0.0],
           [0.43, 0.42, -0.36, 0.47, 0.6, -0.32, 2.0, 0.0]]),
-    kb(items::BOSS_N[0], 260, 2.4, 5, 2.3, 2.0, 4, 0,
+    kb(items::BOSS_N[0], 260, 2.4, 5, 3.9, 3.5, 4, 0,
         [[158, 51, 46, 0], [219, 184, 143, 0], [76, 51, 31, 0], [242, 235, 209, 3]], 20,
         Boss { sk: 1, sd: 5, ad: 0, an: 0, fx: 0xe2553f, xp: 300 },
         &[[-0.1, 0.06, -0.15, 0.1, 0.1, 0.15, 2.0, 4.0], [-0.1, 0.0, 0.06, 0.1, 0.06, 0.1, 2.0, 4.0],
@@ -281,7 +289,7 @@ pub static KINDS: [Kind; 19] = [
           [-0.3, 0.66, -0.3, 0.3, 0.71, 0.3, 5.0, 4.0], [-0.22, 0.52, 0.3, -0.16, 0.66, 0.31, 3.0, 4.0],
           [0.16, 0.52, 0.3, 0.22, 0.66, 0.31, 3.0, 4.0], [-0.31, 0.52, -0.1, -0.3, 0.66, -0.04, 3.0, 4.0],
           [0.3, 0.52, 0.04, 0.31, 0.66, 0.1, 3.0, 4.0]]),
-    kb(items::BOSS_N[1], 360, 1.8, 7, 2.0, 2.4, 5, 1,
+    kb(items::BOSS_N[1], 360, 1.8, 7, 3.2, 3.8, 5, 1,
         [[219, 51, 41, 0], [235, 230, 214, 0], [31, 28, 31, 0], [245, 245, 240, 3]], 21,
         Boss { sk: 2, sd: 0, ad: 0, an: 0, fx: 0xf4f2ea, xp: 400 },
         &[[-0.2, 0.04, -0.1, -0.04, 0.62, 0.1, 1.0, 1.0], [-0.22, 0.04, -0.14, -0.02, 0.11, 0.17, 2.0, 128.0],
@@ -301,7 +309,7 @@ pub static KINDS: [Kind; 19] = [
           [-0.58, 0.58, -0.29, -0.22, 0.84, -0.21, 2.0, 128.0], [-0.74, 1.24, -0.29, -0.6, 1.5, -0.21, 2.0, 128.0],
           [0.06, 0.84, -0.3, 0.62, 1.52, -0.2, 2.0, 8.0], [0.22, 0.58, -0.29, 0.58, 0.84, -0.21, 2.0, 128.0],
           [0.6, 1.24, -0.29, 0.74, 1.5, -0.21, 2.0, 128.0]]),
-    kb(items::BOSS_N[2], 320, 2.7, 6, 1.7, 2.0, 5, 2,
+    kb(items::BOSS_N[2], 320, 2.7, 6, 3.4, 4.0, 5, 2,
         [[41, 33, 31, 0], [230, 178, 51, 0], [178, 41, 36, 0], [255, 255, 255, 3]], 22,
         Boss { sk: 3, sd: 0, ad: 4, an: 5, fx: 0xe0b040, xp: 400 },
         &[[-0.74, 0.72, 0.22, -0.26, 0.82, 0.3, 1.0, 0.0], [-0.86, 0.0, 0.22, -0.78, 0.64, 0.3, 1.0, 1.0],
@@ -320,7 +328,7 @@ pub static KINDS: [Kind; 19] = [
           [-0.3, 0.36, -0.26, 0.3, 0.78, 0.3, 0.0, 0.0], [-0.25, 0.4, 0.3, 0.25, 0.82, 0.56, 2.0, 16.0],
           [-0.13, 0.28, 0.48, -0.06, 0.44, 0.56, 4.0, 0.0], [-0.2, 0.82, 0.38, -0.13, 0.96, 0.46, 4.0, 0.0],
           [0.06, 0.28, 0.48, 0.13, 0.44, 0.56, 4.0, 0.0], [0.13, 0.82, 0.38, 0.2, 0.96, 0.46, 4.0, 0.0]]),
-    kb(items::BOSS_N[3], 460, 2.0, 9, 2.4, 2.2, 6, 3,
+    kb(items::BOSS_N[3], 460, 2.0, 9, 4.0, 3.8, 6, 3,
         [[76, 51, 36, 0], [61, 56, 56, 0], [255, 128, 26, 0], [255, 255, 255, 3]], 23,
         Boss { sk: 3, sd: 0, ad: 6, an: 3, fx: 0xff7a2a, xp: 500 },
         &[[-0.294, 1.26, -0.084, 0.294, 1.344, 0.084, 0.0, 4.0], [-0.294, 0.056, -0.084, 0.294, 0.14, 0.084, 0.0, 4.0],
@@ -348,7 +356,7 @@ pub static KINDS: [Kind; 19] = [
           [-0.686, 0.56, -0.056, -0.644, 0.84, 0.056, 2.0, 4.0], [0.644, 0.63, -0.056, 0.7, 0.868, 0.056, 2.0, 4.0],
           [-0.546, 1.162, -0.056, -0.448, 1.302, 0.056, 2.0, 4.0], [0.448, 1.19, -0.056, 0.546, 1.344, 0.056, 2.0, 4.0],
           [-0.252, 1.022, -0.056, -0.14, 1.106, 0.056, 2.0, 4.0], [0.126, 1.022, -0.056, 0.224, 1.134, 0.056, 2.0, 4.0]]),
-    kb(items::BOSS_N[4], 520, 2.1, 9, 2.2, 2.6, 6, 4,
+    kb(items::BOSS_N[4], 520, 2.1, 9, 2.9, 3.4, 6, 4,
         [[230, 240, 250, 0], [158, 143, 204, 0], [153, 219, 255, 0], [15, 15, 26, 3]], 24,
         Boss { sk: 1, sd: 7, ad: 0, an: 0, fx: 0xcfeaff, xp: 600 },
         &[[-0.42, 0.86, -0.12, -0.25, 1.44, 0.12, 0.0, 1.0], [-0.45, 0.64, -0.1, -0.3, 0.88, 0.15, 0.0, 128.0],
@@ -483,8 +491,10 @@ pub struct Mob {
     pub pt: f32,
     /// 稻草弓手橫著走:正負是方向,大小是還要走幾秒
     pub sf: f32,
-    /// 在祭壇叫出來的 Boss:石台中心(不會走出 arena::LEASH 格)
-    pub home: Option<[f32; 3]>,
+    /// 在祭壇叫出來的 Boss:哪一座石台(不會走出去)
+    pub home: Option<crate::arena::Arena>,
+    /// Boss 出場還剩幾秒(entrance.rs):演完才會動、才打得到
+    pub en: f32,
     /// 用召喚符叫出來的:也追創造模式的人,不怕太陽,白天不會自己走掉
     pub called: bool,
     /// 回血累積的零頭(每秒回不到 1 點時先存著)
@@ -507,7 +517,7 @@ impl Mob {
     }
     pub fn new(id: u32, k: usize, x: f32, y: f32, z: f32) -> Mob {
         let hp = KINDS[k].hp;
-        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, called: false, rh: 0.0, pw: 1.0, par: false, round: 0, job: 0, wu: 0.0, cs: 0, ca: 0.0 }
+        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, called: false, rh: 0.0, pw: 1.0, par: false, round: 0, job: 0, wu: 0.0, cs: 0, ca: 0.0, en: 0.0 }
     }
     /// 名字(強化 Boss 加上第幾輪)
     pub fn name(&self) -> String {
@@ -628,6 +638,8 @@ pub struct Health {
     /// 畫面晃
     pub shake_t: f32,
     pub dead: bool,
+    /// 正在看 Boss 出場(entrance.rs):不會受傷、不能動
+    pub safe: bool,
     lava_t: f32,
     /// 血量上限(20 + 職業給的)
     pub max: i32,
@@ -661,6 +673,7 @@ impl Default for Health {
             regen_t: 0.0,
             shake_t: 0.0,
             dead: false,
+            safe: false,
             lava_t: 0.0,
             max: HP_MAX,
             wall: 0.0,
@@ -691,7 +704,7 @@ impl Health {
     /// 受傷。from:從哪裡被打(被往反方向打飛),None 不會飛。
     /// 照網頁版 hurtPlayer:盾牆擋全部 → 厚皮減少 → 光盾先吸 → 扣血 → 不倒
     pub fn hurt(&mut self, n: i32, from: Option<(f32, f32)>, me: &mut Player, creative: bool) {
-        if creative || self.dead || n <= 0 {
+        if creative || self.dead || self.safe || n <= 0 {
             return;
         }
         if self.wall > 0.0 {
@@ -1022,6 +1035,8 @@ pub struct Mobs {
     pub aseq: u32,
     /// 召喚的動物:跟怪物一樣,新叫的、走掉的;wipe_allies 全部拿掉
     pub born_allies: Vec<Ally>,
+    /// 這次開遊戲叫出來過的 Boss(位元):出場演短的
+    pub met: u32,
     pub gone_allies: Vec<u32>,
     pub wipe_allies: bool,
     /// 你走過的地方,半格一個,新的在前面(你的百鬼夜行排在上面走)
@@ -1572,6 +1587,9 @@ impl<'a> Herd<'a> {
 
     /// 打怪物 i(被往 fx, fz 的反方向打飛)。打倒了就拿掉,回傳 true
     pub fn hurt(&mut self, i: usize, dmg: i32, fx: f32, fz: f32, out: &mut Out) -> bool {
+        if self.list[i].en > 0.0 {
+            return false; // Boss 還在出場
+        }
         if self.st.remote {
             let m: &mut Mob = &mut self.list[i];
             m.ht = 0.25;
@@ -1878,6 +1896,11 @@ impl<'a> Herd<'a> {
             m.ck = (m.ck - h).max(0.0);
             m.at = (m.at - h).max(0.0);
             m.jc = (m.jc - h).max(0.0);
+            // 出場中:站在落下來的地方等,不動、不出招
+            if m.en > 0.0 {
+                m.en -= h;
+                continue;
+            }
             // 強化 Boss:身邊冒紅色的火星,輪數越高越多
             if m.round > 0 && (r0 * 7.0).fract() < h * m.round as f32 {
                 let a = r0 * 97.0;
@@ -1934,9 +1957,11 @@ impl<'a> Herd<'a> {
             let (px, pz) = (m.x, m.z);
             // 追最近的人(16 格內):你,或連線時一起玩的人(ti = Some(第幾個))
             let (me_ok, me_at, others) = if kd.boss.is_some() || m.called { (!hp.dead, me.pos, &all_others[..]) } else { (me_ok, me_seen, &seen[..]) };
-            let (ti, tp, d) = match pick_target(m, me_ok, me_at, others, env.sight) {
+            // 石台上的 Boss 整座石台都看得到,起霧也一樣
+            let sight = m.home.map_or(env.sight, |o| env.sight.max(o.w as f32 * 2.0 + 2.0));
+            let (ti, tp, d) = match pick_target(m, me_ok, me_at, others, sight) {
                 Some((t, p, d)) => (Some(t), p, d),
-                None => (None, me.pos, env.sight),
+                None => (None, me.pos, sight),
             };
             let mut shot = None;
             let tg = ti.is_some();
@@ -1971,8 +1996,9 @@ impl<'a> Herd<'a> {
                         side = m.sf.signum();
                         kd.sp * 0.6
                     }
-                } else if d > 1.4 * kd.sx || sealed {
-                    kd.sp
+                } else if d > kd.arm() - 0.1 * kd.sx.min(2.5) || sealed {
+                    // 大石台上離得遠:Boss 大步追過來(最快約 2.2 倍)
+                    if m.home.is_some_and(|o| o.w > crate::arena::SMALL) { kd.sp * (1.0 + (d - 7.0) * 0.15).clamp(1.0, 2.2) } else { kd.sp }
                 } else {
                     0.0
                 };
@@ -2055,7 +2081,7 @@ impl<'a> Herd<'a> {
                 };
                 m.yw = turn(m.yw, ta, h * 8.0);
                 // 動作:快打到、快要射之前先蓄力
-                let near = if kd.shoot > 0 { if los && d < 14.0 { 0.0 } else { 9.0 } } else if sealed || dy.abs() >= 2.0 { 9.0 } else { d - 1.5 * kd.sx };
+                let near = if kd.shoot > 0 { if los && d < 14.0 { 0.0 } else { 9.0 } } else if sealed || dy.abs() >= 2.0 { 9.0 } else { d - kd.arm() };
                 m.ready(Some(near), h);
                 if kd.shoot > 0 {
                     if d < 14.0 && m.ck == 0.0 && los {
@@ -2063,7 +2089,7 @@ impl<'a> Herd<'a> {
                         m.at = 0.35;
                         shot = Some((eye, aim, m.dmg(kd.shoot), kd.reg == YOMI));
                     }
-                } else if d < 1.5 * kd.sx && !sealed && dy.abs() < 2.0 && m.ck == 0.0 && m.rr <= 0.0 {
+                } else if d < kd.arm() && !sealed && dy.abs() < 2.0 && m.ck == 0.0 && m.rr <= 0.0 {
                     m.ck = 1.0;
                     m.at = 0.35;
                     match ti {
@@ -2084,9 +2110,10 @@ impl<'a> Herd<'a> {
                 body_move(w, m, kx, m.vy * h, kz);
             }
             // 祭壇叫出來的 Boss 待在石台上:往外走(或被打飛)超過圈邊就停在原地
-            if let Some(c) = m.home {
+            if let Some(o) = m.home {
+                let c = o.base();
                 let out_now = (m.x - c[0]).hypot(m.z - c[2]);
-                if out_now > crate::arena::LEASH && out_now > (px - c[0]).hypot(pz - c[2]) {
+                if out_now > o.leash() && out_now > (px - c[0]).hypot(pz - c[2]) {
                     m.x = px;
                     m.z = pz;
                     m.kx = 0.0;
@@ -2094,7 +2121,7 @@ impl<'a> Herd<'a> {
                     m.wp.clear();
                 }
                 // 石台上沒有人(都在圍牆外、或倒下了)就慢慢回血:站在牆外放箭打不死牠
-                let near = |p: &[f32; 3]| crate::arena::on_arena(c, *p);
+                let near = |p: &[f32; 3]| o.on(*p);
                 if m.hp < m.mx && !(me_ok && near(&me.pos)) && !others.iter().any(near) {
                     m.rh += crate::arena::HEAL * m.mx as f32 * h;
                     let n = m.rh as i32;
@@ -2110,21 +2137,23 @@ impl<'a> Herd<'a> {
             let (mx_, my_, mz_, job) = (m.x, m.y, m.z, m.job);
             match boss_do {
                 Some(BossDo::Slam(b)) => {
-                    // 落地:4.5 格內(上下 2.5 格)的人受傷
-                    if !hp.dead && !env.creative && (me.pos[0] - mx_).hypot(me.pos[2] - mz_) < 4.5 && (me.pos[1] - my_).abs() < 2.5 {
+                    // 落地:4.5 格內(大隻的更遠;上下 2.5 格)的人受傷
+                    let far = kd.wave(4.5);
+                    if !hp.dead && !env.creative && (me.pos[0] - mx_).hypot(me.pos[2] - mz_) < far && (me.pos[1] - my_).abs() < 2.5 {
                         hp.hurt(b.sd, Some((mx_, mz_)), me, env.creative);
                     }
                     for (k, o) in env.others.iter().enumerate() {
-                        if (o[0] - mx_).hypot(o[2] - mz_) < 4.5 && (o[1] - my_).abs() < 2.5 {
+                        if (o[0] - mx_).hypot(o[2] - mz_) < far && (o[1] - my_).abs() < 2.5 {
                             out.hit_others.push((k, b.sd, mx_, mz_));
                         }
                     }
-                    for j in 0..14 {
-                        let a = j as f32 / 14.0 * std::f32::consts::TAU;
-                        out.puffs.push(Puff::new([mx_ + a.cos() * 3.0, my_ + 0.2, mz_ + a.sin() * 3.0], b.fx, 2, 0.6, 1.4));
+                    // 兩圈塵土:外面那圈就是打得到的範圍
+                    for j in 0..36 {
+                        let (a, r) = (j as f32 / 18.0 * std::f32::consts::TAU, if j < 18 { 3.0 } else { far - 0.3 });
+                        out.puffs.push(Puff::new([mx_ + a.cos() * r, my_ + 0.2, mz_ + a.sin() * r], b.fx, 2, 0.6, 1.4));
                     }
                     out.rings.push(("boom", [mx_, my_ + 0.3, mz_]));
-                    if (me.pos[0] - mx_).hypot(me.pos[2] - mz_) < 10.0 {
+                    if (me.pos[0] - mx_).hypot(me.pos[2] - mz_) < far * 2.2 {
                         hp.shake_t = 0.35;
                     }
                 }
@@ -2202,9 +2231,10 @@ impl<'a> Herd<'a> {
                     }
                 }
                 Some(BossDo::Roar) => {
-                    // 6 格內(上下 3 格)的人被推開、扣 1 顆心
+                    // 6 格內(大隻的更遠;上下 3 格)的人被推開、扣 1 顆心
+                    let far = kd.wave(6.0);
                     let fx = kd.boss.map_or(0xffffff, |b| b.fx);
-                    let near = |p: &[f32; 3]| (p[0] - mx_).hypot(p[2] - mz_) < 6.0 && (p[1] - my_).abs() < 3.0;
+                    let near = |p: &[f32; 3]| (p[0] - mx_).hypot(p[2] - mz_) < far && (p[1] - my_).abs() < 3.0;
                     if me_ok && !env.creative && near(&me.pos) {
                         hp.hurt(2, Some((mx_, mz_)), me, env.creative);
                         let (dx, dz) = (me.pos[0] - mx_, me.pos[2] - mz_);
@@ -2327,7 +2357,7 @@ impl<'a> Herd<'a> {
             if !a.mob {
                 let over = |m: &Mob| {
                     let kd = m.kind();
-                    (m.x - nx).abs() < 0.45 * kd.sx && (m.z - nz).abs() < 0.45 * kd.sx && ny > m.y - 0.2 && ny < m.y + (kd.h() + 0.06) * kd.sy
+                    m.en <= 0.0 && (m.x - nx).abs() < 0.45 * kd.sx && (m.z - nz).abs() < 0.45 * kd.sx && ny > m.y - 0.2 && ny < m.y + (kd.h() + 0.06) * kd.sy
                 };
                 if let Some(mut pc) = a.pc.clone() {
                     // 貫穿箭:一路上的每隻打一次,不會停
@@ -2528,7 +2558,7 @@ fn flank_slots<'a>(list: impl Iterator<Item = &'a Mob>, me_ok: bool, me: [f32; 3
 }
 
 /// 角度換到 −π..π
-fn wrap(a: f32) -> f32 {
+pub fn wrap(a: f32) -> f32 {
     let t = std::f32::consts::TAU;
     let a = a.rem_euclid(t);
     if a > std::f32::consts::PI { a - t } else { a }
@@ -2650,13 +2680,15 @@ impl Herd<'_> {
     }
     /// home:在祭壇叫的,Boss 待在這座石台上(石台中心);round:強化的第幾輪(0 = 原本的)
     #[allow(clippy::too_many_arguments)]
-    pub fn spawn_boss(&mut self, w: &World, r: usize, round: u8, here: usize, peace: bool, p: [f32; 3], a: f32, home: Option<[f32; 3]>) -> Result<String, String> {
+    pub fn spawn_boss(&mut self, w: &World, r: usize, round: u8, here: usize, peace: bool, p: [f32; 3], a: f32, home: Option<crate::arena::Arena>) -> Result<String, String> {
         let why = self.boss_why_not(r, here, peace);
         if !why.is_empty() {
             return Err(why);
         }
         let k = Mobs::boss_kind(r);
-        let Some(at) = spot_near(w, p, a) else { return Err(CROWDED.into()) };
+        // 在祭壇叫的:落在斜後面,才不會被祭壇擋住;大石台再遠一點,不會卡在祭壇裡
+        let (far, side) = home.map_or((0.0, 0.0), |o| (if o.w > crate::arena::SMALL { 3.0 } else { 0.0 }, 0.5));
+        let Some(at) = spot_near(w, p, a + side, far) else { return Err(CROWDED.into()) };
         while self.list.len() >= MOB_MAX {
             let n = self.list.iter().rposition(|m| m.kind().boss.is_none()).unwrap_or(self.list.len() - 1);
             self.kill(n);
@@ -2665,8 +2697,23 @@ impl Herd<'_> {
         let m: &mut Mob = &mut self.list[i];
         m.ck = 1.5;
         m.home = home;
+        m.yw = wrap(a + side + std::f32::consts::PI);
         m.strengthen(round);
-        Ok(format!("{} 出現了!", m.name()))
+        let say = format!("{} 出現了!", m.name());
+        // 影子是從鏡子走出來的,沒有出場。其他的每次開遊戲第一次叫演完整的,之後演短的
+        if r != crate::arena::SKY {
+            m.en = if self.st.met >> k & 1 == 0 { crate::entrance::FULL } else { crate::entrance::SHORT };
+            self.st.met |= 1 << k;
+            // 旁邊的小怪嚇跑
+            let far = home.map_or(16.0, |o| o.w as f32 + 8.0);
+            for i in (0..self.list.len()).rev() {
+                let o = &self.list[i];
+                if o.kind().boss.is_none() && !o.called && (o.x - p[0]).hypot(o.z - p[2]) < far {
+                    self.kill(i);
+                }
+            }
+        }
+        Ok(say)
     }
     /// 用召喚符在 p 前面幾格叫出第 k 種一般怪物(a:面向)。Err:為什麼不行
     pub fn spawn_called(&mut self, w: &World, k: usize, peace: bool, p: [f32; 3], a: f32) -> Result<String, String> {
@@ -2679,7 +2726,7 @@ impl Herd<'_> {
         if self.list.len() >= MOB_MAX {
             return Err(format!("怪物太多了(最多 {MOB_MAX} 隻),先打倒幾隻"));
         }
-        let Some(at) = spot_near(w, p, a) else { return Err(CROWDED.into()) };
+        let Some(at) = spot_near(w, p, a, 0.0) else { return Err(CROWDED.into()) };
         let i = self.add(k, at);
         let m: &mut Mob = &mut self.list[i];
         m.ck = 1.0;
@@ -2690,9 +2737,9 @@ impl Herd<'_> {
 
 const CROWDED: &str = "這裡太擠了,找個空曠一點的地方";
 
-/// p 前面幾格(a:面向)站得下一隻怪物的地上
-fn spot_near(w: &World, p: [f32; 3], a: f32) -> Option<[f32; 3]> {
-    for d in [5.0f32, 4.0, 6.0, 3.0, 7.0] {
+/// p 前面幾格(a:面向;far:再遠幾格)站得下一隻怪物的地上
+fn spot_near(w: &World, p: [f32; 3], a: f32, far: f32) -> Option<[f32; 3]> {
+    for d in [5.0f32, 4.0, 6.0, 3.0, 7.0].map(|d| d + far) {
         for o in [0.0f32, 0.6, -0.6, 1.2, -1.2, 3.14] {
             let px = (p[0] + (a + o).sin() * d).floor() + 0.5;
             let pz = (p[2] + (a + o).cos() * d).floor() + 0.5;
@@ -2730,7 +2777,12 @@ pub fn under_aim<'a>(list: impl Iterator<Item = &'a Mob>, me: [f32; 3], look: [f
     let mut bd = 1e9;
     for (i, m) in list.enumerate() {
         let kd = m.kind();
-        let (dx, dy, dz) = (m.x - me[0], m.y + 0.45 * kd.h() * kd.sy - ey, m.z - me[2]);
+        if m.en > 0.0 {
+            continue;
+        }
+        // 比人高很多的 Boss:砍得到眼睛前面那一段就算,不用搆到身體中間
+        let mid = 0.45 * kd.h() * kd.sy;
+        let (dx, dy, dz) = (m.x - me[0], m.y + mid.min(physics::EYE) - ey, m.z - me[2]);
         let d = (dx * dx + dy * dy + dz * dz).sqrt();
         if d > REACH || (dx * look[0] + dy * look[1] + dz * look[2]) / d.max(1e-6) < 0.55 {
             continue;

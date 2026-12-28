@@ -20,7 +20,8 @@ pub(crate) fn movement(
 ) {
     let (mut me, mut tf) = me.into_inner();
     let dt = time.delta_secs().min(0.1);
-    let dead = g.health.dead;
+    // 看 Boss 出場的時候也不能動
+    let dead = g.health.dead || g.health.safe;
     if me.ready {
         let mut mu = 0.0;
         let mut mv = 0.0;

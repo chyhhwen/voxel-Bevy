@@ -67,7 +67,7 @@ pub(crate) fn clock(
     me: Single<(&Me, &Transform)>,
     mut sky: Single<&mut Transform, (With<SkyBox>, Without<Me>)>,
     mut clear: ResMut<ClearColor>,
-    (terrain, precip, stage, lamps, view, wind): (Res<Terrain>, Res<weather::Precip>, Res<Stage>, Res<HandLamps>, Res<crate::view::View>, Res<wind::Wind>),
+    (terrain, precip, stage, lamps, view, (wind, show)): (Res<Terrain>, Res<weather::Precip>, Res<Stage>, Res<HandLamps>, Res<crate::view::View>, (Res<wind::Wind>, Res<entrance::Show>)),
 ) {
     let (me, cam) = me.into_inner();
     let dt = time.delta_secs().min(0.1);
@@ -144,9 +144,14 @@ pub(crate) fn clock(
     hor = hor.lerp(Vec3::new(92.0, 24.0, 44.0), red * 0.7);
     zen += Vec3::splat(precip.flash * 120.0);
     hor += Vec3::splat(precip.flash * 140.0);
+    // Boss 出場:天整個暗下來,只剩牠那個顏色;落地、打雷時閃一下
+    let dark = show.dark;
+    light = light * (1.0 - 0.8 * dark) + show.flash * 0.6;
+    zen = zen.lerp(show.col * 16.0, dark * 0.9) + show.col * show.flash * 90.0;
+    hor = hor.lerp(show.col * 58.0, dark * 0.85) + show.col * show.flash * 130.0;
     // 雲:晴天三成左右的天空有雲,陰天整片;亮度跟著白天,陰天的雲是灰的
     let cover = 0.41 + 0.45 * ov; // 0.41 → 三成的格子有雲,0.86 → 整片(雜訊分布量過)
-    let cbr = (0.16 + 0.8 * dayf) * (1.0 - 0.4 * ov);
+    let cbr = (0.16 + 0.8 * dayf) * (1.0 - 0.4 * ov) * (1.0 - 0.8 * dark);
     let far_clear = ((view.range(&net) - 1) * CW) as f32;
     // 霧:下雨看到 60 格左右、起霧只剩 24 格;在洞裡、屋裡淡一些
     let fog = look.fog * (0.4 + 0.6 * precip.out);
@@ -162,7 +167,7 @@ pub(crate) fn clock(
     let u = VoxelUniform {
         sun: sun.extend(sun_el),
         zen: (zen / 255.0).extend(light),
-        hor: (hor / 255.0).extend(dayf),
+        hor: (hor / 255.0).extend(dayf * (1.0 - 0.92 * dark)),
         fog: Vec4::new(fs, 1.0 / (far - fs), 1.0, flk),
         grass: Vec3::from_array(gr).extend(snow),
         leaf: Vec3::from_array(lf).extend(mixk),
@@ -173,6 +178,8 @@ pub(crate) fn clock(
         mine: Vec4::ZERO,
         wind: wind.uniform(),
         lamps: lamps.0,
+        show: show.col.extend(show.out),
+        show_at: show.at,
     };
     // 只寫共用的 buffer,不碰材質(改材質會讓所有區塊網格每幀重新準備)
     params.u = VoxelUniform { mine: params.u.mine, ..u };

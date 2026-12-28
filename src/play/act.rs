@@ -349,7 +349,7 @@ pub(crate) fn interact(
                 return;
             }
             let (p, home) = match arena::summon_for(inv.creative, &g.story.arenas, &g.story.plan, r, items::BOSS_N[r], p) {
-                Ok(Some(c)) => (c, Some(c)),
+                Ok(Some(o)) => (o.base(), Some(o)),
                 Ok(None) => (p, None),
                 Err(why) => {
                     inv.show_hint(why, 3.0);

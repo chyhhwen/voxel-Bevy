@@ -371,13 +371,15 @@ pub fn trigger(site: &Site, view: i32) -> f32 {
 }
 
 /// 下一個要蓋的:離 who 裡任何一個人夠近、還沒蓋的,最近的那個
-/// view:可視距離(區塊);keep:離出生點這麼近的不蓋(以前開的世界出生點附近已經有地城了,別挖到一起)
-pub fn next(done: &HashSet<String>, seed: u32, targets: &[Option<[i32; 2]>; 5], who: &[[f32; 3]], view: i32, keep: f32) -> Option<Site> {
+/// built:蓋好的 Boss 場地(蓋好的不在 targets 裡,旁邊一樣不蓋村子和地城);view:可視距離(區塊);keep:離出生點這麼近的不蓋(以前開的世界出生點附近已經有地城了,別挖到一起)
+pub fn next(done: &HashSet<String>, seed: u32, targets: &[Option<[i32; 2]>; 5], built: &[[i32; 2]], who: &[[f32; 3]], view: i32, keep: f32) -> Option<Site> {
     let mut best: Option<(f32, Site)> = None;
+    // 場地會從預定的地方挪開一點去找平地
+    let by = |s: &Site| matches!(s.kind, Kind::Village | Kind::Dungeon) && built.iter().any(|b| ((s.x - b[0]) as f32).hypot((s.z - b[1]) as f32) < CLEAR - 50.0);
     for p in who {
         for s in near(seed, targets, p[0], p[2], (view * CW + 200) as f32) {
             let d = (s.x as f32 - p[0]).hypot(s.z as f32 - p[2]);
-            if d > trigger(&s, view) || done.contains(&s.key()) || (s.x as f32).hypot(s.z as f32) < keep {
+            if d > trigger(&s, view) || done.contains(&s.key()) || (s.x as f32).hypot(s.z as f32) < keep || by(&s) {
                 continue;
             }
             if best.as_ref().is_none_or(|b| d < b.0) {
@@ -432,7 +434,8 @@ pub fn tick(
     let sky = terrain.0.nameless();
     let sky = Site { kind: Kind::Nameless, cell: (0, 0), x: sky.x, z: sky.z };
     let sky = (!sites.done.contains(&sky.key()) && who.iter().any(|p| (sky.x as f32 - p[0]).hypot(sky.z as f32 - p[2]) <= trigger(&sky, far))).then_some(sky);
-    let site = next(&sites.done, terrain.0.seed, &story.plan, &who, far, keep).or(sky);
+    let built: Vec<[i32; 2]> = story.arenas.iter().filter(|a| a.r < 5).map(|a| [a.a[0], a.a[2]]).collect();
+    let site = next(&sites.done, terrain.0.seed, &story.plan, &built, &who, far, keep).or(sky);
     sites.idle = site.is_none();
     let Some(site) = site else { return };
     let tg: Arc<Gen> = terrain.0.clone();

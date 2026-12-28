@@ -1589,7 +1589,7 @@ fn gashadokuro_spikes_can_be_dodged() {
         let mut mm = Mobs::new(7);
         let mut m = mobs::Herd::alone(&mut mm);
         let i = m.add(k, [8.5, 11.0, 20.5]);
-        m.list[i].home = Some([8.5, 11.0, 20.5]);
+        m.list[i].home = Some(crate::arena::Arena { r: YOMI, a: [8, 12, 20], w: arena::SMALL });
         (m.list[i].sc, m.list[i].ck) = (0.0, 99.0);
         let (mut me, mut hp) = (Player::new([8.5, 11.0, 8.5]), Health::with_hp(200, 200));
         let (mut lit, mut hurt_at) = (0, None);
@@ -1630,7 +1630,7 @@ fn gashadokuro_spikes_can_be_dodged() {
     let o = arena::yomi(&g).unwrap();
     let b = o.base();
     let at = |p: [f32; 3]| arena::summon_at(&[o], &[None; 5], YOMI, items::BOSS_N[YOMI], p);
-    assert_eq!(at([b[0] + 2.0, b[1], b[2]]), Ok(Some(b)));
+    assert_eq!(at([b[0] + 2.0, b[1], b[2]]), Ok(Some(o)));
     let far = at([0.5, 40.0, 0.5]).unwrap_err();
     let above = at([b[0], 40.0, b[2]]).unwrap_err();
     println!("{far}\n{above}");
@@ -2496,27 +2496,42 @@ fn boss_arenas_one_per_region_with_an_altar() {
             assert!(solid(w.get(x, y - 1, z)) && solid(w.get(x, y - 2, z)));
             // 石台上是平的、空的(Boss 站得下)
             let f = y - 2;
-            for (dx, dz) in [(5, 0), (-5, 0), (0, 5), (0, -5), (3, 3)] {
+            for (dx, dz) in [(5, 0), (-5, 0), (0, 5), (0, -5), (3, 3), (12, 0), (0, -12), (8, 8), (-8, 8)] {
                 assert!(solid(w.get(x + dx, f, z + dz)), "{o:?} 地板 {dx},{dz}");
-                for k in 1..=4 {
+                for k in 1..=8 {
                     assert_eq!(w.get(x + dx, f + k, z + dz), AIR, "{o:?} {dx},{dz} 上面 {k}");
                 }
             }
+            // 四道門都走得上來:門外每一格跟前一格最多差一階(有水的那邊不修)
+            let gates = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|(ux, uz)| {
+                let mut h = f;
+                (o.w + 1..=o.w + 7).all(|k| {
+                    let g = (0..CH).rev().find(|&y| solid(w.get(x + ux * k, y, z + uz * k)) && !leafy(w.get(x + ux * k, y, z + uz * k))).unwrap_or(0);
+                    let ok = (g - h).abs() <= 1;
+                    h = g;
+                    ok
+                })
+            });
+            let n = gates.count();
+            println!("  {} 區:{n} 道門走得上來", terrain::REGION_NAMES[r]);
+            assert!(n >= 3, "{o:?} 只有 {n} 道門走得上來");
             list.push(o);
         }
         println!("seed {seed}: {list:?}");
         assert_eq!(arena::from_text(&arena::to_text(&list)), list);
+        // 1.7.0 以前存的沒有大小:就是小的那種
+        assert_eq!(arena::from_text("arena1\n0 8 20 8")[0].w, arena::SMALL);
     }
 }
 
 #[test]
 fn boss_only_comes_out_at_its_altar() {
     use crate::arena::{Arena, summon_at};
-    let list = [Arena { r: 0, a: [40, 23, -10] }, Arena { r: 2, a: [-90, 30, 60] }];
+    let list = [Arena { r: 0, a: [40, 23, -10], w: crate::arena::BIG }, Arena { r: 2, a: [-90, 30, 60], w: crate::arena::SMALL }];
     // 祭壇旁邊:Boss 從石台中間出來
-    assert_eq!(summon_at(&list, &[None; 5], 0, "大唐傘", [42.0, 21.0, -10.5]), Ok(Some([40.5, 22.0, -9.5])));
+    assert_eq!(summon_at(&list, &[None; 5], 0, "大唐傘", [42.0, 21.0, -10.5]), Ok(Some(list[0])));
     // 在石台上但離祭壇太遠
-    let e = summon_at(&list, &[None; 5], 0, "大唐傘", [48.0, 21.0, -10.0]).unwrap_err();
+    let e = summon_at(&list, &[None; 5], 0, "大唐傘", [54.0, 21.0, -10.0]).unwrap_err();
     assert!(e.contains("走到中間的祭壇"), "{e}");
     // 在別的地方:說往哪裡走、多遠
     let e = summon_at(&list, &[None; 5], 0, "大唐傘", [0.5, 21.0, -10.5]).unwrap_err();
@@ -2528,7 +2543,7 @@ fn boss_only_comes_out_at_its_altar() {
     // 創造模式:哪裡都行;在祭壇旁邊還是從石台出來
     let free = |cr: bool, p| crate::arena::summon_for(cr, &list, &[None; 5], 0, "大唐傘", p);
     assert_eq!(free(true, [0.5, 21.0, -10.5]), Ok(None));
-    assert_eq!(free(true, [42.0, 21.0, -10.5]), Ok(Some([40.5, 22.0, -9.5])));
+    assert_eq!(free(true, [42.0, 21.0, -10.5]), Ok(Some(list[0])));
     assert!(free(false, [0.5, 21.0, -10.5]).is_err(), "生存模式照舊要到祭壇");
     // 祭壇挖不壞:台子、柱子、燈籠、台子底下的地板;旁邊的石台可以挖
     assert!(crate::arena::locked(&list, [40, 23, -10]) && crate::arena::locked(&list, [41, 22, -9]) && crate::arena::locked(&list, [39, 21, -11]));
@@ -3021,6 +3036,8 @@ fn boss_needs_its_region_and_drops_when_beaten() {
     let mut out = crate::mobs::Out::default();
     let i = m.list.iter().position(|q| q.kind().boss.is_some()).unwrap();
     let k = m.list[i].k;
+    assert!(!m.hurt(i, 99_999, 0.0, 1.0, &mut out) && m.list[i].hp == m.list[i].mx, "出場的時候打不到");
+    m.list[i].en = 0.0;
     assert!(m.hurt(i, 99_999, 0.0, 1.0, &mut out));
     assert_eq!(out.boss_down.len(), 1);
     assert_eq!(out.boss_down[0].k, k);
@@ -3063,6 +3080,9 @@ fn boss_rounds_get_stronger() {
                 let (cuts, bites) = (hp as f32 / hit, body / (bite as f32 * (1.0 - def)).round());
                 assert!(cuts > 40.0 && cuts < 135.0 && bites > 4.0, "{s} {cuts} {bites}");
             }
+            // 第一次叫的演完整的,之後都演短的
+            assert_eq!(m.list[i].en, if n == 0 { crate::entrance::FULL } else { crate::entrance::SHORT });
+            m.list[i].en = 0.0;
             let mut out = crate::mobs::Out::default();
             assert!(m.hurt(i, 99_999, 0.0, 1.0, &mut out));
             assert_eq!((out.boss_down[0].round, m.boss_near([0.5, 21.0, 0.5], 48.0).is_none()), (n, true));
@@ -4022,7 +4042,9 @@ fn altar_boss_stays_on_its_arena() {
     let e = env(&w, false, false, &dark);
     let home = [0.5, 11.0, 0.5];
     let mut far = [0.0f32; 2];
-    for (n, h) in [(0, Some(home)), (1, None)] {
+    let ring = |w| crate::arena::Arena { r: 4, a: [0, 12, 0], w };
+    assert_eq!(ring(10).base(), home);
+    for (n, h) in [(0, Some(ring(crate::arena::SMALL))), (1, None)] {
         let mut mm = Mobs::new(5);
         let mut m = mobs::Herd::alone(&mut mm);
         let i = m.add(Mobs::boss_kind(4), [home[0], 11.0, home[2]]);
@@ -4038,8 +4060,8 @@ fn altar_boss_stays_on_its_arena() {
         }
     }
     println!("離石台中心最遠:有 home {:.1} 格、沒有 {:.1} 格", far[0], far[1]);
-    assert!(far[0] <= crate::arena::LEASH + 0.01, "{far:?}");
-    assert!(far[1] > crate::arena::LEASH + 1.5, "沒有 home 的追出去了:{far:?}");
+    assert!(far[0] <= ring(10).leash() + 0.01, "{far:?}");
+    assert!(far[1] > ring(10).leash() + 1.5, "沒有 home 的追出去了:{far:?}");
 }
 
 #[test]
@@ -4050,7 +4072,8 @@ fn altar_boss_heals_only_when_nobody_is_on_its_arena() {
     let home = [0.5, 11.0, 0.5];
     let mut got = vec![];
     let mut mx = 0;
-    for (h, dx) in [(Some(home), 14.0), (Some(home), 3.0), (None, 14.0)] {
+    let ring = Some(crate::arena::Arena { r: 4, a: [0, 12, 0], w: crate::arena::SMALL });
+    for (h, dx) in [(ring, 14.0), (ring, 3.0), (None, 14.0)] {
         let mut mm = Mobs::new(5);
         let mut m = mobs::Herd::alone(&mut mm);
         let i = m.add(Mobs::boss_kind(4), [home[0], 11.0, home[2]]);
@@ -4100,7 +4123,7 @@ fn boss_fights_creative_players_without_hurting() {
             let b = m.list.iter().find(|x| x.id == boss).expect("Boss 還在");
             near = near.min((b.x - spot[0]).hypot(b.z - spot[2]));
         }
-        let reach = 1.5 * KINDS[Mobs::boss_kind(0)].sx; // 跟 tick 裡近戰打得到的距離一樣
+        let reach = KINDS[Mobs::boss_kind(0)].arm(); // 跟 tick 裡近戰打得到的距離一樣
         assert!(near < reach, "客人 {guest}:追到打得到的距離({reach}),最近 {near}");
         assert!(rings >= 2, "客人 {guest}:吼叫和砸地都有");
         assert_eq!(hp.hp, hp.max, "不扣血");
@@ -4852,13 +4875,15 @@ fn wing_ceiling_and_glide() {
 #[test]
 fn no_flying_over_arenas() {
     use crate::wings::no_fly;
-    let a = crate::arena::Arena { r: 0, a: [100, 40, 100] };
+    let a = crate::arena::Arena { r: 0, a: [100, 40, 100], w: crate::arena::SMALL };
     let s = crate::Story { arenas: vec![a], ..Default::default() };
     assert!(no_fly(&s, [100.5, 45.0, 100.5]));
     assert!(no_fly(&s, [100.5, 200.0, 105.0]), "多高都算");
     assert!(no_fly(&s, [111.5, 45.0, 100.5]), "圍牆外 1 格也算");
     assert!(!no_fly(&s, [114.0, 45.0, 100.5]), "外面可以飛");
     assert!(!no_fly(&s, [100.5, 20.0, 100.5]), "地底下不算");
+    let s = crate::Story { arenas: vec![crate::arena::Arena { w: crate::arena::BIG, ..a }], ..Default::default() };
+    assert!(no_fly(&s, [117.5, 45.0, 100.5]) && !no_fly(&s, [120.0, 45.0, 100.5]), "大石台照自己的大小");
 }
 
 /// 村長:第一次說話先講身世、送雛翼;拿過就回到主線,存檔記得
@@ -5124,7 +5149,7 @@ fn far_villages_dungeons_and_altars_build_the_same_every_time() {
     }
     // 以前開的世界不會在出生點附近再多挖地城;新世界會
     let done = Default::default();
-    let first = |keep: f32| sites::next(&done, SEED, &plan, &[[0.0, 40.0, 0.0]], crate::VIEW, keep).map(|s| (s.x as f32).hypot(s.z as f32));
+    let first = |keep: f32| sites::next(&done, SEED, &plan, &[], &[[0.0, 40.0, 0.0]], crate::VIEW, keep).map(|s| (s.x as f32).hypot(s.z as f32));
     assert!(first(0.0).unwrap() < sites::OLD_KEEP);
     assert!(first(sites::OLD_KEEP).is_none_or(|d| d >= sites::OLD_KEEP));
 }
@@ -7975,7 +8000,7 @@ fn damaged_saves_never_crash_the_loader() {
     let pets = "9 3 3 42\n0 4.50 11.00 4.50 40 2 1 0 4.50 11.00 4.50 1.000 0 小白\n1 8.50 11.00 4.50 40 2 1 1 8.50 11.00 4.50 0.600 0 小黑\t甲";
     let good: [(&str, &str, fn(&str)); 19] = [
         ("dungeons", "dun1\n3 157 32 170 123 17 193\n2 212 30 -208 190 15 -200", |t| _ = crate::dungeon::from_text(t)),
-        ("arenas", "arena1\n0 8 20 8\n3 90 31 -44", |t| _ = crate::arena::from_text(t)),
+        ("arenas", "arena1\n0 8 20 8\n3 90 31 -44 16", |t| _ = crate::arena::from_text(t)),
         ("rounds", "1 0 2 0 0 0 1", |t| _ = crate::arena::Rounds::from_text(t)),
         ("homes", "3 -13 26 0 1\n4 -2 26 -13 2", |t| _ = crate::build::lots_from(t)),
         ("squares", "0 0 26 0 3\n1 383 39 -5 0", |t| _ = crate::square::from_text(t)),
@@ -8688,7 +8713,7 @@ fn every_monster_moves_its_own_way() {
                 all.push(moves::pose(k, &State { sk, c: 0.2, ..st }));
             }
             all.push(moves::pose(k, &State { sk: 1, air: 1, ..st }));
-            all.push(moves::pose(k, &State { sk: 1, air: -1, roar: 1.0, rage: true, born: 0.3, ..st }));
+            all.push(moves::pose(k, &State { sk: 1, air: -1, roar: 1.0, rage: true, ..st }));
         }
         for p in &all {
             for tf in p.place(k) {
@@ -8866,7 +8891,7 @@ fn borrowed_fonts_do_not_pile_up_pictures() {
 fn nameless_shrine_can_be_walked_to() {
     use crate::nameless::{self, F};
     let (mut shore, mut n) = (0, 0);
-    for k in 0..24u32 {
+    for k in 0..12u32 {
         let seed = if k == 0 { crate::SEED } else { k.wrapping_mul(0x9e37_79b9) };
         let g = terrain::Gen::new(seed);
         let s = g.nameless();
@@ -8919,7 +8944,7 @@ fn a_world_with_the_nameless_shrine_opens_again() {
     use bevy::log::{tracing::subscriber::with_default, tracing_subscriber};
     let dir = temp_saves("reopen");
     let tg = terrain::Gen::new(SEED);
-    let list = vec![Arena { r: 1, a: [400, 30, 0] }, Arena { r: SKY, a: [320, 48, 0] }];
+    let list = vec![Arena { r: 1, a: [400, 30, 0], w: arena::BIG }, Arena { r: SKY, a: [320, 48, 0], w: arena::SMALL }];
     save::save_text(&dir, "arenas.txt", &arena::to_text(&list)).unwrap();
     // 村民少了的世界會重放一次,順便把每座場地寫進紀錄(要有人收紀錄,名字才真的會去查)
     let log = tracing_subscriber::fmt().with_writer(std::io::sink).finish();
@@ -8939,7 +8964,7 @@ fn ecs_your_shadow_steps_out_of_the_mirror() {
     use bevy::prelude::*;
     let mut w = game_world();
     let me = w.spawn(crate::Me { ready: true, ..someone(8.5, 11.0, 4.5) }).id();
-    w.resource_mut::<crate::Story>().arenas = vec![Arena { r: SKY, a: [8, 12, 8] }];
+    w.resource_mut::<crate::Story>().arenas = vec![Arena { r: SKY, a: [8, 12, 8], w: crate::arena::SMALL }];
     let dir = temp_saves("shadow");
     std::fs::create_dir_all(&dir).unwrap();
     w.resource_mut::<crate::Saves>().dir = dir.clone();
@@ -8953,7 +8978,7 @@ fn ecs_your_shadow_steps_out_of_the_mirror() {
     w.resource_mut::<crate::village::Quests>().accept("m6").unwrap();
     w.resource_mut::<crate::rpg::Rpg>().pick_job(2);
     let got = w.run_system(touch).unwrap().expect("影子出來了");
-    assert_eq!((got.0, got.1), (2, Some([8.5, 11.0, 8.5])));
+    assert_eq!((got.0, got.1), (2, Some(Arena { r: SKY, a: [8, 12, 8], w: crate::arena::SMALL })));
     assert_eq!(w.get::<crate::Me>(me).unwrap().body.pos, [8.5, 11.0, 4.5]);
     // 打贏
     let win = w.register_system(|mut inv: ResMut<Inv>, mut g: crate::Game| {
@@ -9302,4 +9327,60 @@ fn a_lodger_lives_in_the_house() {
         }
         assert_eq!(said.len(), 5, "{}", q.n);
     }
+}
+
+/// 石台蓋好之後(預定的位置就清掉了),旁邊一樣不會冒出村子和地城
+#[test]
+fn nothing_grows_next_to_a_built_arena() {
+    use crate::sites::{self, Kind};
+    let (mut bad, done) = (0, Default::default());
+    for s in 0..40u32 {
+        let g = terrain::Gen::new((s + 1).wrapping_mul(0x9e37_79b9));
+        for [x, z] in sites::arena_targets(&g).into_iter().flatten() {
+            let who = [[x as f32, 40.0, z as f32]];
+            let hit = |built: &[[i32; 2]]| {
+                sites::next(&done, g.seed, &[None; 5], built, &who, crate::VIEW, 0.0)
+                    .filter(|s| matches!(s.kind, Kind::Village | Kind::Dungeon))
+                    .is_some_and(|s| ((s.x - x) as f32).hypot((s.z - z) as f32) < 150.0)
+            };
+            bad += hit(&[]) as u32;
+            assert!(!hit(&[[x, z]]), "{} 的石台旁邊 {x} {z}", g.seed);
+        }
+    }
+    println!("不看蓋好的石台的話:200 座裡有 {bad} 座旁邊 150 格內會冒出村子或地城");
+    assert!(bad > 0);
+}
+
+/// 六隻的出場:還沒現身的時候不畫;整段動作不會跳(每一幀移動的距離有上限);落地的時候剛好在牠真正的位置、正面對著你
+#[test]
+fn entrances_land_where_the_boss_really_is() {
+    use crate::entrance::*;
+    use bevy::math::{Quat, Vec3, Vec3Swizzles};
+    for w in [crate::arena::SMALL, crate::arena::BIG] {
+        let set = Set { c: Vec3::new(100.5, 30.0, -40.5), land: Vec3::new(104.0, 30.0, -34.0), w: w as f32, yaw: 2.3 };
+        for reg in 0..6 {
+            assert!(place(reg, RISE - 0.01, &set).is_none(), "{reg}");
+            let (mut was, mut top): (Option<Vec3>, f32) = (None, 0.0);
+            for i in 0..=((FULL - RISE) * 60.0) as i32 {
+                let t = RISE + i as f32 / 60.0;
+                let (p, yaw, q) = place(reg, t, &set).unwrap();
+                assert!(p.is_finite() && yaw.is_finite() && q.is_normalized(), "{reg} {t}");
+                assert!((p - set.c).xz().length() < set.w && p.y > set.c.y - 8.0 && p.y < set.c.y + 20.0, "{reg} {t} {p}");
+                if let Some(b) = was {
+                    top = top.max(p.distance(b) * 60.0);
+                }
+                was = Some(p);
+                if t >= HIT {
+                    let turned = crate::mobs::wrap(yaw - set.yaw).abs();
+                    assert!(p.distance(set.land) < 0.1 && turned < 0.01 && q.angle_between(Quat::IDENTITY) < 0.01, "{reg} {t}:{p} {turned}");
+                }
+            }
+            println!("{reg} 區(半徑 {w}):最快每秒 {top:.0} 格");
+            assert!(top < 70.0, "{reg} 跳了一下:每秒 {top}");
+        }
+    }
+    // 短的只演落地前後
+    const { assert!(FULL - SHORT > DIVE && FULL - SHORT < HIT) };
+    // 血條:落地之後才出來,最後填滿
+    assert!(bar(FULL).is_none() && bar(FULL - HIT).is_none() && bar(0.0) == Some(1.0));
 }

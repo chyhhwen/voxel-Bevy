@@ -68,6 +68,8 @@ snds! {
     Hum = "黃泉低鳴", 0.3;
     Breeze = "一陣風", 0.16;
     Bell = "風鈴", 0.22;
+    Enter = "Boss出場", 0.8;
+    Strike = "Boss出場-短", 0.8;
 }
 
 /// 一種聲音做幾個版本(常聽到的多做幾個,才不會每次都一樣)
@@ -76,6 +78,8 @@ pub fn variants(s: Snd) -> u32 {
     match s {
         StepSoft | StepHard | Talk | Drip => 5,
         Breeze | Bell => 4,
+        // 每一隻 Boss 一首
+        Enter | Strike => 6,
         BreakStone | BreakWood | BreakSoft | Place | Door | MobHurt | Hurt | Swing | ArrowHit | Eat => 3,
         _ => 1,
     }
@@ -259,9 +263,59 @@ pub fn score(s: Snd, v: u32) -> Vec<Hit> {
         }
         // 風鈴:最高音區三四個清脆的單音,長長地響
         Bell => (0..3 + r.pick(&[0, 1])).map(|i| h(i as f32 * (0.22 + r.f() * 0.2), p(r, C6 + 12), 0.34 - i as f32 * 0.05, 1.1)).collect(),
+        Enter => enter(v as usize),
+        // 短的:撲下來那一串,0.6 秒落地
+        Strike => {
+            let k = v as usize;
+            dive(k, 0.05).into_iter().chain(strike(k, 0.6)).collect()
+        }
         // 黃泉低鳴:最低音區的五度夾一個小二度,每個音慢慢浮上來、互相疊著(render 的 swell)
         Hum => (0..18).map(|i| h(i as f32 * HUM / 18.0, [C2, C1 + 7, C2 + 7, C2 + 1, C1, C2 + 7][i % 6], [0.5, 0.5, 0.35, 0.3, 0.6, 0.35][i % 6], 2.2)).collect(),
     }
+}
+
+/// 每一隻 Boss 出場的調(離最低的 C 幾個半音)和主題(都節音階的第幾個音)
+const ROOT: [i32; 6] = [2, 9, 4, 0, 7, -3];
+const THEME: [[i32; 4]; 6] = [[0, 2, 3, 5], [3, 5, 4, 7], [0, 1, 0, 2], [0, 3, 2, 5], [5, 4, 3, 7], [0, 1, 3, 1]];
+/// 都節音階:日本的陰音階,小二度聽起來緊張
+fn miyako(k: i32) -> i32 {
+    k.div_euclid(5) * 12 + [0, 1, 5, 7, 8][k.rem_euclid(5) as usize]
+}
+/// 落地:整台鋼琴一起壓下去,0.45 秒後夾小二度再吼一次,再落回來、高音像碎片散開
+fn strike(k: usize, t: f32) -> Vec<Hit> {
+    let b = C1 + ROOT[k];
+    let mut v: Vec<Hit> = [0, 7, 12, 13, 19, 24, 31, 36, 43, 48].iter().map(|d| h(t, b + d, 1.0, 0.9)).collect();
+    v.extend([1, 8, 13, 20, 25, 32, 37].iter().map(|d| h(t + 0.45, b + d, 0.9, 0.16)));
+    v.extend([0, 7, 12, 19, 24, 27, 36].iter().map(|d| h(t + 0.63, b + d, 1.0, 1.3)));
+    v.extend((0..7).map(|i| h(t + 0.7 + i as f32 * 0.07, b + 60 + miyako(6 - i), 0.4 - i as f32 * 0.03, 0.4)));
+    v
+}
+/// 撲下來:從最高音一路刷到最低,越來越大聲
+fn dive(k: usize, t: f32) -> Vec<Hit> {
+    (0..18).map(|i| h(t + i as f32 * 0.03, C1 + ROOT[k] + 60 + miyako(-i), 0.4 + i as f32 * 0.03, 0.08)).collect()
+}
+/// 完整的出場(時間照 entrance.rs:1.5 秒現身、4.6 秒撲下來、5.4 秒落地):
+/// 低音滾奏慢慢變大 → 低音重敲、主題一次比一次高 → 往下刷 → 落地
+fn enter(k: usize) -> Vec<Hit> {
+    let b = C1 + ROOT[k];
+    let mut v: Vec<Hit> = (0..21).map(|i| h(i as f32 * 0.07, b + 12 * (i % 2) as i32, 0.16 + i as f32 * 0.018, 0.1)).collect();
+    v.extend([0, 7, 12, 19, 24].iter().map(|d| h(1.5, b + d, 0.85, 1.0)));
+    let (mut t, mut i) = (1.9, 0);
+    while t < 4.55 {
+        // 越來越密的低音
+        let near = (t - 1.9) / 2.65;
+        v.extend([h(t, b + 12 * (i % 2), 0.5 + 0.3 * near, 0.1), h(t, b + 7 + 12 * (i % 2), 0.4 + 0.3 * near, 0.1)]);
+        if i % 2 == 0 {
+            // 主題:四個音一句,每一句高兩個音;八度一起彈
+            let n = THEME[k][(i / 2 % 4) as usize] + i / 8 * 2;
+            v.extend([24, 36, 48].iter().map(|o| h(t, b + o + miyako(n), 0.55 + 0.35 * near, 0.32)));
+        }
+        t += 0.2 - 0.07 * near;
+        i += 1;
+    }
+    v.extend(dive(k, 4.82));
+    v.extend(strike(k, 5.4));
+    v
 }
 
 /// 一個鋼琴單音的錄音(或算出來的):MIDI 音高、單聲道樣本

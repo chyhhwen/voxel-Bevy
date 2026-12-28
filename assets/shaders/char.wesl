@@ -16,6 +16,8 @@ struct Sky {
     sun: vec4<f32>,  // xyz 往太陽的方向,w 太陽的強度(白天 × 晴天)
     sky: vec4<f32>,  // x 天光
     lamps: array<vec4<f32>, LAMPS>, // 手上的燈:xyz 位置,w 照多遠(0 = 沒有)
+    show: vec4<f32>,  // Boss 出場:光的顏色,w 燈籠熄了多少
+    show_at: vec4<f32>, // Boss 出場:光在哪,w 照多遠(0 = 沒有)
 };
 
 @group(3) @binding(0) var<uniform> u: Char;
@@ -59,7 +61,9 @@ fn fragment(in: In) -> @location(0) vec4<f32> {
         lamp = max(lamp, 0.9 * clamp(1.0 - distance(l.xyz, in.world_position.xyz) / l.w, 0.0, 1.0));
     }
     let br = min(s.sky.x + max(u.tint.w, lamp * lamp * 0.9), 1.0);
-    let k = u.tint.rgb * br * (0.72 + 0.5 * diff);
+    // Boss 出場的光:照到誰都染上那個顏色
+    let sh = clamp(1.0 - distance(s.show_at.xyz, in.world_position.xyz) / max(s.show_at.w, 1e-3), 0.0, 1.0);
+    let k = u.tint.rgb * (br * (0.72 + 0.5 * diff) + s.show.rgb * sh * 0.75);
     let c = pow(clamp(in.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2)) * k;
     return vec4<f32>(pow(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2)), in.color.a);
 }

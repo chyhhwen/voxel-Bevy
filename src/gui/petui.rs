@@ -364,7 +364,7 @@ pub fn name_tags(
     for q in pets.view().0.into_iter().filter(|q| !q.wild) {
         want.push((format!("{} {}", q.name, q.hearts()), Vec3::new(q.x, q.y + q.h() + 0.35, q.z), PET_TAG_R, PINK));
     }
-    for m in &mob_q {
+    for m in mob_q.iter().filter(|m| m.en <= 0.0) {
         let kd = m.kind();
         // 血條上面一點(血條在模型頂上 0.18 格)
         let top = Vec3::new(m.x, m.y + (kd.h() + 0.18) * kd.sy + 0.3, m.z);

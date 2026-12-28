@@ -94,7 +94,7 @@ pub fn ceil(w: &World, pos: [f32; 3], t: usize) -> f32 {
 pub fn no_fly(story: &crate::Story, p: [f32; 3]) -> bool {
     let arena = story.arenas.iter().any(|a| {
         let b = a.base();
-        (p[0] - b[0]).hypot(p[2] - b[2]) <= crate::arena::R as f32 + 2.0 && p[1] > b[1] - 8.0 && (a.r != crate::arena::YOMI || p[1] < b[1] + 14.0)
+        (p[0] - b[0]).hypot(p[2] - b[2]) <= a.w as f32 + 2.0 && p[1] > b[1] - 8.0 && (a.r != crate::arena::YOMI || p[1] < b[1] + 14.0)
     });
     arena || story.dungeons.iter().any(|d| in_dungeon(d, p))
 }
@@ -295,6 +295,8 @@ pub fn armor_paint(s: usize, p: Vec3, n: Vec3, a: Vec3, b: Vec3) -> [f32; 3] {
 #[derive(Resource, Default)]
 pub struct Cam3 {
     pub k: f32,
+    /// 正在拍 Boss 出場(entrance.rs):鏡頭在別的地方,要看得到自己
+    pub film: bool,
     /// 這一幀鏡頭往後移之前,眼睛在哪(下一幀開頭放回去,其他系統看到的都是眼睛)
     eye: Option<Vec3>,
 }
@@ -321,7 +323,7 @@ pub fn cam_apply(time: Res<Time>, mut c: ResMut<Cam3>, world: Res<World>, worn: 
     if (c.k - to).abs() < 0.002 {
         c.k = to;
     }
-    if c.k <= 0.0 {
+    if c.k <= 0.0 || c.film {
         return;
     }
     let eye = tf.translation;
@@ -374,7 +376,7 @@ pub fn self_body(
     mut hand: Query<&mut Visibility, (Or<(With<crate::ui::Hand>, With<crate::ui::LeftHand>)>, Without<MeBody>)>,
 ) {
     // 第三人稱:畫面下面兩手的東西不畫(看得到自己了)
-    if cam.k > 0.3 {
+    if cam.k > 0.3 || cam.film {
         for mut v in &mut hand {
             *v = Visibility::Hidden;
         }
@@ -433,7 +435,7 @@ pub fn self_body(
         let b = me.body.pos;
         tf.translation = Vec3::new(b[0], b[1] + if fly { (t * 2.2).sin() * 0.04 } else { 0.0 } - sh.drop, b[2]);
         tf.rotation = Quat::from_rotation_y(me.yaw + std::f32::consts::PI) * sh.turn * Quat::from_rotation_x(if fly { 0.18 } else { 0.0 });
-        *vis = if cam.k > 0.15 { Visibility::Visible } else { Visibility::Hidden };
+        *vis = if cam.k > 0.15 || cam.film { Visibility::Visible } else { Visibility::Hidden };
     }
     for (l, mut tf) in &mut limbs {
         *tf = sh.pose.tf(l.0);

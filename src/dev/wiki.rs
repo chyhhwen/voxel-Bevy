@@ -162,7 +162,7 @@ fn data() -> Vec<(&'static str, Value)> {
     "wait": [fish::wait_time(0.0), fish::wait_time(1.0)], "pack": fish::PACK,
     "pet_max": pets::PET_MAX,
     "fac_lv": rpg::FAC_LV, "fac_reset": rpg::FAC_RESET, "lv_max": rpg::LV_MAX, "rank": rpg::RANK_AT, "book_xp": rpg::XP_BOOK,
-    "arena": arena::R, "near": arena::NEAR, "heal": (1.0 / arena::HEAL).round(), "rounds": arena::ROUNDS,
+    "arena": arena::BIG, "near": arena::NEAR, "heal": (1.0 / arena::HEAL).round(), "rounds": arena::ROUNDS,
     "patch": terrain::PATCH, "yomi": terrain::YOMI_Y, "bolt": mobs::BOLT_DMG as f32 / 2.0,
     "sight": mobs::SIGHT, "fog": weather::FOG_SIGHT, "snow": (1.0 - weather::SNOW_WALK) * 100.0, "rain_mobs": (weather::RAIN_MOBS - 1.0) * 100.0,
     "bag": items::BAG, "chest": items::CHEST_SLOTS, "deeper": mobs::DEEPER, "shikome": mobs::SHIKOME_Y, "spike": mobs::SPIKE_T,

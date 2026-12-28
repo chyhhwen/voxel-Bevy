@@ -5,7 +5,7 @@
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
-use crate::arena::{self, SKY};
+use crate::arena::SKY;
 use crate::items::{Id, Slot};
 use crate::mobs::{self, Mob};
 use crate::people::Pose;
@@ -57,14 +57,14 @@ pub fn touch(g: &mut Game, inv: &mut Inv, me: &Me) {
 
 /// 房主(或一個人玩):讓影子從鏡子走出來,站在 p 的人面前。job:學誰的職業
 pub fn call(g: &mut Game, p: [f32; 3], a: f32, job: u8) -> Result<String, String> {
-    let Some(c) = g.story.arenas.iter().find(|o| o.r == SKY).map(|o| o.base()) else { return Err("這裡沒有鏡子".into()) };
-    if !arena::on_arena(c, p) {
+    let Some(o) = g.story.arenas.iter().find(|o| o.r == SKY).copied() else { return Err("這裡沒有鏡子".into()) };
+    if !o.on(p) {
         return Err("走到鏡子前面再試".into());
     }
     let peace = g.story.peace;
     let Game { mobs, world, mob_q, arrow_q, ally_q, .. } = g;
     let mut herd = mobs::herd(mobs, mob_q, arrow_q, ally_q);
-    herd.spawn_boss(world, SKY, 0, SKY, peace, c, a, Some(c))?;
+    herd.spawn_boss(world, SKY, 0, SKY, peace, o.base(), a, Some(o))?;
     if let Some(m) = herd.list.iter_mut().find(|m| m.k == KIND) {
         m.job = job;
     }

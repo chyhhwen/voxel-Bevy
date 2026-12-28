@@ -20,7 +20,7 @@ use crate::world::{CH, CW, Chunk, ChunkPos, World, Y0};
 use crate::{Game, Me};
 
 /// 連線的版本:不一樣就不讓連(訊息的意思可能變了)
-pub const VER: i64 = 29;
+pub const VER: i64 = 30;
 /// 一個房間最多幾個人(連房主)
 pub const MAX: usize = 8;
 /// 一則方塊變更最多幾格(訊息要小於 64 KB)
@@ -1400,10 +1400,10 @@ fn chests(net: &mut Net, g: &mut Game) {
 /// 一個客人看到的(64 格內):怪物、動物(他自己的寵物不管多遠)、箭、地上的東西、其他玩家
 fn entities(net: &Net, g: &Game, l: &Link, at: [f32; 3], me_row: &Value) -> Value {
     let near = |x: f32, z: f32| (x - at[0]).powi(2) + (z - at[2]).powi(2) < NEAR2;
-    // 後面是動作:面向(沒算過是 null)、剛出手、Boss 吼叫、發怒、砸地、出招倒數、站在地上、強化第幾輪、蓄力、哪一招、出招的動作剩幾秒
+    // 後面是動作:面向(沒算過是 null)、剛出手、Boss 吼叫、發怒、砸地、出招倒數、站在地上、強化第幾輪、蓄力、哪一招、出招的動作剩幾秒、出場剩幾秒
     let m: Vec<Value> = g.mobs.all(&g.mob_q).filter(|o| near(o.x, o.z)).take(100)
         .map(|o| json!([o.id, r2(o.x), r2(o.y), r2(o.z), (o.ht > 0.0) as u8, o.hp, o.k, o.mx,
-                        if o.yw.is_nan() { Value::Null } else { json!(r2(o.yw)) }, r2(o.at), r2(o.rr), o.rg as u8, o.sl, r2(o.sc), o.gr as u8, o.round, r2(o.wu), o.cs, r2(o.ca)])).collect();
+                        if o.yw.is_nan() { Value::Null } else { json!(r2(o.yw)) }, r2(o.at), r2(o.rr), o.rg as u8, o.sl, r2(o.sc), o.gr as u8, o.round, r2(o.wu), o.cs, r2(o.ca), r2(o.en)])).collect();
     let p: Vec<Value> = g.pets.view().0.into_iter().filter(|o| near(o.x, o.z) || (!o.wild && o.o == l.name))
         .map(|o| json!([o.id, o.s, r2(o.x), r2(o.y), r2(o.z), r2(o.a), r2(o.amp), r2(o.grown), o.wild as u8, r2(o.hit), r2(o.rest)])).collect();
     let ar: Vec<Value> = g.mobs.all_arrows(&g.arrow_q).filter(|a| a.id > 0 && a.ghost != Some(l.id) && near(a.x, a.z)).take(60)
@@ -1636,7 +1636,7 @@ fn host_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, k: usize, m
                 match crate::arena::summon_for(cr, &g.story.arenas, &g.story.plan, r as usize, items::BOSS_N[r as usize], p) {
                     Err(why) => Some(why),
                     Ok(home) => {
-                        let p = home.unwrap_or(p);
+                        let p = home.map_or(p, |o| o.base());
                         let here = if cr || r as usize == crate::arena::YOMI { r as usize } else { g.terrain.0.region_at_world(p[0].floor() as i32, p[2].floor() as i32) as usize };
                         let (peace, round) = (g.story.peace, g.story.rounds.next(r as usize));
                         let crate::Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut *g;
@@ -2486,6 +2486,11 @@ fn ent(net: &mut Net, g: &mut Game, m: &Value) {
             o.wu = r.get(16).map_or(0.0, |v| num(v).clamp(0.0, 1.0));
             o.cs = r.get(17).map_or(0, |v| int(v).clamp(0, 4) as u8);
             o.ca = r.get(18).map_or(0.0, |v| num(v).clamp(0.0, crate::moves::CAST));
+            // 出場:自己這邊也在倒數,差太多才照房主的(才不會一頓一頓)
+            let en = r.get(19).map_or(0.0, |v| num(v).clamp(0.0, crate::entrance::FULL));
+            if (o.en - en).abs() > 0.3 || en <= 0.0 {
+                o.en = en;
+            }
         }
         net.mob_to.insert(id, (p, yw));
     }
@@ -2842,7 +2847,7 @@ mod tests {
         w.set(3, 20, 3, block::STONE);
         let mut net = Net::default();
         net.shadow.insert((0, 0), w.chunks[&(0, 0)].blocks.clone());
-        let altar = crate::arena::Arena { r: 0, a: [8, 20, 8] };
+        let altar = crate::arena::Arena { r: 0, a: [8, 20, 8], w: crate::arena::BIG };
         let guest = |net: &mut Net, w: &mut World, at: [i32; 3], b: u8| {
             let keep = guest_edits(net, std::slice::from_ref(&altar), &[json!(at[0]), json!(at[1]), json!(at[2]), json!(b)]);
             apply_edits(net, w, None, &keep, None, true);

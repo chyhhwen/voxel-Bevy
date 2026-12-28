@@ -42,8 +42,6 @@ pub fn windup(sk: u8) -> f32 {
 pub const CAST: f32 = 0.9;
 /// 出手的動作演幾秒(打到的那一下在最前面)
 const BLOW: f32 = 0.55;
-/// Boss 出場的動作演幾秒
-const ENTER: f32 = 1.1;
 
 /// 第 k 種怪物的第 i 個方塊跟著哪塊骨頭(只有不照旗標分的才寫在這裡)
 fn special(k: usize, i: usize) -> Option<usize> {
@@ -325,12 +323,10 @@ pub struct State {
     pub rage: bool,
     /// 剛被打 1 → 0
     pub hk: f32,
-    /// 出現幾秒了
-    pub born: f32,
 }
 impl Default for State {
     fn default() -> Self {
-        State { t: 0.0, q: 0.0, wa: 0.0, w: 0.0, n: 0, x: 9.0, sk: 0, bw: 0.0, c: 9.0, air: 0, roar: 0.0, rage: false, hk: 0.0, born: 9.0 }
+        State { t: 0.0, q: 0.0, wa: 0.0, w: 0.0, n: 0, x: 9.0, sk: 0, bw: 0.0, c: 9.0, air: 0, roar: 0.0, rage: false, hk: 0.0 }
     }
 }
 
@@ -830,26 +826,6 @@ pub fn pose(k: usize, st: &State) -> Pose {
         p.r(TORSO, -0.32 * hk, 0.28 * sg * hk, 0.0);
         p.r(HEAD, 0.25 * hk, 0.0, 0.15 * sg * hk);
         p.arms(-0.25 * hk, 0.0, 0.35 * hk);
-    }
-    // Boss 出場:從天上掉下來、從地底爬出來,雪女轉著飄下來
-    if KINDS[k].boss.is_some() && st.born < ENTER {
-        let e = ease(st.born / ENTER);
-        match k {
-            11 | 17 => {
-                p.m(ROOT, 0.0, -1.9 * (1.0 - e), 0.0);
-                p.arms(-1.6 * (1.0 - e), 0.0, 0.0);
-            }
-            13 => {
-                p.m(ROOT, 0.0, 1.2 * (1.0 - e), 0.0);
-                p.r(ROOT, 0.0, TAU * e, 0.0);
-            }
-            _ => {
-                let v = (st.born / (ENTER * 0.55)).min(1.0);
-                p.m(ROOT, 0.0, 4.0 * (1.0 - v * v), 0.0);
-                let l = hit(st.born - ENTER * 0.55, 0.06, 0.1, ENTER * 0.45);
-                p.fat(TORSO, 0.2 * l, -0.2 * l);
-            }
-        }
     }
     p
 }

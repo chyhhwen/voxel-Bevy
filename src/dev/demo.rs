@@ -805,10 +805,11 @@ pub(crate) fn screenshot_and_quit(
                 inv.bag.s[(sel + 1) % 6] = Slot::new(124, 1);
                 if gate == 2 {
                     let (x, y, z) = (hall[0] as f32 + 0.5, terrain::YOMI_Y as f32 + 1.0, hall[1] as f32 + 0.5);
+                    let g_yomi = arena::yomi(&g.terrain.0);
                     let mut herd = g.herd();
                     let i = herd.add(mobs::Mobs::boss_kind(5), [x + 2.5, y, z - 4.0]);
                     let m = &mut herd.list[i];
-                    (m.ck, m.sc, m.home) = (999.0, 999.0, Some([x, y, z]));
+                    (m.ck, m.sc, m.home) = (999.0, 999.0, g_yomi);
                     for (k, (dx, dz)) in [(-2.5, 4.5), (-4.5, 6.0), (-0.5, 6.5), (-6.0, 3.0)].into_iter().enumerate() {
                         let mut a = mobs::Arrow::new([x + dx, y + 0.02, z + dz], [0.0; 3], 999.0, 0);
                         (a.mob, a.k) = (true, 6 + (k as u8 & 1));
@@ -1272,6 +1273,34 @@ pub(crate) fn screenshot_and_quit(
             let job = g.rpg.job.unwrap_or(0) as u8;
             if let Err(e) = shadow::call(&mut g, p, a, job) {
                 println!("影子:{e}");
+            }
+        }
+    }
+    // altar:站在第 VOXEL_BOSS_I 區的祭壇前面(5 是黃泉),第 demo_at 秒叫出 Boss 看出場。VOXEL_ALTAR=short 演短的、look 只從外面看石台
+    if want.split(',').any(|x| x == "altar") && t > 1.0 {
+        let r: usize = std::env::var("VOXEL_BOSS_I").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let how = std::env::var("VOXEL_ALTAR").unwrap_or_default();
+        let o = g.story.arenas.iter().find(|o| o.r == r).copied();
+        let mid = o.map(|o| o.base()).or(g.story.plan.get(r).copied().flatten().map(|[x, z]| [x as f32, 40.0, z as f32]));
+        let up = g.mobs.born.iter().chain(g.mob_q.iter()).any(|m| m.kind().boss.is_some());
+        if let Some(c) = mid
+            && spot.is_none()
+        {
+            // 朝出生點那道門的方向
+            let home = if c[0].abs() > c[2].abs() { [-c[0].signum(), 0.0] } else { [0.0, -c[2].signum()] };
+            let (far, high) = if how == "look" { (34.0, 13.0) } else { (3.6, 0.0) };
+            me.body.pos = [c[0] + home[0] * far, c[1] + high, c[2] + home[1] * far];
+            (me.body.flying, me.body.g) = (how == "look" || o.is_none(), 0.0);
+            (me.yaw, me.pitch) = (home[0].atan2(home[1]), if how == "look" { -0.33 } else { 0.05 });
+            g.health.hp = g.max_hp();
+            if o.is_some() && how != "look" && t > demo_at && !up {
+                *spot = Some(c);
+                if how == "short" {
+                    g.mobs.met = !0;
+                }
+                let (p, a) = (c, me.yaw + std::f32::consts::PI);
+                let Game { mobs, world, mob_q, arrow_q, ally_q, .. } = &mut g;
+                println!("{:?}", mobs::herd(mobs, mob_q, arrow_q, ally_q).spawn_boss(world, r, 0, r, false, p, a, o));
             }
         }
     }

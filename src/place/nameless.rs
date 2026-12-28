@@ -214,7 +214,7 @@ pub fn build(w: &mut World, s: &Spot) -> Arena {
     // ---- 神社:市集那張藍圖的樣子,正面朝石台 ----
     let [ax, az] = s.at(-12, 0);
     build::apply_plan(w, &build::build_plan(3, ax, F + 1, az, s.r));
-    Arena { r: arena::SKY, a: [s.x, F + 2, s.z] }
+    Arena { r: arena::SKY, a: [s.x, F + 2, s.z], w: arena::SMALL }
 }
 
 /// 橫跨石階的一座鳥居:柱子在兩邊,腳下是 y。big:高幾格

@@ -247,14 +247,14 @@ fn terrace(w: &mut World, sq: &Square, level: i32, top: u8) {
 }
 
 /// 留著的樹旁邊兩格以內的每一欄 → 離樹幹幾格
-type Near = HashMap<(i32, i32), i32>;
+pub type Near = HashMap<(i32, i32), i32>;
 /// 這一欄的這塊葉子是留著的樹的(圓樹冠半徑 1,杉木 2)
 fn kept(near: &Near, b: u8, x: i32, z: i32) -> bool {
     leafy(b) && near.get(&(x, z)).is_some_and(|&d| d < 2 || b == SUGI)
 }
 
 /// 把長在這一欄(地面 g)的樹砍掉:樹幹和旁邊的樹葉
-fn fell(w: &mut World, x: i32, g: i32, z: i32, near: &Near) {
+pub fn fell(w: &mut World, x: i32, g: i32, z: i32, near: &Near) {
     if !trunk(w.get(x, g + 1, z)) {
         return;
     }

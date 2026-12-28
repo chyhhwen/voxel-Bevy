@@ -24,7 +24,7 @@ use audio::{sfx, sound};
 use dev::demo;
 use gui::{atlas, bind, bossbar, craftui, farmui, hud, minimap, netui, pad, petui, talkui, theme, title, typein, ui, view};
 use item::{drops, dropview, gear, items, market, tools, wings};
-use mob::{band, folk, folkview, gesture, mobs, mobview, moves, people, pets, shadow};
+use mob::{band, entrance, folk, folkview, gesture, mobs, mobview, moves, people, pets, shadow};
 use net::{mp, rtc};
 use place::{arena, build, decor, dungeon, lodge, marks, nameless, rebuild, shrine, sites, square, style, treasure};
 use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
@@ -106,12 +106,15 @@ pub struct VoxelUniform {
     wind: Vec4,
     /// 手上的燈(`daynight::hand_lamps`):xyz 位置,w 照多遠(0 = 沒有)
     lamps: [Vec4; LAMPS],
+    /// Boss 出場(`entrance::Show`):光的顏色、燈籠熄了多少 · 光在哪、照多遠
+    show: Vec4,
+    show_at: Vec4,
 }
 
 impl VoxelUniform {
     /// 照欄位順序排成一排 vec4(著色器的 Voxel 也是這個順序)
     fn words(&self) -> Vec<Vec4> {
-        let mut v = vec![self.sun, self.zen, self.hor, self.fog, self.grass, self.leaf, self.leaf2, self.eye, self.cloud, self.wx, self.mine, self.wind];
+        let mut v = vec![self.sun, self.zen, self.hor, self.fog, self.grass, self.leaf, self.leaf2, self.eye, self.cloud, self.wx, self.mine, self.wind, self.show, self.show_at];
         v.extend(self.lamps);
         v
     }
@@ -540,21 +543,23 @@ fn play() -> AppExit {
         .init_resource::<HandLamps>()
         .init_resource::<fish::Fishing>()
         .init_resource::<gesture::Props>()
-        .add_systems(PreUpdate, wings::cam_restore)
-        .add_systems(PostUpdate, wings::cam_apply.before(bevy::transform::TransformSystems::Propagate))
+        .init_resource::<entrance::Show>()
+        .add_systems(PreUpdate, (entrance::cam_restore, wings::cam_restore).chain())
+        .add_systems(PostUpdate, (wings::cam_apply, entrance::cam_apply).chain().before(bevy::transform::TransformSystems::Propagate))
+        .add_systems(PostUpdate, entrance::hide_ui.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(Startup, crash::note_gpu)
         .add_systems(Update, crash::rehearse.run_if(|| std::env::var_os("VOXEL_CRASH").is_some()))
-        .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup, fish::setup, weather::setup, wind::setup))
+        .add_systems(Startup, (setup, mobview::setup, dropview::setup, fx::setup, fish::setup, weather::setup, wind::setup, entrance::setup))
         .add_systems(
             Update,
             (
                 // 主畫面和載入:進遊戲之前只有它、天空、區塊和村民在動,其他的都等進去了才跑
                 title::tick.run_if(not(playing)),
-                (netui::typing, grab_cursor, petui::type_name, bind::capture, ui::keys, ui::panel_mouse, atlas::mouse, view::drag, look).chain().run_if(playing),
+                (netui::typing, grab_cursor, petui::type_name, bind::capture, ui::keys, ui::panel_mouse, atlas::mouse, view::drag, look.run_if(entrance::free)).chain().run_if(playing),
                 (stream_chunks, daynight::hand_lamps, clock).chain(),
-                (movement, interact, fish::tick, jobs::cast, combat_ui).chain().run_if(playing),
+                (movement, interact.run_if(entrance::free), fish::tick, jobs::cast.run_if(entrance::free), combat_ui).chain().run_if(playing),
                 simulate,
-                (farming, tick_drops, folk::tick, mp::system, mobview::sync, dropview::sync).chain().run_if(playing),
+                (farming, tick_drops, folk::tick, mp::system, mobview::sync, entrance::tick, dropview::sync).chain().run_if(playing),
                 (people::sync, start_meshing, finish_meshing, chunks::show_deep).chain(),
                 (ui::draw, ui::left_hand, hud, bossbar::update, dropview::place, mobview::place, mobview::dying).chain().run_if(playing),
                 mobview::sun_light,
@@ -575,7 +580,7 @@ fn play() -> AppExit {
                     netui::draw_players,
                     shadow::draw,
                     gesture::draw,
-                    netui::chat_hud,
+                    (netui::chat_hud, entrance::draw).chain(),
                 )
                     .chain()
                     .run_if(playing),

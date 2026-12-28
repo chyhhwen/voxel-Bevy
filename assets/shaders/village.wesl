@@ -20,6 +20,8 @@ struct Voxel {
     wx: vec4<f32>,
     mine: vec4<f32>,
     wind: vec4<f32>,
+    show: vec4<f32>,
+    show_at: vec4<f32>,
     lamps: array<vec4<f32>, LAMPS>,
 };
 

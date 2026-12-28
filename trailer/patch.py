@@ -37,7 +37,7 @@ EDITS = [
      'else { cam.translation };\n    let under = {',
      'else { cam.translation };\n    let eye = crate::trailer::eye().unwrap_or(eye);\n    let under = {'),
     # 自己的身體、怪物頭上的血條,由腳本決定畫不畫
-    ('src/item/wings.rs', '*vis = if cam.k > 0.15 {', '*vis = if crate::trailer::self_shown(cam.k > 0.15) {'),
+    ('src/item/wings.rs', '*vis = if cam.k > 0.15 || cam.film {', '*vis = if crate::trailer::self_shown(cam.k > 0.15 || cam.film) {'),
     ('src/mob/mobview.rs',
      'let full = (m.hp < m.mx).then(',
      'let full = (m.hp < m.mx && crate::trailer::bars()).then('),
