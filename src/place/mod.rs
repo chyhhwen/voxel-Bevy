@@ -2,6 +2,7 @@
 
 pub mod arena;
 pub mod build;
+pub mod cloud;
 pub mod decor;
 pub mod dungeon;
 pub mod lodge;

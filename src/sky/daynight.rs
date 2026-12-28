@@ -145,7 +145,7 @@ pub(crate) fn clock(
     zen += Vec3::splat(precip.flash * 120.0);
     hor += Vec3::splat(precip.flash * 140.0);
     // 鳥居裡面還沒天亮:紫色的夜,比外面的晚上亮一點(沒有月亮也看得到路)
-    light = light.max(0.46 * show.dusk);
+    light = light.max(if show.heaven.is_some() { 0.62 } else { 0.46 } * show.dusk);
     zen = zen.lerp(Vec3::new(16.0, 10.0, 40.0), show.dusk * 0.8);
     hor = hor.lerp(Vec3::new(74.0, 52.0, 116.0), show.dusk * 0.8);
     // Boss 出場:天整個暗下來,只剩牠那個顏色;落地、打雷時閃一下

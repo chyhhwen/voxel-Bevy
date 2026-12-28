@@ -1,10 +1,10 @@
 //! 16×16 像素材質,照網頁版 makeTextures / pxTextures 一筆一筆搬過來(同樣的亂數種子,同樣的圖)。
-//! 276 層(262、263 是祠,264 是結界釘,265 是緋緋色金礦,266、267 是拉門,268–272 是四季都開的花葉,273–275 是熄掉的石燈籠):第 L 層在 data[L*1024 ..],每格 RGBA。哪個方塊哪一面用哪一層見 `layer()`。
+//! 277 層(262、263 是祠,264 是結界釘,265 是緋緋色金礦,266、267 是拉門,268–272 是四季都開的花葉,273–275 是熄掉的石燈籠,276 是雲):第 L 層在 data[L*1024 ..],每格 RGBA。哪個方塊哪一面用哪一層見 `layer()`。
 
 use crate::block::*;
 
 pub const TEX: usize = 16;
-pub const LAYERS: usize = 276;
+pub const LAYERS: usize = 277;
 /// 竹子(上下、側)、杉葉:256 層之後新加的
 pub const BAMBOO_L: usize = 256;
 /// 杉葉:258 上、260 側、261 下(259 是竹子下面)
@@ -21,6 +21,8 @@ pub const DOOR_L: usize = 266;
 pub const BLOOM_L: usize = 268;
 /// 熄掉的石燈籠:上、側、下
 pub const OFF_L: usize = 273;
+/// 雲(每一面都一樣)
+pub const CLOUD_L: usize = 276;
 pub const CRACK0: usize = 96;
 pub const TALL_L: usize = 240;
 pub const EGG_L: usize = 241;
@@ -85,6 +87,9 @@ pub fn layer(b: u8, f: usize) -> usize {
     }
     if b == NAIL {
         return NAIL_L;
+    }
+    if b == CLOUD {
+        return CLOUD_L;
     }
     if b == HIHI {
         return HIHI_L;
@@ -792,6 +797,7 @@ fn make_japan(t: &mut Tex) {
         lay(t, TOURO, 1, &mut |x, y| {
             if (5..=7).contains(&y) && (6..=9).contains(&x) { [255., 206., 120., 236.] } else { stone(&mut r) }
         });
+        t.paint(CLOUD_L, |x, y| shade(rgb(244., 246., 252.), 0.965 + 0.035 * ((x as f32 * 0.8).sin() * (y as f32 * 0.6 + x as f32 * 0.3).cos())));
         // 熄掉的:石頭暗一點,窗子是黑的
         let cold = |r: &mut Rng| if r.next() < 0.12 { jit(r, rgb(96., 96., 104.), 0.08) } else { jit(r, rgb(122., 122., 130.), 0.06) };
         lay(t, TOURO_OFF, 0, &mut |_, _| cold(&mut r));

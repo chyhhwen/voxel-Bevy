@@ -24,9 +24,9 @@ use audio::{sfx, sound, tune};
 use dev::demo;
 use gui::{atlas, bind, bossbar, craftui, farmui, hud, minimap, netui, pad, petui, talkui, theme, title, typein, ui, view};
 use item::{drops, dropview, gear, items, market, tools, wings};
-use mob::{band, entrance, faceless, folk, folkview, gesture, mobs, mobview, moves, people, pets, shadow};
+use mob::{band, entrance, faceless, finale, folk, folkview, gesture, mobs, mobview, moves, people, pets, shadow};
 use net::{mp, rtc};
-use place::{arena, build, decor, dungeon, lodge, marks, mirror, nameless, rebuild, ruin, shrine, sites, square, style, treasure};
+use place::{arena, build, cloud, decor, dungeon, lodge, marks, mirror, nameless, rebuild, ruin, shrine, sites, square, style, treasure};
 use play::{act, creative, egg, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
 use sky::{daynight, festival, parade, weather, wind};
 use storage::{crash, save, savegame, websave};
@@ -347,6 +347,9 @@ pub struct Story {
     /// 鳥居裡的村子現在怎麼樣(房主算)、要不要蓋了
     pub dusk: mirror::Dusk,
     pub want_mirror: bool,
+    /// 雲上的城(房主算)、要不要蓋了
+    pub heaven: cloud::Heaven,
+    pub want_cloud: bool,
     /// 村子被打壞的地方(天亮村民來補)
     pub ruin: ruin::Ruin,
 }
@@ -605,7 +608,7 @@ fn play() -> AppExit {
         )
         .add_systems(Update, sites::tick.after(stream_chunks).before(simulate))
         .add_systems(Update, sites::zones.after(stream_chunks).before(movement).run_if(playing))
-        .add_systems(Update, (parade::tick, faceless::tick, faceless::gate, ruin::tick, egg::named, mirror::tick, mirror::pass, egg::cat, band::tick).chain().after(clock).before(movement).run_if(playing))
+        .add_systems(Update, (parade::tick, faceless::tick, faceless::gate, ruin::tick, egg::named, mirror::tick, mirror::pass, egg::cat, cloud::tick, cloud::pass, egg::home, band::tick).chain().after(clock).before(movement).run_if(playing))
         .add_systems(Update, (wind::call, wind::tick).chain().after(stream_chunks).before(clock).run_if(playing))
         .add_systems(Update, festival::tick.after(clock).before(ui::draw).run_if(playing))
         .add_systems(Update, treasure::tick.after(interact).before(ui::draw).run_if(playing))

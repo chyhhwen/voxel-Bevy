@@ -34,6 +34,10 @@ const EXIT: i32 = 38;
 /// 村子盡頭那座白色鳥居的 z
 const ROAD: i32 = -34;
 
+/// 在鳥居裡的村子(同一帶還有雲上的城)
+pub fn within(p: [f32; 3]) -> bool {
+    beyond(p[0] as i32, p[2] as i32) && !crate::cloud::within(p)
+}
 /// 那邊的廣場:高度、大門朝哪都跟原本的一樣
 pub fn there(q: &Square) -> Square {
     Square { x: X, z: Z, ..*q }
@@ -118,7 +122,7 @@ pub fn build(w: &mut World, home: &World, q: &Square, broken: &[([i32; 3], u8)])
             }
         }
     }
-    for (at, id) in [(EXIT, BASALT), (ROAD, SNOWB)] {
+    for (at, id) in [(EXIT, BASALT), (ROAD, CLOUD)] {
         let mut put = |x: i32, y: i32| {
             let [a, b] = m.at(x, at);
             w.set(a, q.y + y, b, id);
@@ -192,7 +196,7 @@ pub fn tick(time: Res<Time>, mut g: Game, mut inv: ResMut<Inv>, me: Single<&Me>)
     let Some(q) = home(&g.story) else { return };
     let dt = time.delta_secs().min(0.1);
     g.story.dusk.rest = (g.story.dusk.rest - dt).max(0.0);
-    let inside = |p: [f32; 3]| beyond(p[0] as i32, p[2] as i32);
+    let inside = within;
     let id = format!("m{DUSK}");
     let mut who: Vec<[f32; 3]> = g.net.players.iter().filter(|o| !o.dead && !o.cr && inside(o.p)).map(|o| o.p).collect();
     if !g.health.dead && !inv.creative && inside(me.body.pos) {
@@ -340,7 +344,7 @@ pub fn won(g: &mut Game, inv: &mut Inv, p: [f32; 3]) {
 pub fn pass(time: Res<Time>, mut g: Game, mut inv: ResMut<Inv>, me: Single<&Me>, sites: Res<sites::Sites>, mut show: ResMut<entrance::Show>, mut st: Local<(f32, bool, bool, f32)>) {
     let Some(q) = home(&g.story) else { return };
     let p = me.body.pos;
-    let inside = beyond(p[0] as i32, p[2] as i32);
+    let inside = within(p);
     let id = format!("m{DUSK}");
     // 天亮了沒:石燈籠全亮著、吞燈不在(方塊會存檔,大家看到的一樣)
     let (on, off) = if inside { lamps(&g.world, &q) } else { default() };
@@ -370,7 +374,7 @@ pub fn pass(time: Res<Time>, mut g: Game, mut inv: ResMut<Inv>, me: Single<&Me>,
         if p[1] < q.y as f32 - 22.0 {
             g.story.warp = Some((door(&q), false));
             inv.toast("風把你托了回來");
-        } else if after && close(p, road(&q)) < 3.0 && !st.2 {
+        } else if after && close(p, road(&q)) < 3.0 && !st.2 && g.quests.ch as usize <= DUSK + 1 && g.quests.list.iter().all(|o| o.id != "m9") {
             st.2 = true;
             inv.toast_for("風從鳥居裡一直往上吹。雲上面好像有一座城,現在的風還托不起你", 6.0);
             g.sfx.play(sound::Snd::Breeze);
@@ -397,8 +401,9 @@ pub fn pass(time: Res<Time>, mut g: Game, mut inv: ResMut<Inv>, me: Single<&Me>,
         return;
     }
     st.0 = 3.0;
-    if g.net.guest() && !g.net.players.iter().any(|o| o.id == 1 && (close(o.p, p) < 16.0 || beyond(o.p[0] as i32, o.p[2] as i32))) {
-        inv.toast("一個人進不去。等房主一起走進鳥居");
+    if g.net.guest() && !g.net.players.iter().any(|o| o.id == 1 && within(o.p)) {
+        // 房主進去了才確定那邊蓋好了
+        inv.toast("等房主先走進去,你再跟上來");
     } else if !g.net.guest() && !sites.done.contains("m") {
         inv.toast("裡面什麼都看不到。再等一下");
     } else {

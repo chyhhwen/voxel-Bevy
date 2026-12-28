@@ -3198,7 +3198,7 @@ fn village_quests_main_story_and_daily_jobs() {
     q.note(Ev::Kill(0), 3);
     let t = q.to_text();
     assert_eq!(Quests::from_text(&t), q);
-    assert!(Quests::from_text(&(t + "dx_bad 0 0\nm9 0 0\n")).list.len() == q.list.len());
+    assert!(Quests::from_text(&(t + "dx_bad 0 0\nm99 0 0\n")).list.len() == q.list.len());
 }
 
 /// 打倒 Boss 回去找村長,還沒交任務時他說那道風的事;無名神社交完接到黑色鳥居的伏筆
@@ -3222,14 +3222,14 @@ fn chief_tells_you_the_wind_came_back() {
             assert_eq!(q.list[0].step, 0, "要先走到神社");
             q.note(Ev::Sky, 1);
             assert!(say(&q).contains("鏡子"));
-        } else if matches!(r, crate::faceless::WALK | crate::mirror::DUSK) {
+        } else if matches!(r, crate::faceless::WALK | crate::mirror::DUSK | crate::cloud::HEAVEN) {
             q.note(Ev::Boss(r), 1);
             assert_eq!(q.list[0].step, 0, "要先去看鳥居");
-            assert!(say(&q).contains("黑色的鳥居"));
+            assert!(say(&q).contains("色的鳥居"));
         } else {
             assert!(say(&q).contains("作亂"), "第 {r} 章還沒打 Boss");
         }
-        if matches!(r, crate::faceless::WALK | crate::mirror::DUSK) {
+        if matches!(r, crate::faceless::WALK | crate::mirror::DUSK | crate::cloud::HEAVEN) {
             q.note(Ev::Sky, 1);
         }
         q.note(Ev::Boss(r), 1);
@@ -3238,7 +3238,7 @@ fn chief_tells_you_the_wind_came_back() {
     }
     assert_eq!(q.ch, MAIN as u32);
     assert_eq!(say(&q), AFTER);
-    assert_eq!(say(&Quests::from_text("quest1\n9\n- - - -\ngift\n")), AFTER);
+    assert_eq!(say(&Quests::from_text("quest1\n10\n- - - -\ngift\n")), AFTER);
     assert_eq!(Quests::from_text("quest1\n7\n- - - -\ngift\n").offer(0, &w), "m7", "打完第七章的存檔接得到第八章");
     // 以前黃泉打完就沒有了的存檔:接得到第七章
     let old = Quests::from_text("quest1\n6\n- - - -\ngift\n");
@@ -9886,4 +9886,157 @@ fn ecs_someone_small_waits_in_the_gate() {
     assert_eq!(seen.len(), 4, "{seen:?}");
     assert_eq!(w.resource::<crate::prog::Prog>().egg >> crate::egg::CAT & 1, 1);
     assert!(w.resource::<crate::entrance::Show>().cat.is_none());
+}
+
+/// 雲上的城:蓋出來每個地方都站得住,風飛得到的地方走得到風燈,五座島不會疊在一起
+#[test]
+fn the_city_above_the_clouds_stands() {
+    use crate::cloud::{self, F, X, Z};
+    let mut w = cloud_world();
+    let at = |p: [f32; 3]| p.map(|v| v.floor() as i32);
+    let d = cloud::door();
+    assert!(crate::path::stand(&w, d[0], d[1], d[2]));
+    assert_eq!(cloud::lit(&w), Some(([false; 5], false)));
+    let beside = |c: [i32; 3]| [c[0], F, c[2] + 1];
+    assert!(crate::path::find(&w, d, [X, F, Z - 9], None).is_some(), "走不到祭壇前面");
+    assert!(crate::path::find(&w, d, [X, F, Z - 18], None).is_some(), "走不進宮殿");
+    assert!(crate::path::find(&w, d, [X, F, Z + 23], None).is_some(), "走不到回去的鳥居");
+    for (n, [a, b]) in cloud::vents().into_iter().enumerate() {
+        let (a, b) = (at(a), at(b));
+        assert!(crate::path::stand(&w, a[0], a[1], a[2]) && crate::path::stand(&w, b[0], b[1], b[2]), "第 {n} 道風的兩頭站不住 {a:?} {b:?}");
+        let (from, to) = if n < 5 { (d, a) } else { (at(cloud::vents()[n - 5][1]), a) };
+        assert!(crate::path::find(&w, from, to, None).is_some(), "第 {n} 道風走不到");
+        if n < 5 {
+            assert!(crate::path::find(&w, b, beside(cloud::lamp(n)), None).is_some(), "第 {n} 座島走不到風燈");
+        } else {
+            assert!(crate::path::find(&w, b, d, None).is_some(), "第 {n} 道風回不到城裡");
+        }
+    }
+    let [x, y, z] = cloud::BENCH;
+    assert!(crate::path::stand(&w, x, y, z), "長椅前面站不住");
+    // 一樣不能挖
+    assert!(!w.set(d[0], d[1] - 1, d[2], AIR));
+    // 底下是空的,怪物才掉得下去
+    assert_eq!(w.get(X + 40, 5, Z), AIR);
+}
+fn cloud_world() -> World {
+    let mut w = World::default();
+    for cz in -6..=6 {
+        for cx in -6..=6 {
+            w.chunks.insert((crate::cloud::X.div_euclid(CW) + cx, cz), crate::world::Chunk::empty());
+        }
+    }
+    crate::cloud::build(&mut w);
+    w
+}
+
+/// 最後一章從頭到尾:踏上島妖怪才來、打完才點得亮、五盞都亮暗核才下來;躲起來兩次;最後族人幫忙但留一口氣給你
+#[test]
+fn ecs_the_last_chapter_plays_through() {
+    use crate::cloud::{self, CORE, F, HEAVEN, X, Z};
+    use crate::faceless::KIND;
+    use bevy::prelude::*;
+    let mut w = game_world();
+    w.insert_resource(cloud_world());
+    let me = w.spawn(crate::Me { ready: true, ..someone(X as f32 + 0.5, F as f32, Z as f32 + 10.5) }).id();
+    {
+        let mut qs = w.resource_mut::<crate::village::Quests>();
+        (qs.gift, qs.ch) = (true, 9);
+        qs.accept("m9").unwrap();
+    }
+    let tick = w.register_system(cloud::tick);
+    let go = |w: &mut bevy::ecs::world::World, secs: f32| {
+        for _ in 0..(secs * 10.0) as u32 {
+            w.resource_mut::<Time>().advance_by(std::time::Duration::from_millis(100));
+            w.run_system(tick).unwrap();
+            for m in &mut w.resource_mut::<crate::mobs::Mobs>().born {
+                m.en = (m.en - 0.1).max(0.0);
+            }
+        }
+    };
+    let light = w.register_system(|h: In<[i32; 3]>, mut g: crate::Game, mut inv: ResMut<crate::ui::Inv>| cloud::light(&mut g, &mut inv, *h));
+    let count = |w: &bevy::ecs::world::World, f: &dyn Fn(usize) -> bool| w.resource::<crate::mobs::Mobs>().born.iter().filter(|m| f(m.k)).count();
+    let on = |w: &bevy::ecs::world::World| cloud::lit(w.resource::<crate::world::World>()).unwrap();
+    go(&mut w, 2.0);
+    assert_eq!(count(&w, &|_| true), 0);
+    for i in 0..5 {
+        let c = cloud::lamp(i);
+        w.get_mut::<crate::Me>(me).unwrap().body.pos = [c[0] as f32 + 0.5, F as f32, c[2] as f32 + 1.5];
+        go(&mut w, 0.5);
+        assert_eq!(count(&w, &|k| k == crate::prog::REG_MOBS[i]), 3, "第 {i} 座島");
+        w.run_system_with(light, c).unwrap();
+        assert!(!on(&w).0[i], "旁邊還有妖怪");
+        w.resource_mut::<crate::mobs::Mobs>().born.clear();
+        go(&mut w, 0.5);
+        assert_eq!(count(&w, &|_| true), 0, "打完就不會再來");
+        w.run_system_with(light, c).unwrap();
+        assert!(on(&w).0[i]);
+        w.run_system_with(light, cloud::altar()).unwrap();
+        assert!(!on(&w).1, "祭壇的點不亮");
+    }
+    assert_eq!(count(&w, &|k| k == CORE), 0, "回到城裡才下來");
+    w.get_mut::<crate::Me>(me).unwrap().body.pos = [X as f32 + 0.5, F as f32, Z as f32 + 10.5];
+    go(&mut w, 9.0);
+    assert_eq!(count(&w, &|k| k == CORE), 1);
+    let hit = |w: &mut bevy::ecs::world::World, to: f32| {
+        let mut st = w.resource_mut::<crate::mobs::Mobs>();
+        let m = st.born.iter_mut().find(|m| m.k == CORE).unwrap();
+        m.hp = (m.mx as f32 * to) as i32;
+    };
+    for to in [0.6, 0.3] {
+        hit(&mut w, to);
+        go(&mut w, 0.3);
+        assert_eq!(count(&w, &|k| k == KIND), 3);
+        assert!(w.resource::<crate::mobs::Mobs>().born.iter().any(|m| m.k == CORE && m.shade));
+        w.resource_mut::<crate::mobs::Mobs>().born.retain(|m| m.k != KIND);
+        go(&mut w, 0.3);
+        assert!(w.resource::<crate::mobs::Mobs>().born.iter().any(|m| m.k == CORE && !m.shade));
+    }
+    go(&mut w, 200.0);
+    let hp = w.resource::<crate::mobs::Mobs>().born.iter().find(|m| m.k == CORE).unwrap().hp;
+    assert!((1..=40).contains(&hp), "最後一下留給你:{hp}");
+    let kill = w.register_system(|mut g: crate::Game, mut inv: ResMut<crate::ui::Inv>| {
+        let mut herd = g.herd();
+        let i = herd.list.iter().position(|m| m.k == CORE).unwrap();
+        let m = herd.list[i].clone();
+        herd.kill(i);
+        drop(herd);
+        crate::act::give_loot(&mut g, &mut inv, [m.x, m.y, m.z], crate::mobs::Out { boss_down: vec![m], ..Default::default() });
+    });
+    w.run_system(kill).unwrap();
+    assert_eq!(on(&w), ([true; 5], true));
+    let mut q = w.resource_mut::<crate::village::Quests>();
+    q.note(crate::prog::Ev::Sky, 1);
+    q.note(crate::prog::Ev::Boss(HEAVEN), 1);
+    go(&mut w, 70.0);
+    assert_eq!(on(&w), ([true; 5], true), "打完了就一直是這樣");
+    w.resource_mut::<crate::village::Quests>().list = vec![crate::village::Quest { id: "m9".into(), step: 0, n: 0 }];
+    go(&mut w, 0.5);
+    assert_eq!(on(&w), ([false; 5], false), "又有人接到,從頭來");
+}
+
+/// 附近沒有一塊放得下整座石台的地圖也要蓋得出來,不然那一區的 Boss 叫不出來、主線卡住;以前記成蓋過、其實沒有的會再蓋一次
+#[test]
+fn every_region_gets_its_arena() {
+    use crate::{arena, sites};
+    for (seed, r) in [(77, 1), (3906621806, 0), (340477436, 2), (28816712, 0), (3281339023, 1), (3207370904, 1)] {
+        let g = terrain::Gen::new(seed);
+        let [x, z] = sites::arena_targets(&g)[r].unwrap();
+        let mut w = area(&g, x, z, arena::REACH);
+        let o = arena::build_at(&mut w, &g, seed, r, x, z).expect("蓋得起來");
+        let [cx, y, cz] = o.a;
+        assert_eq!((o.r, o.w, g.region_at_world(cx, cz) as usize), (r, arena::BIG, r), "{seed}");
+        assert!(y - 2 > terrain::WATER_LVL, "{seed} 石台在水面上");
+        for (dx, dz) in (-15..=15).flat_map(|x| (-15..=15).map(move |z| (x, z))).filter(|(x, z)| x * x + z * z <= 225) {
+            assert!(solid(w.get(cx + dx, y - 2, cz + dz)), "{seed} {dx} {dz} 地板是滿的");
+            assert!(![WATER, LAVA].contains(&w.get(cx + dx, y - 1, cz + dz)), "{seed} {dx} {dz} 上面沒有水");
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("voxel-arena-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("sites.txt"), "sites1\na 0\na 1\nv 1 0\n").unwrap();
+    std::fs::write(dir.join("arenas.txt"), arena::to_text(&[arena::Arena { r: 0, a: [5, 30, 5], w: arena::BIG }])).unwrap();
+    let s = sites::Sites::load(&dir);
+    assert!(s.done.contains("a 0") && s.done.contains("v 1 0") && !s.done.contains("a 1"));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

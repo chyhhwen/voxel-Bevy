@@ -445,7 +445,7 @@ pub(crate) fn interact(
     let Some(o) = o else { return };
     if b == block::TOURO_OFF {
         if once {
-            mirror::light(&mut g, &mut inv, o.block);
+            if o.block[0] < cloud::X - 300 { mirror::light(&mut g, &mut inv, o.block) } else { cloud::light(&mut g, &mut inv, o.block) }
         }
         return;
     }
@@ -649,6 +649,11 @@ pub(crate) fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::
         if reg == arena::SKY {
             inv.notes.push(prog::Ev::Boss(reg));
             shadow::won(g, inv, p);
+            continue;
+        }
+        if reg == cloud::HEAVEN {
+            inv.notes.push(prog::Ev::Boss(reg));
+            cloud::won(g, inv, p);
             continue;
         }
         if reg == mirror::DUSK {

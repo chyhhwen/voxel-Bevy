@@ -1321,6 +1321,47 @@ pub(crate) fn screenshot_and_quit(
             }
         }
     }
+    // cloud:接了第十章,走上雲上的城。VOXEL_LIT、VOXEL_WIN 同上(點亮五座島、打倒暗核),VOXEL_SEE=x,y,z,看x,看z(離城中間幾格),VOXEL_DONE=1 直接看打完以後
+    if want.split(',').any(|x| x == "cloud") {
+        let secs = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(f32::MAX);
+        (g.health.hp, g.health.wall) = (g.max_hp(), 5.0);
+        if t > 4.0 && spot.is_none() {
+            g.story.want_cloud = true;
+            (g.quests.gift, g.quests.ch) = (true, 9);
+            g.quests.list = vec![village::Quest { id: "m9".into(), step: 0, n: 0 }];
+            *spot = Some([0.0; 3]);
+        }
+        if t > demo_at && spot.is_some_and(|s| s[0] == 0.0) {
+            g.story.warp = Some((cloud::door(), false));
+            *spot = Some([1.0; 3]);
+            (me.yaw, me.pitch) = (0.0, 0.1);
+        }
+        if t > demo_at + secs("VOXEL_LIT") && spot.is_some_and(|s| s[0] == 1.0) {
+            *spot = Some([2.0; 3]);
+            for i in 0..5 {
+                let [x, y, z] = cloud::lamp(i);
+                g.world.set(x, y, z, block::TOURO);
+            }
+            if std::env::var_os("VOXEL_DONE").is_some() {
+                cloud::won(&mut g, &mut inv, [cloud::X as f32, cloud::F as f32, cloud::Z as f32]);
+            }
+            me.body.pos = [cloud::X as f32 + 0.5, cloud::F as f32, cloud::Z as f32 + 12.5];
+        }
+        if let Some([x, y, z, a, b]) = std::env::var("VOXEL_SEE").ok().filter(|_| t > demo_at + 9.5).and_then(|v| <[f32; 5]>::try_from(v.split(',').filter_map(|n| n.parse().ok()).collect::<Vec<f32>>()).ok()) {
+            me.body.pos = [cloud::X as f32 + 0.5 + x, cloud::F as f32 + y, cloud::Z as f32 + 0.5 + z];
+            (me.body.flying, me.body.g) = (y > 0.5, 0.0);
+            (me.yaw, me.pitch) = ((x - a).atan2(z - b), secs("VOXEL_PITCH").min(9.0) * (secs("VOXEL_PITCH") < 9.0) as u8 as f32);
+        }
+        let big: Option<[f32; 3]> = g.mobs.all(&g.mob_q).find(|m| m.k == cloud::CORE).map(|m| [m.x, m.y, m.z]);
+        if let Some(p) = big.filter(|_| t > demo_at + secs("VOXEL_WIN")) {
+            let mut herd = g.herd();
+            let i = herd.list.iter().position(|m| m.k == cloud::CORE).unwrap();
+            herd.kill(i);
+            drop(herd);
+            inv.notes.push(prog::Ev::Boss(cloud::HEAVEN));
+            cloud::won(&mut g, &mut inv, p);
+        }
+    }
     // faceless:接了第八章,晚上站在櫻花村的廣場看著大門。VOXEL_WAVE=0..2 從第幾波開始;VOXEL_GATE=1 改成站在黑色的鳥居前面
     if want.split(',').any(|x| x == "faceless") && t > demo_at {
         (g.health.hp, g.health.wall) = (g.max_hp(), 5.0);

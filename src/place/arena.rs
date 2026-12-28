@@ -61,6 +61,7 @@ pub fn place(r: usize) -> &'static str {
         SKY => "無名神社",
         crate::faceless::WALK => "櫻花村",
         crate::mirror::DUSK => "鳥居裡面",
+        crate::cloud::HEAVEN => "雲上的城",
         _ => REGION_NAMES.get(r).copied().unwrap_or("黃泉"),
     }
 }
@@ -265,7 +266,7 @@ fn fit(w: &World, tg: &Gen, r: usize, cx: i32, cz: i32) -> Option<(i32, i32, Vec
     Some((lo, hi, hs))
 }
 
-/// 在 (x, z) 附近(34 格內)蓋地區 r 的場地,挑最平的地方。w 要有 (x, z) 周圍 REACH 格的區塊
+/// 在 (x, z) 附近(34 格內)蓋地區 r 的場地,挑最平的地方;都放不下就挑差最少的(中心在那一區才行)。w 要有 (x, z) 周圍 REACH 格的區塊
 pub const REACH: i32 = 64;
 pub fn build_at(w: &mut World, tg: &Gen, seed: u32, r: usize, x: i32, z: i32) -> Option<Arena> {
     let mut st = (seed ^ 0x2545_f491 ^ (r as u32).wrapping_mul(0x9e37_79b9)) | 1;
@@ -291,8 +292,36 @@ pub fn build_at(w: &mut World, tg: &Gen, seed: u32, r: usize, x: i32, z: i32) ->
             break;
         }
     }
-    let (cx, cz, _, hs) = best?;
+    if let Some((cx, cz, _, hs)) = best {
+        return Some(raise(w, r, cx, cz, hs));
+    }
+    // 沒有一塊完全放得下的(大約 15 張地圖就有一張):挑差最少的,水上的那幾格填起來。沒有石台主線會卡住
+    let mut best: Option<(i32, i32, i32)> = None;
+    for k in 0..289 {
+        let (cx, cz) = (x + (k % 17 - 8) * 4, z + (k / 17 - 8) * 4);
+        if tg.region_at_world(cx, cz) as usize == r {
+            let n = lack(w, tg, r, cx, cz);
+            if best.is_none_or(|b| n < b.2) {
+                best = Some((cx, cz, n));
+            }
+        }
+    }
+    let (cx, cz, _) = best?;
+    let hs = cells().map(|(dx, dz, _)| ground(w, cx + dx, cz + dz).max(WATER_LVL + 1)).collect();
     Some(raise(w, r, cx, cz, hs))
+}
+
+/// 蓋在 (cx, cz) 差多少:幾格在水上或別的地區,旁邊有岩漿、冰的更差
+fn lack(w: &World, tg: &Gen, r: usize, cx: i32, cz: i32) -> i32 {
+    let wide = BIG + 2;
+    (-wide..=wide)
+        .flat_map(|dz| (-wide..=wide).map(move |dx| (cx + dx, cz + dz, dx * dx + dz * dz)))
+        .filter(|c| c.2 <= wide * wide)
+        .map(|(x, z, _)| {
+            let top = (WATER_LVL..CH).rev().map(|y| w.get(x, y, z)).find(|b| *b != AIR).unwrap_or(AIR);
+            if matches!(top, LAVA | ICE) { 4 } else { (ground(w, x, z) <= WATER_LVL || tg.region_at_world(x, z) as usize != r) as i32 }
+        })
+        .sum()
 }
 
 /// 四道門的方向

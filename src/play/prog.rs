@@ -105,7 +105,7 @@ macro_rules! ach {
     };
 }
 
-pub const ACH: [Ach; 41] = [
+pub const ACH: [Ach; 44] = [
     ach!("out", "踏出草原", "走進草原以外的地區", |p, _| bits(p.reg & 30), |_| 1, 0),
     ach!("reg5", "五區走透透", "五個地區都去過", |p, _| bits(p.reg), |_| 5, 0),
     ach!("dun1", "地城探險", "走到一座地城最深處的寶箱房", |p, _| bits(p.dun), |_| 1, 0),
@@ -119,6 +119,7 @@ pub const ACH: [Ach; 41] = [
     ach!("b5", "五王討伐", "五隻 Boss 都打倒過", |p, _| bosses(p), |_| 5, 1),
     ach!("yomi", "黃泉歸來", "打倒黃泉的餓者髑髏", |p, _| p.kk.get(17).copied().unwrap_or(0), |_| 1, 1),
     ach!("self", "勝過自己", "在無名神社打贏自己的影子", |p, _| p.kk.get(crate::shadow::KIND).copied().unwrap_or(0), |_| 1, 1),
+    ach!("end", "回家", "打倒暗核,把族人帶回來", |p, _| p.kk.get(crate::cloud::CORE).copied().unwrap_or(0), |_| 1, 1),
     ach!("r1", "再戰一場", "打倒一隻強化 Boss", |_, c| c.round, |_| 1, 1),
     ach!("r5", "愈戰愈勇", "同一隻 Boss 的五輪強化都打完", |_, c| c.round, |_| ROUNDS as u32, 1),
     ach!("r30", "百戰鬼神", "六隻 Boss 的五輪強化全部打完", |_, c| c.round_all, |_| YOMI as u32 + 1, 1),
@@ -146,6 +147,8 @@ pub const ACH: [Ach; 41] = [
     ach!("home", "房東", "有人搬進你蓋的房子", |_, c| c.lodgers, |_| 1, 5),
     ach!("egg0", "你叫什麼名字", "櫻花村的夜裡,有人站在井邊", |p, _| (p.egg & 1) as u32, |_| 1, 5),
     ach!("egg1", "只有牠記得", "沒有天亮的地方,有人聽到貓叫", |p, _| (p.egg >> 1 & 1) as u32, |_| 1, 5),
+    ach!("egg2", "三個人的位子", "城的後面,再往下一點", |p, _| (p.egg >> 2 & 1) as u32, |_| 1, 5),
+    ach!("egg3", "第一次飛", "雲上面最高的地方", |p, _| (p.egg >> 3 & 1) as u32, |_| 1, 5),
     ach!("qd10", "好鄰居", "完成 10 個村民的日常任務", |p, _| p.qd, |_| 10, 5),
 ];
 

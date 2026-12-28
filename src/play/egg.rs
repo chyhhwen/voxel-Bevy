@@ -7,6 +7,8 @@ use crate::*;
 /// 第幾個彩蛋(`Prog::egg` 的第幾個位元)
 pub const NAMED: u8 = 0;
 pub const CAT: u8 = 1;
+pub const BENCH: u8 = 2;
+pub const TOP: u8 = 3;
 
 /// 這一件遇過了(以前拿到成就的也算)
 fn had(g: &Game, k: u8) -> bool {
@@ -99,5 +101,38 @@ pub fn cat(time: Res<Time>, mut g: Game, mut inv: ResMut<Inv>, me: Single<&Me>, 
         g.fx.play_puff(&mobs::Puff::new([p[0], p[1] + 0.6, p[2]], 0xfff0c8, 30, 1.0, 2.6));
         inv.toast_for("牠蹭了蹭你的腿。牠一直都記得自己是誰,只是在等大家", 6.0);
         faceless::loot(&mut g, p, 1);
+    }
+}
+
+/// 雲上的城,主線打完以後:宮殿後面底下的小島有人坐在長椅上;最高的屋頂上站一會兒
+pub fn home(time: Res<Time>, mut g: Game, mut inv: ResMut<Inv>, me: Single<&Me>, mut show: ResMut<entrance::Show>, mut st: Local<[f32; 2]>) {
+    show.sit = None;
+    if !show.heaven.is_some_and(|h| h.done) || show.scene.is_some() {
+        *st = [0.0; 2];
+        return;
+    }
+    let (p, dt) = (me.body.pos, time.delta_secs());
+    let [x, y, z] = cloud::BENCH;
+    let far = (p[0] - x as f32 - 0.5).hypot(p[2] - z as f32 + 1.0);
+    if far < 60.0 {
+        let near = far < 4.0 && (p[1] - y as f32).abs() < 3.0;
+        st[0] = if near { st[0] + dt } else { 0.0 };
+        show.sit = Some((st[0] / 1.5).min(1.0));
+        // 貓也在,就在他腳邊
+        show.cat = Some((Vec3::new(x as f32 - 0.6, y as f32, z as f32 - 0.2), 2.6));
+        if st[0] > 4.0 && !had(&g, BENCH) {
+            g.prog.egg |= 1 << BENCH;
+            g.sfx.play(sound::Snd::Meow);
+            inv.toast_for("他往旁邊挪了挪,給你留了一個位子。你們三個一起看了很久的雲", 7.0);
+            faceless::loot(&mut g, p, 1);
+        }
+    }
+    let up = p[1] > (cloud::F + 14) as f32 && (p[0] - cloud::X as f32).hypot(p[2] - cloud::Z as f32 + 20.0) < 6.0;
+    st[1] = if up { st[1] + dt } else { 0.0 };
+    if st[1] > 3.0 && !had(&g, TOP) {
+        g.prog.egg |= 1 << TOP;
+        g.sfx.play(sound::Snd::Chime);
+        g.fx.play_puff(&mobs::Puff::new([p[0], p[1] + 1.0, p[2]], 0xf8f4ea, 60, 2.4, 4.0));
+        inv.toast_for("你想起來了。小時候第一次學飛,就是從這個屋頂跳下去的", 7.0);
     }
 }

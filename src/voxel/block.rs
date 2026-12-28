@@ -76,8 +76,10 @@ pub fn is_bloom(b: u8) -> bool {
 }
 /// 熄掉的石燈籠:只有鳥居裡的村子有(mirror.rs),對它右鍵點亮
 pub const TOURO_OFF: u8 = 108;
+/// 雲(只有雲上的城有,拿不到)
+pub const CLOUD: u8 = 109;
 /// 最後一個方塊編號(之後到作物之前的編號都當空氣)
-pub const LAST: u8 = TOURO_OFF;
+pub const LAST: u8 = CLOUD;
 /// 作物格:128 + 作物*4 + 階段(第 5 段才會用到)
 pub const CROP0: u8 = 128;
 
@@ -319,6 +321,7 @@ pub fn name(b: u8) -> &'static str {
         LANTERN => "紙燈籠",
         TOURO => "石燈籠",
         TOURO_OFF => "熄掉的石燈籠",
+        CLOUD => "雲",
         SLAB_ROOF | SLAB_ROOF_T => "屋瓦半磚",
         SLAB_WOOD | SLAB_WOOD_T => "木板半磚",
         _ if is_slope(b) => {

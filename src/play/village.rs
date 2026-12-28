@@ -10,6 +10,7 @@ use crate::items::{self, BOSS0, BOSS_N, Id, SCROLL, SCROLL2};
 use crate::mobs::KINDS;
 use crate::arena::{SKY, place as region};
 use crate::faceless::WALK;
+use crate::cloud::HEAVEN;
 use crate::mirror::DUSK;
 use crate::prog::{Ev, REG_MOBS, YOMI_MOB};
 use crate::terrain::WATER_LVL;
@@ -42,8 +43,8 @@ const ROD_TXT: [&str; 3] = [
     "地底下有湖,裡面的魚從沒見過太陽。去那裡釣幾條,再帶緋緋色金來,我做一支最好的給你。",
 ];
 
-/// 主線有幾章:五個地區、黃泉、無名神社、無臉、鳥居裡的村子
-pub const MAIN: usize = 9;
+/// 主線有幾章:五個地區、黃泉、無名神社、無臉、鳥居裡的村子、雲上的城
+pub const MAIN: usize = 10;
 const MAIN_TXT: [&str; MAIN] = [
     "最近草原的唐傘小僧多到跳進菜園了,帶頭的是大唐傘。",
     "森林裡的天狗開始搶旅人的東西,聽說是大天狗回到山上了。",
@@ -54,12 +55,13 @@ const MAIN_TXT: [&str; MAIN] = [
     "五道風吹了一整夜,都往同一個方向去。古書裡畫過一座沒有名字的神社,說風到了那裡就不見了。\n現在風聽你的了,請它帶你去看看吧。",
     "你說神社後面那座黑色的鳥居?古書上沒有畫。\n昨天夜裡有人敲我的門。我打開一看,站著一個人,戴著白色的面具,上面什麼都沒有。他就那樣看著我,燈一亮就不見了。\n我覺得他是從那座鳥居來的。你去看一眼吧。",
     "鳥居裡面有一座村子,跟我們的一模一樣,只是燈一盞都沒有亮,天也沒有亮過。\n你的族人忘了自己的名字,就一直待在那裡。\n古書上說,有光的地方,名字就回得來。去把那裡的燈點起來吧。",
+    "那個人把整座城都想起來了。他說,他們的家在雲上面,最早的那顆暗核就是從那裡掉下來的。\n去鳥居裡那座村子的盡頭吧。風都在等你,這一次它們托得起你了。\n孩子,去把你的家要回來。",
 ];
 /// 主線每章:要打幾隻、金幣、經驗、給的卷軸
-const MAIN_N: [u32; MAIN] = [5, 6, 6, 8, 8, 8, 1, 1, 1];
-const MAIN_C: [u32; MAIN] = [150, 250, 400, 550, 700, 1000, 1500, 2000, 2500];
-const MAIN_X: [u32; MAIN] = [80, 150, 250, 350, 450, 600, 800, 1000, 1200];
-const MAIN_IT: [(Id, u16); MAIN] = [(SCROLL, 1), (SCROLL, 2), (SCROLL2, 1), (SCROLL2, 1), (SCROLL2, 2), (SCROLL2, 3), (SCROLL2, 3), (SCROLL2, 4), (SCROLL2, 5)];
+const MAIN_N: [u32; MAIN] = [5, 6, 6, 8, 8, 8, 1, 1, 1, 1];
+const MAIN_C: [u32; MAIN] = [150, 250, 400, 550, 700, 1000, 1500, 2000, 2500, 5000];
+const MAIN_X: [u32; MAIN] = [80, 150, 250, 350, 450, 600, 800, 1000, 1200, 2000];
+const MAIN_IT: [(Id, u16); MAIN] = [(SCROLL, 1), (SCROLL, 2), (SCROLL2, 1), (SCROLL2, 1), (SCROLL2, 2), (SCROLL2, 3), (SCROLL2, 3), (SCROLL2, 4), (SCROLL2, 5), (SCROLL2, 8)];
 /// 第 r 章先要打倒的怪物:那一區的,黃泉是骨武者
 fn main_mob(r: usize) -> usize {
     REG_MOBS.get(r).copied().unwrap_or(YOMI_MOB)
@@ -128,6 +130,17 @@ pub fn def(id: &str) -> Option<Def> {
                 st: vec![
                     Step { need: Need::Sky, n: 1, words: "從無名神社後面的黑色鳥居走進去".into() },
                     Step { need: Need::Boss(r), n: 1, words: format!("對熄掉的石燈籠按右鍵,點亮 {} 盞", crate::mirror::NEED) },
+                ],
+                r: (MAIN_C[r], MAIN_X[r], MAIN_IT[r].0, MAIN_IT[r].1),
+            });
+        }
+        if r == HEAVEN {
+            return Some(Def {
+                npc: 0,
+                t: "雲上的故鄉".into(),
+                st: vec![
+                    Step { need: Need::Sky, n: 1, words: "走進鳥居裡那座村子盡頭的白色鳥居".into() },
+                    Step { need: Need::Boss(r), n: 1, words: "到五座浮島上打倒妖怪、點亮風燈,再回到城裡".into() },
                 ],
                 r: (MAIN_C[r], MAIN_X[r], MAIN_IT[r].0, MAIN_IT[r].1),
             });
@@ -287,9 +300,10 @@ pub const WIND: [&str; MAIN] = [
     "原來風找的不是地方,是人。五道風都在等一個能勝過自己的人。\n有人記得它,神社就有名字了。以後那裡也是你的家。",
     "他背上有翅膀?斷掉的翅膀……\n孩子,古書最後一頁寫著,暗核吞掉守護獸之前,先吞掉了風羽族的名字。沒有名字的人就沒有臉。\n昨晚來的那些,恐怕不是妖怪。他們是你的族人,只是忘了自己是誰。",
     "你在那裡看到天亮了?……\n昨天傍晚,村口來了一個背上有翅膀的人,站在那裡看了很久的燈籠。他說他想起來了,他以前住在雲上面。\n孩子,那不就是你來的地方嗎。",
+    "……你回來了。還帶了這麼多人。\n我在這個村子等了一輩子,就是想看風羽族再飛過一次。昨天晚上他們排著隊從屋頂上飛過去,每一個人都跟我揮手,還跟我說自己叫什麼名字。\n孩子,你剛醒來那天問我,你是誰。現在你知道了吧。",
 ];
-/// 主線都做完之後村長說的:不是結局,是下一段(雲上的城)的伏筆
-pub const AFTER: &str = "你說那座村子的盡頭,神社後面,多了一條往上的路?\n\n那個背上有翅膀的人天天站在村口看天。他說雲上面有一座城,風是從那裡吹下來的,可是已經很久沒有人在那裡點燈了。等風再大一點,我再告訴你怎麼上去。\n\n祭壇上還留著牠們的影子,比以前更兇,想練身手就去吧。累了記得回來,你是村子的英雄,這裡就是你的家。";
+/// 主線都做完之後村長說的:主線到這裡結束,只留一點光在天的另一邊
+pub const AFTER: &str = "想家的時候,就從那座白色的鳥居上去看看。他們給你留了一間房子,門一直開著。\n\n有人說,天氣好的晚上,在天的另一邊還看得到一點光。不知道是誰點的。大概,那又是另一個故事了吧。\n\n祭壇上還留著牠們的影子,比以前更兇,想練身手就去吧。累了記得回來,這裡也是你的家。";
 /// 見面禮那張卡片的編號
 pub const GIFT: &str = "gift";
 
@@ -562,6 +576,8 @@ pub fn talk(q: &Quests, i: usize, w: &Now, creative: bool, job: bool, count: &dy
                 "慢慢來,不急。".into()
             } else if r == SKY {
                 if o.step == 0 { format!("風往哪裡吹,你就往哪裡走。按 {},它會帶你去。", crate::bind::Act::Wind.name()) } else { "神社裡有一面鏡子?書上說,站在前面的人會看見自己。……那就看看你自己吧。".into() }
+            } else if r == HEAVEN {
+                if o.step == 0 { "村子的盡頭,神社後面那座白色的鳥居。風會托著你上去,別怕。".into() } else if w.peace { "和平模式裡牠們不會出來。在設定關掉再上去。".into() } else { "五座島,五道風。你以前把它們一道一道帶回來,現在換它們幫你了。".into() }
             } else if r == DUSK {
                 if o.step == 0 { "神社後面,黑色的鳥居。這一次走進去。天黑的時候,記得燈會照著你。".into() } else if w.peace { "和平模式裡影子不會出來,燈也叫不醒他們。在設定關掉再去。".into() } else { "光照得到的地方,他們進不來。把他們引到燈旁邊,他們就會想起自己是誰。".into() }
             } else if r == WALK {

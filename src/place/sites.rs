@@ -31,6 +31,8 @@ pub enum Kind {
     Nameless,
     /// 鳥居裡的村子(mirror.rs;接到第九章的人走近鳥居才蓋)
     Mirror,
+    /// 雲上的城(cloud.rs;接到第十章的人走進鳥居裡的村子才蓋)
+    Cloud,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +52,7 @@ impl Site {
             Kind::Arena(r) => format!("a {r}"),
             Kind::Nameless => "n".into(),
             Kind::Mirror => "m".into(),
+            Kind::Cloud => "c".into(),
         }
     }
     /// 蓋的時候會動到離 (x, z) 多遠
@@ -60,6 +63,7 @@ impl Site {
             Kind::Arena(_) => arena::REACH,
             Kind::Nameless => nameless::REACH,
             Kind::Mirror => crate::mirror::REACH,
+            Kind::Cloud => crate::cloud::REACH,
         }
     }
 }
@@ -250,6 +254,7 @@ pub fn zones(
 pub enum Made {
     /// 鳥居裡的村子(不用記,位置是固定的)
     Mirror,
+    Cloud,
     Village(square::Square, Vec<build::Lot>),
     Dungeon(Option<dungeon::Dun>),
     Arena(Option<arena::Arena>),
@@ -324,6 +329,10 @@ pub fn make(site: Site, tg: &Gen, dir: &Path, nth: usize) -> Out {
             }
             Made::Mirror
         }
+        Kind::Cloud => {
+            crate::cloud::build(&mut w);
+            Made::Cloud
+        }
     };
     let mut edits = Vec::new();
     let mut chests = Vec::new();
@@ -359,7 +368,10 @@ pub struct Sites {
 
 impl Sites {
     pub fn load(dir: &Path) -> Sites {
-        let done = save::load_text(dir, "sites.txt").map(|t| t.lines().skip(1).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default();
+        let mut done: HashSet<String> = save::load_text(dir, "sites.txt").map(|t| t.lines().skip(1).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default();
+        // 記著蓋過、其實沒蓋出來的石台:走近了再蓋一次
+        let arenas = save::load_text(dir, "arenas.txt").map(|t| arena::from_text(&t)).unwrap_or_default();
+        done.retain(|k| k.strip_prefix("a ").and_then(|r| r.parse::<usize>().ok()).is_none_or(|r| arenas.iter().any(|a| a.r == r)));
         let villages = save::load_text(dir, "villages.txt").map(|t| cells_from(&t)).unwrap_or_default();
         Sites { done, villages, job: None, wait: 0.0, idle: false }
     }
@@ -458,6 +470,8 @@ pub fn tick(
     let site = next(&sites.done, terrain.0.seed, &story.plan, &built, &who, far, keep).or(sky);
     let deep = Site { kind: Kind::Mirror, cell: (0, 0), x: crate::mirror::X, z: crate::mirror::Z };
     let site = site.or((story.want_mirror && !sites.done.contains(&deep.key())).then_some(deep));
+    let high = Site { kind: Kind::Cloud, cell: (0, 0), x: crate::cloud::X, z: crate::cloud::Z };
+    let site = site.or((story.want_cloud && !sites.done.contains(&high.key())).then_some(high));
     sites.idle = site.is_none();
     let Some(site) = site else { return };
     let tg: Arc<Gen> = terrain.0.clone();
@@ -533,6 +547,7 @@ pub fn put(sites: &mut Sites, world: &mut World, story: &mut crate::Story, dir: 
             format!("村子 {} 棟 {sq:?}", lots.len())
         }
         Made::Mirror => "鳥居裡的村子".to_string(),
+        Made::Cloud => "雲上的城".to_string(),
         Made::Dungeon(d) => {
             if let Some(d) = d {
                 story.dungeons.push(*d);
