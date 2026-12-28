@@ -100,6 +100,7 @@ fn talk_of(g: &Game, inv: &Inv, i: usize) -> (String, Vec<village::Card>) {
         let Some(q) = folk::who(seed, &g.story.homes, id) else { return default() };
         let mood = match (g.clock.parade, folk::mood(g.folks.get(id).is_some_and(|d| d.sit), g.clock.tod)) {
             (crate::parade::Parade::Now, _) => folk::Mood::Parade,
+            (_, folk::Mood::Out) if g.story.ruin.now.is_some() => folk::Mood::Mend,
             (crate::parade::Parade::Tonight, folk::Mood::Out) => folk::Mood::Omen,
             (_, folk::Mood::Out) if crate::festival::of(g.clock.day) => folk::Mood::Fest,
             (_, m) => m,

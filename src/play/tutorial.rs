@@ -110,6 +110,15 @@ pub(crate) fn prog_tick(g: &mut Game, inv: &mut Inv, feet: [f32; 3], dt: f32) {
         inv.notes.push(prog::Ev::Sky);
         inv.toast_for("風到這裡就停了", 4.0);
     }
+    // 走到神社後面黑色的鳥居(第八章的第一步)
+    if g.quests.list.iter().any(|q| q.step == 0 && q.id == format!("m{}", faceless::WALK)) && g.story.arenas.iter().any(|a| a.r == arena::SKY) {
+        let p = g.terrain.0.nameless().gate();
+        if (p[0] - feet[0]).hypot(p[2] - feet[2]) < 6.0 && (p[1] - feet[1]).abs() < 6.0 {
+            inv.notes.push(prog::Ev::Sky);
+            inv.toast_for("鳥居開著,裡面沒有風", 6.0);
+            inv.toast_for("一排腳印從這裡走出去,往櫻花村的方向", 6.0);
+        }
+    }
     if let Some(k) = dungeon::in_treasure(&g.story.dungeons, feet) {
         let r = g.story.dungeons[k].r;
         if g.prog.dun >> r & 1 == 0 {

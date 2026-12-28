@@ -57,7 +57,11 @@ impl Rounds {
 
 /// 這座祭壇在哪一區
 pub fn place(r: usize) -> &'static str {
-    REGION_NAMES.get(r).copied().unwrap_or(if r == SKY { "無名神社" } else { "黃泉" })
+    match r {
+        SKY => "無名神社",
+        crate::faceless::WALK => "櫻花村",
+        _ => REGION_NAMES.get(r).copied().unwrap_or("黃泉"),
+    }
 }
 
 /// 黃泉的祭壇(照種子算的)

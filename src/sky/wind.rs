@@ -202,6 +202,14 @@ pub fn goal(atlas: &crate::atlas::Atlas, held: items::Slot, quests: &Quests, cou
     let home = || Some(Goal { at: chief?, n: "村長".into() });
     match quests.list.iter().find(|q| q.id.starts_with('m')) {
         Some(q) if Quests::ready(q, count) => home(),
+        Some(q) if q.id[1..].parse() == Ok(crate::faceless::WALK) => {
+            let s = tg.nameless();
+            match (q.step, s.near(me, 40.0)) {
+                (0, true) => Some(Goal { at: [s.gate()[0], s.gate()[2]], n: "黑色的鳥居".into() }),
+                (0, false) => altar(arena::SKY),
+                _ => Some(Goal { at: home()?.at, n: "櫻花村".into() }),
+            }
+        }
         Some(q) => altar(q.id[1..].parse().ok()?),
         None if (quests.ch as usize) < crate::village::MAIN => home(),
         None => None,

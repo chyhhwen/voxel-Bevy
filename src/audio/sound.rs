@@ -79,7 +79,7 @@ pub fn variants(s: Snd) -> u32 {
         StepSoft | StepHard | Talk | Drip => 5,
         Breeze | Bell => 4,
         // 每一隻 Boss 一首
-        Enter | Strike => 6,
+        Enter | Strike => ROOT.len() as u32,
         BreakStone | BreakWood | BreakSoft | Place | Door | MobHurt | Hurt | Swing | ArrowHit | Eat => 3,
         _ => 1,
     }
@@ -274,9 +274,9 @@ pub fn score(s: Snd, v: u32) -> Vec<Hit> {
     }
 }
 
-/// 每一隻 Boss 出場的調(離最低的 C 幾個半音)和主題(都節音階的第幾個音)
-pub const ROOT: [i32; 6] = [2, 9, 4, 0, 7, -3];
-const THEME: [[i32; 4]; 6] = [[0, 2, 3, 5], [3, 5, 4, 7], [0, 1, 0, 2], [0, 3, 2, 5], [5, 4, 3, 7], [0, 1, 3, 1]];
+/// 每一隻 Boss 出場的調(離最低的 C 幾個半音)和主題(都節音階的第幾個音):五個地區、黃泉、折翼的人
+pub const ROOT: [i32; 7] = [2, 9, 4, 0, 7, -3, 5];
+const THEME: [[i32; 4]; 7] = [[0, 2, 3, 5], [3, 5, 4, 7], [0, 1, 0, 2], [0, 3, 2, 5], [5, 4, 3, 7], [0, 1, 3, 1], [5, 4, 2, 1]];
 /// 都節音階:日本的陰音階,小二度聽起來緊張
 pub fn miyako(k: i32) -> i32 {
     k.div_euclid(5) * 12 + [0, 1, 5, 7, 8][k.rem_euclid(5) as usize]

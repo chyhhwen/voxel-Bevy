@@ -218,6 +218,8 @@ pub struct Town<'a> {
     pub block: &'a [[f32; 3]],
     /// 正在跟誰說話
     pub talk: &'a [usize],
+    /// 正在補被打壞的哪一格(ruin.rs):大人都過去幫忙
+    pub work: Option<[i32; 3]>,
 }
 
 #[derive(Resource, Default)]
@@ -418,6 +420,14 @@ impl Folks {
     fn stroll(&mut self, w: &World, t: &Town, id: usize) -> Option<[i32; 3]> {
         let j = who(t.seed, t.homes, id)?.job;
         let me = t.homes[id / 2];
+        if let Some(c) = t.work.filter(|c| j != Job::Kid && (c[0] - me.x).abs().max((c[2] - me.z).abs()) < 60)
+            && self.rnd() < 0.85
+        {
+            let (a, r) = (self.rnd() * std::f32::consts::TAU, 2.0 + self.rnd() * 3.0);
+            let (x, z) = (c[0] + (a.cos() * r).round() as i32, c[2] + (a.sin() * r).round() as i32);
+            let y = (me.y - 1..me.y + 3).find(|&y| path::stand(w, x, y, z));
+            return y.map(|y| [x, y, z]).filter(|&c| !square::on_dais(t.squares, c));
+        }
         // 一半以上的時候去廣場和大街
         let sq = t.squares.iter().filter(|_| j != Job::Vendor).find(|s| (s.x - me.x).abs().max((s.z - me.z).abs()) < 60);
         if let Some(q) = sq
@@ -934,6 +944,8 @@ pub enum Mood {
     Parade,
     /// 今晚、現在是祭典
     Fest,
+    /// 房子被打壞了,正在補
+    Mend,
 }
 pub fn mood(sit: bool, tod: f32) -> Mood {
     match sit {
@@ -956,6 +968,7 @@ pub fn talk(q: &Quests, who: &Who, id: usize, seed: u32, day: u32, talks: u32, m
         Mood::Omen => omen(who.job),
         Mood::Parade => parade(who.job),
         Mood::Fest => fest(who.job),
+        Mood::Mend => ["再遞兩片瓦給我!天黑前要補完。", "房子壞了可以再蓋,人沒事就好。", "你放的東西我們都沒動,放心。"][id % 3],
         // 每次說話換一句
         Mood::Out => l[(hash(day, id as u32) as usize / 16 + talks as usize) % l.len()],
     };
@@ -1008,7 +1021,7 @@ pub fn tick(
     let talk: Vec<usize> = inv.dweller().into_iter().chain(others.iter().filter_map(|o| o.talk)).collect();
     // 有門等著關的時候才要看門口有沒有怪物、動物
     let block: Vec<[f32; 3]> = if folks.shut.is_empty() { Vec::new() } else { mob_q.iter().map(|m| [m.x, m.y, m.z]).chain(pets.view().0.iter().map(|p| [p.x, p.y, p.z])).collect() };
-    let t = Town { seed: tg.seed, homes: &story.homes, squares: &story.squares, tod: clock.tod, fest: crate::festival::of(clock.day), wet: &wet, people: &people, eyes: &mobs.eyes, block: &block, talk: &talk };
+    let t = Town { seed: tg.seed, homes: &story.homes, squares: &story.squares, tod: clock.tod, fest: crate::festival::of(clock.day), wet: &wet, people: &people, eyes: &mobs.eyes, block: &block, talk: &talk, work: story.ruin.now };
     let mut doors = Vec::new();
     // 時間快轉、卡住一下的時候也不會一步跨太遠
     let dt = time.delta_secs().min(0.1);

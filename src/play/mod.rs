@@ -2,6 +2,7 @@
 
 pub mod act;
 pub mod creative;
+pub mod egg;
 pub mod farm;
 pub mod fish;
 pub mod fx;

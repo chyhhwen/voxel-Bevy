@@ -3222,8 +3222,15 @@ fn chief_tells_you_the_wind_came_back() {
             assert_eq!(q.list[0].step, 0, "要先走到神社");
             q.note(Ev::Sky, 1);
             assert!(say(&q).contains("鏡子"));
+        } else if r == crate::faceless::WALK {
+            q.note(Ev::Boss(r), 1);
+            assert_eq!(q.list[0].step, 0, "要先去看鳥居");
+            assert!(say(&q).contains("黑色的鳥居"));
         } else {
             assert!(say(&q).contains("作亂"), "第 {r} 章還沒打 Boss");
+        }
+        if r == crate::faceless::WALK {
+            q.note(Ev::Sky, 1);
         }
         q.note(Ev::Boss(r), 1);
         assert_eq!(say(&q), *line);
@@ -3231,7 +3238,8 @@ fn chief_tells_you_the_wind_came_back() {
     }
     assert_eq!(q.ch, MAIN as u32);
     assert_eq!(say(&q), AFTER);
-    assert_eq!(say(&Quests::from_text("quest1\n7\n- - - -\ngift\n")), AFTER);
+    assert_eq!(say(&Quests::from_text("quest1\n8\n- - - -\ngift\n")), AFTER);
+    assert_eq!(Quests::from_text("quest1\n7\n- - - -\ngift\n").offer(0, &w), "m7", "打完第七章的存檔接得到第八章");
     // 以前黃泉打完就沒有了的存檔:接得到第七章
     let old = Quests::from_text("quest1\n6\n- - - -\ngift\n");
     assert_eq!(old.offer(0, &w), "m6");
@@ -7582,7 +7590,7 @@ fn villagers_go_out_by_day_and_sleep_at_home() {
         let mut last: Vec<[f32; 3]> = Vec::new();
         let mut steps = 0;
         while tod < 0.97 {
-            let t = Town { seed, homes: &homes, squares: &sq, tod, fest: false, wet: &dry, people: &people, eyes: &[], block: &[], talk: &[] };
+            let t = Town { seed, homes: &homes, squares: &sq, tod, fest: false, wet: &dry, people: &people, eyes: &[], block: &[], talk: &[], work: None };
             f.tick(&mut w, &t, dt, &mut doors);
             for (i, d) in f.list.iter().enumerate() {
                 let lot = homes[d.id / 2];
@@ -7638,7 +7646,7 @@ fn villagers_go_home_in_the_rain_and_respect_walls() {
     let run = |f: &mut Folks, w: &mut World, rain: bool, tod: f32, secs: f32, talk: &[usize], people: &[[f32; 3]]| {
         let wet = move |_: i32, _: i32| rain;
         for _ in 0..(secs * 10.0) as i32 {
-            f.tick(w, &Town { seed, homes: &homes, squares: &sq, tod, fest: false, wet: &wet, people, eyes: &[], block: &[], talk }, 0.1, &mut Vec::new());
+            f.tick(w, &Town { seed, homes: &homes, squares: &sq, tod, fest: false, wet: &wet, people, eyes: &[], block: &[], talk, work: None }, 0.1, &mut Vec::new());
         }
     };
     run(&mut f, &mut w, false, 0.45, 120.0, &[], &people);
@@ -8726,7 +8734,8 @@ fn every_monster_moves_its_own_way() {
             }
         }
         for (j, w) in walks.iter().enumerate() {
-            assert!((j, k) == (4, 9) || far(w, &walk) > 0.05, "{} 走路跟 {} 一樣", kd.n, mobs::KINDS[j].n);
+            // 帶頭的走路跟其他沒有臉的人一樣(影子沒排進來,所以是第 18 個)
+            assert!(matches!((j, k), (4, 9) | (18, 20)) || far(w, &walk) > 0.05, "{} 走路跟 {} 一樣", kd.n, mobs::KINDS[j].n);
         }
         walks.push(walk);
         // 倒下:一路都是正常的數字
@@ -9306,7 +9315,7 @@ fn a_lodger_lives_in_the_house() {
         let people = [[0.5, 60.0, 0.5]];
         let (mut tod, mut out, mut doors) = (0.2f32, 0, Vec::new());
         while tod < 0.97 {
-            let t = Town { seed: SEED, homes: &homes, squares: &[], tod, fest: false, wet: &dry, people: &people, eyes: &[], block: &[], talk: &[] };
+            let t = Town { seed: SEED, homes: &homes, squares: &[], tod, fest: false, wet: &dry, people: &people, eyes: &[], block: &[], talk: &[], work: None };
             f.tick(&mut w, &t, 0.1, &mut doors);
             out += ((0.4..0.7).contains(&tod) && f.list.iter().any(|d| (d.p[0] - bed[0] as f32).hypot(d.p[2] - bed[2] as f32) > 6.0)) as i32;
             tod += 0.1 / 1440.0;
@@ -9543,4 +9552,152 @@ fn ecs_boss_tune_follows_the_fight() {
     assert_eq!(run(&mut w, 0.5), 1, "慢慢淡出");
     assert_eq!(run(&mut w, 2.0), 0);
     assert!(w.resource::<Assets<crate::sfx::Pcm>>().len() <= 2);
+}
+
+/// 主線第八章:村子被打壞,村民重蓋。只拆原本的牆和屋頂,玩家改過的、放的、箱子、門、被褥都不動;補好以後一格不差
+#[test]
+fn the_village_is_broken_and_mended() {
+    use crate::ruin::{self, Ruin};
+    for seed in [SEED, 7, 99] {
+        let (mut w, homes, _) = village_of(seed);
+        let house = *homes.iter().find(|l| l.k == crate::build::HOUSE).unwrap();
+        // 玩家在外牆上貼一支火把、把一格牆換成玻璃
+        let wall = crate::build::cells_of(&house).into_iter().map(|c| [c.0, c.1, c.2]).filter(|c| c[1] == house.y + 2 && solid(w.get(c[0], c[1], c[2])) && !is_door(w.get(c[0], c[1], c[2]))).collect::<Vec<_>>();
+        let (hung, stuck) = wall.iter().copied().find_map(|c| [[1, 0], [-1, 0], [0, 1], [0, -1]].iter().map(|o| [c[0] + o[0], c[1], c[2] + o[1]]).find(|q| w.get(q[0], q[1], q[2]) == AIR).map(|q| (q, c))).unwrap();
+        w.set(hung[0], hung[1], hung[2], TORCH);
+        let mine = wall.iter().copied().find(|c| *c != stuck).unwrap();
+        w.set(mine[0], mine[1], mine[2], GLASS);
+        let all = |w: &World| -> Vec<u8> { (-60..=60).flat_map(|x| (-60..=60).flat_map(move |z| (0..CH).map(move |y| (x, y, z)))).map(|(x, y, z)| w.get(x, y, z)).collect() };
+        let before = all(&w);
+        let mut r = Ruin::default();
+        let mut gone = vec![];
+        for _ in 0..30 {
+            for l in &homes {
+                let c = l.at(5, 3, 3);
+                gone.extend(ruin::hit(&mut w, &mut r, &homes, None, c.map(|v| v as f32), 9.0, 60));
+            }
+        }
+        assert!(gone.len() > 300, "種子 {seed}:只拆了 {}", gone.len());
+        assert!(gone.iter().all(|(c, b)| *c != stuck && *c != mine && !is_door(*b) && !is_bed(*b) && !is_chest(*b)));
+        assert_eq!((w.get(hung[0], hung[1], hung[2]), w.get(mine[0], mine[1], mine[2])), (TORCH, GLASS));
+        // 每一棟最多壞掉不到一半
+        for l in homes.iter().filter(|l| crate::build::rooms(l.k).is_some()) {
+            let cells = crate::build::cells_of(l);
+            let left = cells.iter().filter(|c| c.3 != AIR && w.get(c.0, c.1, c.2) != AIR).count();
+            assert!(left * 2 > cells.iter().filter(|c| c.3 != AIR).count());
+        }
+        // 存檔讀回來一樣;玩家在破洞放了東西、有人站在洞裡
+        let text: String = r.list.iter().map(|(c, b)| format!("{} {} {} {b}\n", c[0], c[1], c[2])).collect();
+        let mut r = Ruin::load(Some(text + "1 2 x\n0 999 0 5\n"));
+        assert_eq!(r.list.len(), gone.len());
+        let (put, there) = (gone[0].0, gone[1].0);
+        w.set(put[0], put[1], put[2], GLASS);
+        let mut left = 40;
+        let mut done = false;
+        for i in 0..20_000 {
+            let stand = i < 9000;
+            let (p, end) = ruin::mend(&mut w, &mut r, &homes, None, 0.1, &|c| stand && c == there);
+            if stand && !p.is_empty() {
+                assert_eq!(w.get(there[0], there[1], there[2]), AIR, "有人站著不能蓋上去");
+            }
+            // 補到一半關掉重開:從清單接著補
+            left -= 1;
+            if left == 0 {
+                let text: String = r.list.iter().map(|(c, b)| format!("{} {} {} {b}\n", c[0], c[1], c[2])).collect();
+                r = Ruin::load(Some(text));
+            }
+            if end {
+                done = true;
+                assert!(!stand);
+                break;
+            }
+        }
+        assert!(done && !r.busy(), "種子 {seed}:沒有補完");
+        assert_eq!(w.get(put[0], put[1], put[2]), GLASS, "玩家放的留著");
+        w.set(put[0], put[1], put[2], gone[0].1);
+        assert!(before == all(&w), "種子 {seed}:補好跟原本不一樣");
+    }
+}
+
+/// 沒有臉的人:接到第八章、晚上、有人在村子裡才來;一個人也打得完三波;天亮、和平模式就散掉
+#[test]
+fn ecs_the_faceless_come_at_night() {
+    use crate::faceless::{self, KIND, LEAD, WALK};
+    use bevy::prelude::*;
+    let (vw, homes, sq) = village_of(SEED);
+    let mut w = game_world();
+    w.insert_resource(vw);
+    let q = sq[0];
+    {
+        let mut s = w.resource_mut::<crate::Story>();
+        (s.homes, s.squares) = (homes, sq.to_vec());
+        s.arenas = vec![crate::arena::Arena { r: crate::arena::SKY, a: [900, 40, 900], w: crate::arena::SMALL }];
+    }
+    let dir = temp_saves("faceless");
+    w.resource_mut::<crate::Saves>().dir = dir.clone();
+    w.resource_mut::<crate::Clock>().tod = 0.95;
+    w.spawn(crate::Me { ready: true, ..someone(q.x as f32 + 0.5, q.y as f32, q.z as f32 + 0.5) });
+    let tick = w.register_system(faceless::tick);
+    let kill = w.register_system(|h: In<usize>, mut g: crate::Game, mut inv: ResMut<crate::ui::Inv>| {
+        let mut herd = g.herd();
+        let mut lead = None;
+        for i in (0..herd.list.len()).rev() {
+            if herd.list[i].k == *h {
+                if *h == LEAD {
+                    lead = Some(herd.list[i].clone());
+                }
+                herd.kill(i);
+            }
+        }
+        drop(herd);
+        if let Some(m) = lead {
+            crate::act::give_loot(&mut g, &mut inv, [m.x, m.y, m.z], crate::mobs::Out { boss_down: vec![m], ..Default::default() });
+        }
+    });
+    // 這裡沒有把怪物變成實體的系統:都還在 born 裡
+    let go = |w: &mut bevy::ecs::world::World, secs: f32| {
+        for _ in 0..(secs * 10.0) as u32 {
+            w.resource_mut::<Time>().advance_by(std::time::Duration::from_millis(100));
+            w.run_system(tick).unwrap();
+            // 出場的倒數
+            for m in &mut w.resource_mut::<crate::mobs::Mobs>().born {
+                m.en = (m.en - 0.1).max(0.0);
+            }
+        }
+    };
+    let count = |w: &mut bevy::ecs::world::World, k: usize| w.resource::<crate::mobs::Mobs>().born.iter().filter(|m| m.k == k).count();
+    go(&mut w, 15.0);
+    assert_eq!(count(&mut w, KIND), 0, "沒接到第八章不會來");
+    {
+        let mut qs = w.resource_mut::<crate::village::Quests>();
+        (qs.gift, qs.ch) = (true, 7);
+        qs.accept("m7").unwrap();
+    }
+    go(&mut w, 15.0);
+    assert_eq!(count(&mut w, KIND), 0, "還沒看過鳥居");
+    w.resource_mut::<crate::village::Quests>().note(crate::prog::Ev::Sky, 1);
+    go(&mut w, 9.0);
+    assert_eq!(count(&mut w, KIND), 5, "第一波");
+    // 天亮:散掉、不算輸贏
+    w.resource_mut::<crate::Clock>().tod = 0.4;
+    go(&mut w, 1.0);
+    assert_eq!(count(&mut w, KIND), 0);
+    w.resource_mut::<crate::Clock>().tod = 0.95;
+    go(&mut w, 30.0);
+    for n in [5, 7] {
+        assert_eq!(count(&mut w, KIND), n);
+        w.run_system_with(kill, KIND).unwrap();
+        go(&mut w, 8.5);
+    }
+    assert_eq!((count(&mut w, LEAD), count(&mut w, KIND)), (1, 0), "帶頭的先出來");
+    let whole = w.resource::<crate::Story>().ruin.list.len();
+    go(&mut w, 8.0);
+    assert_eq!((count(&mut w, LEAD), count(&mut w, KIND)), (1, 6));
+    assert!(w.resource::<crate::Story>().ruin.list.len() > whole + 60, "落地震垮大門兩邊的屋頂");
+    w.run_system_with(kill, LEAD).unwrap();
+    go(&mut w, 0.5);
+    assert_eq!((count(&mut w, LEAD), count(&mut w, KIND)), (0, 0), "帶頭的倒了,其他人就散了");
+    assert!(w.resource::<crate::ui::Inv>().notes.iter().any(|e| matches!(e, crate::prog::Ev::Boss(r) if *r == WALK)));
+    assert_eq!(w.resource::<crate::Story>().fell.iter().filter(|f| f.0 == WALK).count(), 1, "旁邊一起守的人也算");
+    std::fs::remove_dir_all(&dir).ok();
 }

@@ -1276,6 +1276,59 @@ pub(crate) fn screenshot_and_quit(
             }
         }
     }
+    // faceless:接了第八章,晚上站在櫻花村的廣場看著大門。VOXEL_WAVE=0..2 從第幾波開始;VOXEL_GATE=1 改成站在黑色的鳥居前面
+    if want.split(',').any(|x| x == "faceless") && t > demo_at {
+        (g.health.hp, g.health.wall) = (g.max_hp(), 5.0);
+        if let Some(p) = spot.filter(|_| std::env::var("VOXEL_WAVE").is_ok_and(|v| v == "3")) {
+            me.body.pos = p;
+        }
+        // VOXEL_WIN=秒:叫出來之後幾秒打倒帶頭的
+        let lead: Option<[f32; 3]> = g.mobs.all(&g.mob_q).find(|m| m.k == faceless::LEAD).map(|m| [m.x, m.y, m.z]);
+        if let Some(p) = lead.filter(|_| std::env::var("VOXEL_WIN").ok().and_then(|v| v.parse::<f32>().ok()).is_some_and(|w| t > demo_at + w)) {
+            faceless::won(&mut g, &mut inv, p);
+        }
+        if spot.is_none() {
+            let q = g.story.squares.iter().find(|q| q.k == 0).copied();
+            if let Some(q) = q.filter(|_| std::env::var_os("VOXEL_GATE").is_none()) {
+                let ([x, z], [a, b]) = (q.at(0, 7), q.at(0, 36));
+                *spot = Some([x as f32 + 0.5, q.y as f32, z as f32 + 0.5]);
+                (me.body.pos, me.yaw, me.pitch) = (spot.unwrap(), ((x - a) as f32).atan2((z - b) as f32), 0.0);
+                g.quests.gift = true;
+                g.quests.ch = 7;
+                g.quests.list = vec![village::Quest { id: "m7".into(), step: 1, n: 0 }];
+                match std::env::var("VOXEL_WAVE").ok().and_then(|v| v.parse().ok()).unwrap_or(0) {
+                    // 3 房子已經砸壞(配 VOXEL_TOD 白天看村民補)、4 打完第八章的晚上
+                    3 => {
+                        faceless::demo_smash(&mut g);
+                        g.quests.list.clear();
+                        (g.quests.ch, g.story.walk) = (8, default());
+                        let ([x, z], [a, b]) = (q.at(-2, 0), q.at(8, 20));
+                        *spot = Some([x as f32 + 0.5, q.y as f32 + 13.0, z as f32 + 0.5]);
+                        (me.body.flying, me.pitch) = (true, -0.45);
+                        (me.body.pos, me.yaw) = (spot.unwrap(), ((x - a) as f32).atan2((z - b) as f32));
+                    }
+                    4 => {
+                        g.quests.list.clear();
+                        (g.quests.ch, g.story.walk) = (8, default());
+                        let ([x, z], [a, b]) = (q.at(2, 6), q.at(11, 11));
+                        (me.body.pos, me.yaw) = ([x as f32 + 0.5, q.y as f32, z as f32 + 0.5], ((x - a) as f32).atan2((z - b) as f32));
+                    }
+                    n => g.story.walk.skip(n),
+                }
+            } else {
+                let s = g.terrain.0.nameless();
+                let [x, z] = s.at(-28, 0);
+                let p = s.gate();
+                (me.body.pos, me.body.flying) = ([x as f32 + 0.5, p[1], z as f32 + 0.5], true);
+                (me.yaw, me.pitch) = ((x as f32 + 0.5 - p[0]).atan2(z as f32 + 0.5 - p[2]), 0.08);
+                g.quests.ch = 7;
+                if g.story.arenas.iter().any(|a| a.r == arena::SKY) && g.world.loaded(x, z) {
+                    *spot = Some(me.body.pos);
+                    me.body.flying = false;
+                }
+            }
+        }
+    }
     // altar:站在第 VOXEL_BOSS_I 區的祭壇前面(5 是黃泉),第 demo_at 秒叫出 Boss 看出場。VOXEL_ALTAR=short 演短的、look 只從外面看石台
     if want.split(',').any(|x| x == "altar") && t > 1.0 {
         let r: usize = std::env::var("VOXEL_BOSS_I").ok().and_then(|v| v.parse().ok()).unwrap_or(0);

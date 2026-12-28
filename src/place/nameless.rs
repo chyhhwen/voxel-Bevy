@@ -49,6 +49,11 @@ impl Spot {
         let [x, z] = self.at(-8, 4);
         [x, F + 1, z]
     }
+    /// 神社後面那座黑色的鳥居(腳踩的高度)
+    pub fn gate(&self) -> [f32; 3] {
+        let [x, z] = self.at(-(BACK + 12), 0);
+        [x as f32 + 0.5, (F + 1) as f32, z as f32 + 0.5]
+    }
     /// p 在島上或島邊(看 `far` 格內)
     pub fn near(&self, p: [f32; 3], far: f32) -> bool {
         (p[0] - self.x as f32).hypot(p[2] - self.z as f32) < far && p[1] > (F - 12) as f32

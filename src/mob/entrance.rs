@@ -4,6 +4,8 @@
 //! 規則那邊只有一個數字:`Mob::en`(還剩幾秒),在倒數的 Boss 不動、也打不到。這裡照它演,所以連線的客人看到的一樣。
 //! 每次開遊戲第一次叫的那隻演完整的(FULL):鏡頭拉出去拍,這段時間你不能動、也不會受傷,跳的鍵可以跳過。
 //! 之後再叫只演最後面(SHORT):從撲下來開始,鏡頭不動,人可以走。
+//!
+//! 折翼的人(主線第八章)不在石台上:村子大門外升起一座黑色的鳥居,他從裡面走出來。鳥居留到他不見為止。
 
 use std::f32::consts::TAU;
 
@@ -35,15 +37,16 @@ struct Look {
     rock: [u32; 2],
     say: &'static str,
 }
-const LOOKS: [Look; 6] = [
+const LOOKS: [Look; 7] = [
     Look { col: 0xff7fa8, bits: [0xffb7d0, 0xff8fb4, 0xe2553f], rock: [0xb8b4aa, 0x6f9a4a], say: "曾經守著草原的風" },
     Look { col: 0xa8dcff, bits: [0x1c1a20, 0x2c2a34, 0xf4f2ea], rock: [0x8a8478, 0x6a4a30], say: "曾經守著森林的風" },
     Look { col: 0xffc850, bits: [0xe6cf90, 0xd8b878, 0xf4f2ea], rock: [0xe0cf98, 0xc8b070], say: "曾經守著砂丘的風" },
     Look { col: 0xff7a2a, bits: [0xff7a2a, 0xffc040, 0xff4418], rock: [0x3c3638, 0x5a2a1c], say: "曾經守著火山的風" },
     Look { col: 0xa8e4ff, bits: [0xffffff, 0xdff4ff, 0xa8e4ff], rock: [0xeef6fc, 0x9ad4f4], say: "曾經守著雪山的風" },
     Look { col: 0x54b0ff, bits: [0x54b0ff, 0xdcd6be, 0x9ad0ff], rock: [0x3c3638, 0xdcd6be], say: "在黃泉磨著骨頭等你" },
+    Look { col: 0x8a78f0, bits: [0x1c1830, 0x2c2848, 0xe2ded4], rock: [0x8a8478, 0x4a4458], say: "忘了自己是誰的人" },
 ];
-/// 第 k 種怪物是哪一區的 Boss(0–4、黃泉 5)
+/// 第 k 種怪物的出場是哪一種(0–4 五區的 Boss、黃泉 5、折翼的人 6)
 fn region(k: usize) -> usize {
     (crate::mobs::KINDS[k].reg.max(0) as usize).min(LOOKS.len() - 1)
 }
@@ -73,10 +76,30 @@ pub struct Set {
     pub yaw: f32,
 }
 
+/// 折翼的人那座鳥居:第幾秒升到頂、裡面亮起來(他也在這時候現身);兩根柱子離中間多遠、多高
+const OPEN: f32 = 3.2;
+const WIDE: f32 = 9.5;
+const HIGH: f32 = 22.0;
+/// 立在村口的黑色鳥居
+#[derive(Clone, Copy)]
+struct Gate {
+    c: Vec3,
+    yaw: f32,
+    /// 升起來幾成、裡面亮了多少
+    up: f32,
+    lit: f32,
+}
+
 /// 第 t 秒 Boss 的樣子:位置、面向、整隻再轉多少。None:還沒現身
 pub fn place(reg: usize, t: f32, s: &Set) -> Option<(Vec3, f32, Quat)> {
     if t < RISE {
         return None;
+    }
+    if reg == 6 {
+        // 折翼的人:從鳥居的光裡浮出來,停在半空,再張開斷掉的翅膀撲下來
+        let (u, v) = (ease(part(t, OPEN, DIVE)), part(t, DIVE, HIT));
+        let from = s.c + turn(Vec3::Z, s.yaw) * (4.0 * u - 1.5) + Vec3::Y * (2.0 + 5.0 * u);
+        return (t >= OPEN).then(|| (from.lerp(s.land, v * v) + Vec3::Y * 4.0 * (std::f32::consts::PI * v).sin(), s.yaw, Quat::from_rotation_x(0.35 * u * (1.0 - v) + 0.6 * v * (1.0 - v))));
     }
     let (u, v) = (part(t, RISE, DIVE), part(t, DIVE, HIT));
     let front = turn(Vec3::Z, s.yaw);
@@ -143,8 +166,9 @@ pub struct Show {
     /// 哪一隻(怪物編號、第幾種)。None:沒在演
     now: Option<(u32, usize)>,
     pub set: Set,
-    /// 完整版的第幾秒
+    /// 完整版的第幾秒;一直走的鐘(光在動、人影在晃)
     t: f32,
+    clock: f32,
     /// 鏡頭在拍(不是短的、你在附近、沒有跳過)
     film: bool,
     /// 天暗了多少、燈熄了多少、閃一下的亮度、光的顏色和位置(天空、方塊、角色的打光用)
@@ -156,8 +180,15 @@ pub struct Show {
     shake: f32,
     bits: Vec<Bit>,
     rng: u32,
+    /// 折翼的人上一幀在哪
+    last: Vec3,
     /// 閃電打在第幾根柱子、還亮多久
     bolt: (usize, f32),
+    /// 折翼的人的鳥居;打倒他的地方、那之後幾秒(光從那裡推過整個村子)
+    gate: Option<Gate>,
+    win: Option<(Vec3, f32)>,
+    /// 井邊那個人:在哪、面向(egg.rs)
+    pub still: Option<(Vec3, f32)>,
     /// 鏡頭:上一幀在哪、看哪裡;拍之前眼睛在哪(下一幀開頭放回去)
     cam: Option<(Vec3, Vec3)>,
     eye: Option<Transform>,
@@ -217,6 +248,7 @@ pub fn tick(
     story: Res<crate::Story>,
     net: Res<crate::mp::Net>,
     (mut health, mut sfx, inv, keys): (ResMut<Health>, ResMut<Sfx>, Res<crate::ui::Inv>, Res<ButtonInput<KeyCode>>),
+    clock: Res<crate::Clock>,
     mut me: Single<&mut Me>,
 ) {
     let dt = time.delta_secs().min(0.1);
@@ -228,8 +260,9 @@ pub fn tick(
             m.en -= dt;
         }
     }
-    let boss = mob_q.iter().filter(|m| m.en > 0.0 && (m.x - feet.x).hypot(m.z - feet.z) < 48.0).min_by_key(|m| m.id);
+    let boss = mob_q.iter().filter(|m| m.en > 0.0 && (m.x - feet.x).hypot(m.z - feet.z) < if region(m.k) == 6 { 72.0 } else { 48.0 }).min_by_key(|m| m.id);
     let was = s.t;
+    s.clock = time.elapsed_secs();
     match boss {
         Some(m) => {
             s.t = FULL - m.en;
@@ -240,8 +273,20 @@ pub fn tick(
                 let o = story.arenas.iter().find(|o| Vec3::from_array(o.base()).distance(land) < o.w as f32);
                 let front = turn(Vec3::Z, m.yw);
                 s.set = Set { c: o.map_or(land + front * 6.0, |o| Vec3::from_array(o.base())), land, w: o.map_or(arena::SMALL, |o| o.w) as f32, yaw: m.yw };
+                let far = if region(m.k) == 6 {
+                    // 大門外,朝著廣場
+                    if let Some(q) = story.squares.iter().find(|q| q.k == 0) {
+                        let [x, z] = q.at(0, 42);
+                        s.set.c = Vec3::new(x as f32 + 0.5, q.y as f32, z as f32 + 0.5);
+                    }
+                    let d = land - s.set.c;
+                    (s.set.w, s.set.yaw) = (arena::BIG as f32, d.x.atan2(d.z));
+                    70.0
+                } else {
+                    s.set.w + 14.0
+                };
                 s.rng = m.id.wrapping_mul(7919) | 1;
-                s.film = m.en > SHORT + 0.5 && feet.distance(s.set.c) < s.set.w + 14.0 && !inv.open && !health.dead;
+                s.film = m.en > SHORT + 0.5 && feet.distance(s.set.c) < far && !inv.open && !health.dead;
                 (s.cam, s.bits) = (None, Vec::new());
                 let v = region(m.k);
                 sfx.play_v(if m.en > SHORT + 0.5 { Snd::Enter } else { Snd::Strike }, v);
@@ -261,13 +306,28 @@ pub fn tick(
     // ---- 天色、燈、閃光 ----
     s.flash = (s.flash - dt * 2.6).max(0.0);
     s.shake = (s.shake - dt * 1.1).max(0.0);
-    let to = if on { ease(t / 1.2) * (1.0 - ease(part(t, HIT + 0.9, FULL))) } else { 0.0 };
+    // 沒有臉的人在附近:天暗一半,燈籠一閃一閃
+    let eerie = mob_q.iter().any(|m| matches!(m.k, crate::faceless::KIND | crate::faceless::LEAD) && (m.x - feet.x).hypot(m.z - feet.z) < 70.0);
+    let black = s.now.is_some_and(|n| region(n.1) == 6);
+    let to = (if on { ease(t / 1.2) * (1.0 - ease(part(t, HIT + 0.9, FULL))) } else { 0.0 }).max(0.25 * eerie as u8 as f32);
+    // 晚上本來就暗,留一點才看得到村子
+    let to = if black || eerie { to * 0.4 } else { to };
     s.dark += (to - s.dark) * (dt * 6.0).min(1.0);
     // 燈籠:閃兩下才熄;落地那一刻全部點回來
-    let out = if on && t < HIT { (ease((t - 0.2) / 0.9) + 0.4 * (t * 34.0).sin() * (1.0 - (t - 0.6).abs() * 2.0).max(0.0)).clamp(0.0, 1.0) } else { 0.0 };
-    s.out = if on { out } else { s.out * (1.0 - (dt * 5.0).min(1.0)) };
+    let out = if on && (t < HIT || black) { (ease((t - 0.2) / 0.9) + 0.4 * (t * 34.0).sin() * (1.0 - (t - 0.6).abs() * 2.0).max(0.0)).clamp(0.0, 1.0) } else { 0.0 };
+    let blink = if eerie { (0.18 + 0.4 * (time.elapsed_secs() * 2.3).sin() * (time.elapsed_secs() * 5.9).sin()).max(0.0) } else { 0.0 };
+    s.out = if on { out.max(blink) } else { s.out + (blink - s.out) * (dt * 5.0).min(1.0) };
+    // 折翼的人不見了:晚上不見的就是打倒了
+    let lead = mob_q.iter().find(|m| m.k == crate::faceless::LEAD).map(|m| Vec3::new(m.x, m.y, m.z));
+    portal(s, t, lead, crate::faceless::night(clock.tod), feet.distance(s.last) < 60.0, dt);
     let Some((_, k)) = s.now else {
         s.at.w = 0.0;
+        if let Some(g) = s.gate {
+            (s.col, s.at) = (rgb(LOOKS[6].col), (g.c + Vec3::new(0.0, 5.0, 0.0)).extend(16.0 * g.lit));
+        }
+        if let Some((p, t)) = s.win {
+            (s.col, s.at) = (rgb(0xffe0a0), (p + Vec3::Y * 4.0).extend(60.0 * (1.0 - part(t, 0.0, 5.0))));
+        }
         fly(s, dt);
         return;
     };
@@ -278,6 +338,10 @@ pub fn tick(
     let body = place(reg, t, &set).map(|p| p.0);
     let glow = if t < RISE { 5.0 * t } else if t < HIT { 20.0 + 3.0 * (t * 21.0).sin() } else { 26.0 * (1.0 - part(t, HIT, FULL)) };
     s.at = (body.unwrap_or(set.c) + Vec3::Y * 3.0).extend(glow);
+    if let Some(g) = s.gate.filter(|_| reg == 6) {
+        // 鳥居裡的光照進大街
+        s.at = (set.c + turn(Vec3::Z, set.yaw) * 4.0 + Vec3::Y * 6.0).extend(48.0 * g.lit * (0.9 + 0.1 * (t * 9.0).sin()));
+    }
 
     // ---- 一次的事 ----
     if past(RISE) {
@@ -289,6 +353,16 @@ pub fn tick(
         s.shake = 1.3;
         health.shake_t = 0.9;
         burst(s, reg);
+        if reg == 6 {
+            // 大門兩邊的屋頂被震飛(真的拆掉是 faceless.rs)
+            for i in 0..200 {
+                let side = if i % 2 == 0 { -10.0 } else { 10.0 };
+                let d = turn(Vec3::X, s.f() * TAU);
+                let p = set.land + turn(Vec3::X * side, set.yaw) + d * s.f() * 4.0 + Vec3::Y * (4.0 + s.f() * 4.0);
+                let (v, big) = (d * (3.0 + s.f() * 7.0) + Vec3::Y * (4.0 + s.f() * 9.0), 0.3 + 0.4 * s.f());
+                s.bit(p, v, 2.2, big, [0x4a4e5a, 0x7a5636, 0xe8e2d4][i % 3], false, 16.0, 0.0);
+            }
+        }
         // 站太近的被震開(不扣血)
         let d = (feet - set.land) * Vec3::new(1.0, 0.0, 1.0);
         if d.length() < 8.0 && !me.body.flying {
@@ -325,6 +399,54 @@ pub fn tick(
         me.yaw = (-d.x).atan2(-d.z);
         me.pitch = (d.y / d.xz().length().max(1.0)).atan().clamp(-0.4, 0.5);
     }
+}
+
+/// 鳥居升起來、亮著、散掉;打倒他之後的羽毛
+fn portal(s: &mut Show, t: f32, lead: Option<Vec3>, dark: bool, near: bool, dt: f32) {
+    if let Some(p) = lead {
+        s.last = p;
+    }
+    if s.now.is_some_and(|n| region(n.1) == 6) {
+        let up = ease(part(t, RISE - 0.3, OPEN));
+        s.gate = Some(Gate { c: s.set.c, yaw: s.set.yaw, up, lit: ease(part(t, OPEN - 0.1, OPEN + 0.5)) });
+        if up > 0.0 && up < 1.0 {
+            // 土石從柱子腳邊往外翻
+            for _ in 0..s.count(420.0, dt) {
+                let (side, d) = (if s.f() < 0.5 { -WIDE } else { WIDE }, turn(Vec3::X, s.f() * TAU));
+                let p = s.set.c + turn(Vec3::X * side, s.set.yaw) + d * (1.4 + s.f() * 1.4);
+                let (v, big) = (d * (2.0 + s.f() * 5.0) + Vec3::Y * (4.0 + s.f() * 9.0), 0.25 + 0.4 * s.f());
+                s.bit(p, v, 1.5, big, LOOKS[6].rock[(big * 20.0) as usize % 2], false, 18.0, 0.0);
+            }
+        }
+        if t >= OPEN && t - dt < OPEN {
+            (s.flash, s.shake) = (1.0, 1.1);
+            // 村子的結界破了:碎片從天上掉下來
+            for _ in 0..420 {
+                let d = turn(Vec3::X, s.f() * TAU) * (6.0 + s.f() * 26.0);
+                let (p, v) = (s.set.land + d + Vec3::Y * (14.0 + s.f() * 14.0), Vec3::new(s.s(), -1.0 - s.f() * 3.0, s.s()));
+                let col = if s.f() < 0.5 { 0xffc4dc } else { LOOKS[6].col };
+                s.bit(p, v, 3.0, 0.3, col, true, 2.5, 0.0);
+            }
+        }
+    } else if let Some(mut g) = s.gate {
+        if lead.is_none() {
+            if g.up >= 1.0 && dark && near {
+                s.win = Some((s.last, 0.0));
+                (s.flash, s.shake) = (1.0, 0.9);
+                for _ in 0..500 {
+                    let d = turn(Vec3::X, s.f() * TAU);
+                    let (p, v) = (s.last + d * s.f() * 3.0 + Vec3::Y * (1.0 + s.f() * 2.0), d * (2.0 + s.f() * 9.0) + Vec3::Y * (3.0 + s.f() * 7.0));
+                    let col = if s.f() < 0.75 { 0xf8f4ea } else { 0xffe0a0 };
+                    s.bit(p, v, 4.5, 0.2, col, col == 0xffe0a0, 0.9, 0.0);
+                }
+            }
+            // 裡面先暗掉,再沉回地底
+            g.lit = (g.lit - dt * 1.5).max(0.0);
+            g.up -= dt * 0.35 * (1.0 - g.lit);
+        }
+        s.gate = (g.up > 0.0).then_some(g);
+    }
+    s.win = s.win.map(|(p, t)| (p, t + dt)).filter(|w| w.1 < 6.0);
 }
 
 /// 飛的東西往前走一步
@@ -366,13 +488,13 @@ fn shed(s: &mut Show, reg: usize, body: Option<Vec3>, dt: f32) {
             s.bit(p, Vec3::Y * up, 1.4, 0.2, lk.col, true, 0.0, 4.0);
         }
         // 捲著石台轉的花瓣、羽毛、沙、火星、雪:越後面越快
-        let (n, fast) = ([170.0, 130.0, 150.0, 70.0, 220.0, 60.0][reg], 0.8 + 1.6 * part(t, RISE, DIVE));
+        let (n, fast) = ([170.0, 130.0, 150.0, 70.0, 220.0, 60.0, 150.0][reg], 0.8 + 1.6 * part(t, RISE, DIVE));
         for i in 0..s.count(n, dt) {
             let (a, r) = (s.f() * TAU, 3.0 + s.f() * (w - 3.0));
             let p = c + turn(Vec3::X, a) * r + Vec3::Y * s.f() * 9.0;
             let col = lk.bits[(i + (r * 7.0) as usize) % 3];
             let v = Vec3::new(s.s(), 0.6 + s.f() * 2.2, s.s());
-            s.bit(p, v, 1.7, [0.2, 0.24, 0.15, 0.16, 0.15, 0.18][reg], col, reg == 3 || reg == 5 && col != 0xdcd6be, 0.0, fast);
+            s.bit(p, v, 1.7, [0.2, 0.24, 0.15, 0.16, 0.15, 0.18, 0.24][reg], col, reg == 3 || reg == 5 && col != 0xdcd6be, 0.0, fast);
         }
     }
     let Some(b) = body else { return };
@@ -414,7 +536,7 @@ fn shed(s: &mut Show, reg: usize, body: Option<Vec3>, dt: f32) {
         }
     }
     // 落地之後:八根柱子頂上噴火
-    if t > HIT && t < FULL - 0.5 {
+    if t > HIT && t < FULL - 0.5 && reg != 6 {
         for q in arena::posts(w as i32) {
             for _ in 0..s.count(26.0, dt) {
                 let p = post_top(&set, q) + Vec3::new(s.s() * 0.5, 0.0, s.s() * 0.5);
@@ -575,6 +697,29 @@ fn paint(s: &Show, eye: Vec3) -> [Paint; 2] {
             solid.cube(b.p, size, q, b.col, 1.0 - 0.6 * s.dark);
         }
     }
+    if let Some((p, yaw)) = s.still {
+        let q = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(0.03 * (s.clock * 0.8).sin());
+        for (y, sz, c) in [(0.4, Vec3::new(0.68, 0.8, 0.5), 0x16131f), (1.0, Vec3::new(0.54, 0.5, 0.38), 0x221e30), (1.5, Vec3::new(0.44, 0.5, 0.4), 0x1a1624)] {
+            solid.cube(p + q * Vec3::Y * y, sz, q, rgb(c), 1.0);
+        }
+        solid.cube(p + q * Vec3::new(0.0, 1.47, 0.2), Vec3::new(0.32, 0.38, 0.06), q, rgb(0xe2ded4), 0.8);
+    }
+    if let Some(g) = &s.gate {
+        gate(g, s, solid, glow);
+    }
+    // 打倒折翼的人:一圈暖光推過整個村子
+    if let Some((p, t)) = s.win {
+        for (at, k) in [(0.0, 1.0), (0.35, 0.6), (0.8, 0.35)] {
+            let v = part(t, at, at + 3.2);
+            if v > 0.0 && v < 1.0 {
+                let r = 2.0 + 75.0 * (1.0 - (1.0 - v).powi(2));
+                glow.ring(p + Vec3::Y * 0.4, (r - 7.0).max(0.0), r, rgb(0xffd890), [0.0, k * (1.0 - v)]);
+            }
+        }
+        // 站在光柱裡的時候淡一點,才不會整片白
+        let out = part((p - eye).xz().length(), 2.0, 9.0);
+        glow.beam(p, 4.0, 60.0, rgb(0xffe8b8), (0.12 + 0.68 * out) * (1.0 - part(t, 0.0, 3.0)));
+    }
     let Some((_, k)) = s.now else { return out };
     let (t, set, reg) = (s.t, &s.set, region(k));
     let (c, w, col) = (set.c, set.w, rgb(LOOKS[reg].col));
@@ -582,7 +727,7 @@ fn paint(s: &Show, eye: Vec3) -> [Paint; 2] {
     let posts = arena::posts(w as i32);
     // 地上的光:從八根柱子往祭壇跑,落地後往外散掉
     let (run, gone) = (ease(t / (RISE - 0.1)), part(t, HIT, HIT + 0.6));
-    if t > 0.1 && gone < 1.0 {
+    if t > 0.1 && gone < 1.0 && reg != 6 {
         let k = (1.0 - gone) * (0.65 + 0.2 * (t * 13.0).sin());
         for q in posts {
             let p = post_top(set, q);
@@ -599,7 +744,7 @@ fn paint(s: &Show, eye: Vec3) -> [Paint; 2] {
         }
     }
     // 祭壇的光柱
-    if t > RISE && t < HIT + 0.4 {
+    if t > RISE && t < HIT + 0.4 && reg != 6 {
         let (up, thin) = (ease((t - RISE) / 0.3), 1.0 - ease(part(t, DIVE, HIT + 0.4)));
         let r = (1.1 + 0.2 * (t * 17.0).sin()) * (0.25 + 0.75 * thin) * (1.0 + 1.5 * (1.0 - up));
         glow.beam(c, r * 2.6, 60.0 * up, col, 0.42 * thin.max(0.1));
@@ -668,6 +813,65 @@ fn paint(s: &Show, eye: Vec3) -> [Paint; 2] {
     out
 }
 
+/// 黑色的鳥居:兩根柱子、兩道橫木、翹起來的兩頭,裡面一片紫色的光,光裡站著一排人影
+fn gate(g: &Gate, s: &Show, solid: &mut Paint, glow: &mut Paint) {
+    let q = Quat::from_rotation_y(g.yaw);
+    let base = g.c - Vec3::Y * (HIGH + 5.0) * (1.0 - g.up);
+    let at = |x: f32, y: f32, z: f32| base + q * Vec3::new(x, y, z);
+    let (black, edge, col) = (rgb(0x1a1622), rgb(0x2c2638), rgb(LOOKS[6].col));
+    for x in [-WIDE, WIDE] {
+        solid.cube(at(x, HIGH * 0.5 - 4.0, 0.0), Vec3::new(2.2, HIGH + 8.0, 2.2), q, black, 1.0);
+        solid.cube(at(x, 0.6, 0.0), Vec3::new(3.4, 2.4, 3.4), q, edge, 1.0);
+        solid.cube(at(x, HIGH - 0.6, 0.0), Vec3::new(3.0, 0.8, 3.0), q, edge, 1.0);
+        // 柱子上的裂痕透著光
+        for i in 0..9 {
+            let y = 2.5 + i as f32 * 1.9;
+            let k = g.up * (0.5 + 0.5 * (s.t * 3.0 + y).sin()).max(g.lit * 0.6);
+            glow.cube(at(x + 0.5 * (y * 4.1).sin(), y, 1.12), Vec3::new(0.14, 2.1, 0.06), q * Quat::from_rotation_z(0.6 * (y * 2.7).sin()), col, k);
+        }
+    }
+    solid.cube(at(0.0, HIGH - 4.0, 0.0), Vec3::new(WIDE * 2.0 + 5.0, 1.5, 1.5), q, black, 1.0);
+    solid.cube(at(0.0, HIGH - 1.7, 0.0), Vec3::new(1.8, 3.2, 0.9), q, edge, 1.0);
+    solid.cube(at(0.0, HIGH + 0.6, 0.0), Vec3::new(WIDE * 2.0 + 5.0, 1.7, 2.4), q, black, 1.0);
+    solid.cube(at(0.0, HIGH + 1.9, 0.0), Vec3::new(WIDE * 2.0 + 6.0, 1.0, 3.2), q, edge, 1.0);
+    for x in [-1.0, 1.0] {
+        solid.cube(at(x * (WIDE + 4.3), HIGH + 1.5, 0.0), Vec3::new(4.2, 1.7, 2.8), q * Quat::from_rotation_z(0.28 * x), black, 1.0);
+    }
+    if g.lit <= 0.0 {
+        return;
+    }
+    // 裡面:一格一格慢慢翻動的光,中間最亮
+    let (w, h) = (WIDE - 1.0, HIGH - 4.7);
+    let (nx, ny) = (12, 10);
+    let v = |i: i32, j: i32| {
+        let (x, y) = (i as f32 / nx as f32 * 2.0 - 1.0, j as f32 / ny as f32);
+        let wave = (x * 5.0 + s.clock * 1.3).sin() * (y * 7.0 - s.clock * 1.9).sin() + (x * 9.0 - y * 4.0 + s.clock * 0.8).sin() * 0.5;
+        g.lit * (0.5 + 0.22 * wave) * (1.15 - 0.6 * x * x) * (1.1 - 0.5 * y)
+    };
+    let p = |i: i32, j: i32| at((i as f32 / nx as f32 * 2.0 - 1.0) * w, j as f32 / ny as f32 * h, 0.0);
+    for i in 0..nx {
+        for j in 0..ny {
+            glow.quad([p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)], col, [v(i, j), v(i + 1, j), v(i + 1, j + 1), v(i, j + 1)]);
+        }
+    }
+    // 地上被照亮的一片
+    let f = |x: f32, z: f32| g.c + q * Vec3::new(x, 0.08, z);
+    glow.quad([f(-w, 0.0), f(w, 0.0), f(w * 1.8, 15.0), f(-w * 1.8, 15.0)], col, [0.5 * g.lit, 0.5 * g.lit, 0.0, 0.0]);
+    // 光裡站著的人:還沒走出來
+    for i in 0..9 {
+        let x = (i as f32 - 4.0) * 1.8 + 0.3 * (i as f32 * 5.1).sin();
+        let tall = 5.2 + 1.6 * (i as f32 * 3.7).sin().abs();
+        let sway = Quat::from_rotation_z(0.05 * (s.clock * 0.9 + i as f32).sin());
+        for (y, sx, sy) in [(0.32, 1.7, 0.64), (0.72, 1.2, 0.3), (0.92, 0.9, 0.2)] {
+            solid.cube(at(x, tall * y, 0.5 + 0.5 * (i % 2) as f32), Vec3::new(sx, tall * sy, 0.3), q * sway, rgb(0x0b0910), 1.0);
+        }
+        // 有一隻混進來的貓
+        for e in [-0.28, 0.28].into_iter().filter(|_| i == 6) {
+            solid.cube(at(x + e, tall * 1.03, 0.5), Vec3::new(0.3, 0.45, 0.3), q * sway, rgb(0x0b0910), 1.0);
+        }
+    }
+}
+
 /// 畫:兩份網格、黑邊、名字
 #[allow(clippy::type_complexity)]
 pub fn draw(
@@ -680,7 +884,7 @@ pub fn draw(
     mob_q: Query<&Mob>,
     mut parts: Query<(&FilmPart, Option<&mut Node>, Option<&mut Text>, Option<&mut TextColor>, Option<&mut UiTransform>, Option<&mut TextShadow>)>,
 ) {
-    let busy = s.now.is_some() || !s.bits.is_empty();
+    let busy = s.now.is_some() || !s.bits.is_empty() || s.gate.is_some() || s.still.is_some() || s.win.is_some();
     let mut done = [false; 2];
     if busy {
         for (i, p) in paint(&s, s.cam.map_or(cam.translation, |c| c.0)).into_iter().enumerate() {
@@ -737,6 +941,14 @@ pub fn draw(
 /// 第 t 秒鏡頭想在哪、看哪裡。side:人站的那邊
 fn shot(t: f32, s: &Set, reg: usize, tall: f32, eye: Vec3) -> (Vec3, Vec3) {
     let front = turn(Vec3::Z, s.yaw);
+    if reg == 6 && t < DIVE {
+        // 從大街中間往上升,越過村子的小鳥居:後面立起一座大的
+        let go = |z: f32, y: f32, side: f32| s.c + front * z + turn(front, std::f32::consts::FRAC_PI_2) * side + Vec3::Y * y;
+        let (k, u) = (ease(t / 1.3), part(t, RISE, DIVE));
+        let up = ease(part(t, 0.5, OPEN - 0.3));
+        let p = eye.lerp(go(39.0 - 5.0 * ease(u), 7.0 + 7.0 * up, 1.5 - 3.0 * u), k) + Vec3::Y * 1.5 * (k * std::f32::consts::PI).sin();
+        return (p, s.c + Vec3::Y * (5.0 + 6.0 * up));
+    }
     let body = place(reg, t.max(RISE), s).map_or(s.c, |p| p.0) + Vec3::Y * tall * 0.5;
     if t < RISE {
         // 從你的眼睛往後往上拉,看到整座石台
@@ -746,6 +958,10 @@ fn shot(t: f32, s: &Set, reg: usize, tall: f32, eye: Vec3) -> (Vec3, Vec3) {
         // 低低地繞著祭壇,抬頭看牠(祭壇也要在畫面裡,才看得出多大)
         let u = part(t, RISE, DIVE);
         (s.c + turn(front, 0.25 + 1.5 * u) * s.w * if s.w > 12.0 { 0.77 } else { 0.7 } + Vec3::Y * 1.2, (s.c + Vec3::Y * 4.0).lerp(body, 0.68))
+    } else if reg == 6 {
+        // 大街只有七格寬,兩邊是攤位:貼著中間拍,後面是整座鳥居
+        let near = 7.5 - 1.5 * ease(part(t, HIT + 0.2, FULL - BACK));
+        (s.land + turn(front, 0.2) * near + Vec3::Y * 1.0, body.lerp(s.land + Vec3::Y * tall * 0.75, ease(part(t, HIT - 0.15, HIT + 0.1))))
     } else {
         // 站在落地的地方前面,仰著拍;落地後往前推
         let near = 1.75 * tall + 2.2 - 0.5 * tall * ease(part(t, HIT + 0.2, FULL - BACK));
@@ -784,7 +1000,7 @@ pub fn cam_apply(time: Res<Time>, mut s: ResMut<Show>, world: Res<crate::World>,
         None => (eye.translation, eye.translation + eye.forward() * 6.0),
     };
     // 不要跑進山裡:從石台上方往鏡頭看過去,碰到方塊就停在前面
-    let from = s.set.c + Vec3::Y * 4.5;
+    let from = if region(k) == 6 { s.set.land + Vec3::Y * 3.0 } else { s.set.c + Vec3::Y * 4.5 };
     let n = ((p - from).length() / 0.25).ceil().max(1.0);
     for i in 1..=n as i32 {
         let q = from.lerp(p, i as f32 / n);

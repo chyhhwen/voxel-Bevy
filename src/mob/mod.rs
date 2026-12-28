@@ -3,6 +3,7 @@
 
 pub mod band;
 pub mod entrance;
+pub mod faceless;
 pub mod folk;
 pub mod folkview;
 pub mod gesture;

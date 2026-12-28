@@ -8,6 +8,7 @@ pub mod lodge;
 pub mod marks;
 pub mod nameless;
 pub mod rebuild;
+pub mod ruin;
 pub mod shrine;
 pub mod sites;
 pub mod square;

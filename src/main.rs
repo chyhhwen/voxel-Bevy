@@ -24,10 +24,10 @@ use audio::{sfx, sound, tune};
 use dev::demo;
 use gui::{atlas, bind, bossbar, craftui, farmui, hud, minimap, netui, pad, petui, talkui, theme, title, typein, ui, view};
 use item::{drops, dropview, gear, items, market, tools, wings};
-use mob::{band, entrance, folk, folkview, gesture, mobs, mobview, moves, people, pets, shadow};
+use mob::{band, entrance, faceless, folk, folkview, gesture, mobs, mobview, moves, people, pets, shadow};
 use net::{mp, rtc};
-use place::{arena, build, decor, dungeon, lodge, marks, nameless, rebuild, shrine, sites, square, style, treasure};
-use play::{act, creative, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
+use place::{arena, build, decor, dungeon, lodge, marks, nameless, rebuild, ruin, shrine, sites, square, style, treasure};
+use play::{act, creative, egg, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
 use sky::{daynight, festival, parade, weather, wind};
 use storage::{crash, save, savegame, websave};
 use voxel::{block, chunks, edit, light, mesh, path, physics, terrain, ward, world};
@@ -335,6 +335,10 @@ pub struct Story {
     pub rounds: arena::Rounds,
     /// 要傳到哪一座祠、人移過去了沒(shrine::land)
     pub warp: Option<([i32; 3], bool)>,
+    /// 沒有臉的人今晚走到第幾波(房主算)
+    pub walk: faceless::Walk,
+    /// 村子被打壞的地方(天亮村民來補)
+    pub ruin: ruin::Ruin,
 }
 
 impl Story {
@@ -591,7 +595,7 @@ fn play() -> AppExit {
         )
         .add_systems(Update, sites::tick.after(stream_chunks).before(simulate))
         .add_systems(Update, sites::zones.after(stream_chunks).before(movement).run_if(playing))
-        .add_systems(Update, (parade::tick, band::tick).chain().after(clock).before(movement).run_if(playing))
+        .add_systems(Update, (parade::tick, faceless::tick, faceless::gate, ruin::tick, egg::named, band::tick).chain().after(clock).before(movement).run_if(playing))
         .add_systems(Update, (wind::call, wind::tick).chain().after(stream_chunks).before(clock).run_if(playing))
         .add_systems(Update, festival::tick.after(clock).before(ui::draw).run_if(playing))
         .add_systems(Update, treasure::tick.after(interact).before(ui::draw).run_if(playing))
@@ -760,6 +764,7 @@ fn setup(
     let squares = save::load_text(&dir, "squares.txt").map(|t| square::from_text(&t)).unwrap_or_default();
     let sealed = save::load_text(&dir, "sealed.txt").map(|t| sites::cells_from(&t)).unwrap_or_default();
     let shrines = save::load_text(&dir, "shrines.txt").map(|t| shrine::from_text(&t)).unwrap_or_default();
+    let ruin = ruin::Ruin::load(save::load_text(&dir, "ruin.txt"));
     atlas::setup(&mut commands, &mut images, &dir);
     commands.insert_resource(sites0);
     let prog = save::load_text(dir.parent().unwrap_or(&dir), "achievements.txt").map_or_else(prog::Prog::new, |t| prog::Prog::from_text(&t));
@@ -825,7 +830,7 @@ fn setup(
     commands.insert_resource(worn);
     commands.insert_resource(Wallet { coins });
     commands.insert_resource(save::load_text(&dir_for_drops, "band.txt").map(|t| band::Band::from_text(&t)).unwrap_or_default());
-    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, level, born_npcs: npcs, prog_t: 1.0, plan, villages, homes, squares, sealed, shrines, rounds, ..default() });
+    commands.insert_resource(Story { boss_beaten, built, dungeons, arenas, peace, level, born_npcs: npcs, prog_t: 1.0, plan, villages, homes, squares, sealed, shrines, rounds, ruin, ..default() });
     commands.insert_resource(prog);
     commands.insert_resource(quests);
     commands.insert_resource(Tut { on: tut, ..default() });

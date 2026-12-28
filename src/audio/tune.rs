@@ -24,8 +24,8 @@ struct Song {
 }
 const X: i32 = 99;
 
-/// 順序跟 `sound::ROOT` 一樣:五個地區、黃泉、影子
-const SONGS: [Song; 7] = [
+/// 順序:五個地區、黃泉、影子、折翼的人
+const SONGS: [Song; 8] = [
     // 大唐傘:蹦蹦跳跳的六八拍
     Song {
         step: 0.115,
@@ -102,6 +102,16 @@ const SONGS: [Song; 7] = [
         high: 36,
         extra: 2,
     },
+    // 折翼的人:影子那句話倒過來唱,底下一直走路的腳步聲
+    Song {
+        step: 0.12,
+        bass: &[0, X, X, X, 12, X, X, X, 1, X, X, X, 12, X, 7, X],
+        drum: &[7, 0, 0, 0, 5, 0, 0, 0, 7, 0, 0, 0, 5, 0, 0, 3],
+        a: &[(0, 6, 5), (6, 2, 4), (8, 6, 3), (16, 6, 2), (22, 2, 3), (24, 7, 1), (32, 6, 5), (38, 2, 6), (40, 6, 7), (48, 4, 6), (52, 4, 4), (56, 8, 3)],
+        b: &[(0, 4, 8), (4, 4, 7), (8, 4, 6), (12, 4, 5), (16, 6, 7), (22, 2, 6), (24, 8, 4), (32, 4, 5), (36, 4, 4), (40, 4, 3), (44, 4, 1), (48, 8, 2), (56, 8, 0)],
+        high: 36,
+        extra: 1,
+    },
 ];
 /// 四小節的根音(半音):一直回到主音;b 那一句換個地方站
 const PATH: [[i32; 4]; 2] = [[0, 0, -4, -5], [5, 5, 1, -5]];
@@ -117,7 +127,7 @@ pub fn score(k: usize, rage: bool) -> (Vec<Hit>, f32) {
     let n = s.bass.len() as i32;
     let step = s.step * if rage { 0.87 } else { 1.0 };
     // 影子的主音跟主線一樣停在 F
-    let root = C1 + ROOT.get(k).copied().unwrap_or(5);
+    let root = C1 + ROOT[k.min(6)];
     let mut v = Vec::new();
     for bar in 0..16 {
         let (part, i) = (bar / 4, bar % 4);
@@ -208,8 +218,7 @@ pub fn tick(
 ) {
     let tune = &mut *tune;
     let boss = crate::mobs::boss_near(mob_q.iter(), me.body.pos, crate::bossbar::NEAR).filter(|_| !health.dead);
-    // 影子在 KINDS 裡沒有地區
-    let want = boss.map(|m| if m.k == crate::shadow::KIND { SONGS.len() - 1 } else { (m.kind().reg.max(0) as usize).min(5) });
+    let want = boss.map(|m| (m.kind().reg.max(0) as usize).min(SONGS.len() - 1));
     if let Some(k) = want.filter(|k| tune.k != Some(*k)) {
         (tune.k, tune.bank) = (Some(k), None);
         tune.job = Some(AsyncComputeTaskPool::get().spawn(async move {

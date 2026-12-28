@@ -20,7 +20,7 @@ use crate::world::{CH, CW, Chunk, ChunkPos, World, Y0};
 use crate::{Game, Me};
 
 /// 連線的版本:不一樣就不讓連(訊息的意思可能變了)
-pub const VER: i64 = 30;
+pub const VER: i64 = 31;
 /// 一個房間最多幾個人(連房主)
 pub const MAX: usize = 8;
 /// 一則方塊變更最多幾格(訊息要小於 64 KB)
@@ -447,6 +447,15 @@ impl Net {
     /// 房主:有客人看得到這塊(就算離自己很遠也不能卸下)
     pub fn holds(&self, cp: ChunkPos) -> bool {
         self.host() && self.shadow.contains_key(&cp)
+    }
+    /// 房主:跟每個客人說一句
+    pub fn shout(&self, s: &str) {
+        self.all(&json!({"t": "boss", "say": s}), None, false);
+    }
+    /// 房主:任務清單裡有一行以 q 開頭的客人(還活著、不是創造模式)在哪
+    pub fn guests_on(&self, q: &str) -> Vec<[f32; 3]> {
+        let Some(gq) = self.gq.as_ref().filter(|_| self.host()) else { return vec![] };
+        self.players.iter().filter(|o| !o.dead && !o.cr && gq.get(&o.name).is_some_and(|t| t.lines().any(|l| l.starts_with(q)))).map(|o| o.p).collect()
     }
     /// 名字:存在 saves/name.txt,第一次是「玩家」
     pub fn load_name(&mut self) {
@@ -2351,7 +2360,7 @@ fn guest_msg(net: &mut Net, g: &mut Game, inv: &mut Inv, me: &mut Me, m: &Value,
                 inv.show_hint(&plain(s), 2.0);
             }
             // 旁邊的 Boss 被打倒了
-            if let Some(r) = m["down"].as_u64().map(|r| r as usize).filter(|&r| r <= crate::arena::SKY) {
+            if let Some(r) = m["down"].as_u64().map(|r| r as usize).filter(|&r| r < crate::village::MAIN) {
                 inv.notes.push(crate::prog::Ev::Boss(r));
             }
             // 我們的召喚石成功了:拿掉一個

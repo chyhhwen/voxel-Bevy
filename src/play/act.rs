@@ -645,6 +645,11 @@ pub(crate) fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::
             shadow::won(g, inv, p);
             continue;
         }
+        if reg == faceless::WALK {
+            inv.notes.push(prog::Ev::Boss(reg));
+            faceless::won(g, inv, p);
+            continue;
+        }
         let at = |g: &mut Game, s: Slot| {
             let v = [(g.rnd() - 0.5) * 4.0, 4.5, (g.rnd() - 0.5) * 4.0];
             g.drops.spawn(s, [p[0], p[1] + 1.0, p[2]], v, 0.8);
