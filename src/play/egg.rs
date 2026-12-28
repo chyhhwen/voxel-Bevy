@@ -99,7 +99,7 @@ pub fn cat(time: Res<Time>, mut g: Game, mut inv: ResMut<Inv>, me: Single<&Me>, 
         g.sfx.at(sound::Snd::Meow, p);
         g.prog.egg |= 1 << CAT;
         g.fx.play_puff(&mobs::Puff::new([p[0], p[1] + 0.6, p[2]], 0xfff0c8, 30, 1.0, 2.6));
-        inv.toast_for("牠蹭了蹭你的腿。牠一直都記得自己是誰,只是在等大家", 6.0);
+        inv.toast_for("牠用頭碰了碰你的腿。牠一直都記得自己是誰,只是在等大家", 6.0);
         faceless::loot(&mut g, p, 1);
     }
 }
