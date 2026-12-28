@@ -14,7 +14,7 @@ Product identity 的三個值已經填進 `../AppxManifest.xml` 了(Name 是 `ch
 - 遊戲的標題畫面(`src/gui/title.rs`)和視窗標題(`src/main.rs`)
 - `../RULES.md` 的標題、這一頁的隱私權政策和 Notes for certification
 - `poster-1440x2160.png`、`box-2160.png` 上的字
-- 預告片片尾和縮圖上的標題(`voxel-trailer-adventure.mp4` 要重做)
+- 預告片片尾和縮圖上的標題(`voxel-trailer-epic` 要重做)
 
 ## 2. Pricing and availability
 
@@ -212,7 +212,7 @@ Description、What's new、Product features 每次都要重新貼,舊的整個�
 | `07-volcano.png` | 飛到遠方的火山 |
 | `08-bag.png` | 穿上的盔甲、翅膀和左手的燈籠,會出現在角色身上 |
 
-8 張都是 2026-12-24 用 1.6.1 的程式重拍的,1920×1080。人物、怪物和動物先擺好位置再拍,畫面就是遊戲裡的樣子。1.7.0 多的東西(風、無名神社、收服的妖怪、搬來的人)還沒有截圖,預告片裡也沒有。
+8 張都是 2026-12-24 用 1.6.1 的程式重拍的,1920×1080。人物、怪物和動物先擺好位置再拍,畫面就是遊戲裡的樣子。1.7.0 以後多的東西(風、無名神社、收服的妖怪、搬來的人、第八到第十章)還沒有截圖。
 
 **Store logos**
 
@@ -225,18 +225,18 @@ Description、What's new、Product features 每次都要重新貼,舊的整個�
 
 | 欄位 | 檔案 |
 | --- | --- |
-| Trailers | `voxel-trailer-adventure-store.mp4`(39 秒、238 MB) |
-| 預告片的縮圖 | `voxel-trailer-adventure-thumbnail.png` |
+| Trailers | `voxel-trailer-epic-store.mp4`(46 秒、275 MB) |
+| 預告片的縮圖 | `voxel-trailer-epic-thumbnail.png` |
 | 預告片的標題 | `VOXEL 櫻與妖怪 預告片` |
-| 16:9 Super hero art | `voxel-trailer-adventure-hero.png` |
+| 16:9 Super hero art | `voxel-trailer-epic-hero.png` |
 
 1. Trailers 按 Upload,選影片,等它傳完。
 2. 同一格再傳縮圖,按鉛筆貼上標題。
 3. 往下找 Windows 10 or Windows 11 and Xbox image,傳 Super hero art。這張一定要放,不然預告片不會出現在商店頁最上面。
 
-2026-12-24 晚上看線上那一頁,預告片、縮圖和 Super hero art 都在了。之後送審不用重傳,換了影片才要。
+線上現在還是 39 秒的 `voxel-trailer-adventure`。這支(2026-12-28)拍了主線第八到第十章,要跟有這三章的版本一起送審,不要先換。之後送審不用重傳,換了影片才要。
 
-影片太大,不在 git 裡,只在做它的那台電腦上。`voxel-trailer-adventure.mp4` 是原檔;`-store` 是同一支,照[商店的規格](https://learn.microsoft.com/windows/apps/publish/publish-your-app/msix/screenshots-and-images)轉的(50 Mbps、每半秒一個關鍵格、聲音 384 kbps)。縮圖和大圖都是影片裡的一格,大圖不能有字。
+影片太大,不在 git 裡。`-store` 是照[商店的規格](https://learn.microsoft.com/windows/apps/publish/publish-your-app/msix/screenshots-and-images)做的(50 Mbps、每半秒一個關鍵格、聲音 384 kbps)。縮圖和大圖都用影片裡的畫面,大圖不能有字。
 
 12 月 19 日那支 60 秒的拍的是舊村子,不要再用;`trailer-1920x1080.png` 和 `hero-3840x2160.png` 是跟它一套的。
 
