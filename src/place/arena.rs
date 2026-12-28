@@ -60,6 +60,7 @@ pub fn place(r: usize) -> &'static str {
     match r {
         SKY => "無名神社",
         crate::faceless::WALK => "櫻花村",
+        crate::mirror::DUSK => "鳥居裡面",
         _ => REGION_NAMES.get(r).copied().unwrap_or("黃泉"),
     }
 }

@@ -130,8 +130,8 @@ pub fn normals() -> impl Iterator<Item = usize> {
     (0..KINDS.len()).filter(|&k| KINDS[k].boss.is_none() && k != crate::faceless::KIND)
 }
 
-/// 0–8 地面上的、9–13 五區的 Boss、14–16 地底的、17 黃泉的 Boss、18 無名神社的影子、19 沒有臉的人、20 帶頭的。編號會存檔,新的一律接在最後
-pub static KINDS: [Kind; 21] = [
+/// 0–8 地面上的、9–13 五區的 Boss、14–16 地底的、17 黃泉的 Boss、18 無名神社的影子、19 無臉、20 帶頭的、21 吞燈。編號會存檔,新的一律接在最後
+pub static KINDS: [Kind; 22] = [
     k("赤鬼", 12, 2.6, 3, 1.0, 1.0, 1, 50.0, -1, 0,
         [[199, 56, 46, 0], [31, 26, 26, 0], [242, 184, 51, 0], [242, 230, 199, 3]], 15,
         &[[-0.27, 0.0, -0.14, -0.05, 0.6, 0.13, 0.0, 1.0], [-0.28, 0.0, 0.13, -0.04, 0.06, 0.21, 0.0, 128.0],
@@ -441,15 +441,19 @@ pub static KINDS: [Kind; 21] = [
         Boss { sk: 5, sd: 10, ad: 6, an: 3, fx: 0x6a5ad0, xp: 1000 },
         &[[-0.46, 0.0, -0.13, 0.46, 1.82, 0.13, 0.0, 0.0]]),
     // ---- 主線第八章(faceless.rs):長袍、白面具,面具上什麼都沒有。不會自己生
-    k("沒有臉的人", 22, 2.9, 4, 1.0, 1.05, 1, 0.0, -1, 0,
+    k("無臉", 22, 2.9, 4, 1.0, 1.05, 1, 0.0, -1, 0,
         [[34, 30, 52, 0], [22, 19, 34, 0], [214, 210, 200, 1], [106, 90, 208, 3]], 0, &ROBE),
-    kb("折翼的人", 640, 2.7, 8, 1.7, 1.75, 10, crate::faceless::WALK as i8,
+    kb("折翼", 640, 2.7, 8, 1.7, 1.75, 10, crate::faceless::WALK as i8,
         [[34, 30, 52, 0], [16, 14, 26, 0], [236, 232, 222, 1], [120, 100, 230, 3]], 0,
         Boss { sk: 5, sd: 9, ad: 6, an: 5, fx: 0x6a5ad0, xp: 1200 }, &ROBE),
+    // 主線第九章(mirror.rs):吞了全村的燈,面具從裡面透著光
+    kb("吞燈", 760, 2.4, 9, 3.1, 3.2, 12, crate::mirror::DUSK as i8,
+        [[52, 42, 72, 0], [30, 24, 46, 0], [255, 196, 96, 1], [255, 170, 60, 1]], 0,
+        Boss { sk: 1, sd: 9, ad: 7, an: 6, fx: 0xffc060, xp: 1500 }, &GLOW),
 ];
 
-/// 沒有臉的人:拖地的長袍、垂下來的袖子、兜帽、白面具(中間一道裂痕),背後一對斷掉的翅膀
-static ROBE: [[f32; 8]; 21] = [
+/// 無臉:拖地的長袍、垂下來的袖子、兜帽、白面具(中間一道裂痕),背後一對斷掉的翅膀
+const ROBE: [[f32; 8]; 21] = [
     [-0.34, 0.02, -0.27, 0.34, 0.3, 0.27, 1.0, 4.0], [-0.3, 0.3, -0.23, 0.3, 0.74, 0.23, 0.0, 4.0], [-0.27, 0.74, -0.18, 0.27, 1.26, 0.18, 0.0, 4.0],
     [-0.29, 0.66, -0.2, 0.29, 0.76, 0.2, 1.0, 4.0], [-0.05, 0.3, 0.23, 0.05, 1.2, 0.245, 1.0, 4.0],
     [-0.44, 0.78, -0.11, -0.27, 1.22, 0.11, 0.0, 1.0], [-0.47, 0.5, -0.14, -0.26, 0.8, 0.14, 1.0, 128.0], [-0.4, 0.4, -0.05, -0.32, 0.52, 0.05, 2.0, 128.0],
@@ -459,6 +463,20 @@ static ROBE: [[f32; 8]; 21] = [
     [-0.56, 1.0, -0.3, -0.1, 1.42, -0.22, 1.0, 8.0], [-0.66, 1.24, -0.29, -0.52, 1.5, -0.23, 1.0, 128.0],
     [0.1, 1.08, -0.3, 0.4, 1.4, -0.22, 1.0, 8.0], [0.38, 1.02, -0.29, 0.48, 1.2, -0.23, 1.0, 128.0],
 ];
+/// 吞燈多的:胸口和下襬裂開好幾道,吞下去的光從裡面透出來
+const CRACK: [[f32; 8]; 7] = [
+    [-0.15, 0.86, 0.17, 0.15, 0.93, 0.19, 2.0, 4.0], [-0.09, 0.93, 0.17, 0.13, 1.02, 0.19, 3.0, 4.0], [-0.13, 1.02, 0.17, 0.05, 1.12, 0.19, 2.0, 4.0],
+    [-0.22, 0.4, 0.22, -0.17, 0.66, 0.24, 3.0, 4.0], [0.14, 0.34, 0.22, 0.2, 0.58, 0.24, 2.0, 4.0], [-0.13, 0.06, 0.26, -0.09, 0.27, 0.28, 2.0, 4.0], [0.2, 0.08, 0.26, 0.24, 0.24, 0.28, 3.0, 4.0],
+];
+static GLOW: [[f32; 8]; 28] = {
+    let mut a = [[0.0; 8]; 28];
+    let mut i = 0;
+    while i < 28 {
+        a[i] = if i < 21 { ROBE[i] } else { CRACK[i - 21] };
+        i += 1;
+    }
+    a
+};
 
 #[derive(Clone, Debug, bevy::prelude::Component)]
 pub struct Mob {
@@ -515,6 +533,8 @@ pub struct Mob {
     pub en: f32,
     /// 用召喚符叫出來的:也追創造模式的人,不怕太陽,白天不會自己走掉
     pub called: bool,
+    /// 吞燈站在暗的地方(mirror.rs):打到的只剩四分之一
+    pub shade: bool,
     /// 要去拆的那一棟的門口(faceless.rs):你靠近或打了牠才理你
     pub raze: Option<[f32; 3]>,
     /// 回血累積的零頭(每秒回不到 1 點時先存著)
@@ -537,7 +557,7 @@ impl Mob {
     }
     pub fn new(id: u32, k: usize, x: f32, y: f32, z: f32) -> Mob {
         let hp = KINDS[k].hp;
-        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, called: false, raze: None, rh: 0.0, pw: 1.0, par: false, round: 0, job: 0, wu: 0.0, cs: 0, ca: 0.0, en: 0.0 }
+        Mob { id, k, x, y, z, vy: 0.0, kx: 0.0, kz: 0.0, hp, gr: false, ht: 0.0, ck: 0.0, at: 0.0, jc: 0.0, bn: 0.0, lv: 0.5, ws: 0.0, moving: false, mx: hp, sc: 4.0, sl: 0, rg: false, rr: 0.0, mv: 0, yw: f32::NAN, wp: vec![], pt: 0.0, sf: 0.0, home: None, called: false, raze: None, shade: false, rh: 0.0, pw: 1.0, par: false, round: 0, job: 0, wu: 0.0, cs: 0, ca: 0.0, en: 0.0 }
     }
     /// 名字(強化 Boss 加上第幾輪)
     pub fn name(&self) -> String {
@@ -1621,7 +1641,7 @@ impl<'a> Herd<'a> {
         let gear_roll = self.rnd();
         let m: &mut Mob = &mut self.list[i];
         let kd = m.kind();
-        m.hp -= dmg;
+        m.hp -= if m.shade { (dmg / 4).max(1) } else { dmg };
         m.ht = 0.25;
         if kd.boss.is_none() {
             knock(m, fx, fz, 4.0 / (kd.sx * kd.sx), 4.5 / kd.sx);
@@ -1979,8 +1999,8 @@ impl<'a> Herd<'a> {
             let (me_ok, me_at, others) = if kd.boss.is_some() || m.called { (!hp.dead, me.pos, &all_others[..]) } else { (me_ok, me_seen, &seen[..]) };
             // 石台上的 Boss 整座石台都看得到,起霧也一樣
             let sight = m.home.map_or(env.sight, |o| env.sight.max(o.w as f32 * 2.0 + 2.0));
-            // 沒有臉的人從村口就往你走過來
-            let sight = if matches!(m.k, crate::faceless::KIND | crate::faceless::LEAD) { sight.max(56.0) } else { sight };
+            // 無臉從村口就往你走過來
+            let sight = if matches!(m.k, crate::faceless::KIND | crate::faceless::LEAD | crate::mirror::BIG) { sight.max(56.0) } else { sight };
             let (ti, tp, d) = match pick_target(m, me_ok, me_at, others, sight) {
                 Some((t, p, d)) => (Some(t), p, d),
                 None => (None, me.pos, sight),

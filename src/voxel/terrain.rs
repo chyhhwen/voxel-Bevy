@@ -173,6 +173,11 @@ impl Yomi {
     }
 }
 
+/// 鳥居裡面的地方(mirror.rs):離出生點很遠的一帶,地形是空的,不長東西、不生怪物、不蓋村子
+pub fn beyond(x: i32, z: i32) -> bool {
+    (7680..8960).contains(&x) && (-640..640).contains(&z)
+}
+
 impl Gen {
     pub fn new(seed: u32) -> Self {
         let s = seed as i32;
@@ -725,6 +730,10 @@ impl Gen {
 
     /// 0 以下的地底(礦、洞穴):只看種子,跟 0 以上有什麼無關,所以加深以前的存檔也接得上
     pub fn deepen(&self, cp: ChunkPos, c: &mut Chunk) {
+        c.shallow = false;
+        if beyond(cp.0 * CW, cp.1 * CW) {
+            return;
+        }
         let (gx0, gz0) = (cp.0 * CW + OFF, cp.1 * CW + OFF);
         for y in Y0..0 {
             for lz in 0..CW {
@@ -813,6 +822,9 @@ impl Gen {
     /// 生成一個區塊
     pub fn generate(&self, cp: ChunkPos) -> Chunk {
         let mut c = Chunk::empty();
+        if beyond(cp.0 * CW, cp.1 * CW) {
+            return c;
+        }
         self.deepen(cp, &mut c);
         let gx0 = cp.0 * CW + OFF;
         let gz0 = cp.1 * CW + OFF;

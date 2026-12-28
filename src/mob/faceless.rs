@@ -1,4 +1,4 @@
-//! 沒有臉的人(主線第八章):黑色的鳥居開了以後,接到這一章的人天黑後待在櫻花村,他們就從村口走進來,一共三波,最後一波有帶頭的。
+//! 無臉(主線第八章):黑色的鳥居開了以後,接到這一章的人天黑後待在櫻花村,他們就從村口走進來,一共三波,最後一波有帶頭的。
 //! 誰接到了、走到哪一波都由房主算(一個人玩也一樣);客人看到的就是普通的怪物和一隻 Boss,不用另外傳。
 //! 每一波有一半不理你,直接去拆房子(ruin.rs);天亮了、人都走開了就散掉,走之前再砸一次,隔天晚上從第一波再來。
 //! 走到哪一波不存檔,壞掉的房子會存。
@@ -7,7 +7,7 @@ use crate::mobs::{self, Puff};
 use crate::ui::Inv;
 use crate::*;
 
-/// 在 `mobs::KINDS` 的第幾個:沒有臉的人、帶頭的
+/// 在 `mobs::KINDS` 的第幾個:無臉、帶頭的
 pub const KIND: usize = 19;
 pub const LEAD: usize = 20;
 /// 帶頭的那隻的「區域」(`Kind::reg`、`Boss 打倒了` 的編號),也是主線的第幾章
@@ -99,17 +99,22 @@ fn scatter(g: &mut Game) {
     }
 }
 
-/// 打倒帶頭的(房主或一個人玩):今晚結束,剩下的都散了
-pub fn won(g: &mut Game, inv: &mut Inv, p: [f32; 3]) {
-    scatter(g);
-    g.story.walk = Walk { rest: 30.0, ..default() };
-    g.story.fell.push((WALK, p, false));
-    for _ in 0..2 {
+/// 主線後面幾章的 Boss 掉的:n 件強化過的裝備
+pub fn loot(g: &mut Game, p: [f32; 3], n: usize) {
+    for _ in 0..n {
         let id = gear::id(2 + (g.rnd() * 6.0) as usize % 6, (g.rnd() * 5.0) as usize % 5);
         let gg = gear::roll(gear::Src::Strong(3), &mut || g.rnd());
         let v = [(g.rnd() - 0.5) * 4.0, 4.5, (g.rnd() - 0.5) * 4.0];
         g.drops.spawn(Slot { id, n: 1, g: gg }, [p[0], p[1] + 1.0, p[2]], v, 0.8);
     }
+}
+
+/// 打倒帶頭的(房主或一個人玩):今晚結束,剩下的都散了
+pub fn won(g: &mut Game, inv: &mut Inv, p: [f32; 3]) {
+    scatter(g);
+    g.story.walk = Walk { rest: 30.0, ..default() };
+    g.story.fell.push((WALK, p, false));
+    loot(g, p, 2);
     g.sfx.play(sound::Snd::Chime);
     tell(&g.net, inv, "面具裂開了。他背上有一對折斷的翅膀");
 }
@@ -134,7 +139,7 @@ pub fn tick(time: Res<Time>, mut g: Game, mut inv: ResMut<Inv>, me: Single<&Me>)
         if want && !mine && !g.world.loaded(q.x, q.z) {
             // 只有客人在守、房主走遠了:村子沒有載入,走不進來
             g.story.walk.rest = 90.0;
-            tell(&g.net, &mut inv, "房主也要在櫻花村附近,沒有臉的人才會走進來");
+            tell(&g.net, &mut inv, "房主也要在櫻花村附近,無臉才會走進來");
         } else if want {
             g.story.walk = Walk { on: true, t: -7.0, ..default() };
             g.sfx.play(sound::Snd::Bell);
@@ -149,7 +154,7 @@ pub fn tick(time: Res<Time>, mut g: Game, mut inv: ResMut<Inv>, me: Single<&Me>)
         rage(&mut g, if dark { 40 } else { 16 });
         scatter(&mut g);
         g.story.walk = Walk { rest: 20.0, ..default() };
-        tell(&g.net, &mut inv, if dark { "沒有人守著村子。他們砸了幾棟房子,走回鳥居裡了" } else { "天亮了,沒有臉的人都不見了。今晚他們還會來" });
+        tell(&g.net, &mut inv, if dark { "沒有人守著村子。他們砸了幾棟房子,走回鳥居裡了" } else { "天亮了,無臉都不見了。今晚他們還會來" });
         return;
     }
     g.story.walk.t += dt;

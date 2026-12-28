@@ -101,7 +101,7 @@ pub struct SunLight;
 
 /// 這時候的太陽:方向、強度(寫進 `CHAR_SKY`、擺投影子的燈)。陰天、晚上沒有影子
 fn sun_vec(clock: &crate::Clock) -> Vec4 {
-    let (sun_el, dayf, sun) = crate::sun_now(clock.tod);
+    let (sun_el, dayf, sun) = crate::sun_now(clock.sky());
     let k = (1.0 - clock.look.ov) * dayf * (sun_el * 4.0).clamp(0.0, 1.0);
     Vec3::from_array(sun).extend(k)
 }
@@ -121,7 +121,7 @@ pub fn sun_light(
     s.w *= dim;
     if let Some(mut b) = buffers.get_mut(&CHAR_SKY) {
         b.clear();
-        b.extend_from_slice(&[s, Vec4::new((crate::daynight::sky_light(&clock) * dim + show.flash * 0.4).min(1.0), 0.0, 0.0, 0.0)]);
+        b.extend_from_slice(&[s, Vec4::new((crate::daynight::sky_light(&clock).max(0.7 * show.dusk) * dim + show.flash * 0.4).min(1.0), 0.0, 0.0, 0.0)]);
         b.extend_from_slice(&lamps.0);
         b.extend_from_slice(&[show.col.extend(show.out), show.at]);
     }

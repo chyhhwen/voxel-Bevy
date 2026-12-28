@@ -49,6 +49,10 @@ impl Spot {
         let [x, z] = self.at(-8, 4);
         [x, F + 1, z]
     }
+    /// 從那座鳥居走出來站在哪
+    pub fn back(&self) -> [i32; 2] {
+        self.at(-(BACK + 8), 0)
+    }
     /// 神社後面那座黑色的鳥居(腳踩的高度)
     pub fn gate(&self) -> [f32; 3] {
         let [x, z] = self.at(-(BACK + 12), 0);

@@ -101,6 +101,8 @@ pub struct World {
     nails: HashMap<ChunkPos, Vec<[i32; 3]>>,
     /// 結界釘連成的線和圈
     pub wards: Wards,
+    /// 蓋東西的時候打開:平常鳥居裡的村子一格都不能改(mirror.rs)
+    pub free: bool,
     /// 村子的安全區:每個村子的中心 (x, z),第 0 個是起始村子(sites::zones 照村子的清單放;用法見 mobs::safe)
     pub safe: Vec<[f32; 2]>,
 }
@@ -155,6 +157,10 @@ impl World {
         let Some(c) = self.chunks.get_mut(&cp) else { return false };
         let i = Chunk::idx(lx, y, lz);
         let old = c.blocks[i];
+        // 鳥居裡面:只能把燈點亮、開關門
+        if !self.free && crate::terrain::beyond(x, z) && (old, id) != (TOURO_OFF, TOURO) && !(is_door(old) && is_door(id)) {
+            return false;
+        }
         if old != id && (old == SHRINE || id == SHRINE) {
             self.shrine_ev.push(([x, y, z], id == SHRINE));
         }

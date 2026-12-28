@@ -6,6 +6,7 @@ pub mod decor;
 pub mod dungeon;
 pub mod lodge;
 pub mod marks;
+pub mod mirror;
 pub mod nameless;
 pub mod rebuild;
 pub mod ruin;

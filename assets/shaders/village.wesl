@@ -87,7 +87,7 @@ fn membrane(wp: vec3<f32>, wn: vec3<f32>) -> vec4<f32> {
     a = a + near * (0.07 + 0.42 * line * (0.55 + 0.45 * flow) + 0.12 * halo * flow);
     // 遠的地方融進霧裡,留一點看得出輪廓
     a = a * (1.0 - 0.7 * clamp((dist - u.fog.x) * u.fog.y, 0.0, 1.0) * u.fog.z);
-    // 沒有臉的人來了(show.w,燈籠熄了多少):跟著燈一起閃,燈全熄的時候整片破掉
+    // 無臉來了(show.w,燈籠熄了多少):跟著燈一起閃,燈全熄的時候整片破掉
     a = a * (1.0 - smoothstep(0.55, 0.95, u.show.w));
     let c = mix(v.tint.rgb, vec3<f32>(1.0), 0.25 + 0.35 * line * near) * (0.62 + 0.38 * day);
     return vec4<f32>(pow(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2)), a);
@@ -109,6 +109,8 @@ fn fragment(in: In) -> @location(0) vec4<f32> {
     if (diff > 0.0) {
         diff = diff * sun_shadow(in.world_position, n, in.frag.xy);
     }
+    // 燈籠熄了多少:Boss 出場,或在鳥居裡的村子(wx.w)
+    let out = max(u.show.w, u.wx.w);
     var lamp = 0.0;
     for (var i = 0u; i < LAMPS; i = i + 1u) {
         let l = u.lamps[i];
@@ -120,7 +122,7 @@ fn fragment(in: In) -> @location(0) vec4<f32> {
     let br = min(u.zen.w * 0.7 + day * 0.4 + max(v.tint.w * (1.0 - u.show.w), lamp * lamp * 0.9), 1.0);
     var k = br * (0.72 + 0.5 * diff);
     if (in.color.a < 0.5) {
-        k = max(k, 1.02 - 0.85 * u.show.w); // 自己會亮;Boss 出場時熄掉
+        k = max(k, 1.02 - 0.85 * out); // 自己會亮;Boss 出場時熄掉
     }
     var c = pow(clamp(in.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2)) * k;
     let dist = distance(u.eye.xyz, wp);

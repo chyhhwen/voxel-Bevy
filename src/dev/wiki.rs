@@ -28,7 +28,7 @@ const FIG: usize = 224;
 const ICON_ROW: usize = 32;
 const FIG_ROW: usize = 8;
 /// Boss 剩一半血以後多的那一招(照地區;跟 mobs.rs 的 alt_sk 一樣)。最後是無名神社的影子,拿武士的當例子(shadow::moves)
-const ALT: [u8; crate::faceless::WALK + 1] = [2, 1, 2, 1, 3, 2, 1, 3];
+const ALT: [u8; crate::mirror::DUSK + 1] = [2, 1, 2, 1, 3, 2, 1, 3, 3];
 
 #[test]
 #[ignore]

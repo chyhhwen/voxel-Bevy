@@ -105,7 +105,7 @@ pub(crate) fn clock(
     clock.cloud_t += dt * 1.6; // 風:每秒吹走 1.6 格
     clock.ease_weather(dt);
 
-    let sun_a = (clock.tod - 0.25) * std::f32::consts::TAU;
+    let sun_a = (clock.sky() - 0.25) * std::f32::consts::TAU;
     let sun_el: f32 = sun_a.sin();
     let sun = Vec3::new(sun_a.cos(), sun_el, 0.15).normalize();
     let mut light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0);
@@ -144,6 +144,10 @@ pub(crate) fn clock(
     hor = hor.lerp(Vec3::new(92.0, 24.0, 44.0), red * 0.7);
     zen += Vec3::splat(precip.flash * 120.0);
     hor += Vec3::splat(precip.flash * 140.0);
+    // 鳥居裡面還沒天亮:紫色的夜,比外面的晚上亮一點(沒有月亮也看得到路)
+    light = light.max(0.46 * show.dusk);
+    zen = zen.lerp(Vec3::new(16.0, 10.0, 40.0), show.dusk * 0.8);
+    hor = hor.lerp(Vec3::new(74.0, 52.0, 116.0), show.dusk * 0.8);
     // Boss 出場:天整個暗下來,只剩牠那個顏色;落地、打雷時閃一下
     let dark = show.dark;
     light = light * (1.0 - 0.8 * dark) + show.flash * 0.6;
@@ -173,8 +177,8 @@ pub(crate) fn clock(
         leaf: Vec3::from_array(lf).extend(mixk),
         leaf2: Vec3::from_array(lf2).extend(t % 3600.0),
         eye: eye.extend(if under { 1.0 } else { 0.0 }),
-        cloud: Vec4::new(clock.cloud_t, cover, cbr, clock.tod),
-        wx: Vec4::new(ov, look.dark, red, 0.0),
+        cloud: Vec4::new(clock.cloud_t, cover, cbr, clock.sky()),
+        wx: Vec4::new(ov, look.dark, red, show.dusk),
         mine: Vec4::ZERO,
         wind: wind.uniform(),
         lamps: lamps.0,
@@ -199,7 +203,7 @@ pub(crate) fn sun_now(tod: f32) -> (f32, f32, [f32; 3]) {
 
 /// 角色的天光(跟方塊的打光一樣:天光 × 0.7 + 白天的太陽);火把另外加,見 `mobview::torch_add`
 pub(crate) fn sky_light(clock: &Clock) -> f32 {
-    let (sun_el, dayf, _) = sun_now(clock.tod);
+    let (sun_el, dayf, _) = sun_now(clock.sky());
     let light = (sun_el * 1.4 + 0.5).clamp(0.22, 1.0) * clock.dim();
     (light * 0.7 + dayf * 0.4).min(1.0)
 }

@@ -443,6 +443,12 @@ pub(crate) fn interact(
         return;
     }
     let Some(o) = o else { return };
+    if b == block::TOURO_OFF {
+        if once {
+            mirror::light(&mut g, &mut inv, o.block);
+        }
+        return;
+    }
     if held == items::BUCKET {
         if block::is_liquid(b) {
             let [x, y, z] = o.block;
@@ -645,6 +651,11 @@ pub(crate) fn give_loot(g: &mut Game, inv: &mut Inv, feet: [f32; 3], out: mobs::
             shadow::won(g, inv, p);
             continue;
         }
+        if reg == mirror::DUSK {
+            inv.notes.push(prog::Ev::Boss(reg));
+            mirror::won(g, inv, p);
+            continue;
+        }
         if reg == faceless::WALK {
             inv.notes.push(prog::Ev::Boss(reg));
             faceless::won(g, inv, p);
@@ -733,6 +744,11 @@ pub(crate) fn mine(g: &mut Game, inv: &mut Inv, me: &Me, eye: [f32; 3], look: [f
     let b = g.world.get(c[0], c[1], c[2]);
     if b == block::AIR || c[1] <= world::Y0 {
         g.mining.at = None;
+        return;
+    }
+    if terrain::beyond(c[0], c[2]) {
+        g.mining.at = None;
+        inv.show_hint(if b == block::TOURO_OFF { "熄掉的石燈籠:對它按右鍵點亮" } else { "這裡的東西像影子一樣,挖不動" }, 1.2);
         return;
     }
     if arena::locked(&g.story.arenas, c) {

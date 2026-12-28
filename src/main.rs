@@ -26,7 +26,7 @@ use gui::{atlas, bind, bossbar, craftui, farmui, hud, minimap, netui, pad, petui
 use item::{drops, dropview, gear, items, market, tools, wings};
 use mob::{band, entrance, faceless, folk, folkview, gesture, mobs, mobview, moves, people, pets, shadow};
 use net::{mp, rtc};
-use place::{arena, build, decor, dungeon, lodge, marks, nameless, rebuild, ruin, shrine, sites, square, style, treasure};
+use place::{arena, build, decor, dungeon, lodge, marks, mirror, nameless, rebuild, ruin, shrine, sites, square, style, treasure};
 use play::{act, creative, egg, farm, fish, fx, jobs, prog, rpg, tutorial, village, walk};
 use sky::{daynight, festival, parade, weather, wind};
 use storage::{crash, save, savegame, websave};
@@ -239,11 +239,17 @@ pub struct Clock {
     /// 百鬼夜行(房主算,客人收到的)和天空有多紅 0–1
     pub parade: parade::Parade,
     pub haze: f32,
+    /// 在鳥居裡面:天色停在這個時間(時鐘照走)
+    pub still: Option<f32>,
 }
 
 impl Clock {
     pub fn season(&self) -> usize {
         farm::season_of(self.day)
+    }
+    /// 天空、光線看的時間
+    pub fn sky(&self) -> f32 {
+        self.still.unwrap_or(self.tod)
     }
     pub fn rnd(&mut self) -> f32 {
         self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -266,6 +272,7 @@ impl Clock {
             tod,
             weather,
             rng: 12345,
+            still: None,
             cloud_t: 0.0,
             look: weather::Look::of(weather),
             wx: [weather; 5],
@@ -335,8 +342,11 @@ pub struct Story {
     pub rounds: arena::Rounds,
     /// 要傳到哪一座祠、人移過去了沒(shrine::land)
     pub warp: Option<([i32; 3], bool)>,
-    /// 沒有臉的人今晚走到第幾波(房主算)
+    /// 無臉今晚走到第幾波(房主算)
     pub walk: faceless::Walk,
+    /// 鳥居裡的村子現在怎麼樣(房主算)、要不要蓋了
+    pub dusk: mirror::Dusk,
+    pub want_mirror: bool,
     /// 村子被打壞的地方(天亮村民來補)
     pub ruin: ruin::Ruin,
 }
@@ -595,7 +605,7 @@ fn play() -> AppExit {
         )
         .add_systems(Update, sites::tick.after(stream_chunks).before(simulate))
         .add_systems(Update, sites::zones.after(stream_chunks).before(movement).run_if(playing))
-        .add_systems(Update, (parade::tick, faceless::tick, faceless::gate, ruin::tick, egg::named, band::tick).chain().after(clock).before(movement).run_if(playing))
+        .add_systems(Update, (parade::tick, faceless::tick, faceless::gate, ruin::tick, egg::named, mirror::tick, mirror::pass, egg::cat, band::tick).chain().after(clock).before(movement).run_if(playing))
         .add_systems(Update, (wind::call, wind::tick).chain().after(stream_chunks).before(clock).run_if(playing))
         .add_systems(Update, festival::tick.after(clock).before(ui::draw).run_if(playing))
         .add_systems(Update, treasure::tick.after(interact).before(ui::draw).run_if(playing))

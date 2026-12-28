@@ -190,7 +190,7 @@ pub(crate) fn movement(
         let peace = *peace;
         // 黃泉的大廳裡也不會(那裡是 Boss 的地方)
         let hall = story.arenas.iter().find(|a| a.r == crate::arena::YOMI).map(|a| a.base());
-        let no_spawn = |x: f32, y: f32, z: f32| peace || hall.is_some_and(|c| (x - c[0]).hypot(z - c[2]) < terrain::YOMI_R && (y - c[1]).abs() < 14.0) || dragons.iter().any(|d| (d[1] - y).abs() < 16.0 && (d[0] - x).powi(2) + (d[2] - z).powi(2) < 256.0);
+        let no_spawn = |x: f32, y: f32, z: f32| peace || terrain::beyond(x as i32, z as i32) || hall.is_some_and(|c| (x - c[0]).hypot(z - c[2]) < terrain::YOMI_R && (y - c[1]).abs() < 14.0) || dragons.iter().any(|d| (d[1] - y).abs() < 16.0 && (d[0] - x).powi(2) + (d[2] - z).powi(2) < 256.0);
         let sky = pets::Sky { dayf, sun_el, season };
         health.set_max(max_hp);
         health.dr = rpg.eff(rpg::Ef::Dr);

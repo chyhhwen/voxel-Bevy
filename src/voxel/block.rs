@@ -74,8 +74,10 @@ pub const BLOOM_END: u8 = 108;
 pub fn is_bloom(b: u8) -> bool {
     (BLOOM0..BLOOM_END).contains(&b)
 }
+/// 熄掉的石燈籠:只有鳥居裡的村子有(mirror.rs),對它右鍵點亮
+pub const TOURO_OFF: u8 = 108;
 /// 最後一個方塊編號(之後到作物之前的編號都當空氣)
-pub const LAST: u8 = BLOOM_END - 1;
+pub const LAST: u8 = TOURO_OFF;
 /// 作物格:128 + 作物*4 + 階段(第 5 段才會用到)
 pub const CROP0: u8 = 128;
 
@@ -205,7 +207,7 @@ pub fn pass(b: u8) -> u8 {
     match shape(b) {
         3 => 3,
         1 | 2 => 2,
-        _ if !solid(b) || b == GLASS || b == SHOJI || b == TOURO || b == SHRINE || is_door(b) => 1,
+        _ if !solid(b) || b == GLASS || b == SHOJI || matches!(b, TOURO | TOURO_OFF | SHRINE) || is_door(b) => 1,
         _ => 0,
     }
 }
@@ -265,7 +267,7 @@ pub fn draw(b: u8) -> Draw {
         WATER | LAVA => Draw::Liquid,
         TALL | SUSUKI => Draw::Cross,
         _ if b >= CROP0 => Draw::Cross,
-        TORCH | NAIL | LANTERN | TOURO | SHRINE | BED | BED_FOOT0..BED_END | SPRINK | SPRINK2 | 22..=24 => Draw::Model,
+        TORCH | NAIL | LANTERN | TOURO | TOURO_OFF | SHRINE | BED | BED_FOOT0..BED_END | SPRINK | SPRINK2 | 22..=24 => Draw::Model,
         _ if is_chest(b) || is_door(b) => Draw::Model,
         _ if shape(b) != 0 => Draw::Shape,
         _ if b > LAST => Draw::None,
@@ -316,6 +318,7 @@ pub fn name(b: u8) -> &'static str {
         PAVING => "石板",
         LANTERN => "紙燈籠",
         TOURO => "石燈籠",
+        TOURO_OFF => "熄掉的石燈籠",
         SLAB_ROOF | SLAB_ROOF_T => "屋瓦半磚",
         SLAB_WOOD | SLAB_WOOD_T => "木板半磚",
         _ if is_slope(b) => {

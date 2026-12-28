@@ -29,6 +29,8 @@ pub enum Kind {
     Arena(u8),
     /// 無名神社(整個世界一座,不在 `near` 裡:位置跟 `Gen` 問)
     Nameless,
+    /// 鳥居裡的村子(mirror.rs;接到第九章的人走近鳥居才蓋)
+    Mirror,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,6 +49,7 @@ impl Site {
             Kind::Dungeon => format!("d {} {}", self.cell.0, self.cell.1),
             Kind::Arena(r) => format!("a {r}"),
             Kind::Nameless => "n".into(),
+            Kind::Mirror => "m".into(),
         }
     }
     /// 蓋的時候會動到離 (x, z) 多遠
@@ -56,6 +59,7 @@ impl Site {
             Kind::Dungeon => dungeon::REACH + 3,
             Kind::Arena(_) => arena::REACH,
             Kind::Nameless => nameless::REACH,
+            Kind::Mirror => crate::mirror::REACH,
         }
     }
 }
@@ -244,6 +248,8 @@ pub fn zones(
 /// 蓋好的結果:記下什麼(村子 x, y, z 和蓋了哪幾棟 · 地城 · 場地;None = 找不到地方)
 #[derive(Clone, Debug)]
 pub enum Made {
+    /// 鳥居裡的村子(不用記,位置是固定的)
+    Mirror,
     Village(square::Square, Vec<build::Lot>),
     Dungeon(Option<dungeon::Dun>),
     Arena(Option<arena::Arena>),
@@ -304,6 +310,20 @@ pub fn make(site: Site, tg: &Gen, dir: &Path, nth: usize) -> Out {
         Kind::Dungeon => Made::Dungeon(dungeon::build_near(&mut w, tg, seed, site.x, site.z)),
         Kind::Arena(r) => Made::Arena(arena::build_at(&mut w, tg, seed, r as usize, site.x, site.z)),
         Kind::Nameless => Made::Arena(Some(nameless::build(&mut w, &tg.nameless()))),
+        Kind::Mirror => {
+            let sq = save::load_text(dir, "squares.txt").map(|t| square::from_text(&t)).unwrap_or_default();
+            if let Some(q) = sq.iter().find(|q| q.k == 0) {
+                let mut home = World::default();
+                let r = crate::mirror::REACH;
+                for cz in (q.z - r).div_euclid(CW)..=(q.z + r).div_euclid(CW) {
+                    for cx in (q.x - r).div_euclid(CW)..=(q.x + r).div_euclid(CW) {
+                        home.chunks.insert((cx, cz), save::load(dir, tg, (cx, cz)));
+                    }
+                }
+                crate::mirror::build(&mut w, &home, q, &crate::ruin::Ruin::load(save::load_text(dir, "ruin.txt")).list);
+            }
+            Made::Mirror
+        }
     };
     let mut edits = Vec::new();
     let mut chests = Vec::new();
@@ -379,7 +399,7 @@ pub fn next(done: &HashSet<String>, seed: u32, targets: &[Option<[i32; 2]>; 5], 
     for p in who {
         for s in near(seed, targets, p[0], p[2], (view * CW + 200) as f32) {
             let d = (s.x as f32 - p[0]).hypot(s.z as f32 - p[2]);
-            if d > trigger(&s, view) || done.contains(&s.key()) || (s.x as f32).hypot(s.z as f32) < keep || by(&s) {
+            if crate::terrain::beyond(s.x, s.z) || d > trigger(&s, view) || done.contains(&s.key()) || (s.x as f32).hypot(s.z as f32) < keep || by(&s) {
                 continue;
             }
             if best.as_ref().is_none_or(|b| d < b.0) {
@@ -436,6 +456,8 @@ pub fn tick(
     let sky = (!sites.done.contains(&sky.key()) && who.iter().any(|p| (sky.x as f32 - p[0]).hypot(sky.z as f32 - p[2]) <= trigger(&sky, far))).then_some(sky);
     let built: Vec<[i32; 2]> = story.arenas.iter().filter(|a| a.r < 5).map(|a| [a.a[0], a.a[2]]).collect();
     let site = next(&sites.done, terrain.0.seed, &story.plan, &built, &who, far, keep).or(sky);
+    let deep = Site { kind: Kind::Mirror, cell: (0, 0), x: crate::mirror::X, z: crate::mirror::Z };
+    let site = site.or((story.want_mirror && !sites.done.contains(&deep.key())).then_some(deep));
     sites.idle = site.is_none();
     let Some(site) = site else { return };
     let tg: Arc<Gen> = terrain.0.clone();
@@ -448,6 +470,7 @@ pub fn tick(
 pub fn put(sites: &mut Sites, world: &mut World, story: &mut crate::Story, dir: &Path, tg: &Gen, mut out: Out) {
     let t0 = std::time::Instant::now();
     let mut saved = 0;
+    world.free = true;
     for (cp, e) in &out.edits {
         if world.chunks.contains_key(cp) {
             for &(i, b) in e {
@@ -498,6 +521,7 @@ pub fn put(sites: &mut Sites, world: &mut World, story: &mut crate::Story, dir: 
             saved += 1;
         }
     }
+    world.free = false;
     sites.done.insert(out.site.key());
     let what = match &out.made {
         Made::Village(sq, lots) => {
@@ -508,6 +532,7 @@ pub fn put(sites: &mut Sites, world: &mut World, story: &mut crate::Story, dir: 
             save::text_later(dir, "squares.txt", square::to_text(&story.squares));
             format!("村子 {} 棟 {sq:?}", lots.len())
         }
+        Made::Mirror => "鳥居裡的村子".to_string(),
         Made::Dungeon(d) => {
             if let Some(d) = d {
                 story.dungeons.push(*d);

@@ -6,6 +6,12 @@ use crate::*;
 
 /// 第幾個彩蛋(`Prog::egg` 的第幾個位元)
 pub const NAMED: u8 = 0;
+pub const CAT: u8 = 1;
+
+/// 這一件遇過了(以前拿到成就的也算)
+fn had(g: &Game, k: u8) -> bool {
+    g.prog.egg >> k & 1 == 1 || prog::ACH.iter().position(|a| a.id == format!("egg{k}")).is_some_and(|i| g.prog.got.get(i).is_some_and(|d| *d > 0))
+}
 
 #[derive(Default)]
 pub struct Night {
@@ -16,10 +22,10 @@ pub struct Night {
     said: usize,
 }
 
-/// 打完第八章以後的晚上,水井旁邊站著一個沒有臉的人。直接走過去他就不見了;左手提著燈籠過去,他會等你
+/// 打完第八章以後的晚上,水井旁邊站著一個無臉。直接走過去他就不見了;左手提著燈籠過去,他會等你
 pub fn named(time: Res<Time>, mut g: Game, mut inv: ResMut<Inv>, me: Single<&Me>, mut show: ResMut<entrance::Show>, mut st: Local<Night>) {
     show.still = None;
-    let done = prog::ACH.iter().position(|a| a.id == "egg0").is_some_and(|k| g.prog.got[k] > 0);
+    let done = had(&g, NAMED);
     // 半夜過後算前一天的晚上
     let night = g.clock.day - (g.clock.tod < 0.5) as u32;
     if (g.quests.ch as usize) <= faceless::WALK || (done && st.said < 3) || !faceless::night(g.clock.tod) || g.story.walk.on() || st.gone == Some(night) {
@@ -54,12 +60,44 @@ pub fn named(time: Res<Time>, mut g: Game, mut inv: ResMut<Inv>, me: Single<&Me>
         } else {
             g.prog.egg |= 1 << NAMED;
             g.fx.play_puff(&mobs::Puff::new([p[0], p[1] + 1.2, p[2]], 0xfff0c8, 40, 1.4, 3.0));
-            let kind = 2 + (g.rnd() * 6.0) as usize % 6;
-            let id = gear::id(kind, (g.rnd() * 5.0) as usize % 5);
-            let gg = gear::roll(gear::Src::Strong(3), &mut || g.rnd());
-            g.drops.spawn(Slot { id, n: 1, g: gg }, [p[0], p[1] + 1.0, p[2]], [0.0, 3.0, 0.0], 0.8);
+            faceless::loot(&mut g, p, 1);
             st.gone = Some(night);
         }
         st.said += 1;
+    }
+}
+
+/// 鳥居裡的村子有一隻貓:走近牠就跳到下一個地方,跟著牠到最後一個地方,牠才等你
+pub fn cat(time: Res<Time>, mut g: Game, mut inv: ResMut<Inv>, me: Single<&Me>, mut show: ResMut<entrance::Show>, mut st: Local<(usize, f32)>) {
+    show.cat = None;
+    let Some(q) = show.sq.filter(|_| !had(&g, CAT)) else {
+        *st = (0, 0.0);
+        return;
+    };
+    const AT: [&[[i32; 2]]; 4] = [&[[16, 18], [14, 20]], &[[-18, 8], [-15, 12]], &[[20, -16], [16, -18]], &[[0, -24], [3, -26], [-4, -26]]];
+    // 那幾格都被房子佔掉就跳過這一站
+    let Some(p) = AT[st.0].iter().find_map(|c| faceless::foot(&g.world, &q, c[0], c[1])) else {
+        st.0 = (st.0 + 1) % AT.len();
+        return;
+    };
+    let d = [me.body.pos[0] - p[0], me.body.pos[2] - p[2]];
+    show.cat = Some((Vec3::from_array(p), d[0].atan2(d[1])));
+    if d[0].hypot(d[1]) > if st.0 + 1 < AT.len() { 5.0 } else { 2.5 } || (me.body.pos[1] - p[1]).abs() > 4.0 {
+        st.1 = 0.0;
+        return;
+    }
+    st.1 += time.delta_secs();
+    if st.0 + 1 < AT.len() {
+        if st.1 > 0.5 {
+            g.sfx.at(sound::Snd::Meow, p);
+            g.fx.play_puff(&mobs::Puff::new([p[0], p[1] + 0.4, p[2]], 0x1c1830, 16, 0.6, 1.6));
+            *st = (st.0 + 1, 0.0);
+        }
+    } else if st.1 > 1.5 {
+        g.sfx.at(sound::Snd::Meow, p);
+        g.prog.egg |= 1 << CAT;
+        g.fx.play_puff(&mobs::Puff::new([p[0], p[1] + 0.6, p[2]], 0xfff0c8, 30, 1.0, 2.6));
+        inv.toast_for("牠蹭了蹭你的腿。牠一直都記得自己是誰,只是在等大家", 6.0);
+        faceless::loot(&mut g, p, 1);
     }
 }

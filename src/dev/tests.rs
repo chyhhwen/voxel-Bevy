@@ -3222,14 +3222,14 @@ fn chief_tells_you_the_wind_came_back() {
             assert_eq!(q.list[0].step, 0, "要先走到神社");
             q.note(Ev::Sky, 1);
             assert!(say(&q).contains("鏡子"));
-        } else if r == crate::faceless::WALK {
+        } else if matches!(r, crate::faceless::WALK | crate::mirror::DUSK) {
             q.note(Ev::Boss(r), 1);
             assert_eq!(q.list[0].step, 0, "要先去看鳥居");
             assert!(say(&q).contains("黑色的鳥居"));
         } else {
             assert!(say(&q).contains("作亂"), "第 {r} 章還沒打 Boss");
         }
-        if r == crate::faceless::WALK {
+        if matches!(r, crate::faceless::WALK | crate::mirror::DUSK) {
             q.note(Ev::Sky, 1);
         }
         q.note(Ev::Boss(r), 1);
@@ -3238,7 +3238,7 @@ fn chief_tells_you_the_wind_came_back() {
     }
     assert_eq!(q.ch, MAIN as u32);
     assert_eq!(say(&q), AFTER);
-    assert_eq!(say(&Quests::from_text("quest1\n8\n- - - -\ngift\n")), AFTER);
+    assert_eq!(say(&Quests::from_text("quest1\n9\n- - - -\ngift\n")), AFTER);
     assert_eq!(Quests::from_text("quest1\n7\n- - - -\ngift\n").offer(0, &w), "m7", "打完第七章的存檔接得到第八章");
     // 以前黃泉打完就沒有了的存檔:接得到第七章
     let old = Quests::from_text("quest1\n6\n- - - -\ngift\n");
@@ -8734,8 +8734,8 @@ fn every_monster_moves_its_own_way() {
             }
         }
         for (j, w) in walks.iter().enumerate() {
-            // 帶頭的走路跟其他沒有臉的人一樣(影子沒排進來,所以是第 18 個)
-            assert!(matches!((j, k), (4, 9) | (18, 20)) || far(w, &walk) > 0.05, "{} 走路跟 {} 一樣", kd.n, mobs::KINDS[j].n);
+            // 無臉那幾種走路都一樣(影子沒排進來,所以從第 18 個起)
+            assert!((j, k) == (4, 9) || j >= 18 && k >= 20 || far(w, &walk) > 0.05, "{} 走路跟 {} 一樣", kd.n, mobs::KINDS[j].n);
         }
         walks.push(walk);
         // 倒下:一路都是正常的數字
@@ -9619,7 +9619,7 @@ fn the_village_is_broken_and_mended() {
     }
 }
 
-/// 沒有臉的人:接到第八章、晚上、有人在村子裡才來;一個人也打得完三波;天亮、和平模式就散掉
+/// 無臉:接到第八章、晚上、有人在村子裡才來;一個人也打得完三波;天亮、和平模式就散掉
 #[test]
 fn ecs_the_faceless_come_at_night() {
     use crate::faceless::{self, KIND, LEAD, WALK};
@@ -9700,4 +9700,190 @@ fn ecs_the_faceless_come_at_night() {
     assert!(w.resource::<crate::ui::Inv>().notes.iter().any(|e| matches!(e, crate::prog::Ev::Boss(r) if *r == WALK)));
     assert_eq!(w.resource::<crate::Story>().fell.iter().filter(|f| f.0 == WALK).count(), 1, "旁邊一起守的人也算");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// 主線第九章:鳥居裡的村子照原本的抄,燈全熄、箱子和床不抄;裡面挖不動也放不了東西,只有燈點得亮
+#[test]
+fn the_village_in_the_gate_is_a_copy() {
+    use crate::mirror::{self, X, Z};
+    use crate::terrain::beyond;
+    assert!(beyond(X, Z) && !beyond(700, 0) && !beyond(X, 5000));
+    let g = terrain::Gen::new(SEED);
+    assert!(g.generate((X / CW, 0)).blocks.iter().all(|&b| b == AIR), "那一帶是空的");
+    let mut c = crate::world::Chunk::empty();
+    g.deepen((X / CW, 0), &mut c);
+    assert!(c.blocks.iter().all(|&b| b == AIR), "存檔讀回來底下也是空的");
+    for seed in [SEED, 7, 99] {
+        let (mut vw, homes, sq) = village_of(seed);
+        let q = sq[0];
+        // 你在村子裡蓋的也抄過去;壞掉還沒補好的那格抄成好的
+        let mine = q.at(3, 6);
+        vw.set(mine[0], q.y + 5, mine[1], GLASS);
+        let wall = crate::build::cells_of(&homes[2]).into_iter().find(|c| c.1 == q.y + 2 && c.3 == PLASTER).unwrap();
+        vw.set(wall.0, wall.1, wall.2, AIR);
+        let mut w = World::default();
+        for cz in -5..=5 {
+            for cx in -5..=5 {
+                w.chunks.insert((X / CW + cx, cz), crate::world::Chunk::empty());
+            }
+        }
+        mirror::build(&mut w, &vw, &q, &[([wall.0, wall.1, wall.2], PLASTER)]);
+        assert_eq!(w.get(X + mine[0], q.y + 5, Z + mine[1]), GLASS);
+        assert_eq!(w.get(X + wall.0 - q.x, wall.1, Z + wall.2 - q.z), PLASTER);
+        let count = |w: &World, f: &dyn Fn(u8) -> bool| w.chunks.values().flat_map(|c| &c.blocks).filter(|b| f(**b)).count();
+        assert_eq!(count(&w, &|b| emit(b) > 0 || is_chest(b) || is_bed(b) || is_liquid(b) || b >= CROP0), 0, "種子 {seed}:有不該抄的");
+        assert!(count(&w, &|b| b == TOURO_OFF) >= 19);
+        assert!((0..3).all(|f| crate::textures::layer(TOURO_OFF, f) != crate::textures::layer(ROOF, f)), "熄掉的燈不能畫到屋瓦的圖上");
+        // 進來的地方站得住,走得到廣場和神社
+        let d = mirror::door(&q);
+        assert!(crate::path::stand(&w, d[0], d[1], d[2]), "種子 {seed}:進來的地方站不住");
+        let m = mirror::there(&q);
+        let [x, z] = m.at(0, 3);
+        assert!(crate::path::find(&w, d, [x, q.y, z], None).is_some(), "種子 {seed}:走不到廣場");
+        for l in crate::square::LAMPS {
+            let [x, z] = m.at(l[0], l[1]);
+            assert!([[1, 0], [-1, 0], [0, 1], [0, -1]].iter().any(|o| crate::path::stand(&w, x + o[0], q.y, z + o[1])), "種子 {seed}:燈 {l:?} 旁邊站不住");
+        }
+        let r = mirror::road(&q);
+        assert!(crate::path::find(&w, d, r.map(|v| v.floor() as i32), None).is_some(), "種子 {seed}:走不到村子盡頭");
+        // 不能挖、不能放,燈點得亮、不能自己熄
+        assert!(!w.set(d[0], d[1], d[2], STONE) && !w.set(d[0], d[1] - 1, d[2], AIR));
+        let [x, z] = m.at(4, 9);
+        assert!(w.set(x, q.y, z, TOURO) && w.get(x, q.y, z) == TOURO);
+        assert!(!w.set(x, q.y, z, TOURO_OFF) && !w.set(x, q.y, z, AIR));
+    }
+}
+
+/// 點燈:影子走進燈光就想起自己是誰;亮了 `NEED` 盞吞燈才來,一來就全吞掉;暗的地方打他只剩四分之一;打倒了全部亮起來
+#[test]
+fn ecs_lamps_bring_them_back() {
+    use crate::faceless::KIND;
+    use crate::mirror::{self, BIG, DUSK, NEED};
+    use bevy::prelude::*;
+    let (vw, _, sq) = village_of(SEED);
+    let q = sq[0];
+    let mut mw = crate::world::World::default();
+    for cz in -5..=5 {
+        for cx in -5..=5 {
+            mw.chunks.insert((mirror::X / CW + cx, cz), crate::world::Chunk::empty());
+        }
+    }
+    mirror::build(&mut mw, &vw, &q, &[]);
+    let m = mirror::there(&q);
+    let lamp = |i: usize| { let [x, z] = m.at(crate::square::LAMPS[i][0], crate::square::LAMPS[i][1]); [x, q.y, z] };
+    let lit = |w: &bevy::ecs::world::World| (0..19).filter(|&i| { let c = lamp(i); w.resource::<crate::world::World>().get(c[0], c[1], c[2]) == TOURO }).count();
+    let mut w = game_world();
+    w.insert_resource(mw);
+    w.resource_mut::<crate::Story>().squares = sq.to_vec();
+    let d = mirror::door(&q);
+    w.spawn(crate::Me { ready: true, ..someone(d[0] as f32 + 0.5, d[1] as f32, d[2] as f32 + 0.5) });
+    {
+        let mut qs = w.resource_mut::<crate::village::Quests>();
+        (qs.gift, qs.ch) = (true, 8);
+        qs.accept("m8").unwrap();
+    }
+    let tick = w.register_system(mirror::tick);
+    let go = |w: &mut bevy::ecs::world::World, secs: f32| {
+        for _ in 0..(secs * 10.0) as u32 {
+            w.resource_mut::<Time>().advance_by(std::time::Duration::from_millis(100));
+            w.run_system(tick).unwrap();
+            for m in &mut w.resource_mut::<crate::mobs::Mobs>().born {
+                m.en = (m.en - 0.1).max(0.0);
+            }
+        }
+    };
+    let count = |w: &bevy::ecs::world::World, k: usize| w.resource::<crate::mobs::Mobs>().born.iter().filter(|m| m.k == k).count();
+    go(&mut w, 40.0);
+    assert!((1..=4).contains(&count(&w, KIND)), "暗的地方會有人走出來:{}", count(&w, KIND));
+    // 把一個人帶到燈旁邊,點亮
+    let c = lamp(0);
+    let id = { let b = &mut w.resource_mut::<crate::mobs::Mobs>().born[0]; (b.x, b.z) = (c[0] as f32 + 1.5, c[2] as f32 + 0.5); b.id };
+    let light = w.register_system(|h: In<[i32; 3]>, mut g: crate::Game, mut inv: ResMut<crate::ui::Inv>| mirror::light(&mut g, &mut inv, *h));
+    w.run_system_with(light, c).unwrap();
+    go(&mut w, 0.3);
+    assert!(w.resource::<crate::mobs::Mobs>().born.iter().all(|m| m.id != id), "走進燈光裡的想起來了");
+    for i in 1..NEED - 1 {
+        w.run_system_with(light, lamp(i)).unwrap();
+    }
+    go(&mut w, 6.0);
+    assert_eq!((lit(&w), count(&w, BIG)), (NEED - 1, 0));
+    w.run_system_with(light, lamp(NEED - 1)).unwrap();
+    go(&mut w, 1.0);
+    assert_eq!((lit(&w), count(&w, BIG)), (NEED, 1), "他來了,燈還亮著");
+    go(&mut w, 8.0);
+    assert_eq!(lit(&w), 0, "全吞掉了");
+    // 旁邊沒有燈:打得很輕;點亮一盞再打
+    let hurt = |w: &mut bevy::ecs::world::World| {
+        let mut st = w.resource_mut::<crate::mobs::Mobs>();
+        let mut h = mobs::Herd::alone(&mut st);
+        let i = h.list.iter().position(|m| m.k == BIG).unwrap();
+        let was = h.list[i].hp;
+        h.hurt(i, 40, 0.0, 0.0, &mut Out::default());
+        was - h.list[i].hp
+    };
+    assert_eq!(hurt(&mut w), 10);
+    let b = w.resource::<crate::mobs::Mobs>().born.iter().find(|m| m.k == BIG).map(|m| (m.x, m.z)).unwrap();
+    let near = (0..19).map(lamp).min_by(|a, c| (a[0] as f32 - b.0).hypot(a[2] as f32 - b.1).total_cmp(&(c[0] as f32 - b.0).hypot(c[2] as f32 - b.1))).unwrap();
+    { let mut st = w.resource_mut::<crate::mobs::Mobs>(); let m = st.born.iter_mut().find(|m| m.k == BIG).unwrap(); (m.x, m.z) = (near[0] as f32 + 2.5, near[2] as f32 + 0.5); }
+    w.run_system_with(light, near).unwrap();
+    go(&mut w, 0.2);
+    assert_eq!(hurt(&mut w), 40);
+    // 太久沒有打倒,他又把旁邊的吞掉
+    go(&mut w, 13.0);
+    assert_eq!(lit(&w), 0);
+    let kill = w.register_system(|mut g: crate::Game, mut inv: ResMut<crate::ui::Inv>| {
+        let mut herd = g.herd();
+        let i = herd.list.iter().position(|m| m.k == BIG).unwrap();
+        let m = herd.list[i].clone();
+        herd.kill(i);
+        drop(herd);
+        crate::act::give_loot(&mut g, &mut inv, [m.x, m.y, m.z], crate::mobs::Out { boss_down: vec![m], ..Default::default() });
+    });
+    w.run_system(kill).unwrap();
+    assert_eq!((lit(&w), count(&w, KIND)), (19, 0), "全部亮起來,沒有人是影子了");
+    assert!(w.resource::<crate::ui::Inv>().notes.iter().any(|e| matches!(e, crate::prog::Ev::Boss(r) if *r == DUSK)));
+    // 自己打完了:不會再來;又有人接到這一章,從全暗開始
+    w.resource_mut::<crate::village::Quests>().note(crate::prog::Ev::Sky, 1);
+    w.resource_mut::<crate::village::Quests>().note(crate::prog::Ev::Boss(DUSK), 1);
+    go(&mut w, 70.0);
+    assert_eq!((lit(&w), count(&w, KIND)), (19, 0));
+    w.resource_mut::<crate::village::Quests>().list = vec![crate::village::Quest { id: "m8".into(), step: 0, n: 0 }];
+    go(&mut w, 1.0);
+    assert_eq!(lit(&w), 0);
+}
+
+/// 鳥居裡的彩蛋:跟著走完四個地方才拿得到,拿到就不會再出現
+#[test]
+fn ecs_someone_small_waits_in_the_gate() {
+    use bevy::prelude::*;
+    let (vw, _, sq) = village_of(SEED);
+    let q = sq[0];
+    let mut w = game_world();
+    let m = crate::mirror::there(&q);
+    let mut mw = crate::world::World::default();
+    for cz in -5..=5 {
+        for cx in -5..=5 {
+            mw.chunks.insert((crate::mirror::X / CW + cx, cz), crate::world::Chunk::empty());
+        }
+    }
+    crate::mirror::build(&mut mw, &vw, &q, &[]);
+    w.insert_resource(mw);
+    w.init_resource::<crate::entrance::Show>();
+    w.resource_mut::<crate::entrance::Show>().sq = Some(m);
+    let me = w.spawn(crate::Me { ready: true, ..someone(m.x as f32, q.y as f32 + 30.0, m.z as f32) }).id();
+    let tick = w.register_system(crate::egg::cat);
+    let mut seen = vec![];
+    for _ in 0..400 {
+        w.resource_mut::<Time>().advance_by(std::time::Duration::from_millis(100));
+        w.run_system(tick).unwrap();
+        if let Some((p, _)) = w.resource::<crate::entrance::Show>().cat {
+            if seen.last() != Some(&p) {
+                seen.push(p);
+            }
+            w.get_mut::<crate::Me>(me).unwrap().body.pos = [p.x + 1.0, p.y, p.z];
+        }
+    }
+    assert_eq!(seen.len(), 4, "{seen:?}");
+    assert_eq!(w.resource::<crate::prog::Prog>().egg >> crate::egg::CAT & 1, 1);
+    assert!(w.resource::<crate::entrance::Show>().cat.is_none());
 }

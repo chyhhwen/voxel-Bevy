@@ -1148,7 +1148,7 @@ pub fn ray_box(o: [f32; 3], d: [f32; 3], lo: [f32; 3], hi: [f32; 3]) -> f32 {
 impl Pen<'_> {
     /// 每隔幾秒:也許在 14–34 格外、沒人看得到的地方出現一隻野生動物(eyes:大家站在哪、看哪邊)
     fn spawn_animal(&mut self, w: &World, l: &Lead, eyes: &[mobs::Eye], sky: &Sky) {
-        if self.list.iter().filter(|p| p.wild).count() >= WILD_MAX {
+        if self.list.iter().filter(|p| p.wild).count() >= WILD_MAX || crate::terrain::beyond(l.x as i32, l.z as i32) {
             return;
         }
         for tries in (0..6).rev() {

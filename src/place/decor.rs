@@ -1107,7 +1107,7 @@ pub fn draw(
         list.push(e);
     }
     let t = time.elapsed_secs() % 3600.0;
-    let night = !(0.26..0.76).contains(&clock.tod);
+    let night = !(0.26..0.76).contains(&clock.sky());
     // 有風的時候燈籠串、旗子擺得大一點
     let more = 1.0 + 1.6 * wind.k;
     for (d, mut tf, mut vis) in &mut all {

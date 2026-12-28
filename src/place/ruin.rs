@@ -178,7 +178,7 @@ pub fn mend(w: &mut World, ruin: &mut Ruin, homes: &[Lot], dir: Option<&std::pat
     (out, false)
 }
 
-/// 每一幀(房主或一個人玩):天亮了、沒有臉的人不在,村民就開始補
+/// 每一幀(房主或一個人玩):天亮了、無臉不在,村民就開始補
 pub fn tick(time: Res<Time>, mut g: Game, mut inv: ResMut<ui::Inv>, me: Single<&Me>) {
     if g.net.guest() || !g.story.ruin.busy() || !me.ready || faceless::night(g.clock.tod) || g.story.walk.on() {
         return;

@@ -1276,6 +1276,51 @@ pub(crate) fn screenshot_and_quit(
             }
         }
     }
+    // mirror:接了第九章,走進鳥居裡的村子。VOXEL_LIT=秒:進去幾秒後點亮 `mirror::NEED` 盞(吞燈就來了),VOXEL_WIN=秒:進去幾秒後打倒他
+    if want.split(',').any(|x| x == "mirror") {
+        let secs = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(f32::MAX);
+        (g.health.hp, g.health.wall) = (g.max_hp(), 5.0);
+        if t > 4.0 && spot.is_none() {
+            g.story.want_mirror = true;
+            (g.quests.gift, g.quests.ch) = (true, 8);
+            g.quests.list = vec![village::Quest { id: "m8".into(), step: 0, n: 0 }];
+            *spot = Some([0.0; 3]);
+        }
+        if let Some(q) = mirror::home(&g.story).filter(|_| spot.is_some()) {
+            if t > demo_at && spot.is_some_and(|s| s[0] == 0.0) {
+                g.story.warp = Some((mirror::door(&q), false));
+                *spot = Some([1.0; 3]);
+                let ([x, z], [a, b]) = (q.at(0, 33), q.at(0, 0));
+                (me.yaw, me.pitch) = (((x - a) as f32).atan2((z - b) as f32), 0.0);
+            }
+            if t > demo_at + secs("VOXEL_LIT") && spot.is_some_and(|s| s[0] == 1.0) {
+                *spot = Some([2.0; 3]);
+                for l in square::LAMPS.iter().take(mirror::NEED) {
+                    let [x, z] = mirror::there(&q).at(l[0], l[1]);
+                    mirror::light(&mut g, &mut inv, [x, q.y, z]);
+                }
+                let [x, z] = mirror::there(&q).at(0, 13);
+                me.body.pos = [x as f32 + 0.5, q.y as f32, z as f32 + 0.5];
+            }
+            // VOXEL_SEE=x,z,看x,看z(村子座標):第一眼演完站到那裡
+            if let Some([x, z, a, b]) = std::env::var("VOXEL_SEE").ok().filter(|_| t > demo_at + 7.5).and_then(|v| <[i32; 4]>::try_from(v.split(',').filter_map(|n| n.parse().ok()).collect::<Vec<i32>>()).ok()) {
+                let m = mirror::there(&q);
+                let ([x, z], [a, b]) = (m.at(x, z), m.at(a, b));
+                me.body.pos = [x as f32 + 0.5, q.y as f32, z as f32 + 0.5];
+                g.story.dusk.next = 5.0;
+                (me.yaw, me.pitch) = (((x - a) as f32).atan2((z - b) as f32), if secs("VOXEL_LIT") < 1e9 { 0.12 } else { -0.12 });
+            }
+            let big: Option<[f32; 3]> = g.mobs.all(&g.mob_q).find(|m| m.k == mirror::BIG).map(|m| [m.x, m.y, m.z]);
+            if let Some(p) = big.filter(|_| t > demo_at + secs("VOXEL_WIN")) {
+                let mut herd = g.herd();
+                let i = herd.list.iter().position(|m| m.k == mirror::BIG).unwrap();
+                herd.kill(i);
+                drop(herd);
+                inv.notes.push(prog::Ev::Boss(mirror::DUSK));
+                mirror::won(&mut g, &mut inv, p);
+            }
+        }
+    }
     // faceless:接了第八章,晚上站在櫻花村的廣場看著大門。VOXEL_WAVE=0..2 從第幾波開始;VOXEL_GATE=1 改成站在黑色的鳥居前面
     if want.split(',').any(|x| x == "faceless") && t > demo_at {
         (g.health.hp, g.health.wall) = (g.max_hp(), 5.0);

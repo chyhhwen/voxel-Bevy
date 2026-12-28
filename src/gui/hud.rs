@@ -19,7 +19,9 @@ pub(crate) fn hud(
     let (wx, wz) = (p[0].floor() as i32, p[2].floor() as i32);
     let region = terrain::REGION_NAMES[terrain.0.region_at_world(wx, wz) as usize];
     // 站在村子裡(地面上):地區後面加村子的名字
-    let village = mobs::safe_in(&world, p).map_or(String::new(), |k| format!(" · {}", sites::village_name(terrain.0.seed, k)));
+    let after = clock.still.is_some_and(|t| t < 0.5);
+    let region = if clock.still.is_some() { "鳥居裡面" } else { region };
+    let village = if clock.still.is_some() { if after { " · 天亮的櫻花村" } else { " · 夜裡的櫻花村" }.into() } else { mobs::safe_in(&world, p).map_or(String::new(), |k| format!(" · {}", sites::village_name(terrain.0.seed, k))) };
     // 不在村子裡:百鬼夜行
     let omen = match clock.parade {
         parade::Parade::Tonight if village.is_empty() => " · 今晚百鬼夜行",
@@ -173,7 +175,7 @@ pub(crate) fn hud(
 /// 血量的心、受傷變紅、被擊倒的畫面;按重生(或 R)回出生點
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn combat_ui(
-    clock: Res<crate::Clock>, mut mining: ResMut<crate::Mining>, mut mobs: ResMut<crate::mobs::Mobs>, mut health: ResMut<crate::mobs::Health>, net: Res<crate::mp::Net>,
+    (clock, mut story): (Res<crate::Clock>, ResMut<crate::Story>), mut mining: ResMut<crate::Mining>, mut mobs: ResMut<crate::mobs::Mobs>, mut health: ResMut<crate::mobs::Health>, net: Res<crate::mp::Net>,
     (keys, mouse, time): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>, Res<Time>),
     mut me: Single<&mut Me>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
@@ -252,12 +254,18 @@ pub(crate) fn combat_ui(
     let pressed = mouse.just_pressed(MouseButton::Left)
         && window.physical_cursor_position().is_some_and(|c| button.iter().any(|(n, tf)| n.contains_point(*tf, c)));
     if pressed || keys.just_pressed(KeyCode::KeyR) || keys.just_pressed(KeyCode::Enter) {
+        // 在鳥居裡面倒下的,從進來的地方再站起來,打到一半的還在(mirror.rs)
+        let back = Some(me.body.pos).filter(|p| crate::terrain::beyond(p[0] as i32, p[2] as i32)).and_then(|_| crate::mirror::home(&story));
         health.respawn();
-        if !net.on() {
+        if !net.on() && back.is_none() {
             mobs.clear();
         }
         mining.at = None;
         me.body = physics::Player::new([0.5, 0.0, 0.5]);
+        if let Some(q) = back {
+            health.wall = 4.0;
+            story.warp = Some((crate::mirror::door(&q), false));
+        }
         me.ready = false;
         me.from_save = false;
         cursor.grab_mode = CursorGrabMode::Locked;
