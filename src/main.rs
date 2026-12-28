@@ -20,7 +20,7 @@ mod voxel;
 
 // 短名字:到處都寫 crate::mobs、crate::world,不用管檔案在哪個資料夾。加新檔時這裡也要加
 use art::{cropart, icons, skills, textures};
-use audio::{sfx, sound};
+use audio::{sfx, sound, tune};
 use dev::demo;
 use gui::{atlas, bind, bossbar, craftui, farmui, hud, minimap, netui, pad, petui, talkui, theme, title, typein, ui, view};
 use item::{drops, dropview, gear, items, market, tools, wings};
@@ -212,6 +212,8 @@ pub struct Saves {
     pub import_go: bool,
     /// 主畫面按了「開新世界」:savegame::swap_world 換
     pub new_world: bool,
+    /// 主畫面選了別的世界:它的資料夾(也是 savegame::swap_world 換)
+    pub other: Option<PathBuf>,
     /// 已經換掉了、正在重開:不再寫任何存檔
     pub frozen: bool,
 }
@@ -595,7 +597,7 @@ fn play() -> AppExit {
         .add_systems(Update, treasure::tick.after(interact).before(ui::draw).run_if(playing))
         .add_systems(Update, (lodge::tick, shrine::tick, shrine::land).chain().after(stream_chunks).before(movement))
         .add_systems(Update, (drop_file, savegame::warn_saves).before(ui::draw))
-        .add_systems(Update, swap_world.after(title::tick).run_if(|s: Res<Saves>| s.new_world))
+        .add_systems(Update, swap_world.after(title::tick).run_if(|s: Res<Saves>| s.new_world || s.other.is_some()))
         .add_systems(Update, screenshot_and_quit.after(interact).before(mobview::sync).run_if(|| std::env::var_os("VOXEL_SHOT").is_some()))
         .add_systems(Update, (demo::fake_use.before(interact).after(look), demo::fake_use_end.after(interact)).run_if(|| std::env::var_os("VOXEL_USE_AT").is_some()))
         .add_systems(Last, fps_log.run_if(|| std::env::var_os("VOXEL_FPS").is_some()))

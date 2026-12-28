@@ -2,6 +2,7 @@
 //! 按「進入遊戲」(或 Enter)就開始玩;還沒好就先看進度,好了自己進去。
 //! 進去之前時間不走、沒有怪物、不存檔,遊戲的介面都藏著。
 //! 「開新世界」按兩下才算:現在的世界整個資料夾改名留著,重開遊戲,抽一張新地圖(savegame::swap_world)。
+//! 「其他世界」列出留著的那些(savegame::kept),點一個就換過去;換來換去都留著,所以按一下就算。
 
 use crate::*;
 
@@ -58,7 +59,17 @@ pub enum Btn {
     Enter,
     New,
     Quit,
+    Worlds,
+    /// 其他世界的第幾個
+    Pick(u16),
+    More,
+    Back,
 }
+/// 其他世界的清單(打開才有東西)
+#[derive(Component)]
+pub struct List;
+/// 一頁幾個世界(再多最下面的字會跑出畫面)
+const PAGE: usize = 4;
 /// 「開新世界」按鈕上的字(按了第一下會換)
 #[derive(Component)]
 pub struct NewLabel;
@@ -82,6 +93,9 @@ pub struct Memo {
     press: Option<Btn>,
     /// 「開新世界」按了第一下:還剩幾秒可以按第二下
     pub sure: f32,
+    /// 留著的其他世界;list:清單開在第幾頁
+    kept: Vec<savegame::Kept>,
+    list: Option<usize>,
     /// 載入了幾成(只往前,不倒退)
     done: f32,
     /// 世界露出來多少(0 = 底色全蓋住)
@@ -95,7 +109,56 @@ const NIGHT: Color = Color::srgb(0.05, 0.06, 0.11);
 const NEW: &str = "開新世界";
 const NEW_SURE: &str = "再按一次:開新世界";
 
-fn spawn(commands: &mut Commands, font: &UiFont) {
+/// 一顆按鈕
+fn button(c: &mut ChildSpawnerCommands, font: &UiFont, b: Btn, label: &str, [w, h]: [f32; 2]) {
+    c.spawn((
+        Node {
+            width: px(w),
+            height: px(h),
+            border: UiRect::all(px(2)),
+            border_radius: BorderRadius::all(px(8)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(face(b, false, false)),
+        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.35)),
+        b,
+    ))
+    .with_children(|t| {
+        let mut t = t.spawn((Text::new(label), font.tf(if h < 50.0 { 17.0 } else { 20.0 }), TextColor(if b == Btn::Enter { theme::ON_ACCENT } else { theme::INK })));
+        if b == Btn::New {
+            t.insert(NewLabel);
+        }
+    });
+}
+
+/// 清單上的一行:玩到第幾天、等級、打倒幾隻 Boss、最後一次玩是什麼時候(台北時間)
+pub fn line(k: &savegame::Kept) -> String {
+    let job = k.job.map_or(String::new(), |(lv, j)| format!(" · Lv {lv} {}", rpg::JOBS[j].n));
+    let boss = if k.boss > 0 { format!(" · 打倒 {} 隻 Boss", k.boss) } else { String::new() };
+    let d = crash::date(k.at + 8 * 3600);
+    let (m, day) = (d[5..7].trim_start_matches('0'), d[8..10].trim_start_matches('0'));
+    let before = if k.before { " · 重蓋村子之前" } else { "" };
+    format!("第 {} 天{job}{boss}{before} · {m}/{day} {}", k.day, &d[11..16])
+}
+
+/// 把第 page 頁排出來
+fn fill(commands: &mut Commands, font: &UiFont, list: Entity, kept: &[savegame::Kept], page: usize) {
+    commands.entity(list).despawn_related::<Children>().with_children(|c| {
+        for (i, k) in kept.iter().enumerate().skip(page * PAGE).take(PAGE) {
+            button(c, font, Btn::Pick(i as u16), &line(k), [640.0, 42.0]);
+        }
+        c.spawn(Node { column_gap: px(12), ..default() }).with_children(|r| {
+            if kept.len() > PAGE {
+                button(r, font, Btn::More, &format!("下一頁({}/{})", page + 1, kept.len().div_ceil(PAGE)), [200.0, 42.0]);
+            }
+            button(r, font, Btn::Back, "返回", [200.0, 42.0]);
+        });
+    });
+}
+
+fn spawn(commands: &mut Commands, font: &UiFont, others: bool) {
     let shade = |a: f32| Color::srgba(0.03, 0.04, 0.09, a);
     let shadow = TextShadow { offset: Vec2::new(3.0, 4.0), color: Color::srgba(0.0, 0.0, 0.0, 0.55) };
     commands
@@ -130,29 +193,14 @@ fn spawn(commands: &mut Commands, font: &UiFont) {
                 r.spawn(line());
             });
             p.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(12), ..default() }, Buttons)).with_children(|c| {
-                for (b, label) in [(Btn::Enter, "進入遊戲"), (Btn::New, NEW), (Btn::Quit, "離開遊戲")] {
-                    c.spawn((
-                        Node {
-                            width: px(280),
-                            height: px(52),
-                            border: UiRect::all(px(2)),
-                            border_radius: BorderRadius::all(px(8)),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            ..default()
-                        },
-                        BackgroundColor(face(b, false, false)),
-                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.35)),
-                        b,
-                    ))
-                    .with_children(|t| {
-                        let mut t = t.spawn((Text::new(label), font.tf(20.0), TextColor(if b == Btn::Enter { theme::ON_ACCENT } else { theme::INK })));
-                        if b == Btn::New {
-                            t.insert(NewLabel);
-                        }
-                    });
+                for (b, label) in [(Btn::Enter, "進入遊戲"), (Btn::New, NEW), (Btn::Worlds, "其他世界"), (Btn::Quit, "離開遊戲")] {
+                    // 只有一個世界就不用這顆
+                    if b != Btn::Worlds || others {
+                        button(c, font, b, label, [280.0, 52.0]);
+                    }
                 }
             });
+            p.spawn((Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(8), display: Display::None, ..default() }, List));
             p.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(8), margin: UiRect::top(px(20)), ..default() }).with_children(|c| {
                 c.spawn((Node { width: px(360), height: px(8), border_radius: BorderRadius::all(px(4)), ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.22)), Bar::Track)).with_children(|b| {
                     b.spawn((Node { width: percent(0), height: percent(100), border_radius: BorderRadius::all(px(4)), ..default() }, BackgroundColor(theme::ACCENT), Bar::Fill));
@@ -195,7 +243,7 @@ pub fn tick(
     mut hud: Query<(Entity, &mut Visibility), (With<Node>, Without<ChildOf>, Without<Root>)>,
     root: Option<Single<(Entity, &mut BackgroundColor), (With<Root>, Without<Btn>)>>,
     mut btns: Query<(&Btn, &ComputedNode, &UiGlobalTransform, &mut BackgroundColor)>,
-    mut boxes: Query<(&mut Node, Option<&Bar>, Has<Buttons>), Or<(With<Bar>, With<Buttons>)>>,
+    mut boxes: Query<(Entity, &mut Node, Option<&Bar>, Has<Buttons>), Or<(With<Bar>, With<Buttons>, With<List>)>>,
     mut note: Query<&mut Text, With<Bar>>,
     mut label: Query<&mut Text, (With<NewLabel>, Without<Bar>)>,
 ) {
@@ -206,7 +254,8 @@ pub fn tick(
             st.hidden.push((e, *v));
             *v = Visibility::Hidden;
         }
-        spawn(&mut commands, &font);
+        st.kept = saves.dir.parent().map(savegame::kept).unwrap_or_default();
+        spawn(&mut commands, &font, !st.kept.is_empty());
         return;
     }
     let Some(root) = root else { return };
@@ -241,8 +290,12 @@ pub fn tick(
     }
     // 這一下 Enter 用掉了,別讓後面的系統又當成打開聊天
     if *stage == Stage::Title && (keys.clear_just_pressed(KeyCode::Enter) || keys.clear_just_pressed(KeyCode::NumpadEnter)) {
-        hit = Some(Btn::Enter);
+        hit = st.list.is_none().then_some(Btn::Enter);
     }
+    if st.list.is_some() && keys.clear_just_pressed(KeyCode::Escape) {
+        hit = Some(Btn::Back);
+    }
+    let was = st.list;
     match hit {
         Some(Btn::Enter) => {
             sfx.play(sound::Snd::Click);
@@ -258,6 +311,15 @@ pub fn tick(
         }
         Some(Btn::Quit) => {
             exit.write(AppExit::Success);
+        }
+        Some(b) => {
+            sfx.play(sound::Snd::Click);
+            match b {
+                Btn::Pick(i) => saves.other = st.kept.get(i as usize).map(|k| k.dir.clone()),
+                Btn::Worlds => st.list = Some(0),
+                Btn::More => st.list = st.list.map(|p| (p + 1) % st.kept.len().div_ceil(PAGE).max(1)),
+                _ => st.list = None,
+            }
         }
         None => {}
     }
@@ -294,23 +356,35 @@ pub fn tick(
     }
 
     // ---- 畫面 ----
-    for (mut n, bar, buttons) in &mut boxes {
+    for (e, mut n, bar, buttons) in &mut boxes {
+        if bar.is_none() && !buttons {
+            // 其他世界的清單
+            if let Some(page) = st.list.filter(|_| st.list != was) {
+                fill(&mut commands, &font, e, &st.kept, page);
+            }
+            let d = if st.list.is_some() && *stage == Stage::Title { Display::Flex } else { Display::None };
+            if n.display != d {
+                n.display = d;
+            }
+            continue;
+        }
         if bar == Some(&Bar::Fill) {
             if n.width != percent(st.done * 100.0) {
                 n.width = percent(st.done * 100.0);
             }
             continue;
         }
-        let show = if buttons { *stage == Stage::Title } else { !ready };
+        let show = if buttons { *stage == Stage::Title && st.list.is_none() } else { !ready };
         let d = if show { Display::Flex } else { Display::None };
         if bar != Some(&Bar::Text) && n.display != d {
             n.display = d;
         }
     }
     let s = match inv.toasts.last() {
-        _ if st.sure > 0.0 => "會換一張新地圖,背包、等級、寵物從頭開始。現在的世界會留在 saves 資料夾,成就、魚圖鑑和設定不變".to_string(),
+        _ if st.sure > 0.0 => "會換一張新地圖,背包、等級、寵物從頭開始。現在的世界會留著,之後可以在「其他世界」換回來。成就、魚圖鑑和設定不變".to_string(),
         // 開新世界失敗了(通知要進遊戲才看得到)
         Some(t) if *stage == Stage::Title => t.0.clone(),
+        _ if st.list.is_some() => "點一個就換過去,會重開遊戲。現在的世界也會留著".to_string(),
         _ if ready => "準備好了,按 Enter 也能進去".to_string(),
         _ => format!("正在載入世界… {:.0}%", (st.done * 100.0).floor()),
     };

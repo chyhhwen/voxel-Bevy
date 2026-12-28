@@ -4473,6 +4473,11 @@ fn sound_dump() {
         }
         std::fs::write(format!("{dir}/{:02}-{}.wav", i + 1, s.name()), sound::wav(&all)).unwrap();
     }
+    // Boss 戰的曲子:平常的一輪接發怒的一輪
+    for k in 0..7 {
+        let all: Vec<f32> = [false, true].into_iter().flat_map(|r| crate::tune::render(&p, k, r)).collect();
+        std::fs::write(format!("{dir}/boss-{k}.wav"), sound::wav(&all)).unwrap();
+    }
 }
 
 #[test]
@@ -6707,9 +6712,9 @@ fn ecs_title_buttons_take_a_whole_click() {
     let tick = w.register_system(title::tick);
     w.run_system(tick).unwrap();
     // 測試裡沒有排版:大小和位置自己給
-    let at = |b: Btn| Vec2::new(640.0, [400.0, 464.0, 528.0][b as usize]);
+    let at = |b: Btn| Vec2::new(640.0, [Btn::Enter, Btn::New, Btn::Quit].iter().position(|x| *x == b).unwrap() as f32 * 64.0 + 400.0);
     let btns: Vec<(Entity, Btn)> = w.query::<(Entity, &Btn)>().iter(&w).map(|(e, b)| (e, *b)).collect();
-    assert_eq!(btns.len(), 3);
+    assert_eq!(btns.len(), 3, "只有一個世界:沒有「其他世界」");
     for (e, b) in btns {
         w.entity_mut(e).insert((ComputedNode { size: Vec2::new(280.0, 52.0), ..default() }, UiGlobalTransform::from_translation(at(b))));
     }
@@ -9383,4 +9388,159 @@ fn entrances_land_where_the_boss_really_is() {
     const { assert!(FULL - SHORT > DIVE && FULL - SHORT < HIT) };
     // 血條:落地之後才出來,最後填滿
     assert!(bar(FULL).is_none() && bar(FULL - HIT).is_none() && bar(0.0) == Some(1.0));
+}
+
+/// 其他世界:清單讀得出玩到哪、最近玩的在前面;點一個就換過去,原本的留著;換來換去一個都不少
+#[test]
+fn other_worlds_are_listed_and_swapped() {
+    use crate::savegame::{kept, swap_in};
+    use crate::title::{self, Btn, Stage};
+    use bevy::prelude::*;
+    let top = temp_saves("worlds");
+    let make = |d: &str, day: u32, lv: u32, boss: u8, ago: u64| {
+        let d = top.join(d);
+        save::save_text(&d, "player.txt", &format!("0 40 0 0 0 0 {day} 0.4 0 20")).unwrap();
+        save::save_text(&d, "rpg.txt", &format!("job {}\nlv {lv}\n", crate::rpg::JOBS[0].key)).unwrap();
+        save::save_text(&d, "world.txt", &format!("w7\n{boss}\n")).unwrap();
+        save::save_text(&d, "npcs.txt", "x").unwrap();
+        save::save_text(&d, "squares.txt", "x").unwrap();
+        let f = std::fs::File::options().write(true).open(d.join("player.txt")).unwrap();
+        f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_766_880_000 - ago)).unwrap();
+    };
+    make("main", 3, 2, 0, 0);
+    make("main-old-1", 40, 21, 0b10110, 9000);
+    make("main-old-2", 7, 5, 1, 60);
+    std::fs::remove_file(top.join("main-old-1/squares.txt")).unwrap();
+    // 清單以外的東西不算
+    std::fs::create_dir_all(top.join("backup")).unwrap();
+    std::fs::write(top.join("main-old-9"), "檔案").unwrap();
+    std::fs::create_dir_all(top.join("main-old-3")).unwrap(); // 空的、什麼都讀不到也不能當掉
+    let l = kept(&top);
+    let days: Vec<u32> = l.iter().map(|k| k.day).collect();
+    assert_eq!((days, l[0].boss, l[1].boss, l[0].before, l[1].before), (vec![7, 40, 1], 1, 3, false, true));
+    let job = crate::rpg::JOBS[0].n;
+    assert_eq!(title::line(&l[1]), format!("第 40 天 · Lv 21 {job} · 打倒 3 隻 Boss · 重蓋村子之前 · 12/28 05:30"));
+    title::line(&l[2]);
+
+    // 主畫面:打開清單、按 Esc 關掉、再打開、點第一個
+    let (mut w, _) = title_world();
+    w.resource_mut::<crate::Saves>().dir = top.join("main");
+    let tick = w.register_system(title::tick);
+    w.run_system(tick).unwrap();
+    let find = |w: &mut bevy::ecs::world::World, b: Btn| w.query::<(Entity, &Btn)>().iter(w).find(|x| *x.1 == b).map(|x| x.0);
+    let click = |w: &mut bevy::ecs::world::World, b: Btn| {
+        let e = find(w, b).unwrap();
+        let p = Vec2::new(300.0, 300.0);
+        w.entity_mut(e).insert((ComputedNode { size: Vec2::new(280.0, 52.0), ..default() }, UiGlobalTransform::from_translation(p)));
+        w.query::<&mut Window>().single_mut(w).unwrap().set_physical_cursor_position(Some(p.as_dvec2()));
+        for down in [true, false] {
+            let mut m = w.resource_mut::<ButtonInput<MouseButton>>();
+            m.clear();
+            if down { m.press(MouseButton::Left) } else { m.release(MouseButton::Left) }
+            w.run_system(tick).unwrap();
+        }
+        w.resource_mut::<ButtonInput<MouseButton>>().clear();
+        if let Ok(mut e) = w.get_entity_mut(e) {
+            e.remove::<ComputedNode>();
+            e.insert(ComputedNode::default());
+        }
+    };
+    let key = |w: &mut bevy::ecs::world::World, k: KeyCode| {
+        w.resource_mut::<ButtonInput<KeyCode>>().press(k);
+        w.run_system(tick).unwrap();
+        w.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+    };
+    let shown = |w: &mut bevy::ecs::world::World| w.query_filtered::<&Node, With<title::List>>().single(w).unwrap().display == Display::Flex;
+    click(&mut w, Btn::Worlds);
+    assert!(shown(&mut w) && find(&mut w, Btn::Pick(2)).is_some() && find(&mut w, Btn::More).is_none());
+    key(&mut w, KeyCode::Enter);
+    assert_eq!(*w.resource::<Stage>(), Stage::Title, "清單開著時 Enter 不會進遊戲");
+    key(&mut w, KeyCode::Escape);
+    assert!(!shown(&mut w));
+    click(&mut w, Btn::Worlds);
+    click(&mut w, Btn::Pick(1));
+    assert_eq!(w.resource::<crate::Saves>().other, Some(top.join("main-old-1")));
+
+    // 換過去再換回來
+    let main = top.join("main");
+    let day = || save::load_player(&main).unwrap()[6] as u32;
+    let old = swap_in(&top.join("main-old-1"), &main).unwrap().unwrap();
+    assert_eq!((day(), kept(&top).len()), (40, 3));
+    swap_in(&old, &main).unwrap();
+    assert_eq!((day(), kept(&top).len()), (3, 3));
+    // 換不過去(被刪掉了):原本的還在
+    assert!(swap_in(&top.join("main-old-77"), &main).is_err());
+    assert_eq!((day(), kept(&top).len()), (3, 3));
+}
+
+/// Boss 戰的曲子:七首都排得出來,音都在鋼琴上,一輪接一輪沒有接縫,發怒的比較快;大小聲差不多,不會破音
+#[test]
+fn boss_tunes_loop_and_get_faster_when_enraged() {
+    use crate::{sound, tune};
+    let p = sound::Piano::best();
+    let rms = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt();
+    let mut loud = vec![];
+    for k in 0..7 {
+        let [a, b] = [false, true].map(|r| tune::score(k, r));
+        for (v, secs) in [&a, &b] {
+            assert!((18.0..36.0).contains(secs), "{k}:一輪 {secs} 秒");
+            assert!(v.iter().all(|x| (20..=108).contains(&x.m) && x.t >= 0.0 && x.t < *secs && x.hold > 0.0), "{k}");
+        }
+        assert!(b.1 < a.1 * 0.9);
+        for r in [false, true] {
+            let t0 = std::time::Instant::now();
+            let v = tune::render(&p, k, r);
+            let took = t0.elapsed().as_secs_f32();
+            assert!(v.iter().all(|x| x.is_finite() && x.abs() <= 0.43));
+            // 接縫:頭尾差的不比中間平常的起伏大
+            let jump = (v[0] - v[v.len() - 1]).abs();
+            let most = v.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+            println!("{k} 發怒 {r}:{:.1} 秒,平均大小 {:.3},接縫 {jump:.4}(最大起伏 {most:.4}),排了 {took:.2} 秒", v.len() as f32 / sound::SR, rms(&v));
+            assert!(jump <= most);
+            loud.push(rms(&v));
+        }
+    }
+    let (lo, hi) = loud.iter().fold((9.0f32, 0.0f32), |(l, h), &x| (l.min(x), h.max(x)));
+    assert!(hi < lo * 2.2, "最大聲 {hi} 最小聲 {lo}");
+}
+
+/// Boss 來了才排曲子,落地後開始播,發怒換一首,牠不見了就淡出、把排好的丟掉
+#[test]
+fn ecs_boss_tune_follows_the_fight() {
+    use crate::tune::{self, Track, Tune};
+    use bevy::prelude::*;
+    bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+    let (mut w, _) = title_world();
+    w.init_resource::<Tune>();
+    w.insert_resource(Assets::<crate::sfx::Pcm>::default());
+    w.insert_resource(crate::mobs::Health::default());
+    let tick = w.register_system(tune::tick);
+    let run = |w: &mut bevy::ecs::world::World, secs: f32| {
+        for _ in 0..(secs / 0.05) as usize {
+            w.resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(50));
+            w.run_system(tick).unwrap();
+        }
+        w.query::<&Track>().iter(w).count()
+    };
+    assert_eq!(run(&mut w, 1.0), 0);
+    let mut boss = crate::mobs::Mob::new(1, crate::mobs::Mobs::boss_kind(2), 12.0, 11.0, 8.0);
+    boss.en = 2.0;
+    let e = w.spawn(boss).id();
+    // 等背景排好:出場還沒演完,不會先播
+    let t0 = std::time::Instant::now();
+    while w.resource::<Assets<crate::sfx::Pcm>>().is_empty() {
+        assert_eq!(run(&mut w, 0.05), 0);
+        assert!(t0.elapsed().as_secs() < 20, "排不出來");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(run(&mut w, 1.0), 0);
+    w.get_mut::<crate::mobs::Mob>(e).unwrap().en = 0.0;
+    assert_eq!(run(&mut w, 1.0), 1);
+    w.get_mut::<crate::mobs::Mob>(e).unwrap().rg = true;
+    assert_eq!(run(&mut w, 0.2), 2, "兩首交叉淡入淡出");
+    assert_eq!(run(&mut w, 2.0), 1);
+    w.despawn(e);
+    assert_eq!(run(&mut w, 0.5), 1, "慢慢淡出");
+    assert_eq!(run(&mut w, 2.0), 0);
+    assert!(w.resource::<Assets<crate::sfx::Pcm>>().len() <= 2);
 }

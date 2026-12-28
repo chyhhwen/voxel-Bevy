@@ -17,7 +17,7 @@ const NEAR: f32 = 5.0;
 
 /// 彈好的一段聲音(單聲道 44.1k)
 #[derive(Asset, TypePath)]
-pub struct Pcm(Arc<[f32]>);
+pub struct Pcm(pub Arc<[f32]>);
 
 pub struct PcmIter {
     d: Arc<[f32]>,
@@ -132,7 +132,7 @@ struct Playing;
 struct Looping(Snd);
 
 pub fn plugin(app: &mut App) {
-    app.add_audio_source::<Pcm>().init_resource::<Sfx>().add_systems(Startup, (setup, load_vol)).add_systems(PostUpdate, watch).add_systems(Last, play);
+    app.add_audio_source::<Pcm>().init_resource::<Sfx>().add_systems(Startup, (setup, load_vol)).init_resource::<crate::tune::Tune>().add_systems(PostUpdate, (watch, crate::tune::tick)).add_systems(Last, play);
 }
 
 /// 開始時把全部聲音彈好(有錄音用錄音,沒有用算出來的鋼琴)

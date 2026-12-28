@@ -355,30 +355,68 @@ pub(crate) fn put_away(dir: &std::path::Path) -> std::io::Result<Option<PathBuf>
     res.map(|()| Some(old))
 }
 
-/// 主畫面按了「開新世界」:現在的世界整個資料夾改名留著,重開遊戲,沒有存檔就會抽一張新地圖。
-/// 成就、魚圖鑑、設定放在上一層,不會動到
+/// 留著的一個世界(主畫面「其他世界」的一行)
+pub struct Kept {
+    pub dir: PathBuf,
+    /// 最後一次存檔(1970 年起的秒數)
+    pub at: u64,
+    pub day: u32,
+    /// 等級和職業(還沒選職業就沒有)
+    pub job: Option<(u32, usize)>,
+    /// 打倒過幾隻 Boss
+    pub boss: u32,
+    /// 重蓋村子之前留下的那份
+    pub before: bool,
+}
+
+/// saves 裡留著的世界(main-old-1、-2…),最近玩的在前面。只讀不寫:壞掉的檔等真的換過去才修
+pub fn kept(top: &std::path::Path) -> Vec<Kept> {
+    let read = |d: &std::path::Path, f: &str| std::fs::read_to_string(d.join(f)).unwrap_or_default();
+    let mut out: Vec<Kept> = std::fs::read_dir(top)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|d| d.is_dir() && d.file_name().is_some_and(|n| n.to_string_lossy().starts_with("main-old-")))
+        .map(|dir| {
+            let secs = |f: &str| dir.join(f).metadata().and_then(|m| m.modified()).ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
+            let rpg = read(&dir, "rpg.txt");
+            let word = |k: &str| rpg.lines().find_map(|l| l.strip_prefix(k)).map(str::trim);
+            Kept {
+                at: secs("player.txt").or_else(|| secs("seed.txt")).unwrap_or(0),
+                day: read(&dir, "player.txt").split_whitespace().nth(6).and_then(|v| v.parse::<f32>().ok()).map_or(1, |d| d.max(1.0) as u32),
+                job: word("job ").and_then(|k| crate::rpg::JOBS.iter().position(|j| j.key == k)).zip(word("lv ").and_then(|v| v.parse().ok())).map(|(j, lv)| (lv, j)),
+                boss: world_from_text(&read(&dir, "world.txt")).0.count_ones(),
+                before: dir.join("npcs.txt").exists() && !dir.join("squares.txt").exists(),
+                dir,
+            }
+        })
+        .collect();
+    out.sort_by_key(|k| std::cmp::Reverse((k.at, k.dir.clone())));
+    out
+}
+
+/// 主畫面按了「開新世界」或選了別的世界:現在的世界整個資料夾改名留著,重開遊戲。選了別的就把那個換進來,
+/// 沒有存檔就會抽一張新地圖。成就、魚圖鑑、設定放在上一層,不會動到
 pub(crate) fn swap_world(mut saves: ResMut<Saves>, mut chunks: ResMut<Chunks>, mut sites: ResMut<sites::Sites>, mut exit: MessageWriter<AppExit>, mut inv: ResMut<Inv>) {
     saves.new_world = false;
+    let to = saves.other.take();
     // 背景別再讀、再蓋,等排著的都寫完
     saves.frozen = true;
     chunks.loads.clear();
     sites.job = None;
     save::flush();
-    let old = match put_away(&saves.dir) {
-        Ok(old) => old,
-        Err(e) => {
-            error!("開新世界:資料夾改名失敗: {e}");
-            saves.frozen = false;
-            inv.toast(format!("開新世界失敗,還在原本的世界:{e}"));
-            return;
-        }
-    };
-    let name = old.as_ref().and_then(|b| b.file_name()).map(|n| n.to_string_lossy().into_owned());
-    let msg = name.map_or("新的世界開好了".to_string(), |n| format!("新的世界開好了,地圖跟以前不一樣。原本的世界留在 saves/{n}"));
+    let res = to.as_ref().map_or_else(|| put_away(&saves.dir), |to| swap_in(to, &saves.dir));
+    if let Err(e) = res {
+        error!("換世界:資料夾改名失敗: {e}");
+        saves.frozen = false;
+        inv.toast(format!("換世界失敗,還在原本的世界:{e}"));
+        return;
+    }
+    let msg = if to.is_some() { "換好了。剛才的世界也留著," } else { "新的世界開好了,地圖跟以前不一樣。原本的世界留著," }.to_string() + "在主畫面的「其他世界」換回去";
     info!("{msg}");
     let again = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).env("VOXEL_NET_MSG", &msg).env_remove("VOXEL_IMPORTED").env_remove("VOXEL_DROP").env_remove("VOXEL_NEW").spawn());
     if let Err(e) = again {
-        error!("新世界準備好了,但重開遊戲失敗,請自己再開一次: {e}");
+        error!("世界換好了,但重開遊戲失敗,請自己再開一次: {e}");
     }
     exit.write(AppExit::Success);
 }

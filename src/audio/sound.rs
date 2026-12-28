@@ -105,7 +105,7 @@ pub struct Hit {
     pub hold: f32,
 }
 
-fn h(t: f32, m: i32, v: f32, hold: f32) -> Hit {
+pub fn h(t: f32, m: i32, v: f32, hold: f32) -> Hit {
     Hit { t, m, v, hold }
 }
 
@@ -123,7 +123,7 @@ impl Rng {
 }
 
 // 音名 → MIDI(C4 = 60)
-const C1: i32 = 24;
+pub const C1: i32 = 24;
 const C2: i32 = 36;
 const C3: i32 = 48;
 const C4: i32 = 60;
@@ -275,10 +275,10 @@ pub fn score(s: Snd, v: u32) -> Vec<Hit> {
 }
 
 /// 每一隻 Boss 出場的調(離最低的 C 幾個半音)和主題(都節音階的第幾個音)
-const ROOT: [i32; 6] = [2, 9, 4, 0, 7, -3];
+pub const ROOT: [i32; 6] = [2, 9, 4, 0, 7, -3];
 const THEME: [[i32; 4]; 6] = [[0, 2, 3, 5], [3, 5, 4, 7], [0, 1, 0, 2], [0, 3, 2, 5], [5, 4, 3, 7], [0, 1, 3, 1]];
 /// 都節音階:日本的陰音階,小二度聽起來緊張
-fn miyako(k: i32) -> i32 {
+pub fn miyako(k: i32) -> i32 {
     k.div_euclid(5) * 12 + [0, 1, 5, 7, 8][k.rem_euclid(5) as usize]
 }
 /// 落地:整台鋼琴一起壓下去,0.45 秒後夾小二度再吼一次,再落回來、高音像碎片散開
@@ -401,18 +401,22 @@ impl Piano {
         out
     }
 
+    /// 排成 n 個樣本的一輪:超過一輪的尾巴疊回開頭,接起來沒有接縫,也不會有一段變小聲
+    pub fn looped(&self, hits: &[Hit], n: usize, g: f32, tail: f32, swell: f32) -> Vec<f32> {
+        let mut out = self.render(hits, 1.0, tail, swell);
+        out.resize(out.len().max(n), 0.0);
+        for i in n..out.len() {
+            out[i - n] += out[i];
+        }
+        out.truncate(n);
+        level(&mut out, g);
+        out
+    }
+
     /// 一種聲音的第 v 個版本
     pub fn sound(&self, s: Snd, v: u32) -> Vec<f32> {
         if s == Snd::Hum {
-            // 超過一輪的尾巴疊回開頭:接起來沒有接縫,也不會有一段變小聲
-            let mut out = self.render(&score(s, v), 1.0, 0.7, 1.2);
-            let n = (looping(s) * SR) as usize;
-            for i in n..out.len() {
-                out[i - n] += out[i];
-            }
-            out.truncate(n);
-            level(&mut out, s.gain());
-            return out;
+            return self.looped(&score(s, v), (looping(s) * SR) as usize, s.gain(), 0.7, 1.2);
         }
         let long = looping(s);
         let tail = if long > 0.0 { 0.3 } else { 0.12 };
